@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <new>  // IWYU pragma: keep for operator delete
+#include <optional>
 #include <queue>
 #include <string>
 #include <type_traits>
@@ -25,6 +26,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/attributes.h"
 #include "absl/base/call_once.h"
 #include "absl/base/casts.h"
 #include "absl/base/const_init.h"
@@ -50,6 +52,7 @@
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/descriptor_lite.h"
 #include "google/protobuf/extension_set.h"
+#include "google/protobuf/generated_enum_reflection.h"
 #include "google/protobuf/generated_message_tctable_decl.h"
 #include "google/protobuf/generated_message_tctable_gen.h"
 #include "google/protobuf/generated_message_tctable_impl.h"
@@ -261,6 +264,59 @@ PROTOBUF_NOINLINE const std::string& NameOfDenseEnumSlow(
     deci->cache.store(new_cache, std::memory_order_release);
   });
   return *deci->cache.load(std::memory_order_acquire)[v - deci->min_val];
+}
+
+namespace {
+
+constexpr std::optional<uint32_t> FindChunkOffset(
+    absl::Span<const ChunkInfo> chunks, int value) {
+  for (const ChunkInfo& chunk : chunks) {
+    if (chunk.Contains(value)) {
+      return chunk.ValueOffset(value);
+    }
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+// Internal helper routine for NameOfChunkyEnum in the header file.
+// Allocates and fills a simple array of string pointers, based on
+// reflection information about the names of the enums.  This routine
+// allocates entries based on the provided chunks.
+ABSL_ATTRIBUTE_COLD PROTOBUF_NOINLINE const std::string& NameOfChunkyEnumCold(
+    FastEnumCache* PROTOBUF_NONNULL fast_enum_cache,
+    const EnumDescriptor* PROTOBUF_NONNULL (*PROTOBUF_NONNULL descriptor_fn)(),
+    absl::Span<const ChunkInfo> chunks, int v) {
+  // Resolve before call_once to avoid inverting lock order with DescriptorPool.
+  const EnumDescriptor* desc = descriptor_fn();
+  // Use call_once to avoid a race condition in initializing the cache.
+  absl::call_once(fast_enum_cache->loaded, [&]() {
+    const ChunkInfo& last = chunks.back();
+    // Reserve one trailing slot so misses load the empty string from the array.
+    const uint32_t cache_size = last.offset + last.size() + 1;
+    const std::string** str_ptrs = new const std::string*[cache_size];
+    // Initialize all entries to the empty string.
+    std::fill_n(str_ptrs, cache_size, &GetEmptyStringAlreadyInited());
+    const int count = desc->value_count();
+    // Iterate in reverse order to ensure that if there are aliases, the first
+    // one wins.
+    for (int i = count - 1; i >= 0; --i) {
+      if (std::optional<uint32_t> offset =
+              FindChunkOffset(chunks, desc->value(i)->number())) {
+        str_ptrs[*offset] = &internal::NameOfEnumAsString(desc->value(i));
+      }
+    }
+    // Atomically publish the cache. Doing this inside the call_once ensures
+    // that no thread sees the uninitialized or partially initialized cache.
+    fast_enum_cache->flat_cache.store(str_ptrs, std::memory_order_release);
+  });
+  const std::string* PROTOBUF_NONNULL * PROTOBUF_NONNULL cache =
+      fast_enum_cache->flat_cache.load(std::memory_order_acquire);
+  if (std::optional<uint32_t> offset = FindChunkOffset(chunks, v)) {
+    return *cache[*offset];
+  }
+  return GetEmptyStringAlreadyInited();
 }
 
 bool IsMatchingCType(const FieldDescriptor* field, int ctype) {
