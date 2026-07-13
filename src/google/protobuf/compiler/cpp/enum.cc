@@ -22,16 +22,17 @@
 #include "absl/algorithm/container.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/btree_map.h"
-#include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/absl_check.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/compiler/cpp/generator.h"
 #include "google/protobuf/compiler/cpp/helpers.h"
 #include "google/protobuf/compiler/cpp/names.h"
 #include "google/protobuf/compiler/cpp/options.h"
 #include "google/protobuf/descriptor.h"
+#include "google/protobuf/generated_enum_reflection.h"
 #include "google/protobuf/generated_enum_util.h"
 
 namespace google {
@@ -115,10 +116,11 @@ EnumGenerator::EnumGenerator(const EnumDescriptor* descriptor,
   size_t values_range = static_cast<size_t>(limits_.max->number()) -
                         static_cast<size_t>(limits_.min->number());
   size_t total_values = static_cast<size_t>(enum_->value_count());
-  should_cache_ = has_reflection_ &&
-                  (values_range < 16u || values_range < total_values * 2u);
+  should_use_dense_cache_ =
+      has_reflection_ &&
+      (values_range < 16u || values_range < total_values * 2u);
 
-  sorted_unique_values_.reserve(enum_->value_count());
+  sorted_unique_values_.reserve(total_values);
   for (int i = 0; i < enum_->value_count(); ++i) {
     sorted_unique_values_.push_back(enum_->value(i)->number());
   }
@@ -127,6 +129,52 @@ EnumGenerator::EnumGenerator(const EnumDescriptor* descriptor,
   sorted_unique_values_.erase(
       std::unique(sorted_unique_values_.begin(), sorted_unique_values_.end()),
       sorted_unique_values_.end());
+
+  // Chunking analysis
+  if (has_reflection_ && !should_use_dense_cache_ &&
+      !sorted_unique_values_.empty() && total_values <= 1024) {
+    std::vector<internal::ChunkInfo> chunks;
+    int current_min = sorted_unique_values_[0];
+    int current_max = sorted_unique_values_[0];
+    uint32_t total_size = 0;
+    auto add_chunk = [&](int min_val, int max_val) {
+      chunks.push_back({min_val, max_val, total_size});
+      total_size += chunks.back().size();
+    };
+    uint32_t maybe_chunk_size = 0;
+    bool exceeded_limits = false;
+    for (int val : sorted_unique_values_) {
+      uint32_t maybe_chunk_width =
+          static_cast<uint32_t>(val) - static_cast<uint32_t>(current_min);
+      maybe_chunk_size++;
+      // If adding val to the current chunk would make the chunk too wide or
+      // sparse, start a new chunk based on the previous value - val will be the
+      // start of the next chunk. Threshold for each chunk is the same as for
+      // the single dense cache, above.
+      if (maybe_chunk_width >= 16u &&
+          maybe_chunk_width >= maybe_chunk_size * 2u) {
+        add_chunk(current_min, current_max);
+        // Bail out if the current list is too big.
+        if (chunks.size() >= 8 || total_size >= 1024) {
+          exceeded_limits = true;
+          break;
+        }
+        current_min = val;
+        maybe_chunk_size = 1;
+      }
+      current_max = val;
+    }
+    if (!exceeded_limits) {
+      add_chunk(current_min, current_max);
+      // Limit chosen arbitrarily, but too many chunks to check can cost as much
+      // as the regular hash lookup, and the total size is bounded to avoid
+      // excessive memory allocation.
+      if (chunks.size() <= 8 && total_size <= 1024) {
+        should_use_chunky_cache_ = true;
+        dense_chunks_ = std::move(chunks);
+      }
+    }
+  }
 }
 
 void EnumGenerator::GenerateDefinition(io::Printer* p) {
@@ -245,7 +293,7 @@ void EnumGenerator::GenerateDefinition(io::Printer* p) {
     )cc");
   };
 
-  if (should_cache_ || !has_reflection_) {
+  if (should_use_dense_cache_ || should_use_chunky_cache_ || !has_reflection_) {
     p->Emit({{"static_assert", write_assert}}, R"cc(
       template <typename T>
       $nodiscard $$return_type$ $Msg_Enum$_Name(T value) {
@@ -253,7 +301,7 @@ void EnumGenerator::GenerateDefinition(io::Printer* p) {
         return $Msg_Enum$_Name(static_cast<$Msg_Enum$>(value));
       }
     )cc");
-    if (should_cache_) {
+    if (should_use_dense_cache_) {
       // Using the NameOfEnum routine can be slow, so we create a small
       // cache of pointers to the std::string objects that reflection
       // stores internally.  This cache is a simple contiguous array of
@@ -265,6 +313,26 @@ void EnumGenerator::GenerateDefinition(io::Printer* p) {
               static_cast<int>(value));
         }
       )cc");
+    } else if (should_use_chunky_cache_) {
+      p->Emit(
+          {
+              {"chunks",
+               absl::StrJoin(
+                   dense_chunks_, ", ",
+                   [](std::string* out, const internal::ChunkInfo& chunk) {
+                     absl::StrAppend(out, "{", Int32ToString(chunk.min_val),
+                                     ", ", Int32ToString(chunk.max_val), ", ",
+                                     chunk.offset, "}");
+                   })},
+          },
+          R"cc(
+            template <>
+            $nodiscard $inline $return_type$ $Msg_Enum$_Name($Msg_Enum$ value) {
+              static constexpr $pbi$::ChunkInfo kChunks[] = {$chunks$};
+              return $pbi$::NameOfChunkyEnum<$Msg_Enum$_descriptor>(
+                  static_cast<int>(value), kChunks);
+            }
+          )cc");
     }
   } else {
     p->Emit({{"static_assert", write_assert}}, R"cc(
