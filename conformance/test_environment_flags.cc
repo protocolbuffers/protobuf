@@ -66,14 +66,8 @@ namespace protobuf {
 namespace conformance {
 namespace internal {
 
-ConformanceEnvironmentOptions OptionsFromFlags(
-    absl::Span<char* const> positional_args) {
+ConformanceEnvironmentOptions OptionsFromFlags() {
   ConformanceEnvironmentOptions options;
-  options.testee_binary = absl::GetFlag(FLAGS_testee_binary);
-  options.testee_args = absl::GetFlag(FLAGS_testee_args);
-  for (const char* positional_arg : positional_args) {
-    options.testee_args.push_back(positional_arg);
-  }
   options.failure_list_files = absl::GetFlag(FLAGS_failure_list);
   options.enforcement_level = absl::GetFlag(FLAGS_enforcement_level);
   options.maximum_edition = absl::GetFlag(FLAGS_maximum_edition);
@@ -81,6 +75,16 @@ ConformanceEnvironmentOptions OptionsFromFlags(
   options.fix = absl::GetFlag(FLAGS_fix);
   options.fix_output_file = absl::GetFlag(FLAGS_fix_output_file);
   return options;
+}
+
+TesteeFlags TesteeFlagsFromFlags(absl::Span<char* const> positional_args) {
+  TesteeFlags flags;
+  flags.binary = absl::GetFlag(FLAGS_testee_binary);
+  flags.args = absl::GetFlag(FLAGS_testee_args);
+  for (const char* positional_arg : positional_args) {
+    flags.args.push_back(positional_arg);
+  }
+  return flags;
 }
 
 }  // namespace internal

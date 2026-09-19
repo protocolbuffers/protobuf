@@ -31,7 +31,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
-#include "conformance/fork_pipe_runner.h"
 #include "conformance/global_test_environment.h"
 #include "conformance/result_ledger.h"
 #include "conformance/result_listener.h"
@@ -98,24 +97,15 @@ bool IsPartialRun() {
          unit_test.total_test_count() - unit_test.disabled_test_count();
 }
 
-// Returns the runner the environment owns, if any: `owned_runner` itself, or a
-// ForkPipeRunner for `testee_binary`.  Null when using the caller's `runner`.
+// Returns the runner the environment owns, if any.  Null when using the
+// caller's `runner`.
 std::unique_ptr<ConformanceTestRunner> TakeOwnedRunner(
     ConformanceEnvironmentOptions& options) {
-  int sources = (options.runner != nullptr) +
-                (options.owned_runner != nullptr) +
-                !options.testee_binary.empty();
+  int sources = (options.runner != nullptr) + (options.owned_runner != nullptr);
   ABSL_CHECK_EQ(sources, 1)
-      << "Exactly one of `runner`, `owned_runner` and `testee_binary` must be "
-         "set in ConformanceEnvironmentOptions.";
-  if (options.owned_runner != nullptr) {
-    return std::move(options.owned_runner);
-  }
-  if (!options.testee_binary.empty()) {
-    return std::make_unique<ForkPipeRunner>(options.testee_binary,
-                                            options.testee_args);
-  }
-  return nullptr;
+      << "Exactly one of `runner` and `owned_runner` must be set in "
+         "ConformanceEnvironmentOptions.";
+  return std::move(options.owned_runner);
 }
 
 // The environment handed to gtest by ConformanceEnvironment::Install().  gtest
@@ -380,8 +370,8 @@ void ConformanceEnvironment::TearDown() {
     }
   }
 
-  // Release the testee: for an owned runner this destroys it (stopping the
-  // process itself is the runner's job, see ~ForkPipeRunner); for a
+  // Release the testee: for an owned runner this destroys it (stopping any
+  // child process is the runner's job); for a
   // caller-owned runner it drops our reference so the caller may destroy the
   // runner right after RUN_ALL_TESTS(); the merged runner relies on this.
   // Either way the leaked environment (see Install()) neither keeps a testee
