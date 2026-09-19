@@ -30,6 +30,7 @@ proto_bazel_features = use_repo_rule("//bazel/private/oss:proto_bazel_features.b
 proto_bazel_features(name = "proto_bazel_features")
 
 bazel_dep(name = "bazel_skylib", version = "1.9.0")
+bazel_dep(name = "googletest", version = "1.17.0.bcr.2")
 bazel_dep(name = "jsoncpp", version = "1.9.6.bcr.2")
 bazel_dep(name = "rules_java", version = "8.6.1")
 bazel_dep(name = "rules_jvm_external", version = "6.7")
@@ -277,7 +278,6 @@ protobuf_maven_dev.install(
 )
 use_repo(protobuf_maven_dev, "protobuf_maven_dev")
 
-bazel_dep(name = "googletest", version = "1.17.0.bcr.2", dev_dependency = True)
 bazel_dep(name = "rules_testing", version = "0.9.0", dev_dependency = True)
 bazel_dep(
     name = "abseil-py",
