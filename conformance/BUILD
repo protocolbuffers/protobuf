@@ -12,6 +12,7 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "objc_library")
 load("@rules_java//java:defs.bzl", "java_binary")
 load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(
     "//:protobuf.bzl",
     "internal_csharp_proto_library",
@@ -84,13 +85,49 @@ cc_library(
     ],
 )
 
+# The transitional implementation of conformance_test_runner: runs any
+# gtest-based conformance suites linked into the same binary alongside the
+# legacy suites passed to RunMergedRunner().  See conformance_test_main_lib.cc.
+cc_library(
+    name = "conformance_test_main_lib",
+    testonly = 1,
+    srcs = ["conformance_test_main_lib.cc"],
+    hdrs = ["conformance_test_main_lib.h"],
+    deps = [
+        ":conformance_test_lib",
+        ":fork_pipe_runner",
+        ":recording_test_runner",
+        ":result_ledger",
+        ":test_environment",
+        ":test_runner",
+        ":testee",
+        "//src/google/protobuf",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/cleanup",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@googletest//:gtest",
+    ],
+)
+
+# The transitional main of conformance_test_runner: runs the legacy suites
+# above and any gtest-based conformance suites linked into the same binary
+# with one command line and one verdict.  See conformance_test_main_lib.cc.
 cc_library(
     name = "conformance_test_main",
     testonly = 1,
     srcs = ["conformance_test_main.cc"],
     deps = [
+        # The gtest-based conformance suites; the runner's --performance selects
+        # the performance suite's tests (see PerformanceGtestFilter()).
+        ":performance_conformance_tests",  # buildcleaner: keep
         ":binary_json_conformance_suite",
-        ":conformance_test_lib",
+        ":conformance_test_main_lib",
         ":text_format_conformance_suite",
     ],
 )
@@ -104,6 +141,7 @@ cc_test(
         ":test_runner",
         "//src/google/protobuf",
         "//src/google/protobuf/testing:protobuf_test",
+        "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_matchers",
@@ -156,6 +194,7 @@ cc_test(
 test_suite(
     name = "conformance_framework_tests",
     tests = [
+        "binary_suite_naming_test",
         "binary_test_util_test",
         "binary_wireformat_test",
         "conformance_cpp_harness_test",
@@ -163,9 +202,15 @@ test_suite(
         "conformance_test_test",
         "failure_list_test",
         "failure_list_trie_node_test",
+        "forked_testee_test",
+        "in_process_test_runner_test",
+        "in_process_testee_test",
         "matchers_test",
+        "merged_runner_gtest_phase_test",
+        "merged_runner_test",
         "message_type_fixtures_test",
         "naming_test",
+        "performance_suite_naming_test",
         "recording_test_runner_test",
         "result_ledger_test",
         "result_listener_test",
@@ -310,12 +355,13 @@ cc_test(
 )
 
 # The packages using conformance_test() (conformance.bzl), which links the
-# suite libraries below and :test_environment_main into each test.  Add a
-# package here when it moves its conformance test to the macro.
+# suite libraries below, :test_environment_main and :forked_testee into each
+# test.  Add a package here when it moves its conformance test to the macro.
 package_group(
     name = "conformance_test_users",
     packages = [
         "//conformance/...",
+        "//src/google/protobuf",
     ],
 )
 
@@ -331,6 +377,17 @@ conformance_suite(
     # creates, so it must be visible wherever that macro is used (see
     # :conformance_test_users; a package moving its conformance test to the
     # macro is added there).
+    visibility = [":conformance_test_users"],
+)
+
+# The gtest-based performance conformance suite
+# (:performance_conformance_tests): the tests that stress the testee with
+# deeply nested and very large payloads, for every wire format.  Every fixture
+# in it must be named `*PerformanceTest`; see conformance.bzl.
+# TODO: Drop the *PerformanceTest naming rule with conformance_test_runner.
+conformance_suite(
+    name = "performance",
+    srcs = [],
     visibility = [":conformance_test_users"],
 )
 
@@ -360,7 +417,12 @@ cc_library(
 cc_library(
     name = "test_runner",
     hdrs = ["test_runner.h"],
-    visibility = ["//src/google/protobuf:__pkg__"],
+    # An in-process testee library (testee_runner.h) subclasses
+    # ConformanceTestRunner, so packages that define one need this directly.
+    visibility = [
+        ":conformance_test_users",
+        "//src/google/protobuf:__pkg__",
+    ],
     deps = ["@abseil-cpp//absl/strings:string_view"],
 )
 
@@ -493,6 +555,40 @@ cc_test(
         "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "in_process_test_runner",
+    testonly = 1,
+    srcs = ["in_process_test_runner.cc"],
+    hdrs = ["in_process_test_runner.h"],
+    deps = [
+        ":conformance_cc_proto",
+        ":test_runner",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/functional:any_invocable",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+)
+
+cc_test(
+    name = "in_process_test_runner_test",
+    srcs = ["in_process_test_runner_test.cc"],
+    deps = [
+        ":binary_wireformat",
+        ":conformance_cc_proto",
+        ":in_process_test_runner",
+        "//src/google/protobuf:test_textproto",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
@@ -770,7 +866,6 @@ cc_library(
     srcs = ["test_environment.cc"],
     hdrs = ["test_environment.h"],
     deps = [
-        ":fork_pipe_runner",
         ":global_test_environment",
         ":result_ledger",
         ":result_listener",
@@ -872,8 +967,8 @@ cc_test(
     ],
 )
 
-# Defines the global --testee_binary, --failure_list, --fix, --performance,
-# ... flags of a conformance test binary.  Only link it into binaries with a
+# Defines the global --testee_binary, --failure_list, --fix, ... flags of a
+# conformance test binary.  Only link it into binaries with a
 # test_environment_main-style main (never into conformance_test_runner, whose
 # legacy command line has flags of the same names).
 cc_library(
@@ -908,21 +1003,91 @@ cc_test(
 )
 
 # The main() for gtest-based conformance suites.  Depend on this instead of a
-# generic gtest main.
+# generic gtest main, together with exactly one library defining
+# MakeTesteeRunner() (see :testee_runner): :forked_testee, or an in-process
+# testee.  conformance_test() (conformance.bzl) adds them as implicit deps, so
+# they must be visible wherever that macro is used (see
+# :conformance_test_users).
 cc_library(
     name = "test_environment_main",
     testonly = 1,
     srcs = ["test_environment_main.cc"],
+    visibility = [":conformance_test_users"],
     deps = [
         ":test_environment",
         ":test_environment_flags",
+        ":testee_runner",
         "@abseil-cpp//absl/flags:parse",  # buildcleaner: keep
-        "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/log:initialize",  # buildcleaner: keep
         "@abseil-cpp//absl/types:span",
         "@googletest//:gtest",
     ],
     alwayslink = 1,
+)
+
+# The link-time seam through which test_environment_main gets its testee: the
+# declaration of MakeTesteeRunner(), which an in-process testee library defines.
+cc_library(
+    name = "testee_runner",
+    testonly = 1,
+    hdrs = ["testee_runner.h"],
+    visibility = [":conformance_test_users"],
+    deps = [
+        ":test_runner",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+    ],
+)
+
+# The default testee: --testee_binary, spawned as a child process.
+cc_library(
+    name = "forked_testee",
+    testonly = 1,
+    srcs = ["forked_testee.cc"],
+    visibility = [":conformance_test_users"],
+    deps = [
+        ":fork_pipe_runner",
+        ":test_runner",
+        ":testee_runner",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+    ],
+    alwayslink = 1,
+)
+
+cc_test(
+    name = "forked_testee_test",
+    srcs = ["forked_testee_test.cc"],
+    deps = [
+        ":forked_testee",
+        ":test_runner",
+        ":testee_runner",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# A conformance test binary whose testee is linked in (the test file defines
+# MakeTesteeRunner() itself), run without --testee_binary: checks that
+# test_environment_main hosts an in-process testee end to end.
+cc_test(
+    name = "in_process_testee_test",
+    srcs = ["in_process_testee_test.cc"],
+    deps = [
+        ":binary_wireformat",
+        ":conformance_cc_proto",
+        ":matchers",
+        ":test_environment_main",
+        ":test_fixture",
+        ":test_runner",
+        ":testee_runner",
+        "//:test_messages_proto3_cc_proto",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@googletest//:gtest",
+    ],
 )
 
 bzl_library(
@@ -950,6 +1115,7 @@ cc_test(
     ],
     deps = [
         ":binary_wireformat",
+        ":forked_testee",
         ":matchers",
         ":test_environment_main",
         ":test_fixture",
@@ -993,6 +1159,94 @@ cc_binary(
     testonly = 1,
     visibility = ["//visibility:public"],
     deps = [":conformance_test_main"],
+)
+
+# A merged runner binary with a tiny gtest conformance suite and single-test
+# legacy suite linked in, used by merged_runner_gtest_phase_test to exercise
+# RunMergedRunner() before real suites migrate.
+cc_binary(
+    name = "merged_runner_sample_runner",
+    testonly = 1,
+    srcs = ["merged_runner_sample_suite.cc"],
+    deps = [
+        ":binary_wireformat",
+        ":conformance_cc_proto",
+        ":conformance_test_lib",
+        ":conformance_test_main_lib",
+        ":matchers",
+        ":test_fixture",
+        "//:test_messages_proto3_cc_proto",
+        "//src/google/protobuf",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_test(
+    name = "merged_runner_gtest_phase_test",
+    srcs = ["merged_runner_gtest_phase_test.cc"],
+    data = [
+        ":conformance_cpp",
+        ":merged_runner_sample_runner",
+    ],
+    env = {
+        "SAMPLE_RUNNER": "$(rlocationpath :merged_runner_sample_runner)",
+        "TESTEE": "$(rlocationpath :conformance_cpp)",
+    },
+    deps = [
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@bazel_tools//tools/cpp/runfiles",
+        "@googletest//:gtest",
+    ],
+)
+
+# Mechanically enforces the *PerformanceTest naming rule (test_fixture.h) for
+# each conformance_suite() so conformance_test_runner --performance never
+# selects the wrong fixtures.
+# TODO: Remove with conformance_test_runner.
+cc_test(
+    name = "binary_suite_naming_test",
+    srcs = ["suite_naming_test.cc"],
+    local_defines = ["CONFORMANCE_EXPECT_PERFORMANCE_SUITE=0"],
+    deps = [
+        ":binary_conformance_tests",  # buildcleaner: keep
+        ":conformance_test_lib",
+        "@abseil-cpp//absl/strings:string_view",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_test(
+    name = "performance_suite_naming_test",
+    srcs = ["suite_naming_test.cc"],
+    local_defines = ["CONFORMANCE_EXPECT_PERFORMANCE_SUITE=1"],
+    deps = [
+        ":conformance_test_lib",
+        ":performance_conformance_tests",  # buildcleaner: keep
+        "@abseil-cpp//absl/strings:string_view",
+        "@googletest//:gtest",
+    ],
+)
+
+# Checks conformance_test_runner's command line, output, and exit codes.
+sh_test(
+    name = "merged_runner_test",
+    size = "medium",
+    srcs = ["merged_runner_test.sh"],
+    data = [
+        "failure_list_cpp.txt",
+        "text_format_failure_list_cpp.txt",
+        ":conformance_cpp",
+        ":conformance_test_runner",
+    ],
+    env = {
+        "FAILURE_LIST_RLOC": "$(rlocationpath failure_list_cpp.txt)",
+        "RUNNER_RLOC": "$(rlocationpath :conformance_test_runner)",
+        "TESTEE_RLOC": "$(rlocationpath :conformance_cpp)",
+        "TEXT_FORMAT_FAILURE_LIST_RLOC": "$(rlocationpath text_format_failure_list_cpp.txt)",
+    },
 )
 
 proto_library(
@@ -1170,11 +1424,6 @@ py_binary(
         "//python:conformance_test_py_proto",
         "//python:google/_upb/_message",  # Make upb visible if we need it.
     ],
-)
-
-py_binary(
-    name = "update_failure_list",
-    srcs = ["update_failure_list.py"],
 )
 
 inline_sh_binary(

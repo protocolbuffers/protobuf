@@ -6,12 +6,11 @@
 // https://developers.google.com/open-source/licenses/bsd
 
 // Defines the global --testee_binary, --testee_args, --failure_list,
-// --enforcement_level, --maximum_edition, --performance, --fix and
-// --fix_output_file flags.  Being process-global ABSL_FLAGs with short, generic
-// names, they must only be linked into binaries with a test_environment_main-
-// style main (see test_environment_flags.h), never into
-// conformance_test_runner, whose legacy command line parses flags of the same
-// names itself.
+// --enforcement_level, --maximum_edition, --fix and --fix_output_file flags.
+// Being process-global ABSL_FLAGs with short, generic names, they must only be
+// linked into binaries with a test_environment_main-style main (see
+// test_environment_flags.h), never into conformance_test_runner, whose legacy
+// command line parses flags of the same names itself.
 
 #include "conformance/test_environment_flags.h"
 
@@ -42,11 +41,6 @@ ABSL_FLAG(google::protobuf::conformance::TestPriority, enforcement_level,
 ABSL_FLAG(google::protobuf::Edition, maximum_edition, google::protobuf::EDITION_PROTO3,
           "Only run conformance tests up to and including this edition, e.g. "
           "EDITION_2023.  Defaults to proto2 and proto3 only.");
-// TODO: Transitional.  Goes away with the in-binary
-// performance mode, see ConformanceEnvironmentOptions::performance.
-ABSL_FLAG(bool, performance, false,
-          "Run only the performance tests instead of the regular tests.  A "
-          "performance run needs its own failure list.");
 ABSL_FLAG(bool, fix, false,
           "Rewrite the failure list at the end of the run to match the "
           "observed results.  See --fix_output_file.  Refused when only some "
@@ -66,21 +60,24 @@ namespace protobuf {
 namespace conformance {
 namespace internal {
 
-ConformanceEnvironmentOptions OptionsFromFlags(
-    absl::Span<char* const> positional_args) {
+ConformanceEnvironmentOptions OptionsFromFlags() {
   ConformanceEnvironmentOptions options;
-  options.testee_binary = absl::GetFlag(FLAGS_testee_binary);
-  options.testee_args = absl::GetFlag(FLAGS_testee_args);
-  for (const char* positional_arg : positional_args) {
-    options.testee_args.push_back(positional_arg);
-  }
   options.failure_list_files = absl::GetFlag(FLAGS_failure_list);
   options.enforcement_level = absl::GetFlag(FLAGS_enforcement_level);
   options.maximum_edition = absl::GetFlag(FLAGS_maximum_edition);
-  options.performance = absl::GetFlag(FLAGS_performance);
   options.fix = absl::GetFlag(FLAGS_fix);
   options.fix_output_file = absl::GetFlag(FLAGS_fix_output_file);
   return options;
+}
+
+TesteeFlags TesteeFlagsFromFlags(absl::Span<char* const> positional_args) {
+  TesteeFlags flags;
+  flags.binary = absl::GetFlag(FLAGS_testee_binary);
+  flags.args = absl::GetFlag(FLAGS_testee_args);
+  for (const char* positional_arg : positional_args) {
+    flags.args.push_back(positional_arg);
+  }
+  return flags;
 }
 
 }  // namespace internal

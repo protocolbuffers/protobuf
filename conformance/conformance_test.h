@@ -86,6 +86,12 @@ struct ConformanceRunnerOptions {
   absl::flat_hash_set<std::string> names_to_test;
   bool isolated = false;
 
+  // GoogleTest flags (`--gtest_*`) that appeared before the testee, in order
+  // and as given.  The legacy runner rejects them like any other unknown
+  // option; the merged runner (conformance_test_main.cc) passes them on to
+  // GoogleTest, after RewriteGtestFlagPrefix().
+  std::vector<std::string> gtest_args;
+
   // Returns the files given for `failure_list_flag`, in command line order.
   // A member rather than a free function because it is a pure query over
   // `failure_list_files` and reads best at its call sites as
@@ -103,6 +109,44 @@ struct ConformanceRunnerOptions {
 // suites are migrated.
 absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
     int argc, char* argv[], absl::Span<ConformanceTestSuite* const> suites);
+
+// Returns `arg` with a leading "--gtest_" replaced by "--" + `flag_prefix`;
+// any other argument, including one already spelled with `flag_prefix`, is
+// returned unchanged.  The merged runner (conformance_test_main.cc) applies
+// this to ConformanceRunnerOptions::gtest_args with the prefix its GoogleTest
+// build expects (`GTEST_FLAG_PREFIX_` from gtest-port.h), so that the
+// documented `--gtest_` spelling works everywhere.
+//
+// TODO: Transitional API for the gtest migration; remove once all
+// suites are migrated.
+std::string RewriteGtestFlagPrefix(absl::string_view arg,
+                                   absl::string_view flag_prefix);
+
+// Returns whether the gtest test suite (fixture) named `test_suite_name`
+// belongs to the performance conformance suite, i.e. whether its fixture is
+// named `*PerformanceTest` (the naming rule in test_fixture.h).  gtest
+// names an instantiated fixture `<instantiation>/<fixture>` (value
+// parameterized), `<fixture>/<index or type name>` (typed) or
+// `<instantiation>/<fixture>/<index or type name>` (type parameterized), so
+// every '/'-separated component is checked.
+//
+// TODO: Remove with --performance in conformance_test_runner.
+bool IsPerformanceFixture(absl::string_view test_suite_name);
+
+// Returns the gtest filter (`positive patterns[-negative patterns]`, each
+// list ':'-separated, see gtest's --gtest_filter) that narrows `filter` to the
+// test suites of the kind `performance` selects: with `performance`, the
+// performance fixtures among `test_suite_names` (the names of every registered
+// gtest test suite, see IsPerformanceFixture()), otherwise all the others.
+// The suites of the other kind are appended to the negative patterns as
+// `<test suite name>.*`, so `filter` (typically an explicit --gtest_filter, or
+// "*") still applies within the selected kind.  This is how the merged runner
+// (conformance_test_main.cc) implements --performance for the gtest suites.
+//
+// TODO: Remove with --performance in conformance_test_runner.
+std::string PerformanceGtestFilter(
+    absl::string_view filter, bool performance,
+    absl::Span<const std::string> test_suite_names);
 
 // Prints `error_message` (if non-empty) followed by the usage text to stderr.
 //
@@ -147,7 +191,7 @@ struct ReportedTestStatus {
 // Otherwise appends `message` followed by one "  <test name> # <failure
 // message>" line per status to `output` and returns false; if `file_name` is
 // non-empty, it also writes one "<name> # <failure message>" line per status to
-// the file `output_dir` + `file_name`, in the form update_failure_list expects:
+// the file `output_dir` + `file_name`, in the failure-list format:
 // <name> is the status's matched_name if set (an entry to remove from the
 // failure list) and its test name otherwise (an entry to add).  A file that
 // cannot be opened is reported in `output` too.

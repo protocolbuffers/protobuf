@@ -53,22 +53,17 @@ namespace internal {
 // flags by test_environment_main.cc (see OptionsFromFlags() in
 // test_environment_flags.h).
 struct ConformanceEnvironmentOptions {
-  // Exactly one of `runner`, `owned_runner` or `testee_binary` must be set.
+  // Exactly one of `runner` and `owned_runner` must be set.
   //
   // A caller-owned runner.  It must outlive the environment.  Used for mocks
   // and by the transitional merged runner.
   ConformanceTestRunner* absl_nullable runner = nullptr;
 
-  // A runner the environment takes ownership of, for example an in-process
-  // testee that needs shutting down.  It is destroyed in TearDown(), after the
+  // A runner the environment takes ownership of, for example from
+  // MakeTesteeRunner().  It is destroyed in TearDown(), after the
   // failure-list checks.  The environment moves it out of the options, so
   // ConformanceEnvironment::options().owned_runner is always null.
   std::unique_ptr<ConformanceTestRunner> owned_runner;
-
-  // A testee executable to spawn (via ForkPipeRunner) with `testee_args`.
-  // Like `owned_runner`, it is shut down in TearDown().
-  std::string testee_binary;
-  std::vector<std::string> testee_args;
 
   // Failure list files to load.  All of them are loaded into a single
   // ResultLedger, so entries must not overlap between files.  SetUp() fails
@@ -93,19 +88,6 @@ struct ConformanceEnvironmentOptions {
   // tests always run.  The environment's constructor clamps them to
   // EDITION_PROTO3.  That is the one place the clamp lives.
   Edition maximum_edition = EDITION_PROTO3;
-
-  // When true, only performance tests run; when false, only regular tests run.
-  // Because the two kinds of tests are mutually exclusive within one run, a
-  // performance run needs its own failure list, like conformance_test_runner's
-  // *_performance.txt lists: with a shared list, every regular test's entry
-  // would be "unseen" (and dropped by `fix`).
-  //
-  // TODO: b/410126673 - This in-binary mode is transitional.  It only mirrors
-  // conformance_test_runner's --performance flag until the performance tests
-  // are a suite of their own, which BUILD files enable or disable like any
-  // other suite.  Remove it together with the --performance flag at that
-  // point.
-  bool performance = false;
 
   // Rewrites the failure list at the end of the run.  Entries that no longer
   // fail are dropped.  New failures are added with their messages.  The rules,
@@ -177,7 +159,9 @@ class ConformanceEnvironment : public testing::Environment {
   // makes it the process-global instance.  Must be called exactly once, before
   // RUN_ALL_TESTS():
   //
-  //   ConformanceEnvironment::Install(OptionsFromFlags());
+  //   ConformanceEnvironmentOptions options = OptionsFromFlags();
+  //   options.owned_runner = MakeTesteeRunner(testee.binary, testee.args);
+  //   ConformanceEnvironment::Install(std::move(options));
   //   return RUN_ALL_TESTS();
   //
   // The environment itself is never destroyed (see the class comment), but
@@ -201,8 +185,8 @@ class ConformanceEnvironment : public testing::Environment {
   // list if `fix` was requested and all of the tests ran.  Fails if expected
   // failures were never seen, unless `check_unseen_expected_failures` is false
   // or only a subset of the tests ran (see `fix`).  Finally releases the
-  // testee.  An owned runner is destroyed, which for a ForkPipeRunner stops
-  // the process.  For a caller-owned runner only our reference is dropped, so
+  // testee.  An owned runner is destroyed, which stops any child process it
+  // owns.  For a caller-owned runner only our reference is dropped, so
   // the caller may destroy the runner right after RUN_ALL_TESTS().  The merged
   // runner relies on this.
   //
@@ -242,15 +226,14 @@ class ConformanceEnvironment : public testing::Environment {
   class UncheckedResultReporter;
 
   // Creates an environment and makes it the process-global one.  Check-fails if
-  // there already is one.  The testee connection is created eagerly, though a
-  // ForkPipeRunner only spawns the testee on first use.  Failure lists are
-  // loaded in SetUp().
+  // there already is one.  The testee connection is created eagerly.  Failure
+  // lists are loaded in SetUp().
   explicit ConformanceEnvironment(ConformanceEnvironmentOptions options);
 
   ConformanceEnvironmentOptions options_;
 
-  // The runner we own, from `owned_runner` or spawned for `testee_binary`.
-  // Null when using the caller's `runner`.  Released in TearDown().
+  // The runner we own, moved from `owned_runner`.  Null when using the
+  // caller's `runner`.  Released in TearDown().
   std::unique_ptr<ConformanceTestRunner> owned_runner_;
 
   ResultLedger ledger_;
