@@ -7,10 +7,11 @@
 
 // The command-line flags of a conformance test binary and their translation
 // into ConformanceEnvironmentOptions.  test_environment_main.cc is the usual
-// consumer.  A binary with its own main, for example one hosting an
-// in-process testee, can link this library instead to get the same flags.  It
-// then calls OptionsFromFlags() and sets `runner` or `owned_runner` before
-// installing the environment.
+// consumer.  An in-process testee needs no main of its own: it defines
+// MakeTesteeRunner() (see testee_runner.h).  A binary with its own main can
+// link this library instead to get the same flags.  It then calls
+// OptionsFromFlags() and sets `owned_runner` before installing the
+// environment.
 
 #ifndef GOOGLE_PROTOBUF_CONFORMANCE_TEST_ENVIRONMENT_FLAGS_H__
 #define GOOGLE_PROTOBUF_CONFORMANCE_TEST_ENVIRONMENT_FLAGS_H__
@@ -29,17 +30,27 @@ namespace protobuf {
 namespace conformance {
 namespace internal {
 
-// Builds the environment options from the flags declared below.
-// `positional_args` are the non-flag command-line arguments, excluding
-// argv[0].  They are appended to --testee_args.
+// Builds the environment options from the flags declared below (everything
+// except --testee_binary and --testee_args).  Callers must set `runner` or
+// `owned_runner` on the returned options before calling
+// ConformanceEnvironment::Install().
+ConformanceEnvironmentOptions OptionsFromFlags();
+
+// The --testee_binary and --testee_args flag values handed to
+// MakeTesteeRunner() (see testee_runner.h).
+struct TesteeFlags {
+  std::string binary;
+  std::vector<std::string> args;
+};
+
+// Reads --testee_binary and --testee_args, appending any non-flag
+// `positional_args` (excluding argv[0]) to `args`.
 //
-//   ConformanceEnvironment::Install(OptionsFromFlags());
-//
-// This doesn't insist on --testee_binary.  A main hosting an in-process testee
-// leaves it unset and fills in `runner` or `owned_runner` instead.
-// test_environment_main.cc checks it.
-ConformanceEnvironmentOptions OptionsFromFlags(
-    absl::Span<char* const> positional_args = {});
+// This doesn't insist on --testee_binary.  Whether it is required (forked
+// testee) or must be absent (in-process testee) is up to the linked
+// MakeTesteeRunner() (see testee_runner.h), which test_environment_main.cc
+// hands these flags to.
+TesteeFlags TesteeFlagsFromFlags(absl::Span<char* const> positional_args = {});
 
 }  // namespace internal
 }  // namespace conformance
