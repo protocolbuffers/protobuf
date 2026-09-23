@@ -405,6 +405,10 @@ static PyMethodDef ModuleMethods[] = {
     {"SetAllowOversizeProtos",
      (PyCFunction)google::protobuf::python::cmessage::SetAllowOversizeProtos, METH_O,
      "Enable/disable oversize proto parsing."},
+    {"_InternalForceEnableAccessGuard",
+     (PyCFunction)google::protobuf::python::cmessage::InternalForceEnableAccessGuard,
+     METH_NOARGS,
+     "Internal-only: Force-enable AccessGuard in TSan builds for testing."},
     // DO NOT USE: For migration and testing only.
     {nullptr, nullptr}};
 

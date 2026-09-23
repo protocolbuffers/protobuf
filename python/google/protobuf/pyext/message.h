@@ -378,6 +378,7 @@ PyObject* FindInitializationErrors(CMessage* self, PyObject* ignored);
 PyMessageFactory* GetFactoryForMessage(CMessage* message);
 
 PyObject* SetAllowOversizeProtos(PyObject* m, PyObject* arg);
+PyObject* InternalForceEnableAccessGuard(PyObject* m, PyObject* unused);
 
 }  // namespace cmessage
 
