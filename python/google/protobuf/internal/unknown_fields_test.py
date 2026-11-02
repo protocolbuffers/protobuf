@@ -25,6 +25,7 @@ from google.protobuf.internal import testing_refleaks
 from google.protobuf.internal import type_checkers
 from google.protobuf.internal import wire_format
 
+from google.protobuf.internal import allocation_count
 from google.protobuf import map_unittest_pb2
 from google.protobuf import unittest_mset_pb2
 from google.protobuf import unittest_pb2
@@ -471,6 +472,46 @@ class UnknownEnumValuesTest(unittest.TestCase):
     new_message = missing_enum_values_pb2.TestEnumValues()
     new_message.ParseFromString(self.missing_message.SerializeToString())
     self.assertEqual(self.message, new_message)
+
+
+@testing_refleaks.TestCase
+class UnknownFieldsOomTest(unittest.TestCase):
+  """Tests that OOM during UnknownFieldSet construction doesn't corrupt state.
+
+  The "iiN" format specifier in PyObject_CallFunction steals a reference.
+  If the call fails after Py_BuildValue succeeds, the args tuple cleanup
+  already decrefs the stolen reference. A subsequent Py_DECREF is a
+  double-free. The fix changes "iiN" to "iiO" with an explicit Py_DECREF.
+  """
+
+  @unittest.skipIf(
+      not allocation_count.is_available(),
+      'Requires debug-build allocation_count API',
+  )
+  def testUnknownFieldSetOomSafety(self):
+    all_fields = unittest_pb2.TestAllTypes()
+    all_fields.optional_int32 = 42
+    all_fields.optional_string = 'hello'
+    data = all_fields.SerializeToString()
+    empty = unittest_pb2.TestEmptyMessage()
+    empty.ParseFromString(data)
+
+    # Warm up so subsequent runs don't trigger new allocations.
+    _ = unknown_fields.UnknownFieldSet(empty)
+
+    allocation_count.reset()
+    _ = unknown_fields.UnknownFieldSet(empty)
+    total = allocation_count.get()
+    self.assertGreater(total, 0)
+
+    for i in range(total):
+      allocation_count.reset()
+      allocation_count.fail_on(i)
+      try:
+        _ = unknown_fields.UnknownFieldSet(empty)
+      except MemoryError:
+        pass
+    allocation_count.reset()
 
 
 if __name__ == '__main__':
