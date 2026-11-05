@@ -94,7 +94,10 @@ struct MapIterator {
   AccessGuard iter_guard;
 };
 
-static bool PythonToMapKey(MapContainer* self, PyObject* obj, MapKey* key) {
+// For string keys, `key` points into `key_owner->view` (see CheckString()), so
+// `*key_owner` must outlive `key`.
+static bool PythonToMapKey(MapContainer* self, PyObject* obj, MapKey* key,
+                           std::optional<OwnedStringView>* key_owner) {
   const FieldDescriptor* field_descriptor =
       self->parent_field_descriptor->message_type()->map_key();
   switch (field_descriptor->cpp_type()) {
@@ -124,12 +127,11 @@ static bool PythonToMapKey(MapContainer* self, PyObject* obj, MapKey* key) {
       break;
     }
     case FieldDescriptor::CPPTYPE_STRING: {
-      std::optional<absl::string_view> key_view =
-          CheckString(obj, field_descriptor);
-      if (!key_view.has_value()) {
+      *key_owner = CheckString(obj, field_descriptor);
+      if (!key_owner->has_value()) {
         return false;
       }
-      key->SetStringValue(*key_view);
+      key->SetStringValue((*key_owner)->view);
       break;
     }
     default:
@@ -239,10 +241,9 @@ static bool PythonToMapValueRef(MapContainer* self, PyObject* obj,
       return true;
     }
     case FieldDescriptor::CPPTYPE_STRING: {
-      std::optional<absl::string_view> value =
-          CheckString(obj, field_descriptor);
+      std::optional<OwnedStringView> value = CheckString(obj, field_descriptor);
       if (value.has_value()) {
-        value_ref.SetStringValue(*value);
+        value_ref.SetStringValue(value->view);
       }
       return value.has_value();
     }
@@ -437,8 +438,9 @@ PyObject* MapReflectionFriend::MergeFrom(PyObject* _self, PyObject* arg) {
 int MapReflectionFriend::Contains(PyObject* _self, PyObject* key) {
   MapContainer* self = GetMap(_self);
 
+  std::optional<OwnedStringView> key_owner;  // Must outlive map_key.
   MapKey map_key;
-  if (!PythonToMapKey(self, key, &map_key)) {
+  if (!PythonToMapKey(self, key, &map_key, &key_owner)) {
     return -1;
   }
 
@@ -496,8 +498,9 @@ PyObject* MapReflectionFriend::ScalarMapGetItem(PyObject* _self,
                                                 PyObject* key) {
   MapContainer* self = GetMap(_self);
 
+  std::optional<OwnedStringView> key_owner;  // Must outlive map_key.
   MapKey map_key;
-  if (!PythonToMapKey(self, key, &map_key)) {
+  if (!PythonToMapKey(self, key, &map_key, &key_owner)) {
     return nullptr;
   }
   // 1. Read-only lookup without mutation if key exists.
@@ -532,8 +535,9 @@ int MapReflectionFriend::ScalarMapSetItem(PyObject* _self, PyObject* key,
                                           PyObject* v) {
   MapContainer* self = GetMap(_self);
 
+  std::optional<OwnedStringView> key_owner;  // Must outlive map_key.
   MapKey map_key;
-  if (!PythonToMapKey(self, key, &map_key)) {
+  if (!PythonToMapKey(self, key, &map_key, &key_owner)) {
     return -1;
   }
 
@@ -785,9 +789,9 @@ int MapReflectionFriend::MessageMapSetItem(PyObject* _self, PyObject* key,
   // Now we know that this is a delete, not a set.
 
   MessageMapContainer* self = GetMessageMap(_self);
-
+  std::optional<OwnedStringView> key_owner;  // Must outlive map_key.
   MapKey map_key;
-  if (!PythonToMapKey(self, key, &map_key)) {
+  if (!PythonToMapKey(self, key, &map_key, &key_owner)) {
     return -1;
   }
 
@@ -829,8 +833,9 @@ PyObject* MapReflectionFriend::MessageMapGetItem(PyObject* _self,
                                                  PyObject* key) {
   MessageMapContainer* self = GetMessageMap(_self);
 
+  std::optional<OwnedStringView> key_owner;  // Must outlive map_key.
   MapKey map_key;
-  if (!PythonToMapKey(self, key, &map_key)) {
+  if (!PythonToMapKey(self, key, &map_key, &key_owner)) {
     return nullptr;
   }
 

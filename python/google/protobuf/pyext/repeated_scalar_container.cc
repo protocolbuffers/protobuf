@@ -420,6 +420,11 @@ absl::Span<const T> SourceSpanFromPyIterable(
       keep_objects.reserve(static_cast<size_t>(length));
     }
   }
+  // Iterating a list or tuple runs no Python code, but any other iterable (e.g.
+  // a generator) may run arbitrary code between elements, including code that
+  // modifies a buffer that an earlier element is a view of.
+  const bool may_run_code_between_elements =
+      !PyList_CheckExact(value) && !PyTuple_CheckExact(value);
   ScopedPyObjectPtr iter(PyObject_GetIter(value));
   if (iter == nullptr) {
     PyErr_SetString(PyExc_TypeError, "Value must be iterable");
@@ -454,13 +459,27 @@ absl::Span<const T> SourceSpanFromPyIterable(
         return absl::MakeConstSpan(values);
       }
     } else if constexpr (std::is_same_v<T, absl::string_view>) {
-      std::optional<absl::string_view> string_value =
+      std::optional<OwnedStringView> string_value =
           CheckString(arg, field_descriptor);
       if (!string_value.has_value()) {
         return absl::MakeConstSpan(values);
       }
-      keep_objects.emplace_back(next.release());
-      values.push_back(*string_value);
+      if (may_run_code_between_elements && PyMemoryView_Check(arg)) {
+        // Take the memoryview's contents as of now, as other implementations
+        // do, rather than whatever the buffer holds once iteration finishes.
+        // (Pinning alone would keep the memory valid, but would make resizing
+        // the buffer fail until `extend()` returns.)
+        string_value->owner.reset(PyBytes_FromStringAndSize(
+            string_value->view.data(), string_value->view.size()));
+        if (string_value->owner == nullptr) {
+          return absl::MakeConstSpan(values);
+        }
+        string_value->view =
+            absl::string_view(PyBytes_AS_STRING(string_value->owner.get()),
+                              PyBytes_GET_SIZE(string_value->owner.get()));
+      }
+      values.push_back(string_value->view);
+      keep_objects.push_back(std::move(string_value->owner));
     } else {
       static_assert(sizeof(T) == -1,
                     "Unsupported type (use absl::string_view for strings)");

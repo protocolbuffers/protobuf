@@ -1893,6 +1893,35 @@ class MessageTest(unittest.TestCase):
     with self.assertRaises(ValueError):
       del m.repeated_nested_message[::0]
 
+  def testExtendBytesWithMemoryViewReleasedDuringIteration(
+      self, message_module
+  ):
+    m = message_module.TestAllTypes()
+    data = bytearray(b'abc')
+
+    def values():
+      view = memoryview(data)
+      yield view
+      # With no other exports left, the bytearray can now be resized, which
+      # reallocates (and frees) the storage that `view` pointed to.
+      view.release()
+      data.extend(b'x' * 100000)
+      yield b'def'
+
+    # Like list.extend(), each element is taken as it is produced.
+    m.repeated_bytes.extend(values())
+    self.assertSequenceEqual([b'abc', b'def'], m.repeated_bytes)
+
+  def testExtendBytesWithMemoryViewInList(self, message_module):
+    m = message_module.TestAllTypes()
+    data = bytearray(b'abc')
+    m.repeated_bytes.extend([memoryview(data), b'def'])
+    # The field holds its own copy, and extend() keeps no export of `data` once
+    # it returns, so `data` can be modified and resized.
+    data[0:1] = b'x'
+    data.extend(b'x' * 100000)
+    self.assertSequenceEqual([b'abc', b'def'], m.repeated_bytes)
+
   def testExtendFloatWithPythonList(self, message_module):
     """Test extending repeated float fields with python lists."""
     m = message_module.TestAllTypes()
