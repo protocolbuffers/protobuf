@@ -11,6 +11,7 @@ load("//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("//bazel:proto_library.bzl", "proto_library")
 load(
     "//upb/bazel:copts.bzl",
+    "UPB_DEFAULT_COPTS",
     "UPB_DEFAULT_CPPOPTS",
     "UPB_DEFAULT_FEATURES",
 )
@@ -419,6 +420,13 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
+)
+
+cc_test(
+    name = "c_version_test",
+    srcs = ["c_version_test.c"],
+    copts = UPB_DEFAULT_COPTS,
+    features = UPB_DEFAULT_FEATURES,
 )
 
 filegroup(

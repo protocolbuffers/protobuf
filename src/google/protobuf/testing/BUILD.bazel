@@ -137,3 +137,17 @@ cc_test(
         "@googletest//:gtest",
     ],
 )
+
+cc_test(
+    name = "cpp_version_test",
+    srcs = ["cpp_version_test.cc"],
+    copts = COPTS,
+    linkopts = select({
+        "@platforms//os:linux": ["-ldl"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)

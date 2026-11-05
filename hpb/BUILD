@@ -192,6 +192,15 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "hpb_version_test",
+    srcs = ["hpb_version_test.cc"],
+    deps = [
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "extension",
     srcs = ["extension.cc"],
