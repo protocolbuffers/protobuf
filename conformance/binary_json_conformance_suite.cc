@@ -31,6 +31,7 @@
 #include "json/config.h"
 #include "json/reader.h"
 #include "json/value.h"
+#include "conformance/binary_test_util.h"
 #include "conformance/binary_wireformat.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/conformance_test.h"
@@ -5204,73 +5205,38 @@ template <typename MessageType>
 const FieldDescriptor*
 BinaryAndJsonConformanceSuiteImpl<MessageType>::GetFieldForType(
     FieldDescriptor::Type type, bool repeated, Packed packed) const {
-  const Descriptor* d = MessageType::GetDescriptor();
-  for (int i = 0; i < d->field_count(); i++) {
-    const FieldDescriptor* f = d->field(i);
-    if (f->type() == type && f->is_repeated() == repeated) {
-      if ((packed == Packed::kTrue && !f->is_packed()) ||
-          (packed == Packed::kFalse && f->is_packed())) {
-        continue;
-      }
-      return f;
+  using ::google::protobuf::conformance::FieldCardinality;
+  if (!repeated) {
+    if (packed != Packed::kUnspecified) {
+      ABSL_LOG(FATAL) << "Singular fields cannot be packed/unpacked";
     }
+    return &::google::protobuf::conformance::GetFieldForType(
+        *MessageType::GetDescriptor(), type, FieldCardinality::kSingular);
   }
-
-  absl::string_view packed_string = "";
-  const absl::string_view repeated_string =
-      repeated ? "Repeated " : "Singular ";
+  FieldCardinality cardinality = FieldCardinality::kRepeated;
   if (packed == Packed::kTrue) {
-    packed_string = "Packed ";
+    cardinality = FieldCardinality::kPackedRepeated;
+  } else if (packed == Packed::kFalse) {
+    cardinality = FieldCardinality::kUnpackedRepeated;
   }
-  if (packed == Packed::kFalse) {
-    packed_string = "Unpacked ";
-  }
-  ABSL_LOG(FATAL) << "Couldn't find field with type: " << repeated_string
-                  << packed_string << FieldDescriptor::TypeName(type) << " for "
-                  << d->full_name();
-  return nullptr;
+  return &::google::protobuf::conformance::GetFieldForType(*MessageType::GetDescriptor(),
+                                                 type, cardinality);
 }
 
 template <typename MessageType>
 const FieldDescriptor*
 BinaryAndJsonConformanceSuiteImpl<MessageType>::GetFieldForMapType(
     FieldDescriptor::Type key_type, FieldDescriptor::Type value_type) const {
-  const Descriptor* d = MessageType::GetDescriptor();
-  for (int i = 0; i < d->field_count(); i++) {
-    const FieldDescriptor* f = d->field(i);
-    if (f->is_map()) {
-      const Descriptor* map_entry = f->message_type();
-      const FieldDescriptor* key = map_entry->field(0);
-      const FieldDescriptor* value = map_entry->field(1);
-      if (key->type() == key_type && value->type() == value_type) {
-        return f;
-      }
-    }
-  }
-
-  ABSL_LOG(FATAL) << "Couldn't find map field with type: "
-                  << FieldDescriptor::TypeName(key_type) << " and "
-                  << FieldDescriptor::TypeName(key_type) << " for "
-                  << d->full_name();
-  return nullptr;
+  return ::google::protobuf::conformance::GetFieldForMapType(
+      *MessageType::GetDescriptor(), key_type, value_type);
 }
 
 template <typename MessageType>
 const FieldDescriptor*
 BinaryAndJsonConformanceSuiteImpl<MessageType>::GetFieldForOneofType(
     FieldDescriptor::Type type, bool exclusive) const {
-  const Descriptor* d = MessageType::GetDescriptor();
-  for (int i = 0; i < d->field_count(); i++) {
-    const FieldDescriptor* f = d->field(i);
-    if (f->containing_oneof() && ((f->type() == type) ^ exclusive)) {
-      return f;
-    }
-  }
-
-  ABSL_LOG(FATAL) << "Couldn't find oneof field with type: "
-                  << FieldDescriptor::TypeName(type) << " for "
-                  << d->full_name();
-  return nullptr;
+  return ::google::protobuf::conformance::GetFieldForOneofType(
+      *MessageType::GetDescriptor(), type, exclusive);
 }
 
 template <typename MessageType>

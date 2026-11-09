@@ -233,6 +233,8 @@ class BinaryAndJsonConformanceSuiteImpl {
   void TestBinaryPerformanceMergeMessageWithUnknownFieldForType(
       google::protobuf::FieldDescriptor::Type);
 
+  // TODO: The field lookups live in binary_test_util.h now;
+  // these wrappers go away once their remaining callers migrate.
   enum class Packed {
     kUnspecified = 0,
     kTrue = 1,
