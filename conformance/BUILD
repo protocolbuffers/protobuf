@@ -90,6 +90,22 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "conformance_test_runner_test",
+    srcs = ["conformance_test_runner_test.cc"],
+    deps = [
+        ":conformance_cc_proto",
+        ":conformance_test_lib",
+        ":test_runner",
+        "//src/google/protobuf",
+        "@abseil-cpp//absl/cleanup",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "failure_list_trie_node",
     srcs = ["failure_list_trie_node.cc"],
@@ -120,6 +136,7 @@ test_suite(
     tests = [
         "binary_test_util_test",
         "binary_wireformat_test",
+        "conformance_test_runner_test",
         "failure_list_test",
         "failure_list_trie_node_test",
         "matchers_test",

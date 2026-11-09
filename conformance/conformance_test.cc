@@ -682,7 +682,11 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
 
   RunSuiteImpl();
 
-  if (*output_dir_.rbegin() != '/') {
+  // Without an --output_dir the report files are written relative to the
+  // current directory (the empty prefix is used as is); an empty string has no
+  // last character to look at.
+  if (!output_dir_.empty() && output_dir_.back() != '/' &&
+      output_dir_.back() != '\\') {
     output_dir_.push_back('/');
   }
 
