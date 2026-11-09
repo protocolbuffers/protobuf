@@ -16,8 +16,8 @@
 //           .SerializeBinary(),
 //       Yields(WhenParsed(EqualsTextProto(R"pb(optional_int32: 1)pb"))));
 //
-// The leaf matchers (WhenParsed, RawPayload, IsParseError, ...) only look at
-// the result, so they compose with other gMock matchers:
+// The leaf matchers (WhenParsed, RawPayload, JsonPayload, IsParseError, ...)
+// only look at the result, so they compose with other gMock matchers:
 // Yields(AnyOf(IsParseError(), WhenParsed(m))) works as expected.  They match
 // the YieldedResult that Yields() hands them rather than the TestResult, so a
 // leaf matcher applied to a TestResult without Yields() does not compile.
@@ -66,6 +66,7 @@
 #include <gtest/gtest.h>
 #include "absl/base/nullability.h"
 #include "absl/strings/string_view.h"
+#include "json/value.h"
 #include "conformance/binary_wireformat.h"
 #include "conformance/testee.h"
 #include "google/protobuf/descriptor.h"
@@ -115,6 +116,10 @@ testing::Matcher<const YieldedResult&> MakeWhenParsedMatcher(
     testing::Matcher<const Message&> m,
     const Descriptor* absl_nullable type_override = nullptr);
 
+// Likewise for JsonPayload(m).
+testing::Matcher<const YieldedResult&> MakeJsonPayloadMatcher(
+    testing::Matcher<const Json::Value&> m);
+
 // Implements Yields(): see the function below for the semantics.
 testing::Matcher<const TestResult&> MakeYieldsMatcher(
     testing::Matcher<const YieldedResult&> inner);
@@ -122,17 +127,20 @@ testing::Matcher<const TestResult&> MakeYieldsMatcher(
 }  // namespace internal
 
 // Matches a result whose payload, decoded as the test's message type, matches
-// `m`.  The payload is decoded from binary or text output.  `m` is any matcher
-// on `const Message&`, usually EqualsTextProto() or EqualsBinaryProto().
+// `m`.  The payload is decoded from whichever output format the test asked
+// for.  `m` is any matcher on `const Message&`, usually EqualsTextProto() or
+// EqualsBinaryProto().
 //
 //   EXPECT_THAT(
 //       Testee().ParseBinary(type, input).SerializeBinary(),
 //       Yields(WhenParsed(EqualsTextProto(R"pb(optional_int32: 1)pb"))));
 //
+// JSON output is decoded with json::JsonStringToMessage's default options,
+// which still accept some non-RFC 8259 syntax (b/563658359); use JsonPayload()
+// to check the JSON text itself.
+//
 // A payload that can't be decoded fails with "<format> output we received
 // from test was unparseable."  Otherwise the failure message comes from `m`.
-// JSON output can't be decoded yet (b/410122158) and fails with a message
-// saying so.  Use RawPayload() for it.
 template <typename M>
 testing::Matcher<const internal::YieldedResult&> WhenParsed(M m) {
   return internal::MakeWhenParsedMatcher(
@@ -186,6 +194,28 @@ testing::Matcher<const internal::YieldedResult&> TextPayload(M m) {
 // fails with "Protobuf output we received from test was unparseable."
 testing::Matcher<const internal::YieldedResult&> RawPayload(Wire bytes);
 
+// Matches a result whose JSON payload, parsed with jsoncpp, matches `m`.  `m`
+// is any matcher on `const Json::Value&`.  The test must have asked for JSON
+// output (check-fails otherwise).
+//
+//   EXPECT_THAT(Testee().ParseJson(type, input).SerializeJson(),
+//               Yields(JsonPayload(testing::Truly([](const Json::Value& v) {
+//                 return v.isMember("optionalInt32");
+//               }))));
+//
+// Use this instead of WhenParsed() when the JSON text itself matters, for
+// example to check that an int64 field is serialized as a string, or that the
+// output is strict RFC 8259 JSON (jsoncpp's strict mode, where WhenParsed()'s
+// decoder is lenient).
+//
+// A payload that isn't valid JSON fails with "JSON payload cannot be parsed
+// as valid JSON: <error>".  Otherwise the failure message comes from `m`.
+template <typename M>
+testing::Matcher<const internal::YieldedResult&> JsonPayload(M m) {
+  return internal::MakeJsonPayloadMatcher(
+      testing::SafeMatcherCast<const Json::Value&>(std::move(m)));
+}
+
 // Matches a message equivalent to `text`, parsed as the actual message's type.
 // Messages are compared with MessageDifferencer, with NaN equal to NaN.
 //
@@ -201,8 +231,6 @@ testing::Matcher<const Message&> EqualsTextProto(absl::string_view text);
 //   EXPECT_THAT(Testee().ParseBinary(type, input).SerializeBinary(),
 //               Yields(WhenParsed(EqualsBinaryProto(VarintField(1, 1)))));
 testing::Matcher<const Message&> EqualsBinaryProto(Wire bytes);
-
-// TODO: b/410122158 - Add JSON matchers once JSON support is migrated.
 
 // Matches a response that reports a parse error.
 //
