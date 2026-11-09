@@ -31,6 +31,7 @@
 #include "json/config.h"
 #include "json/reader.h"
 #include "json/value.h"
+#include "conformance/binary_test_util.h"
 #include "conformance/binary_wireformat.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/conformance_test.h"
@@ -133,72 +134,14 @@ std::string len(uint32_t fieldnum, std::string content) {
       .str();
 }
 
+// The value encoders live in binary_test_util.h now; these wrappers keep the
+// remaining callers' std::string plumbing unchanged.
 std::string GetDefaultValue(FieldDescriptor::Type type) {
-  switch (type) {
-    case FieldDescriptor::TYPE_INT32:
-    case FieldDescriptor::TYPE_INT64:
-    case FieldDescriptor::TYPE_UINT32:
-    case FieldDescriptor::TYPE_UINT64:
-    case FieldDescriptor::TYPE_ENUM:
-    case FieldDescriptor::TYPE_BOOL:
-      return varint(0);
-    case FieldDescriptor::TYPE_SINT32:
-      return zz32(0);
-    case FieldDescriptor::TYPE_SINT64:
-      return zz64(0);
-    case FieldDescriptor::TYPE_FIXED32:
-    case FieldDescriptor::TYPE_SFIXED32:
-      return u32(0);
-    case FieldDescriptor::TYPE_FIXED64:
-    case FieldDescriptor::TYPE_SFIXED64:
-      return u64(0);
-    case FieldDescriptor::TYPE_FLOAT:
-      return flt(0);
-    case FieldDescriptor::TYPE_DOUBLE:
-      return dbl(0);
-    case FieldDescriptor::TYPE_STRING:
-    case FieldDescriptor::TYPE_BYTES:
-    case FieldDescriptor::TYPE_MESSAGE:
-      return delim("");
-    default:
-      return "";
-  }
-  return "";
+  return google::protobuf::conformance::GetDefaultValue(type).str();
 }
 
 std::string GetNonDefaultValue(FieldDescriptor::Type type) {
-  switch (type) {
-    case FieldDescriptor::TYPE_INT32:
-    case FieldDescriptor::TYPE_INT64:
-    case FieldDescriptor::TYPE_UINT32:
-    case FieldDescriptor::TYPE_UINT64:
-    case FieldDescriptor::TYPE_ENUM:
-    case FieldDescriptor::TYPE_BOOL:
-      return varint(1);
-    case FieldDescriptor::TYPE_SINT32:
-      return zz32(1);
-    case FieldDescriptor::TYPE_SINT64:
-      return zz64(1);
-    case FieldDescriptor::TYPE_FIXED32:
-    case FieldDescriptor::TYPE_SFIXED32:
-      return u32(1);
-    case FieldDescriptor::TYPE_FIXED64:
-    case FieldDescriptor::TYPE_SFIXED64:
-      return u64(1);
-    case FieldDescriptor::TYPE_FLOAT:
-      return flt(1);
-    case FieldDescriptor::TYPE_DOUBLE:
-      return dbl(1);
-    case FieldDescriptor::TYPE_STRING:
-    case FieldDescriptor::TYPE_BYTES:
-      return delim("a");
-    case FieldDescriptor::TYPE_MESSAGE:
-      return delim(
-          absl::StrCat(tag(1, WireFormatLite::WIRETYPE_VARINT), varint(1234)));
-    default:
-      return "";
-  }
-  return "";
+  return google::protobuf::conformance::GetNonDefaultValue(type).str();
 }
 
 #define UNKNOWN_FIELD 666
@@ -5204,31 +5147,22 @@ template <typename MessageType>
 const FieldDescriptor*
 BinaryAndJsonConformanceSuiteImpl<MessageType>::GetFieldForType(
     FieldDescriptor::Type type, bool repeated, Packed packed) const {
-  const Descriptor* d = MessageType::GetDescriptor();
-  for (int i = 0; i < d->field_count(); i++) {
-    const FieldDescriptor* f = d->field(i);
-    if (f->type() == type && f->is_repeated() == repeated) {
-      if ((packed == Packed::kTrue && !f->is_packed()) ||
-          (packed == Packed::kFalse && f->is_packed())) {
-        continue;
-      }
-      return f;
+  using ::google::protobuf::conformance::FieldCardinality;
+  if (!repeated) {
+    if (packed != Packed::kUnspecified) {
+      ABSL_LOG(FATAL) << "Singular fields cannot be packed/unpacked";
     }
+    return &::google::protobuf::conformance::GetFieldForType(
+        *MessageType::GetDescriptor(), type, FieldCardinality::kSingular);
   }
-
-  absl::string_view packed_string = "";
-  const absl::string_view repeated_string =
-      repeated ? "Repeated " : "Singular ";
+  FieldCardinality cardinality = FieldCardinality::kRepeated;
   if (packed == Packed::kTrue) {
-    packed_string = "Packed ";
+    cardinality = FieldCardinality::kPackedRepeated;
+  } else if (packed == Packed::kFalse) {
+    cardinality = FieldCardinality::kUnpackedRepeated;
   }
-  if (packed == Packed::kFalse) {
-    packed_string = "Unpacked ";
-  }
-  ABSL_LOG(FATAL) << "Couldn't find field with type: " << repeated_string
-                  << packed_string << FieldDescriptor::TypeName(type) << " for "
-                  << d->full_name();
-  return nullptr;
+  return &::google::protobuf::conformance::GetFieldForType(*MessageType::GetDescriptor(),
+                                                 type, cardinality);
 }
 
 template <typename MessageType>
