@@ -8,22 +8,76 @@
 #ifndef GOOGLE_PROTOBUF_CONFORMANCE_BINARY_TEST_UTIL_H__
 #define GOOGLE_PROTOBUF_CONFORMANCE_BINARY_TEST_UTIL_H__
 
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "absl/base/nullability.h"
 #include "absl/types/span.h"
+#include "conformance/binary_wireformat.h"
 #include "google/protobuf/descriptor.h"
 
-// Helpers shared by the gtest-based binary conformance tests: the field-type
-// tables the tests are parameterized over.  Deliberately gtest-free.
+// Helpers shared by the GoogleTest-based binary conformance tests.  They look
+// up the test-message fields exercised for a given field type, define the
+// field-type value sets the tests are parameterized over, and format field-type
+// dimension names.
+//
+// This header is deliberately gtest-free, so that the existing conformance
+// suite can share it while both exist.
+//
+// TODO: GetFieldForMapType(), GetFieldForOneofType(),
+// GetDefaultValue(), GetNonDefaultValue() and friends still live in
+// binary_json_conformance_suite.cc and move here when their test groups
+// migrate.
 
 namespace google {
 namespace protobuf {
 namespace conformance {
 
+// Restricts GetFieldForType() to packed or unpacked repeated fields.  Named
+// Packedness rather than Packed because Packed() is already the wire-format
+// builder in binary_wireformat.h.
+enum class Packedness {
+  kUnspecified = 0,
+  kPacked = 1,
+  kUnpacked = 2,
+};
+
+// Returns the first field of `message`, in declaration order, whose type is
+// `type` and whose cardinality matches `repeated`.  When `packedness` isn't
+// kUnspecified, only fields whose is_packed() matches it are considered.
+// That is how proto2 and proto3 messages, with their different packing
+// defaults, select their [packed = true] and [packed = false] test fields.
+//
+//   const FieldDescriptor* field = GetFieldForType(
+//       message, FieldDescriptor::TYPE_INT32, /*repeated=*/true,
+//       Packedness::kPacked);
+//
+// Check-fails if `message` has no such field.  In particular, kPacked with
+// `repeated` false is always fatal, since singular fields are never packed.
+const FieldDescriptor* absl_nonnull GetFieldForType(
+    const Descriptor& message, FieldDescriptor::Type type, bool repeated,
+    Packedness packedness = Packedness::kUnspecified);
+
+// Returns `field`'s number as the wire-format builders of binary_wireformat.h
+// take it.  FieldDescriptor::number() is an int, but field numbers are never
+// negative.
+inline uint32_t FieldNumber(const FieldDescriptor& field) {
+  return static_cast<uint32_t>(field.number());
+}
+
+// Returns the wire type a non-packed value of `type` is encoded with.
+WireType WireTypeForFieldType(FieldDescriptor::Type type);
+
+// Returns the upper-case name of `type` as it appears in conformance test
+// names, e.g. "INT32", "SFIXED64" or "MESSAGE".
+std::string UpperCaseTypeName(FieldDescriptor::Type type);
+
 // Every field type except TYPE_GROUP (the 17 types the test messages have
-// singular, repeated, packed and unpacked fields of), in the order the legacy
-// valid-data tests ran them: DOUBLE, FLOAT, INT64, UINT64, INT32, UINT32,
-// FIXED64, FIXED32, SFIXED64, SFIXED32, BOOL, SINT32, SINT64, STRING, BYTES,
-// ENUM, MESSAGE.  This is the type axis of every test parameterized over "all
-// field types" (premature EOF, valid data, ...).
+// singular, repeated, packed and unpacked fields of): DOUBLE, FLOAT, INT64,
+// UINT64, INT32, UINT32, FIXED64, FIXED32, SFIXED64, SFIXED32, BOOL, SINT32,
+// SINT64, STRING, BYTES, ENUM, MESSAGE.  This is the type axis of every test
+// parameterized over "all field types" (premature EOF, valid data, ...).
 absl::Span<const FieldDescriptor::Type> AllFieldTypesExceptGroup();
 
 // The subset of AllFieldTypesExceptGroup() that can be packed
@@ -34,6 +88,10 @@ absl::Span<const FieldDescriptor::Type> PackableFieldTypes();
 // The subset of AllFieldTypesExceptGroup() encoded length-delimited, i.e. the
 // non-packable ones: STRING, BYTES, MESSAGE, in the same order.
 absl::Span<const FieldDescriptor::Type> LengthDelimitedFieldTypes();
+
+// Printer for PB_TEST_CHOOSE_VALUE over FieldDescriptor::Type: returns the
+// upper-case type name, e.g. "INT32"; see UpperCaseTypeName().
+std::string FieldTypeName(FieldDescriptor::Type type, size_t index);
 
 }  // namespace conformance
 }  // namespace protobuf
