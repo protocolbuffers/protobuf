@@ -709,7 +709,11 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
 
   RunSuiteImpl();
 
-  if (*output_dir_.rbegin() != '/') {
+  // Without an --output_dir the report files are written relative to the
+  // current directory (the empty prefix is used as is); an empty string has no
+  // last character to look at.
+  if (!output_dir_.empty() && output_dir_.back() != '/' &&
+      output_dir_.back() != '\\') {
     output_dir_.push_back('/');
   }
 
@@ -721,16 +725,17 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
       return !unmatched_candidates->contains(entry.first);
     });
   }
+  const absl::string_view failure_list_label =
+      failure_list_filename_.empty()
+          ? absl::string_view("the failure list")
+          : absl::string_view(failure_list_filename_);
   if (!CheckSetEmpty(
           unmatched_, "unmatched.txt",
           absl::StrCat(
               "These test names were listed in the failure list, but they "
-              "didn't match any actual test name.  Remove them from the "
-              "failure list by running from the root of your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --remove ", output_dir_,
-              "unmatched.txt"),
+              "didn't match any actual test name.  Remove them from ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -740,12 +745,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
           absl::StrCat(
               "These tests (either expanded from wildcard(s) or direct "
               "matches) were listed in the failure list, but their "
-              "failure messages do not match.  Remove their match from the "
-              "failure list by running from the root of your workspace:\n"
-              "  bazel run ",
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --remove ", output_dir_,
-              "expected_failure_messages.txt"),
+              "failure messages do not match.  Remove their match from ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -755,12 +757,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
           absl::StrCat(
               "These tests succeeded, even though they were listed in "
               "the failure list (expanded from wildcard(s) or direct matches). "
-              " Remove their match from the failure list by "
-              "running from the root of your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --remove ", output_dir_,
-              "succeeding_tests.txt"),
+              " Remove their match from ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -770,12 +769,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
           absl::StrFormat(
               "These failure list entries served as matches to too many test "
               "names exceeding the max amount of %d.  "
-              "Remove them from the failure list by running from the root of "
-              "your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- %s "
-              "--remove %sexceeded_max_matches.txt",
-              kMaximumWildcardExpansions, failure_list_filename_, output_dir_),
+              "Remove them from %s, or migrate to conformance_test() and run "
+              "with --fix.",
+              kMaximumWildcardExpansions, failure_list_label),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -787,12 +783,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
               "the failure list) failed because their failure messages did "
               "not match.  If they can't be fixed right now, "
               "you can add them to the failure list so the overall "
-              "suite can succeed.  Add them to the failure list by "
-              "running from the root of your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --add ", output_dir_,
-              "unexpected_failure_messages.txt"),
+              "suite can succeed.  Add them to ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -802,12 +795,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
           absl::StrCat(
               "These tests failed.  If they can't be fixed right now, "
               "you can add them to the failure list so the overall "
-              "suite can succeed.  Add them to the failure list by "
-              "running from the root of your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --add ", output_dir_,
-              "failing_tests.txt"),
+              "suite can succeed.  Add them to ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
