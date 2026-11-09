@@ -136,6 +136,7 @@ test_suite(
         "conformance_test_test",
         "failure_list_test",
         "failure_list_trie_node_test",
+        "json_test_util_test",
         "matchers_test",
         "message_type_fixtures_test",
         "naming_test",
@@ -281,6 +282,30 @@ cc_test(
     ],
 )
 
+# Matchers and pure values shared by the JSON conformance tests; see
+# :binary_test_util.
+cc_library(
+    name = "json_test_util",
+    testonly = 1,
+    hdrs = ["json_test_util.h"],
+    deps = [
+        "@abseil-cpp//absl/strings",
+        "@googletest//:gtest",
+        "@jsoncpp",
+    ],
+)
+
+cc_test(
+    name = "json_test_util_test",
+    srcs = ["json_test_util_test.cc"],
+    deps = [
+        ":json_test_util",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+        "@jsoncpp",
+    ],
+)
+
 cc_library(
     name = "text_format_conformance_suite",
     testonly = 1,
@@ -384,6 +409,7 @@ cc_test(
         ":mock_test_runner",
         ":recording_test_runner",
         "//src/google/protobuf:test_textproto",
+        "//src/google/protobuf/testing:protobuf_test",
         "@abseil-cpp//absl/crc:crc32c",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:string_view",
@@ -656,15 +682,18 @@ cc_library(
         ":testee",
         "//src/google/protobuf",
         "//src/google/protobuf:port",
+        "//src/google/protobuf/json",
         "//src/google/protobuf/util:differencer",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest",
+        "@jsoncpp",
     ],
 )
 
@@ -675,6 +704,7 @@ cc_test(
         ":binary_wireformat",
         ":conformance_cc_proto",
         ":global_test_environment",
+        ":json_test_util",
         ":matchers",
         ":mock_test_runner",
         ":result_ledger",
@@ -691,6 +721,7 @@ cc_test(
         "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+        "@jsoncpp",
     ],
 )
 
