@@ -371,6 +371,7 @@ cc_test(
         ":mock_test_runner",
         ":recording_test_runner",
         "//src/google/protobuf:test_textproto",
+        "//src/google/protobuf/testing:protobuf_test",
         "@abseil-cpp//absl/crc:crc32c",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:string_view",

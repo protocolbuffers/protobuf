@@ -20,17 +20,18 @@ namespace protobuf {
 namespace conformance {
 
 // Decorates a ConformanceTestRunner, appending one line per request to an
-// output stream: "<test_name> <input_size> <crc32c>\n", where the size is that
-// of the serialized request and the CRC32C (eight hex digits) is of a canonical
-// rendering of it.  Conformance test names never contain spaces, so the line
-// splits unambiguously on them.
+// output stream: "<test_name> <size> <crc32c>\n", where the size and the CRC32C
+// (eight hex digits) are those of a canonical rendering of the request.
+// Conformance test names never contain spaces, so the line splits unambiguously
+// on them.
 //
 // The canonical rendering is one "name: value" line per set ConformanceRequest
 // field, in field-number order, so that the hash does not depend on the order
 // the fields were serialized in (a serializer may legitimately emit them in any
-// order, and non-optimized builds do).  Input that does not parse as a
-// ConformanceRequest, or carries a field the runner never sends, is a bug and
-// aborts.
+// order, and non-optimized builds do).  `test_category` is omitted except for
+// JSON_IGNORE_UNKNOWN_PARSING_TEST, which changes parsing behavior.  Input that
+// does not parse as a ConformanceRequest, or carries a field the runner never
+// sends, is a bug and aborts.
 //
 // Used to produce a golden of exactly which requests a suite sends, so that
 // refactorings of the suites can be verified to be behavior-preserving.
