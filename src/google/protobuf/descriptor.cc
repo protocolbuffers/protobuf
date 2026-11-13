@@ -2377,6 +2377,12 @@ void DescriptorPool::InternalAddGeneratedFile(
   ABSL_CHECK(GeneratedDatabase()->Add(encoded_file_descriptor, size));
 }
 
+void DescriptorPool::InternalAddGeneratedFile(
+    const internal::DescriptorTable* table) {
+  absl::MutexLockMaybe lock(internal_generated_pool()->mutex());
+  ABSL_CHECK(GeneratedDatabase()->AddGeneratedFile(table));
+}
+
 
 // Find*By* methods ==================================================
 
