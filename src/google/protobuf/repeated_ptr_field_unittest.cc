@@ -409,9 +409,11 @@ namespace {
 template <typename Elem>
 void CheckAllocationSizes() {
   using Field = RepeatedPtrField<Elem>;
-  // Use a large initial block to make the checks below easier to predict.
-  std::string buf(1 << 20, 0);
-  Arena arena(&buf[0], buf.size());
+  // Use a large initial block to make the checks below easier to predict. It is
+  // aligned to its own size, so with arena seeding, the block's seed covers the
+  // whole block.
+  SelfAlignedBlock<64 * 1024> block;
+  Arena arena(block.data(), block.size());
   auto* field = Arena::Create<Field>(&arena);
   size_t prev_used = arena.SpaceUsed();
 
