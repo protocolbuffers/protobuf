@@ -45,6 +45,11 @@ class EncodedDescriptorDatabase;
 class DescriptorPoolDatabase;
 class MergedDescriptorDatabase;
 
+namespace internal {
+struct DescriptorTable;
+struct EncodedDescriptorDatabaseTestPeer;
+}  // namespace internal
+
 // Abstract interface for a database of descriptors.
 //
 // This is useful if you want to create a DescriptorPool which loads
@@ -395,6 +400,16 @@ class PROTOBUF_EXPORT EncodedDescriptorDatabase : public DescriptorDatabase {
       std::vector<std::string>* PROTOBUF_NONNULL output) override;
 
  private:
+  friend class DescriptorPool;
+  friend struct internal::EncodedDescriptorDatabaseTestPeer;
+
+  // Registers a compiled-in generated file lazily: only its filename is indexed
+  // immediately, deferring parsing of descriptor bytes for symbol and extension
+  // lookup until the first symbol or extension query. `table` and the buffers
+  // it points to must remain valid for the life of the database.
+  bool AddGeneratedFile(
+      const internal::DescriptorTable* PROTOBUF_NONNULL table);
+
   class DescriptorIndex;
   // Keep DescriptorIndex by pointer to hide the implementation to keep a
   // cleaner header.

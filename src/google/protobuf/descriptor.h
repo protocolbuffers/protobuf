@@ -129,6 +129,8 @@ class Reflection;
 namespace internal {
 // Defined in descriptor_builder.h
 class DescriptorBuilder;
+// Defined in generated_message_reflection.h
+struct DescriptorTable;
 // Defined in option_interpreter.cc
 class AggregateOptionFinder;
 }
@@ -2749,6 +2751,7 @@ class PROTOBUF_EXPORT DescriptorPool {
   // permanent string (e.g. a string literal).
   static void InternalAddGeneratedFile(const void* encoded_file_descriptor,
                                        int size);
+  static void InternalAddGeneratedFile(const internal::DescriptorTable* table);
 
   // Disallow [enforce_utf8 = false] in .proto files.
   void DisallowEnforceUtf8() { disallow_enforce_utf8_ = true; }
