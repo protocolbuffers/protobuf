@@ -15,8 +15,17 @@ using Type = Google.Protobuf.Reflection.FieldDescriptorProto.Types.Type;
 
 namespace Google.Protobuf.Test.Reflection;
 
+[NonParallelizable]
 public class FeatureInheritanceTest
 {
+    [OneTimeSetUp]
+    public void SetUp() => FeatureSetDescriptor.SetTestExtensionRegistry(
+        new ExtensionRegistry { CSharpFeaturesExtensions.Csharp, UnittestFeaturesExtensions.Test });
+
+    [OneTimeTearDown]
+    public void TearDown() => FeatureSetDescriptor.SetTestExtensionRegistry(
+        FeatureSetDescriptor.DefaultExtensionRegistry);
+
     // Note: there's no test for file defaults, as we don't have the same access to modify the
     // global defaults in C# that exists in Java.
 
