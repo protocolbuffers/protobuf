@@ -492,7 +492,7 @@ bool upb_DecodeFast_Unpacked(upb_Decoder* d, const char** ptr, upb_Message* msg,
 
 // Decoding for varint sizes of len > 2.
 UPB_FORCEINLINE bool _upb_DecodeFast_DecodeSizeSlow(const char** pp,
-                                                    int* size) {
+                                                    uint32_t* size) {
   const char* ptr = *pp;
   uint64_t val = (ptr[0] & 0x7f) | ((ptr[1] & 0x7f) << 7);
   for (int i = 2; i < 5; i++) {
@@ -509,25 +509,23 @@ UPB_FORCEINLINE bool _upb_DecodeFast_DecodeSizeSlow(const char** pp,
 }
 
 UPB_FORCEINLINE
-bool upb_DecodeFast_DecodeSize(upb_Decoder* d, const char** pp, int* size,
+bool upb_DecodeFast_DecodeSize(upb_Decoder* d, const char** pp, uint32_t* size,
                                upb_DecodeFastNext* next) {
   UPB_PRIVATE(upb_EpsCopyInputStream_ConsumeBytes)(EPS(d), 5);
   const char* ptr = *pp;
-  if ((ptr[0] & 0x80) == 0) {
+  if (UPB_LIKELY((ptr[0] & 0x80) == 0)) {
     *pp = ptr + 1;
     *size = (uint8_t)*ptr;
-    return true;
   } else if ((ptr[1] & 0x80) == 0) {
     *pp = ptr + 2;
     *size = ((uint8_t)ptr[1] << 7) | (ptr[0] & 0x7f);
-    return true;
+  } else if (UPB_UNLIKELY(!_upb_DecodeFast_DecodeSizeSlow(pp, size))) {
+    return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
   }
 
-  if (UPB_LIKELY(_upb_DecodeFast_DecodeSizeSlow(pp, size))) {
-    return true;
-  }
-
-  return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
+  // Sizes always fit in an int, so callers may also pass them as int.
+  UPB_ASSUME(*size <= INT32_MAX);
+  return true;
 }
 
 typedef struct {
@@ -551,34 +549,43 @@ const char* upb_DecodeFast_MessageData(upb_EpsCopyInputStream* st,
   return ptr;
 }
 
+// Calls `func` on the `size` bytes of delimited data at `ptr`, with the limit
+// set to the end of the data. Returns NULL if `func` fails.
+UPB_FORCEINLINE
+const char* upb_DecodeFast_ParseDelimited(
+    upb_Decoder* d, const char* ptr, uint32_t size,
+    upb_EpsCopyInputStream_ParseDelimitedFunc* func, void* ctx) {
+  if (upb_EpsCopyInputStream_TryParseDelimitedFast(&d->input, &ptr, size, func,
+                                                   ctx)) {
+    return ptr;
+  }
+  ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(EPS(d), ptr, size);
+  ptr = func(&d->input, ptr, size, ctx);
+  if (UPB_UNLIKELY(ptr == NULL)) return NULL;
+  upb_EpsCopyInputStream_PopLimit(&d->input, ptr, delta);
+  return ptr;
+}
+
 UPB_FORCEINLINE
 bool upb_DecodeFast_Delimited(upb_Decoder* d, const char** ptr,
                               upb_EpsCopyInputStream_ParseDelimitedFunc* func,
                               upb_DecodeFastNext* ret, void* ctx) {
   const char* p = *ptr;
-  int size;
+  uint32_t size;
 
   if (!upb_DecodeFast_DecodeSize(d, &p, &size, ret)) return false;
 
-  if (upb_EpsCopyInputStream_TryParseDelimitedFast(&d->input, &p, size, func,
-                                                   ctx)) {
-    if (UPB_UNLIKELY(p == NULL)) goto fail;
-  } else {
-    ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(EPS(d), p, size);
-    p = func(&d->input, p, size, ctx);
-    if (UPB_UNLIKELY(p == NULL)) goto fail;
-    upb_EpsCopyInputStream_PopLimit(&d->input, p, delta);
+  p = upb_DecodeFast_ParseDelimited(d, p, size, func, ctx);
+  if (UPB_UNLIKELY(p == NULL)) {
+    // We can't fall back to the mini table here because we may have already
+    // advanced past the previous buffer.
+    UPB_ASSERT(*ret != kUpb_DecodeFastNext_FallbackToMiniTable);
+    *ptr = NULL;
+    return false;
   }
 
   *ptr = p;
   return true;
-
-fail:
-  // We can't fall back to the mini table here because we may have already
-  // advanced past the previous buffer.
-  UPB_ASSERT(*ret != kUpb_DecodeFastNext_FallbackToMiniTable);
-  *ptr = NULL;
-  return false;
 }
 
 UPB_FORCEINLINE
