@@ -205,18 +205,7 @@ def _compile_internal(
         args.add(proto_lang_toolchain_info.plugin.executable, format = proto_lang_toolchain_info.plugin_format_flag)
 
     if compile_type != _COMPILE_TYPE.DESCRIPTOR_ONLY:
-        # Protoc searches for .protos -I paths in order they are given and then
-        # uses the path within the directory as the package.
-        # This requires ordering the paths from most specific (longest) to least
-        # specific ones, so that no path in the list is a prefix of any of the
-        # following paths in the list.
-        # For example: 'bazel-out/k8-fastbuild/bin/external/foo' needs to be listed
-        # before 'bazel-out/k8-fastbuild/bin'. If not, protoc will discover file under
-        # the shorter path and use 'external/foo/...' as its package path.
-        args.add_all(proto_info.transitive_sources, map_each = _import_virtual_proto_path, uniquify = True)
-        args.add_all(proto_info.transitive_sources, map_each = _import_repo_proto_path, uniquify = True)
-        args.add_all(proto_info.transitive_sources, map_each = _import_main_output_proto_path, uniquify = True)
-        args.add("-I.")  # Needs to come last
+        _add_import_search_paths(args, proto_info.transitive_sources)
 
     args.add_all(proto_lang_toolchain_info.protoc_opts)
 
@@ -333,6 +322,22 @@ def _compile_from_descriptors(*args, **kwargs):
     """
     _compile_internal(_COMPILE_TYPE.DESCRIPTOR_ONLY, *args, **kwargs)
 
+def _add_import_search_paths(args, transitive_sources):
+    """Appends `-I` import search paths for `protoc` in longest-to-shortest order."""
+
+    # Protoc searches for .protos -I paths in order they are given and then
+    # uses the path within the directory as the package.
+    # This requires ordering the paths from most specific (longest) to least
+    # specific ones, so that no path in the list is a prefix of any of the
+    # following paths in the list.
+    # For example: 'bazel-out/k8-fastbuild/bin/external/foo' needs to be listed
+    # before 'bazel-out/k8-fastbuild/bin'. If not, protoc will discover file under
+    # the shorter path and use 'external/foo/...' as its package path.
+    args.add_all(transitive_sources, map_each = _import_virtual_proto_path, uniquify = True)
+    args.add_all(transitive_sources, map_each = _import_repo_proto_path, uniquify = True)
+    args.add_all(transitive_sources, map_each = _import_main_output_proto_path, uniquify = True)
+    args.add("-I.")  # Needs to come last
+
 def _add_import_path_flag(
         args,
         flag,
@@ -367,7 +372,7 @@ def _create_proto_descriptors(
         srcs,
         descriptor_set,
         source_code_info,
-        transitive_proto_path,
+        transitive_sources,
         dependencies_descriptor_sets,
         transitive_extension_declarations,
         proto_compiler,
@@ -381,10 +386,10 @@ def _create_proto_descriptors(
         include_source_info_in_primary,
         host_path_separator,
         toolchain = None,
-        # TODO: Kythe-specific; remove `transitive_sources` parameter
-        # and `transitive_inputs.append(transitive_sources)` below once Kythe moves
-        # to use the new `source_code_info` FileDescriptorSet outputs.
-        transitive_sources = None):
+        # TODO: Kythe-specific; remove `transitive_sources_as_inputs`
+        # once Kythe moves to use the new `source_code_info` FileDescriptorSet outputs.
+        transitive_sources_as_inputs = False,
+        supports_path_mapping = True):
     """Creates an action to generate descriptor sets from direct proto sources.
 
     Args:
@@ -392,7 +397,8 @@ def _create_proto_descriptors(
       srcs: (list[File]) The direct `.proto` source files.
       descriptor_set: (File) Output primary descriptor set file.
       source_code_info: (File|None) Split descriptor set file containing SourceCodeInfo.
-      transitive_proto_path: (depset[str]) Transitive search paths for imports.
+      transitive_sources: (depset[File]) Transitive `.proto` sources; their roots become
+        path-mappable `-I` search paths.
       dependencies_descriptor_sets: (depset[File]) Transitive descriptor sets of dependencies.
       transitive_extension_declarations: (depset[File]) Extension declarations for MessageSet.
       proto_compiler: (File|FilesToRunProvider) The protoc executable.
@@ -406,7 +412,9 @@ def _create_proto_descriptors(
       include_source_info_in_primary: (bool) Whether to include source info in primary descriptor.
       host_path_separator: (str) Separator for PATH-like environment variables on the host.
       toolchain: Toolchain type if toolchain resolution is enabled.
-      transitive_sources: (depset[File]) TODO: Kythe-specific; remove once Kythe uses `source_code_info` outputs.
+      transitive_sources_as_inputs: (bool) TODO: Kythe-specific; adds
+        `transitive_sources` to the action inputs. Remove once Kythe uses `source_code_info` outputs.
+      supports_path_mapping: (bool) Whether to set `"supports-path-mapping": "1"` on the action.
     """
     if not srcs:
         actions.write(descriptor_set, "")
@@ -435,10 +443,7 @@ def _create_proto_descriptors(
 
     args.add("--retain_options")
 
-    args.add_all(transitive_proto_path, map_each = _import_virtual_proto_path)
-    args.add_all(transitive_proto_path, map_each = _import_repo_proto_path)
-    args.add_all(transitive_proto_path, map_each = _import_main_output_proto_path)
-    args.add("-I.")
+    _add_import_search_paths(args, transitive_sources)
 
     args.add_all(protoc_opts)
 
@@ -480,10 +485,10 @@ def _create_proto_descriptors(
     if transitive_extension_declarations:
         transitive_inputs.append(transitive_extension_declarations)
 
-    # TODO: Kythe-specific; remove this `if transitive_sources:`
-    # block and the `transitive_sources` parameter on `_create_proto_descriptors`
+    # TODO: Kythe-specific; remove this block and the
+    # `transitive_sources_as_inputs` parameter on `_create_proto_descriptors`
     # once Kythe moves to use the new `source_code_info` FileDescriptorSet outputs.
-    if transitive_sources:
+    if transitive_sources_as_inputs:
         transitive_inputs.append(transitive_sources)
 
     actions.run(
@@ -498,6 +503,7 @@ def _create_proto_descriptors(
         outputs = outputs,
         use_default_shell_env = True,
         toolchain = toolchain,
+        execution_requirements = {"supports-path-mapping": "1"} if supports_path_mapping else None,
     )
 
 # Functions exported to proto_common or proto_library
