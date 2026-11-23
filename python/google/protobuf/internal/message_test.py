@@ -206,6 +206,35 @@ class MessageTest(unittest.TestCase):
         ManyAllocsScenario()
     allocation_count.reset()
 
+  @unittest.skipIf(
+      not allocation_count.is_available(),
+      'Requires Debug-only allocation_count API',
+  )
+  def testMessageNewOomSafety(self, message_module):
+    """Targeted OOM test for Message.__new__ arena double-decref.
+
+    PyUpb_Message_New creates msg, then msg->arena, then calls
+    PyUpb_Arena_CacheAdd. If CacheAdd fails, the error path must not
+    Py_DECREF(msg->arena) before Py_DECREF(msg), because msg's dealloc
+    already decrefs arena via Py_XDECREF(self->arena).
+    """
+    # Warm up.
+    _ = message_module.TestAllTypes()
+
+    allocation_count.reset()
+    _ = message_module.TestAllTypes()
+    total = allocation_count.get()
+    self.assertGreater(total, 0)
+
+    for i in range(total):
+      allocation_count.reset()
+      allocation_count.fail_on(i)
+      try:
+        _ = message_module.TestAllTypes()
+      except MemoryError:
+        pass
+    allocation_count.reset()
+
   def testBadUtf8String(self, message_module):
     if api_implementation.Type() != 'python':
       self.skipTest(
