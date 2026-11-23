@@ -106,6 +106,20 @@ TEST(ArenaAlignDefault, IsAligned) {
   EXPECT_TRUE(align_default.IsAligned(16));
 }
 
+TEST(ArenaAlignDefault, PaddingFor) {
+  alignas(8) char p[17] = {0};
+  auto align_default = ArenaAlignDefault();
+  static_assert(ArenaAlignDefault{}.PaddingFor(size_t{8}) == 0);
+  EXPECT_EQ(align_default.PaddingFor(p + 0), 0);
+  EXPECT_EQ(align_default.PaddingFor(p + 8), 0);
+  EXPECT_EQ(align_default.PaddingFor(p + 16), 0);
+#if GTEST_HAS_DEATH_TEST
+  EXPECT_DEBUG_DEATH(align_default.PaddingFor(p + 1), ".*");
+  EXPECT_DEBUG_DEATH(align_default.PaddingFor(p + 7), ".*");
+  EXPECT_DEBUG_DEATH(align_default.PaddingFor(p + 9), ".*");
+#endif  // GTEST_HAS_DEATH_TEST
+}
+
 TEST(MemoryAlign, Of) {
   EXPECT_EQ(MemoryAlign::Of<void*>().align(), alignof(void*));
   EXPECT_EQ(MemoryAlign::Of<bool>().align(), alignof(bool));
@@ -213,6 +227,25 @@ TEST(MemoryAlign, IsAligned) {
   EXPECT_FALSE(align_64.IsAligned(65));
   EXPECT_FALSE(align_64.IsAligned(127));
   EXPECT_TRUE(align_64.IsAligned(128));
+}
+
+TEST(MemoryAlign, PaddingFor) {
+  alignas(128) char p[129] = {0};
+  auto align_64 = ArenaAlignAs(64);
+  EXPECT_EQ(align_64.PaddingFor(p + 0), 0);
+  EXPECT_EQ(align_64.PaddingFor(p + 8), 56);
+  EXPECT_EQ(align_64.PaddingFor(p + 56), 8);
+  EXPECT_EQ(align_64.PaddingFor(p + 64), 0);
+  EXPECT_EQ(align_64.PaddingFor(p + 72), 56);
+  EXPECT_EQ(align_64.PaddingFor(p + 120), 8);
+  EXPECT_EQ(align_64.PaddingFor(p + 128), 0);
+  EXPECT_EQ(align_64.PaddingFor(size_t{0}), 0);
+  EXPECT_EQ(align_64.PaddingFor(size_t{8}), 56);
+  EXPECT_EQ(ArenaAlignAs(8).PaddingFor(size_t{24}), 0);
+#if GTEST_HAS_DEATH_TEST
+  EXPECT_DEBUG_DEATH(align_64.PaddingFor(p + 1), ".*");
+  EXPECT_DEBUG_DEATH(align_64.PaddingFor(p + 63), ".*");
+#endif  // GTEST_HAS_DEATH_TEST
 }
 
 }  // namespace

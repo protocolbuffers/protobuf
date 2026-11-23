@@ -39,8 +39,10 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/barrier.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/arena_allocation_policy.h"
 #include "google/protobuf/arena_cleanup.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/arena_test_util.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/extension_set.h"
@@ -53,6 +55,7 @@
 #include "google/protobuf/repeated_field.h"
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/test_util.h"
+#include "google/protobuf/testing/protobuf_test.h"
 #include "google/protobuf/unittest.pb.h"
 #include "google/protobuf/unittest_arena.pb.h"
 #include "google/protobuf/unittest_import.pb.h"
@@ -1764,7 +1767,193 @@ void VerifyArenaOverhead(Arena& arena, size_t overhead) {
 
 TEST_F(ArenaTest, FirstArenaOverhead) {
   Arena arena;
-  VerifyArenaOverhead(arena, internal::SerialArena::kBlockHeaderSize);
+  VerifyArenaOverhead(arena, internal::SerialArena::kBlockHeaderSize +
+                                 internal::ArenaSeedPolicy::kArenaPtrSize);
+}
+
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+TEST(EncodedArenaAlignmentTest, AddressAlignment) {
+  using internal::EncodedArenaAlignment;
+  EXPECT_EQ(EncodedArenaAlignment::AddressAlignment(0x1), uint32_t{0x1});
+  EXPECT_EQ(EncodedArenaAlignment::AddressAlignment(0x1008), uint32_t{0x8});
+  EXPECT_EQ(EncodedArenaAlignment::AddressAlignment(0x1100), uint32_t{0x100});
+  EXPECT_EQ(EncodedArenaAlignment::AddressAlignment(0x40000000),
+            uint32_t{0x40000000});
+
+  // Alignments of `kMaxAlignment` and above are capped at `kMaxAlignment`.
+  EXPECT_EQ(EncodedArenaAlignment::AddressAlignment(
+                EncodedArenaAlignment::kMaxAlignment),
+            EncodedArenaAlignment::kMaxAlignment);
+  EXPECT_EQ(EncodedArenaAlignment::AddressAlignment(
+                2 * EncodedArenaAlignment::kMaxAlignment),
+            EncodedArenaAlignment::kMaxAlignment);
+}
+#endif  // PROTOBUF_SMALLER_MESSAGE_LITE
+
+static_assert(internal::ArenaSeedPolicy::kEnableArenaSeeding ==
+                  !std::is_empty_v<internal::EncodedArenaAlignment>,
+              "internal::EncodedArenaAlignment should be an empty class when "
+              "Arena seeding is disabled.");
+
+namespace {
+
+constexpr size_t kMinArenaSeedAlignment =
+    internal::ArenaSeedPolicy::kMinArenaSeedAlignmentValue;
+
+// Returns whether `block` starts with an arena seed pointing to `arena`. If the
+// block is not seeded, it starts with an `ArenaBlock` header, whose first
+// member (`next`) can never point to `arena`.
+bool IsSeededWith(const void* block, const Arena& arena) {
+  const void* seed;
+  std::memcpy(&seed, block, sizeof(seed));
+  return seed == &arena;
+}
+
+}  // namespace
+
+namespace {
+
+// The offsets, from a `kMinArenaSeedAlignment`-aligned address, of the arena
+// blocks in the seeding tests: either aligned for an arena seed, or only
+// aligned for an arena block.
+constexpr size_t kAlignedOffset = 0;
+constexpr size_t kUnderalignedOffset = internal::ArenaAlignDefault::kAlign;
+
+// Tests an arena with a user-provided initial block, either freshly created or
+// after a `Reset()`.
+class ArenaSeedInitialBlockTest : public testing::Test {
+ protected:
+  static constexpr size_t kBlockSize = 1024;
+
+  void SetUp() override {
+    if (reset_) {
+      EXPECT_NE(Arena::CreateArray<char>(&arena_, 8), nullptr);
+      EXPECT_EQ(arena_.Reset(), kBlockSize);
+    }
+  }
+
+  bool ExpectSeeded() const {
+    return internal::ArenaSeedPolicy::kEnableArenaSeeding &&
+           offset_ == kAlignedOffset;
+  }
+
+  const size_t offset_ = PB_TEST_CHOOSE_VALUE(
+      (kAlignedOffset, kUnderalignedOffset), {"aligned", "underaligned"});
+  const bool reset_ =
+      PB_TEST_CHOOSE_VALUE((false, true), {"initial", "after_reset"});
+  alignas(
+      kMinArenaSeedAlignment) char storage_[kUnderalignedOffset + kBlockSize];
+  char* const block_ = storage_ + offset_;
+  Arena arena_{block_, kBlockSize};
+};
+
+}  // namespace
+
+PB_TEST_F(ArenaSeedInitialBlockTest, SeedsOnlyAlignedBlock) {
+  EXPECT_EQ(IsSeededWith(block_, arena_), ExpectSeeded());
+}
+
+PB_TEST_F(ArenaSeedInitialBlockTest, FirstAllocationFollowsSeedAndHeader) {
+  const size_t seed_size =
+      ExpectSeeded() ? internal::ArenaSeedPolicy::kArenaPtrSize : 0;
+  EXPECT_EQ(Arena::CreateArray<char>(&arena_, 8),
+            block_ + seed_size + internal::SerialArena::kBlockHeaderSize);
+}
+
+PB_TEST_F(ArenaSeedInitialBlockTest, SpaceAllocatedIncludesSeed) {
+  EXPECT_EQ(arena_.SpaceAllocated(), kBlockSize);
+}
+
+namespace {
+
+// Arena block allocation hooks that return blocks offset by `offset` bytes from
+// a `kMinArenaSeedAlignment`-aligned address, and that record the size of every
+// live block in `*live_blocks`.
+struct SeedTestBlockAllocator {
+  static constexpr std::align_val_t kAlign{kMinArenaSeedAlignment};
+
+  static inline size_t offset = 0;
+  static inline std::vector<std::pair<void*, size_t>>* live_blocks = nullptr;
+
+  static void* Alloc(size_t n) {
+    void* p = static_cast<char*>(::operator new(offset + n, kAlign)) + offset;
+    live_blocks->emplace_back(p, n);
+    return p;
+  }
+
+  static void Dealloc(void* p, size_t n) {
+    auto it = std::find_if(live_blocks->begin(), live_blocks->end(),
+                           [p](const auto& block) { return block.first == p; });
+    ASSERT_NE(it, live_blocks->end()) << "freed unknown block " << p;
+    // The arena must free the whole block, including any seed, with the size
+    // it was allocated with.
+    EXPECT_EQ(it->second, n) << "block " << p;
+    live_blocks->erase(it);
+    ::operator delete(static_cast<char*>(p) - offset, kAlign);
+  }
+};
+
+// Tests an arena with several blocks from `SeedTestBlockAllocator`, either
+// freshly allocated or after a `Reset()`.
+class ArenaSeedBlockAllocTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    // Allocate enough to need several blocks.
+    for (int i = 0; i < 8; ++i) {
+      EXPECT_NE(Arena::CreateArray<char>(&*arena_, 4096), nullptr);
+    }
+    ASSERT_GT(live_blocks_.size(), 1);
+    if (reset_) arena_->Reset();
+  }
+
+  ~ArenaSeedBlockAllocTest() override {
+    arena_.reset();
+    SeedTestBlockAllocator::live_blocks = nullptr;
+  }
+
+  bool ExpectSeeded() const {
+    return internal::ArenaSeedPolicy::kEnableArenaSeeding &&
+           offset_ == kAlignedOffset;
+  }
+
+  const size_t offset_ = PB_TEST_CHOOSE_VALUE(
+      (kAlignedOffset, kUnderalignedOffset), {"aligned", "underaligned"});
+  const bool reset_ =
+      PB_TEST_CHOOSE_VALUE((false, true), {"initial", "after_reset"});
+  std::vector<std::pair<void*, size_t>> live_blocks_;
+  const ArenaOptions options_ = InstallAllocator();
+  std::optional<Arena> arena_{std::in_place, options_};
+
+ private:
+  ArenaOptions InstallAllocator() {
+    SeedTestBlockAllocator::offset = offset_;
+    SeedTestBlockAllocator::live_blocks = &live_blocks_;
+    ArenaOptions options;
+    options.block_alloc = &SeedTestBlockAllocator::Alloc;
+    options.block_dealloc = &SeedTestBlockAllocator::Dealloc;
+    return options;
+  }
+};
+
+}  // namespace
+
+PB_TEST_F(ArenaSeedBlockAllocTest, SeedsOnlyAlignedBlocks) {
+  for (const auto& [block, size] : live_blocks_) {
+    EXPECT_EQ(IsSeededWith(block, *arena_), ExpectSeeded())
+        << "block " << block;
+  }
+}
+
+PB_TEST_F(ArenaSeedBlockAllocTest, SpaceAllocatedIncludesSeeds) {
+  uint64_t total_size = 0;
+  for (const auto& [block, size] : live_blocks_) total_size += size;
+  EXPECT_EQ(arena_->SpaceAllocated(), total_size);
+}
+
+PB_TEST_F(ArenaSeedBlockAllocTest, FreesBlocksWithAllocatedSize) {
+  // `SeedTestBlockAllocator::Dealloc` checks the size of each freed block.
+  arena_.reset();
+  EXPECT_THAT(live_blocks_, testing::IsEmpty());
 }
 
 
@@ -1998,7 +2187,7 @@ TEST_F(ArenaTest, TryGrowTailSuccess) {
 
   // The next allocation from the arena must be contiguous with the grown
   // buffer.
-  char* next = Arena::CreateArray<char>(arena(), 16);
+  char* next = Arena::CreateArray<char>(arena(), 8);
   EXPECT_EQ(next, p + kInitialSize + kGrowth1 + kGrowth2);
 }
 
