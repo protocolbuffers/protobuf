@@ -15,6 +15,7 @@
 #include "upb/mem/internal/alloc.h"
 #include "upb/mem/internal/arena.h"
 #include "upb/port/overflow.h"
+#include "upb/port/sanitizers.h"
 
 // Must be last.
 #include "upb/port/def.inc"
@@ -91,6 +92,7 @@ static char* upb_BackAlloc_Realloc(upb_BackAlloc* a, char* ptr, size_t n) {
   a->buf = block;
   a->limit = block + size;
   a->standalone = true;
+  a->one_off = one_off;
   return dst - n;
 }
 
@@ -112,6 +114,34 @@ char* upb_BackAlloc_Grow(upb_BackAlloc* a, char* ptr, size_t n) {
   }
 
   return upb_BackAlloc_Realloc(a, ptr, n);
+}
+
+char* upb_BackAlloc_CompactSlow(upb_BackAlloc* a, char* ptr, size_t size) {
+  UPB_ASSERT(a->standalone);
+  UPB_ASSERT(a->one_off);
+  UPB_ASSERT(size > 0);
+  UPB_ASSERT(ptr >= a->buf && ptr <= a->limit);
+  UPB_ASSERT((size_t)(a->limit - ptr) == size);
+
+  size_t old_block_size = (size_t)(a->limit - a->buf);
+  size_t tight_size = size;
+  char* tight = UPB_PRIVATE(_upb_Arena_AllocBlock)(a->arena, &tight_size);
+  if (tight != NULL && tight_size < old_block_size) {
+    memcpy(tight, ptr, size);
+    if (tight_size > size) {
+      UPB_PRIVATE(upb_Xsan_PoisonRegion)(UPB_PTR_AT(tight, size, void),
+                                         tight_size - size);
+    }
+    UPB_PRIVATE(_upb_Arena_AddBlock)(a->arena, tight);
+    UPB_PRIVATE(_upb_Arena_FreeBlock)(a->arena, a->buf);
+    _upb_BackAlloc_Reset(a);
+    return tight;
+  }
+  if (tight != NULL) {
+    UPB_PRIVATE(_upb_Arena_FreeBlock)(a->arena, tight);
+  }
+  upb_BackAlloc_Finish(a, ptr);
+  return ptr;
 }
 
 #include "upb/port/undef.inc"

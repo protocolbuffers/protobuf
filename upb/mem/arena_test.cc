@@ -396,6 +396,8 @@ TEST(ArenaTest, FixedInitialBlockNoAlloc) {
 
   EXPECT_EQ(upb_Arena_Malloc(arena, 2048), nullptr);
   EXPECT_EQ(upb_Arena_Malloc(arena, 1024), nullptr);
+  size_t block_size = 2048;
+  EXPECT_EQ(UPB_PRIVATE(_upb_Arena_AllocBlock)(arena, &block_size), nullptr);
 
   upb_Arena_Free(arena);
 }

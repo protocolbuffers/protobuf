@@ -25,14 +25,15 @@
 static upb_EncodeStatus upb_DoEncodeExtension(upb_encstate* encoder, char* ptr,
                                               const struct upb_AuxField* ext,
                                               upb_StringView* view,
-                                              int encode_options) {
+                                              int encode_options,
+                                              bool compact) {
   if (UPB_SETJMP(*encoder->err) == 0) {
-    char* buf = ptr;
-    size_t size = 0;
-    UPB_PRIVATE(_upb_Encode_Extension)(
-        encoder, upb_Extension_MiniTableField(ext), upb_Extension_GetValue(ext),
-        UPB_PRIVATE(_upb_Extension_IsMessageSetItem)(ext), &buf, &size,
-        encode_options);
+    char* buf = UPB_PRIVATE(_upb_Encode_ExtensionToBuffer)(
+        ptr, encoder, upb_Extension_MiniTableField(ext),
+        upb_Extension_GetValue(ext),
+        UPB_PRIVATE(_upb_Extension_IsMessageSetItem)(ext), encode_options);
+    size_t size = compact ? upb_BackAlloc_FinishCompact(&encoder->alloc, &buf)
+                          : upb_BackAlloc_Finish(&encoder->alloc, buf);
     view->data = buf;
     view->size = size;
   } else {
@@ -51,5 +52,16 @@ upb_EncodeStatus upb_EncodeExtension(const struct upb_AuxField* ext,
   upb_encstate e;
   jmp_buf err;
   char* ptr = UPB_PRIVATE(_upb_encstate_init)(&e, &err, arena);
-  return upb_DoEncodeExtension(&e, ptr, ext, view, encode_options);
+  return upb_DoEncodeExtension(&e, ptr, ext, view, encode_options,
+                               /*compact=*/false);
+}
+
+upb_EncodeStatus UPB_PRIVATE(_upb_EncodeExtensionCompact)(
+    const struct upb_AuxField* ext, struct upb_Arena* arena,
+    upb_StringView* view, int encode_options) {
+  upb_encstate e;
+  jmp_buf err;
+  char* ptr = UPB_PRIVATE(_upb_encstate_init)(&e, &err, arena);
+  return upb_DoEncodeExtension(&e, ptr, ext, view, encode_options,
+                               /*compact=*/true);
 }

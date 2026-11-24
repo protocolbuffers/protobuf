@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -26,6 +27,7 @@
 #include "upb/base/descriptor_constants.h"
 #include "upb/base/string_view.h"
 #include "upb/base/upcast.h"
+#include "upb/mem/alloc.h"
 #include "upb/mem/arena.h"
 #include "upb/mem/arena.hpp"
 #include "upb/message/accessors.h"
@@ -1172,6 +1174,427 @@ TEST(GeneratedCode, DeepCloneAndCopyWithMaxDepthClampsAboveUint16Max) {
   EXPECT_TRUE(upb_Message_DeepCopyWithMaxDepth(
       UPB_UPCAST(dst), UPB_UPCAST(root), kFreezeMt, arena.ptr(),
       /*max_depth=*/65536));
+}
+
+TEST(GeneratedCode, DeepCloneLargeNonCanonicalExtensionsDoesNotBloatArena) {
+  // Payload just over 128 KiB - 128 bytes forces upb_BackAlloc to allocate a
+  // ~256 KiB power-of-two block per extension during serialization.
+  constexpr size_t kLargePayloadSize = 131100;
+  constexpr int kNumItems = 3;
+  std::string payloads[kNumItems] = {
+      std::string(kLargePayloadSize, 'a'),
+      std::string(kLargePayloadSize, 'b'),
+      std::string(kLargePayloadSize, 'c'),
+  };
+
+  upb_Arena* source_arena = upb_Arena_New();
+  upb_test_ModelWithSubMessages* msg =
+      upb_test_ModelWithSubMessages_new(source_arena);
+  for (int i = 0; i < kNumItems; ++i) {
+    upb_test_ModelWithExtensions* item =
+        upb_test_ModelWithSubMessages_add_items(msg, source_arena);
+    ASSERT_NE(item, nullptr);
+    upb_test_ModelExtension1* ext = upb_test_ModelExtension1_new(source_arena);
+    ASSERT_NE(ext, nullptr);
+    upb_test_ModelExtension1_set_str(
+        ext,
+        upb_StringView_FromDataAndSize(payloads[i].data(), payloads[i].size()));
+    ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+        UPB_UPCAST(item), upb_test_ModelExtension1_model_ext_ext, &ext,
+        source_arena));
+  }
+
+  upb_Arena* dst_arena = upb_Arena_New();
+  upb_test_ModelWithSubMessages* clone =
+      (upb_test_ModelWithSubMessages*)upb_Message_DeepClone(
+          UPB_UPCAST(msg), &upb_0test__ModelWithSubMessages_msg_init,
+          dst_arena);
+  ASSERT_NE(clone, nullptr);
+
+  // Oversized upb_BackAlloc growth blocks (~256 KiB each, ~768 KiB total) must
+  // be compacted rather than retained on dst_arena; dst_arena should only hold
+  // tight copies of the ~393 KiB total payload plus small message overhead.
+  const uintptr_t allocated = upb_Arena_SpaceAllocated(dst_arena, nullptr);
+  EXPECT_LT(allocated, kNumItems * kLargePayloadSize + 32768);
+
+  // Also verify upb_Message_DeepCopy into an existing message.
+  upb_Arena* copy_arena = upb_Arena_New();
+  upb_test_ModelWithSubMessages* copy_dst =
+      upb_test_ModelWithSubMessages_new(copy_arena);
+  ASSERT_TRUE(upb_Message_DeepCopy(UPB_UPCAST(copy_dst), UPB_UPCAST(msg),
+                                   &upb_0test__ModelWithSubMessages_msg_init,
+                                   copy_arena));
+  EXPECT_LT(upb_Arena_SpaceAllocated(copy_arena, nullptr),
+            kNumItems * kLargePayloadSize + 32768);
+
+  upb_Arena_Free(source_arena);
+
+  // Round-trip the clone with an extension registry to verify payload contents.
+  upb_Arena* verify_arena = upb_Arena_New();
+  char* buf = nullptr;
+  size_t size = 0;
+  ASSERT_EQ(
+      upb_Encode(UPB_UPCAST(clone), &upb_0test__ModelWithSubMessages_msg_init,
+                 0, verify_arena, &buf, &size),
+      kUpb_EncodeStatus_Ok);
+  upb_ExtensionRegistry* extreg = upb_ExtensionRegistry_New(verify_arena);
+  ASSERT_NE(extreg, nullptr);
+  ASSERT_EQ(
+      upb_ExtensionRegistry_Add(extreg, upb_test_ModelExtension1_model_ext_ext),
+      kUpb_ExtensionRegistryStatus_Ok);
+  upb_test_ModelWithSubMessages* parsed =
+      upb_test_ModelWithSubMessages_parse_ex(buf, size, extreg, 0,
+                                             verify_arena);
+  ASSERT_NE(parsed, nullptr);
+  size_t item_count = 0;
+  const upb_test_ModelWithExtensions* const* items =
+      upb_test_ModelWithSubMessages_items(parsed, &item_count);
+  ASSERT_EQ(item_count, kNumItems);
+  for (int i = 0; i < kNumItems; ++i) {
+    const upb_test_ModelExtension1* parsed_ext =
+        upb_test_ModelExtension1_model_ext(items[i]);
+    ASSERT_NE(parsed_ext, nullptr);
+    upb_StringView str = upb_test_ModelExtension1_str(parsed_ext);
+    EXPECT_EQ(std::string_view(str.data, str.size), payloads[i]);
+  }
+
+  upb_Arena_Free(verify_arena);
+  upb_Arena_Free(copy_arena);
+  upb_Arena_Free(dst_arena);
+}
+
+// Counts calls routed through `upb_alloc_global` while in scope.
+class ScopedGlobalAllocCounter {
+ public:
+  ScopedGlobalAllocCounter() : saved_func_(upb_alloc_global.func) {
+    UPB_ASSERT(active_ == nullptr);
+    active_ = this;
+    upb_alloc_global.func = &CountingAllocFunc;
+  }
+  ScopedGlobalAllocCounter(const ScopedGlobalAllocCounter&) = delete;
+  ScopedGlobalAllocCounter& operator=(const ScopedGlobalAllocCounter&) = delete;
+  ~ScopedGlobalAllocCounter() {
+    upb_alloc_global.func = saved_func_;
+    active_ = nullptr;
+  }
+
+  size_t count() const { return count_; }
+
+ private:
+  static void* CountingAllocFunc(upb_alloc* alloc, void* ptr, size_t oldsize,
+                                 size_t size, size_t* actual_size) {
+    active_->count_++;
+    return active_->saved_func_(alloc, ptr, oldsize, size, actual_size);
+  }
+
+  static inline ScopedGlobalAllocCounter* active_ = nullptr;
+  upb_alloc_func* saved_func_;
+  size_t count_ = 0;
+};
+
+TEST(GeneratedCode, DeepCloneNonCanonicalExtensionFixedSizeArena) {
+  std::string payload(9000, 'x');
+  upb_Arena* source_arena = upb_Arena_New();
+  upb_test_ModelWithExtensions* msg =
+      upb_test_ModelWithExtensions_new(source_arena);
+  upb_test_ModelExtension1* ext = upb_test_ModelExtension1_new(source_arena);
+  upb_test_ModelExtension1_set_str(
+      ext, upb_StringView_FromDataAndSize(payload.data(), payload.size()));
+  // Add a small trailing unknown field on `ext` so reverse encoding steals an
+  // initial slice from a medium fixed buffer before overflowing on `str`.
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_AddUnknown)(
+      UPB_UPCAST(ext), "\x08\x01", 2, source_arena, kUpb_AddUnknown_Copy));
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext, &ext,
+      source_arena));
+
+  // Fixed-size arena (alloc == nullptr) with insufficient capacity fails
+  // cleanly without touching upb_alloc_global.
+  {
+    ScopedGlobalAllocCounter global_allocs;
+    char small_buf[256];
+    upb_Arena* small_arena =
+        upb_Arena_Init(small_buf, sizeof(small_buf), nullptr);
+    EXPECT_EQ(upb_Message_DeepClone(UPB_UPCAST(msg),
+                                    &upb_0test__ModelWithExtensions_msg_init,
+                                    small_arena),
+              nullptr);
+    upb_Arena_Free(small_arena);
+    EXPECT_EQ(global_allocs.count(), 0u);
+  }
+
+  // Fixed-size arena that has room for the initial steal but overflows mid-
+  // encode aborts cleanly and never touches upb_alloc_global.
+  {
+    ScopedGlobalAllocCounter global_allocs;
+    char medium_buf[2048];
+    upb_Arena* medium_arena =
+        upb_Arena_Init(medium_buf, sizeof(medium_buf), nullptr);
+    EXPECT_EQ(upb_Message_DeepClone(UPB_UPCAST(msg),
+                                    &upb_0test__ModelWithExtensions_msg_init,
+                                    medium_arena),
+              nullptr);
+    upb_Arena_Free(medium_arena);
+    EXPECT_EQ(global_allocs.count(), 0u);
+  }
+
+  // Fixed-size arena (alloc == nullptr) with sufficient capacity (> 8 KiB)
+  // succeeds into fixed_buf with zero calls to upb_alloc_global.
+  char fixed_buf[12288];
+  upb_Arena* fixed_arena =
+      upb_Arena_Init(fixed_buf, sizeof(fixed_buf), nullptr);
+  upb_Message* clone = nullptr;
+  {
+    ScopedGlobalAllocCounter global_allocs;
+    clone = upb_Message_DeepClone(
+        UPB_UPCAST(msg), &upb_0test__ModelWithExtensions_msg_init, fixed_arena);
+    EXPECT_EQ(global_allocs.count(), 0u);
+  }
+  ASSERT_NE(clone, nullptr);
+  upb_Arena_Free(source_arena);
+
+  upb_Arena* verify_arena = upb_Arena_New();
+  char* buf = nullptr;
+  size_t size = 0;
+  ASSERT_EQ(upb_Encode(clone, &upb_0test__ModelWithExtensions_msg_init, 0,
+                       verify_arena, &buf, &size),
+            kUpb_EncodeStatus_Ok);
+  upb_ExtensionRegistry* extreg = upb_ExtensionRegistry_New(verify_arena);
+  ASSERT_NE(extreg, nullptr);
+  ASSERT_EQ(
+      upb_ExtensionRegistry_Add(extreg, upb_test_ModelExtension1_model_ext_ext),
+      kUpb_ExtensionRegistryStatus_Ok);
+  upb_test_ModelWithExtensions* parsed =
+      upb_test_ModelWithExtensions_parse_ex(buf, size, extreg, 0, verify_arena);
+  ASSERT_NE(parsed, nullptr);
+  const upb_test_ModelExtension1* parsed_ext =
+      upb_test_ModelExtension1_model_ext(parsed);
+  ASSERT_NE(parsed_ext, nullptr);
+  upb_StringView str = upb_test_ModelExtension1_str(parsed_ext);
+  EXPECT_EQ(std::string_view(str.data, str.size), payload);
+
+  upb_Arena_Free(verify_arena);
+  upb_Arena_Free(fixed_arena);
+}
+
+struct TrackingAlloc {
+  upb_alloc alloc;
+  int live_blocks = 0;
+  int total_allocs = 0;
+  int max_allocs = -1;
+  bool ran_cleanup = false;
+};
+
+void* TrackingAllocFunc(upb_alloc* alloc, void* ptr, size_t oldsize,
+                        size_t size, size_t* actual_size) {
+  UPB_UNUSED(oldsize);
+  UPB_UNUSED(actual_size);
+  TrackingAlloc* tracking = reinterpret_cast<TrackingAlloc*>(alloc);
+  EXPECT_EQ(alloc->func, &TrackingAllocFunc);
+  EXPECT_FALSE(tracking->ran_cleanup);
+  if (size == 0) {
+    if (ptr != nullptr) {
+      tracking->live_blocks--;
+    }
+    std::free(ptr);
+    return nullptr;
+  }
+  if (tracking->max_allocs >= 0 &&
+      tracking->total_allocs >= tracking->max_allocs) {
+    return nullptr;
+  }
+  void* ret = std::realloc(ptr, size);
+  if (ret != nullptr && ptr == nullptr) {
+    tracking->live_blocks++;
+    tracking->total_allocs++;
+  }
+  return ret;
+}
+
+void TrackingAllocCleanup(upb_alloc* alloc) {
+  TrackingAlloc* tracking = reinterpret_cast<TrackingAlloc*>(alloc);
+  EXPECT_EQ(alloc->cleanup, &TrackingAllocCleanup);
+  EXPECT_EQ(tracking->live_blocks, 0);
+  EXPECT_FALSE(tracking->ran_cleanup);
+  tracking->ran_cleanup = true;
+}
+
+void VerifyDeepCloneNonCanonicalExtensionCustomAlloc(
+    upb_AllocCleanupFunc* cleanup) {
+  std::string small_payload(128, 's');
+  // 10000 B lands in a ~16 KiB standalone growth block (~6.2 KiB slack),
+  // exceeding both the 4 KiB and 25% slack thresholds so compaction triggers.
+  std::string large_payload(10000, 'l');
+
+  upb_Arena* source_arena = upb_Arena_New();
+  upb_test_ModelWithExtensions* msg =
+      upb_test_ModelWithExtensions_new(source_arena);
+  upb_test_ModelExtension1* ext_small =
+      upb_test_ModelExtension1_new(source_arena);
+  upb_test_ModelExtension1_set_str(
+      ext_small, upb_StringView_FromDataAndSize(small_payload.data(),
+                                                small_payload.size()));
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext, &ext_small,
+      source_arena));
+
+  upb_test_ModelExtension2* ext_2 = upb_test_ModelExtension2_new(source_arena);
+  upb_test_ModelExtension2_set_i(ext_2, 42);
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), upb_test_ModelExtension2_model_ext_ext, &ext_2,
+      source_arena));
+
+  upb_test_ModelExtension1* ext_large =
+      upb_test_ModelExtension1_new(source_arena);
+  upb_test_ModelExtension1_set_str(
+      ext_large, upb_StringView_FromDataAndSize(large_payload.data(),
+                                                large_payload.size()));
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext, &ext_large,
+      source_arena));
+
+  TrackingAlloc tracking = {{&TrackingAllocFunc, cleanup}};
+  upb_Arena* dst_arena = upb_Arena_Init(nullptr, 0, &tracking.alloc);
+  ASSERT_NE(dst_arena, nullptr);
+
+  upb_Message* clone = nullptr;
+  {
+    ScopedGlobalAllocCounter global_allocs;
+    clone = upb_Message_DeepClone(
+        UPB_UPCAST(msg), &upb_0test__ModelWithExtensions_msg_init, dst_arena);
+    EXPECT_EQ(global_allocs.count(), 0u);
+  }
+  ASSERT_NE(clone, nullptr);
+  // Growth and compaction allocations must route through `tracking`, free the
+  // oversized growth block before DeepClone returns, and not run dst_arena's
+  // alloc cleanup.
+  EXPECT_FALSE(tracking.ran_cleanup);
+  EXPECT_GT(tracking.live_blocks, 0);
+  EXPECT_GT(tracking.total_allocs, tracking.live_blocks);
+
+  // When the custom allocator denies additional blocks, encoding fails cleanly
+  // without falling back to upb_alloc_global or running cleanup prematurely.
+  {
+    ScopedGlobalAllocCounter global_allocs;
+    TrackingAlloc capped = {{&TrackingAllocFunc, cleanup}};
+    capped.max_allocs = 1;
+    upb_Arena* capped_arena = upb_Arena_Init(nullptr, 0, &capped.alloc);
+    ASSERT_NE(capped_arena, nullptr);
+    EXPECT_EQ(upb_Message_DeepClone(UPB_UPCAST(msg),
+                                    &upb_0test__ModelWithExtensions_msg_init,
+                                    capped_arena),
+              nullptr);
+    EXPECT_EQ(global_allocs.count(), 0u);
+    EXPECT_FALSE(capped.ran_cleanup);
+    upb_Arena_Free(capped_arena);
+    EXPECT_EQ(capped.ran_cleanup, cleanup != nullptr);
+    EXPECT_EQ(capped.live_blocks, 0);
+  }
+
+  upb_Arena_Free(source_arena);
+
+  upb_Arena* verify_arena = upb_Arena_New();
+  char* buf = nullptr;
+  size_t size = 0;
+  ASSERT_EQ(upb_Encode(clone, &upb_0test__ModelWithExtensions_msg_init, 0,
+                       verify_arena, &buf, &size),
+            kUpb_EncodeStatus_Ok);
+  upb_ExtensionRegistry* extreg = upb_ExtensionRegistry_New(verify_arena);
+  ASSERT_NE(extreg, nullptr);
+  ASSERT_EQ(
+      upb_ExtensionRegistry_Add(extreg, upb_test_ModelExtension1_model_ext_ext),
+      kUpb_ExtensionRegistryStatus_Ok);
+  ASSERT_EQ(
+      upb_ExtensionRegistry_Add(extreg, upb_test_ModelExtension2_model_ext_ext),
+      kUpb_ExtensionRegistryStatus_Ok);
+  upb_test_ModelWithExtensions* parsed =
+      upb_test_ModelWithExtensions_parse_ex(buf, size, extreg, 0, verify_arena);
+  ASSERT_NE(parsed, nullptr);
+  const upb_test_ModelExtension1* parsed_ext1 =
+      upb_test_ModelExtension1_model_ext(parsed);
+  ASSERT_NE(parsed_ext1, nullptr);
+  upb_StringView str = upb_test_ModelExtension1_str(parsed_ext1);
+  EXPECT_EQ(std::string_view(str.data, str.size), large_payload);
+  const upb_test_ModelExtension2* parsed_ext2 =
+      upb_test_ModelExtension2_model_ext(parsed);
+  ASSERT_NE(parsed_ext2, nullptr);
+  EXPECT_EQ(upb_test_ModelExtension2_i(parsed_ext2), 42);
+  upb_Arena_Free(verify_arena);
+
+  upb_Arena_Free(dst_arena);
+  EXPECT_EQ(tracking.ran_cleanup, cleanup != nullptr);
+  EXPECT_EQ(tracking.live_blocks, 0);
+}
+
+TEST(GeneratedCode, DeepCloneNonCanonicalExtensionCustomAllocCleanup) {
+  VerifyDeepCloneNonCanonicalExtensionCustomAlloc(&TrackingAllocCleanup);
+}
+
+TEST(GeneratedCode, DeepCloneNonCanonicalExtensionCustomAllocNoCleanup) {
+  VerifyDeepCloneNonCanonicalExtensionCustomAlloc(nullptr);
+}
+
+TEST(GeneratedCode, DeepCloneNonCanonicalExtensionOutOfMemory) {
+  if (!upb_AllocationCount_IsAvailable()) {
+    GTEST_SKIP() << "Allocation count fault injection not available.";
+  }
+
+  std::string small_payload(64, 'a');
+  std::string large_payload(10000, 'b');
+  upb_Arena* source_arena = upb_Arena_New();
+  upb_test_ModelWithExtensions* msg =
+      upb_test_ModelWithExtensions_new(source_arena);
+
+  upb_test_ModelExtension1* ext1 = upb_test_ModelExtension1_new(source_arena);
+  upb_test_ModelExtension1_set_str(
+      ext1, upb_StringView_FromDataAndSize(small_payload.data(),
+                                           small_payload.size()));
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext, &ext1,
+      source_arena));
+
+  upb_test_ModelExtension1* ext2 = upb_test_ModelExtension1_new(source_arena);
+  upb_test_ModelExtension1_set_str(
+      ext2, upb_StringView_FromDataAndSize(large_payload.data(),
+                                           large_payload.size()));
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext, &ext2,
+      source_arena));
+
+  auto run_clone = [&](uintptr_t* space_allocated = nullptr) -> bool {
+    upb_Arena* dst_arena = upb_Arena_New();
+    if (dst_arena == nullptr) return false;
+    upb_Message* clone = upb_Message_DeepClone(
+        UPB_UPCAST(msg), &upb_0test__ModelWithExtensions_msg_init, dst_arena);
+    if (clone != nullptr && space_allocated != nullptr) {
+      *space_allocated = upb_Arena_SpaceAllocated(dst_arena, nullptr);
+    }
+    upb_Arena_Free(dst_arena);
+    return clone != nullptr;
+  };
+
+  upb_AllocationCount_Reset();
+  uintptr_t compacted_space = 0;
+  ASSERT_TRUE(run_clone(&compacted_space));
+  const size_t total_allocations = upb_AllocationCount_Get();
+  EXPECT_GT(total_allocations, 0u);
+
+  // Compaction is best-effort: failing the single compaction allocation must
+  // succeed while retaining the larger growth block, and every other allocation
+  // failure must return nullptr.
+  size_t fallback_successes = 0;
+  for (size_t i = 0; i < total_allocations; ++i) {
+    upb_AllocationCount_Reset();
+    upb_AllocationCount_FailOn(i);
+    uintptr_t space = 0;
+    if (run_clone(&space)) {
+      fallback_successes++;
+      EXPECT_GT(space, compacted_space) << "at alloc " << i;
+    }
+  }
+  EXPECT_EQ(fallback_successes, 1u);
+  upb_AllocationCount_Reset();
+  upb_Arena_Free(source_arena);
 }
 
 }  // namespace

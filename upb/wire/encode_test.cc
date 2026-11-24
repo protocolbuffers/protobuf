@@ -11,9 +11,11 @@
 #include <stddef.h>
 
 #include <cstdint>
+#include <cstdlib>
 
 #include <gtest/gtest.h>
 #include "upb/base/upcast.h"
+#include "upb/mem/alloc.h"
 #include "upb/mem/arena.h"
 #include "upb/message/array.h"
 #include "upb/message/internal/accessors.h"
@@ -811,6 +813,299 @@ TEST(EncodeTest, EncodeMessageSetNullItemAtZeroRemainingDepth) {
   }
 
   upb_Arena_Free(arena);
+}
+
+struct CountingAlloc {
+  upb_alloc alloc;
+  size_t allocs = 0;
+  size_t frees = 0;
+  size_t live = 0;
+  size_t extra_pad = 0;
+  bool fail_next = false;
+  bool round_up_pow2 = false;
+};
+
+void* CountingAllocFunc(upb_alloc* alloc, void* ptr, size_t oldsize,
+                        size_t size, size_t* actual_size) {
+  UPB_UNUSED(oldsize);
+  auto* state = reinterpret_cast<CountingAlloc*>(alloc);
+  if (size == 0) {
+    if (ptr != nullptr) {
+      state->frees++;
+      state->live--;
+    }
+    std::free(ptr);
+    return nullptr;
+  }
+  if (state->fail_next) {
+    state->fail_next = false;
+    return nullptr;
+  }
+  size_t alloc_size = size + state->extra_pad;
+  if (state->round_up_pow2) {
+    alloc_size = 1;
+    while (alloc_size < size) alloc_size <<= 1;
+  }
+  void* ret = std::realloc(ptr, alloc_size);
+  if (ret != nullptr) {
+    if (ptr == nullptr) {
+      state->allocs++;
+      state->live++;
+    }
+    if (actual_size != nullptr) {
+      *actual_size = alloc_size;
+    }
+  }
+  return ret;
+}
+
+void FillPattern(char* buf, size_t size) {
+  for (size_t i = 0; i < size; ++i) {
+    buf[i] = static_cast<char>((i * 31 + 7) & 0xff);
+  }
+}
+
+void ExpectPattern(const char* buf, size_t size) {
+  for (size_t i = 0; i < size; ++i) {
+    ASSERT_EQ(buf[i], static_cast<char>((i * 31 + 7) & 0xff)) << "at " << i;
+  }
+}
+
+TEST(EncodeTest, BackAllocFinishCompactEmptyAndNonStandalone) {
+  CountingAlloc state = {{&CountingAllocFunc, nullptr}};
+  upb_Arena* arena = upb_Arena_Init(nullptr, 8192, &state.alloc);
+  ASSERT_NE(arena, nullptr);
+
+  // Empty BackAlloc (never reserved).
+  {
+    upb_BackAlloc ba;
+    char* ptr = upb_BackAlloc_Init(&ba, arena);
+    char* orig = ptr;
+    const size_t allocs_before = state.allocs;
+    const size_t frees_before = state.frees;
+    EXPECT_EQ(upb_BackAlloc_FinishCompact(&ba, &ptr), 0u);
+    EXPECT_EQ(ptr, orig);
+    EXPECT_EQ(state.allocs, allocs_before);
+    EXPECT_EQ(state.frees, frees_before);
+  }
+
+  // Non-standalone stolen block with >= 4 KiB slack is returned to the arena
+  // without copying or allocating.
+  {
+    upb_BackAlloc ba;
+    char* ptr = upb_BackAlloc_Init(&ba, arena);
+    ptr = upb_BackAlloc_Reserve(&ba, ptr, 100);
+    ASSERT_NE(ptr, nullptr);
+    ASSERT_FALSE(ba.standalone);
+    ASSERT_GE(static_cast<size_t>(ptr - ba.buf), 4096u);
+    FillPattern(ptr, 100);
+    char* orig = ptr;
+    const size_t allocs_before = state.allocs;
+    const size_t frees_before = state.frees;
+    EXPECT_EQ(upb_BackAlloc_FinishCompact(&ba, &ptr), 100u);
+    EXPECT_EQ(ptr, orig);
+    EXPECT_EQ(state.allocs, allocs_before);
+    EXPECT_EQ(state.frees, frees_before);
+    ExpectPattern(ptr, 100);
+    // Unused prefix was returned to the arena.
+    EXPECT_NE(upb_Arena_Malloc(arena, 4096), nullptr);
+    EXPECT_EQ(state.allocs, allocs_before);
+  }
+
+  upb_Arena_Free(arena);
+  EXPECT_EQ(state.live, 0u);
+}
+
+TEST(EncodeTest, BackAllocFinishCompactOrganicBlockDoesNotRelocate) {
+  CountingAlloc state = {{&CountingAllocFunc, nullptr}};
+  // Start with a 4 KiB initial block and exhaust it so the next small
+  // BackAlloc reservation allocates a standalone organic growth block
+  // (~8 KiB, !one_off) with >= 4 KiB of slack.
+  upb_Arena* arena = upb_Arena_Init(nullptr, 4096, &state.alloc);
+  ASSERT_NE(arena, nullptr);
+  ASSERT_NE(upb_Arena_Malloc(arena, 3900), nullptr);
+
+  constexpr size_t kSize = 300;
+  upb_BackAlloc ba;
+  char* ptr = upb_BackAlloc_Init(&ba, arena);
+  ptr = upb_BackAlloc_Reserve(&ba, ptr, kSize);
+  ASSERT_NE(ptr, nullptr);
+  ASSERT_TRUE(ba.standalone);
+  ASSERT_FALSE(ba.one_off);
+  const size_t slack = static_cast<size_t>(ptr - ba.buf);
+  ASSERT_GE(slack, 4096u);
+  ASSERT_GE(slack, kSize / 4);
+  FillPattern(ptr, kSize);
+
+  char* orig = ptr;
+  const size_t allocs_before = state.allocs;
+  const size_t frees_before = state.frees;
+  EXPECT_EQ(upb_BackAlloc_FinishCompact(&ba, &ptr), kSize);
+  EXPECT_EQ(ptr, orig);
+  EXPECT_EQ(state.allocs, allocs_before);
+  EXPECT_EQ(state.frees, frees_before);
+  ExpectPattern(ptr, kSize);
+  // Unused prefix of the organic block was handed to the arena for reuse.
+  EXPECT_NE(upb_Arena_Malloc(arena, 4000), nullptr);
+  EXPECT_EQ(state.allocs, allocs_before);
+
+  upb_Arena_Free(arena);
+  EXPECT_EQ(state.live, 0u);
+}
+
+TEST(EncodeTest, BackAllocFinishCompactBelowMinSlackDoesNotRelocate) {
+  CountingAlloc state = {{&CountingAllocFunc, nullptr}};
+  upb_Arena* arena = upb_Arena_Init(nullptr, 0, &state.alloc);
+  ASSERT_NE(arena, nullptr);
+
+  // 12288 B lands in a 16256 B (16384 - 128) standalone block: slack is 3968 B,
+  // which satisfies slack >= size / 4 (3072 B) but is below the 4096 B floor.
+  constexpr size_t kSize = 12288;
+  upb_BackAlloc ba;
+  char* ptr = upb_BackAlloc_Init(&ba, arena);
+  ptr = upb_BackAlloc_Reserve(&ba, ptr, kSize);
+  ASSERT_NE(ptr, nullptr);
+  ASSERT_TRUE(ba.standalone);
+  ASSERT_TRUE(ba.one_off);
+  const size_t slack = static_cast<size_t>(ptr - ba.buf);
+  ASSERT_LT(slack, 4096u);
+  ASSERT_GE(slack, kSize / 4);
+  FillPattern(ptr, kSize);
+
+  char* orig = ptr;
+  const size_t allocs_before = state.allocs;
+  const size_t frees_before = state.frees;
+  EXPECT_EQ(upb_BackAlloc_FinishCompact(&ba, &ptr), kSize);
+  EXPECT_EQ(ptr, orig);
+  EXPECT_EQ(state.allocs, allocs_before);
+  EXPECT_EQ(state.frees, frees_before);
+  ExpectPattern(ptr, kSize);
+
+  upb_Arena_Free(arena);
+  EXPECT_EQ(state.live, 0u);
+}
+
+TEST(EncodeTest, BackAllocFinishCompactBelowRelativeSlackDoesNotRelocate) {
+  CountingAlloc state = {{&CountingAllocFunc, nullptr}};
+  upb_Arena* arena = upb_Arena_Init(nullptr, 0, &state.alloc);
+  ASSERT_NE(arena, nullptr);
+
+  // 60000 B lands in a 65408 B (65536 - 128) standalone block: slack is 5408 B,
+  // which is >= 4096 B but below size / 4 (15000 B).
+  constexpr size_t kSize = 60000;
+  upb_BackAlloc ba;
+  char* ptr = upb_BackAlloc_Init(&ba, arena);
+  ptr = upb_BackAlloc_Reserve(&ba, ptr, kSize);
+  ASSERT_NE(ptr, nullptr);
+  ASSERT_TRUE(ba.standalone);
+  ASSERT_TRUE(ba.one_off);
+  const size_t slack = static_cast<size_t>(ptr - ba.buf);
+  ASSERT_GE(slack, 4096u);
+  ASSERT_LT(slack, kSize / 4);
+  FillPattern(ptr, kSize);
+
+  char* orig = ptr;
+  const size_t allocs_before = state.allocs;
+  const size_t frees_before = state.frees;
+  EXPECT_EQ(upb_BackAlloc_FinishCompact(&ba, &ptr), kSize);
+  EXPECT_EQ(ptr, orig);
+  EXPECT_EQ(state.allocs, allocs_before);
+  EXPECT_EQ(state.frees, frees_before);
+  ExpectPattern(ptr, kSize);
+
+  upb_Arena_Free(arena);
+  EXPECT_EQ(state.live, 0u);
+}
+
+TEST(EncodeTest, BackAllocFinishCompactAboveThresholdRelocates) {
+  CountingAlloc state = {{&CountingAllocFunc, nullptr}};
+  // Non-zero extra_pad with an unaligned size exercises tail poisoning when
+  // the allocator returns slightly more than requested.
+  state.extra_pad = 32;
+  upb_Arena* arena = upb_Arena_Init(nullptr, 0, &state.alloc);
+  ASSERT_NE(arena, nullptr);
+
+  constexpr size_t kSize = 35001;
+  upb_BackAlloc ba;
+  char* ptr = upb_BackAlloc_Init(&ba, arena);
+  ptr = upb_BackAlloc_Reserve(&ba, ptr, kSize);
+  ASSERT_NE(ptr, nullptr);
+  ASSERT_TRUE(ba.standalone);
+  ASSERT_TRUE(ba.one_off);
+  const size_t slack = static_cast<size_t>(ptr - ba.buf);
+  ASSERT_GE(slack, 4096u);
+  ASSERT_GE(slack, kSize / 4);
+  FillPattern(ptr, kSize);
+
+  const size_t allocs_before = state.allocs;
+  const size_t frees_before = state.frees;
+  EXPECT_EQ(upb_BackAlloc_FinishCompact(&ba, &ptr), kSize);
+  EXPECT_EQ(state.allocs, allocs_before + 1);
+  EXPECT_EQ(state.frees, frees_before + 1);
+  EXPECT_LT(upb_Arena_SpaceAllocated(arena, nullptr), 40000u);
+  ExpectPattern(ptr, kSize);
+
+  upb_Arena_Free(arena);
+  EXPECT_EQ(state.live, 0u);
+}
+
+TEST(EncodeTest, BackAllocFinishCompactPowerOfTwoAllocKeepsOriginalBlock) {
+  CountingAlloc state = {{&CountingAllocFunc, nullptr}};
+  state.round_up_pow2 = true;
+  upb_Arena* arena = upb_Arena_Init(nullptr, 0, &state.alloc);
+  ASSERT_NE(arena, nullptr);
+
+  // Both 65408 + header and 35000 + header round up to 65536 B, so the
+  // compaction allocation does not shrink the block and must be discarded.
+  constexpr size_t kSize = 35000;
+  upb_BackAlloc ba;
+  char* ptr = upb_BackAlloc_Init(&ba, arena);
+  ptr = upb_BackAlloc_Reserve(&ba, ptr, kSize);
+  ASSERT_NE(ptr, nullptr);
+  ASSERT_TRUE(ba.standalone);
+  FillPattern(ptr, kSize);
+
+  char* orig = ptr;
+  const size_t allocs_before = state.allocs;
+  const size_t frees_before = state.frees;
+  EXPECT_EQ(upb_BackAlloc_FinishCompact(&ba, &ptr), kSize);
+  EXPECT_EQ(ptr, orig);
+  EXPECT_EQ(state.allocs, allocs_before + 1);
+  EXPECT_EQ(state.frees, frees_before + 1);
+  EXPECT_GE(upb_Arena_SpaceAllocated(arena, nullptr), 65536u);
+  ExpectPattern(ptr, kSize);
+
+  upb_Arena_Free(arena);
+  EXPECT_EQ(state.live, 0u);
+}
+
+TEST(EncodeTest, BackAllocFinishCompactAllocFailureKeepsOriginalBlock) {
+  CountingAlloc state = {{&CountingAllocFunc, nullptr}};
+  upb_Arena* arena = upb_Arena_Init(nullptr, 0, &state.alloc);
+  ASSERT_NE(arena, nullptr);
+
+  constexpr size_t kSize = 35000;
+  upb_BackAlloc ba;
+  char* ptr = upb_BackAlloc_Init(&ba, arena);
+  ptr = upb_BackAlloc_Reserve(&ba, ptr, kSize);
+  ASSERT_NE(ptr, nullptr);
+  ASSERT_TRUE(ba.standalone);
+  FillPattern(ptr, kSize);
+
+  char* orig = ptr;
+  const size_t allocs_before = state.allocs;
+  const size_t frees_before = state.frees;
+  state.fail_next = true;
+  EXPECT_EQ(upb_BackAlloc_FinishCompact(&ba, &ptr), kSize);
+  EXPECT_FALSE(state.fail_next);
+  EXPECT_EQ(ptr, orig);
+  EXPECT_EQ(state.allocs, allocs_before);
+  EXPECT_EQ(state.frees, frees_before);
+  EXPECT_GE(upb_Arena_SpaceAllocated(arena, nullptr), 65408u);
+  ExpectPattern(ptr, kSize);
+
+  upb_Arena_Free(arena);
+  EXPECT_EQ(state.live, 0u);
 }
 
 }  // namespace

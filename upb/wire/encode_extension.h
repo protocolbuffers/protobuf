@@ -29,6 +29,12 @@ UPB_NODISCARD upb_EncodeStatus
 upb_EncodeExtension(const struct upb_AuxField* ext, struct upb_Arena* arena,
                     upb_StringView* view, int encode_options);
 
+// Like upb_EncodeExtension, but compacts oversized one-off upb_BackAlloc
+// growth blocks before attaching them to `arena`.
+UPB_NODISCARD upb_EncodeStatus UPB_PRIVATE(_upb_EncodeExtensionCompact)(
+    const struct upb_AuxField* ext, struct upb_Arena* arena,
+    upb_StringView* view, int encode_options);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
