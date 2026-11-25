@@ -16,7 +16,7 @@ that we can assume has been thoroughly reviewed.  There are no additional
 security concerns here and these jobs can be given highly privileged access to
 our internal resources and caches.
 
-- **Pre-submit tests from a branch** (`push_request`): These are run over
+- **Pre-submit tests from a branch** (`pull_request`): These are run over
 every PR as changes are made.  Since they are coming from branches in our
 repository, they have secret access by default and can also be given highly
 privileged access.  However, we expect *many* of these events per change,
