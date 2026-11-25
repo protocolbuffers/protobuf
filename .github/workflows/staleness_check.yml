@@ -24,7 +24,7 @@ jobs:
   test:
     name: Test staleness
     runs-on: ubuntu-26.04
-    if: ${{ github.event.repository.full_name == 'protocolbuffers/protobuf' }}
+    if: ${{ github.repository_owner == 'protocolbuffers' }}
     steps:
       - name: Checkout
         uses: protocolbuffers/protobuf-ci/checkout@v7
