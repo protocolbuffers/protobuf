@@ -100,10 +100,51 @@ struct MemoryAlignImpl {
     return reinterpret_cast<T*>((intptr + align() - 1) & ~(align() - 1));
   }
 
+  template <typename T>
+  T* Floor(T* ptr) const {
+    return reinterpret_cast<T*>(Floor(reinterpret_cast<uintptr_t>(ptr)));
+  }
+
   constexpr size_t CeilDefaultAligned(size_t n) const;
 
   template <typename T>
   T* CeilDefaultAligned(T* ptr) const;
+
+  constexpr size_t ModDefaultAligned(size_t n) const;
+
+  template <typename T>
+  size_t ModDefaultAligned(T* ptr) const;
+
+  // Returns the number of bytes that must be added to the default-aligned `n`
+  // to make it aligned, i.e. `Ceil(n) - n`.
+  constexpr size_t PaddingFor(size_t n) const {
+    //   Ceil(n) - n
+    // = Mod(-n)
+    // = Mod(~n + 1).
+    // Note: since `n` is default-aligned, so is `~n + 1`.
+    return ModDefaultAligned(~n + 1);
+  }
+
+  template <typename T>
+  size_t PaddingFor(T* ptr) const {
+    return PaddingFor(reinterpret_cast<uintptr_t>(ptr));
+  }
+
+  // Rounds `ptr` up to the nearest `align` boundary, or returns `limit` if that
+  // boundary is past `limit`. Unlike `std::min(Ceil(ptr), limit)`, this never
+  // overflows. Requires `ptr <= limit`, and
+  // `ArenaAlignDefault{}.IsAligned(ptr)`.
+  template <typename T>
+  T* CeilOrLimit(T* ptr, T* limit) const {
+    ABSL_DCHECK_LE(ptr, limit);
+    // Compute in bytes, whatever the type of `T`.
+    const uintptr_t ptr_val = reinterpret_cast<uintptr_t>(ptr);
+    const uintptr_t limit_val = reinterpret_cast<uintptr_t>(limit);
+    const size_t padding = PaddingFor(ptr_val);
+    return padding >= limit_val - ptr_val
+               ? limit
+               : reinterpret_cast<T*>(ptr_val + padding);
+  }
 
   // Address sanitizer enabled alignment check
   template <typename T>
@@ -126,6 +167,28 @@ struct ArenaAlignDefault : MemoryAlignImpl<std::integral_constant<size_t, 8>> {
   constexpr T* CeilDefaultAligned(T* ptr) const {
     ABSL_DCHECK(IsAligned(ptr));
     return ptr;
+  }
+
+  constexpr size_t ModDefaultAligned(size_t n) const {
+    ABSL_DCHECK(IsAligned(n));
+    return 0;
+  }
+
+  template <typename T>
+  constexpr size_t ModDefaultAligned(T* ptr) const {
+    ABSL_DCHECK(IsAligned(ptr));
+    return 0;
+  }
+
+  constexpr size_t PaddingFor(size_t n) const {
+    ABSL_DCHECK(IsAligned(n));
+    return 0;
+  }
+
+  template <typename T>
+  constexpr size_t PaddingFor(T* ptr) const {
+    ABSL_DCHECK(IsAligned(ptr));
+    return 0;
   }
 };
 
@@ -164,6 +227,18 @@ template <typename T>
 inline T* MemoryAlignImpl<AlignT>::CeilDefaultAligned(T* ptr) const {
   ABSL_DCHECK(ArenaAlignDefault{}.IsAligned(ptr));
   return Ceil(ptr);
+}
+
+template <typename AlignT>
+constexpr size_t MemoryAlignImpl<AlignT>::ModDefaultAligned(size_t n) const {
+  ABSL_DCHECK(ArenaAlignDefault{}.IsAligned(n));
+  return n & (align() - 1);
+}
+
+template <typename AlignT>
+template <typename T>
+inline size_t MemoryAlignImpl<AlignT>::ModDefaultAligned(T* ptr) const {
+  return ModDefaultAligned(reinterpret_cast<uintptr_t>(ptr));
 }
 
 }  // namespace internal

@@ -73,7 +73,10 @@ void InitializeMessageValue(void* raw_ptr,
                             std::unique_ptr<MessageLite> prototype,
                             Arena* arena) {
   MessageLite* new_msg =
-      internal::GetClassData(*prototype)->PlacementNew(raw_ptr, arena);
+      internal::GetClassData(*prototype)
+          ->PlacementNew(
+              raw_ptr, internal::ArenaBundle{
+                           arena, internal::EncodedArenaAlignment::NoArena()});
   // If we are working with a full (non-lite) heap-allocated proto, we
   // reflectively swap the value into place. Otherwise, we perform a copy.
   if constexpr (kHasFullRuntime) {

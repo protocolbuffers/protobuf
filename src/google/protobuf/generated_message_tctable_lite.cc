@@ -28,6 +28,8 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/arenastring.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/generated_enum_util.h"
@@ -3120,7 +3122,8 @@ PROTOBUF_NOINLINE const char* TcParser::MpMap(PROTOBUF_TC_PARAM_DECL) {
         absl::Overload{
             [&](std::string* str) { Arena::CreateInArenaStorage(str, arena); },
             [&](MessageLite* msg) {
-              aux[1].class_data()->PlacementNew(msg, arena);
+              aux[1].class_data()->PlacementNew(
+                  msg, {arena, EncodedArenaAlignment::NoArena()});
             },
             // Already initialized above. Do nothing here.
             [](void*) {},
