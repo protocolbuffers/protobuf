@@ -13,6 +13,8 @@
 #include <string>
 
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/field_with_arena.h"
 #include "google/protobuf/generated_message_tctable_decl.h"
@@ -45,20 +47,20 @@ extern ImplicitWeakMessageDefaultType implicit_weak_message_globals alignas(
 // message type does not get linked into the binary.
 class PROTOBUF_EXPORT ImplicitWeakMessage final : public MessageLite {
  public:
-  ImplicitWeakMessage() : ImplicitWeakMessage(nullptr) {}
+  ImplicitWeakMessage() : ImplicitWeakMessage(ArenaBundle::NoArena()) {}
   explicit constexpr ImplicitWeakMessage(ConstantInitialized);
   ImplicitWeakMessage(const ImplicitWeakMessage&) = delete;
   ImplicitWeakMessage& operator=(const ImplicitWeakMessage&) = delete;
 
   // Arena enabled constructors: for internal use only.
-  ImplicitWeakMessage(internal::InternalVisibility, Arena* arena)
-      : ImplicitWeakMessage(arena) {}
+  ImplicitWeakMessage(internal::InternalVisibility, ArenaBundle arena_bundle)
+      : ImplicitWeakMessage(arena_bundle) {}
 
   // TODO: make this constructor private
-  explicit ImplicitWeakMessage(Arena* arena)
-      : MessageLite(arena, MessageGlobalsBase::GetClassData(
-                               &implicit_weak_message_globals)),
-        data_(Arena::Create<std::string>(arena)) {}
+  explicit ImplicitWeakMessage(ArenaBundle arena_bundle)
+      : MessageLite(arena_bundle, MessageGlobalsBase::GetClassData(
+                                      &implicit_weak_message_globals)),
+        data_(Arena::Create<std::string>(arena_bundle.arena)) {}
 
   ~ImplicitWeakMessage() PROTOBUF_FINAL { delete data_; }
 

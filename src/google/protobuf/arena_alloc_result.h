@@ -8,6 +8,9 @@
 #ifndef GOOGLE_PROTOBUF_ARENA_ALLOC_RESULT_H__
 #define GOOGLE_PROTOBUF_ARENA_ALLOC_RESULT_H__
 
+#include "absl/base/attributes.h"
+#include "google/protobuf/arena_seed.h"
+
 // Must be included last.
 #include "google/protobuf/port_def.inc"
 
@@ -23,6 +26,22 @@ struct AllocationResult {
 // The result of a message allocation from an arena.
 struct MessageAllocationResult {
   void* PROTOBUF_NULLABLE ptr;
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  EncodedArenaAlignment encoded_arena_alignment;
+#else
+  ABSL_ATTRIBUTE_NO_UNIQUE_ADDRESS EncodedArenaAlignment
+      encoded_arena_alignment = EncodedArenaAlignment::NoArena();
+#endif
+};
+
+struct ArenaBundle {
+  Arena* PROTOBUF_NULLABLE arena;
+  ABSL_ATTRIBUTE_NO_UNIQUE_ADDRESS EncodedArenaAlignment
+      encoded_arena_alignment;
+
+  static constexpr ArenaBundle NoArena() {
+    return ArenaBundle{nullptr, EncodedArenaAlignment::NoArena()};
+  }
 };
 
 }  // namespace internal

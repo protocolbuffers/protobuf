@@ -14,6 +14,7 @@
 #include <numeric>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <type_traits>
 
 #include "absl/base/attributes.h"
@@ -28,6 +29,8 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/arenastring.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/generated_enum_util.h"
@@ -3089,7 +3092,14 @@ PROTOBUF_NOINLINE const char* TcParser::MpMap(PROTOBUF_TC_PARAM_DECL) {
   size_t node_count = 0;
 
   while (true) {
-    NodeBase* node = map.AllocNode(arena);
+    NodeBase* node;
+    EncodedArenaAlignment arena_alignment = EncodedArenaAlignment::NoArena();
+    if (map.type_info().value_type_kind() ==
+        UntypedMapBase::TypeKind::kMessage) {
+      std::tie(node, arena_alignment) = map.AllocMessageValuedNode(arena);
+    } else {
+      node = map.AllocNode(arena);
+    }
 
     char* const node_end =
         reinterpret_cast<char*>(node) + map.type_info().node_size;
@@ -3120,7 +3130,7 @@ PROTOBUF_NOINLINE const char* TcParser::MpMap(PROTOBUF_TC_PARAM_DECL) {
         absl::Overload{
             [&](std::string* str) { Arena::CreateInArenaStorage(str, arena); },
             [&](MessageLite* msg) {
-              aux[1].class_data()->PlacementNew(msg, arena);
+              aux[1].class_data()->PlacementNew(msg, {arena, arena_alignment});
             },
             // Already initialized above. Do nothing here.
             [](void*) {},

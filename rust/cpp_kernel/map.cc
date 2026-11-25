@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <new>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -22,6 +21,7 @@
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/message_traits.h"
+#include "google/protobuf/port.h"
 #include "rust/cpp_kernel/strings.h"
 
 namespace google {
@@ -69,48 +69,60 @@ absl::string_view AsViewType(PtrAndLen key) { return key.AsStringView(); }
 
 constexpr bool kHasFullRuntime = true;
 
-void InitializeMessageValue(void* raw_ptr,
-                            std::unique_ptr<MessageLite> prototype,
-                            Arena* arena) {
-  MessageLite* new_msg =
-      internal::GetClassData(*prototype)->PlacementNew(raw_ptr, arena);
+template <typename Key>
+internal::NodeBase* InsertMessageValue(KeyMap<Key>* map_base, Key key,
+                                       FfiMapValue value) {
+  auto prototype = absl::WrapUnique(value.message);
+  const auto* class_data = internal::GetClassData(*prototype);
+
+  Arena* arena = map_base->arena();
+  auto [node, arena_alignment] =
+      internal::RustMapHelper::AllocMessageValuedNode(arena, map_base,
+                                                      AsViewType(key));
+
+  auto* msg = map_base->template GetValue<MessageLite>(node);
+
+  class_data->PlacementNew(msg, {arena, arena_alignment});
   // If we are working with a full (non-lite) heap-allocated proto, we
   // reflectively swap the value into place. Otherwise, we perform a copy.
   if constexpr (kHasFullRuntime) {
     if (arena == nullptr) {
-      if (auto* full_msg = DynamicCastMessage<Message>(new_msg)) {
+      if (auto* full_msg = DynamicCastMessage<Message>(msg)) {
         full_msg->GetReflection()->Swap(
             full_msg, DynamicCastMessage<Message>(prototype.get()));
-        return;
+        return node;
       }
     }
   }
-  new_msg->CheckTypeAndMergeFrom(*prototype);
+  msg->CheckTypeAndMergeFrom(*prototype);
+
+  return node;
 }
 
 template <typename Key>
 bool Insert(internal::UntypedMapBase* m, Key key, FfiMapValue value) {
-  Arena* arena = m->arena();
   auto* map_base = static_cast<KeyMap<Key>*>(m);
-  internal::NodeBase* node =
-      internal::RustMapHelper::AllocNode(map_base, AsViewType(key));
+  internal::NodeBase* node;
+  if (value.tag == FfiMapValueTag::kMessage) {
+    node = InsertMessageValue(map_base, key, value);
+  } else {
+    Arena* arena = m->arena();
+    node = internal::RustMapHelper::AllocNode(arena, map_base, AsViewType(key));
 
-  m->VisitValue(node, absl::Overload{
-                          [&](bool* v) { *v = value.b; },
-                          [&](uint32_t* v) { *v = value.u32; },
-                          [&](uint64_t* v) { *v = value.u64; },
-                          [&](float* v) { *v = value.f32; },
-                          [&](double* v) { *v = value.f64; },
-                          [&](std::string* str) {
-                            new (str) std::string(std::move(*value.s));
-                            if (arena != nullptr) arena->OwnDestructor(str);
-                            delete value.s;
-                          },
-                          [&](MessageLite* msg) {
-                            InitializeMessageValue(
-                                msg, absl::WrapUnique(value.message), arena);
-                          },
-                      });
+    m->VisitValue(node, absl::Overload{
+                            [&](bool* v) { *v = value.b; },
+                            [&](uint32_t* v) { *v = value.u32; },
+                            [&](uint64_t* v) { *v = value.u64; },
+                            [&](float* v) { *v = value.f32; },
+                            [&](double* v) { *v = value.f64; },
+                            [&](std::string* str) {
+                              new (str) std::string(std::move(*value.s));
+                              if (arena != nullptr) arena->OwnDestructor(str);
+                              delete value.s;
+                            },
+                            [&](MessageLite* msg) { internal::Unreachable(); },
+                        });
+  }
 
   return internal::RustMapHelper::InsertOrReplaceNode(map_base, node);
 }

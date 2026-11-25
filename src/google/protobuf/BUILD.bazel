@@ -562,7 +562,9 @@ cc_library(
     hdrs = ["arena_alloc_result.h"],
     strip_include_prefix = "/src",
     deps = [
+        ":arena_seed",
         ":port",
+        "@abseil-cpp//absl/base:core_headers",
     ],
 )
 
@@ -571,7 +573,10 @@ cc_library(
     hdrs = ["arena_seed.h"],
     strip_include_prefix = "/src",
     deps = [
+        ":memory_align",
         ":port",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/numeric:bits",
     ],
 )
 
@@ -1901,6 +1906,7 @@ cc_library(
     visibility = ["//:__subpackages__"],
     deps = [
         ":arena",
+        ":arena_alloc_result",
         ":cc_lite_test_protos",
         ":port",
         "//src/google/protobuf/io",
@@ -2022,6 +2028,7 @@ cc_test(
         ":arena_alloc_result",
         ":arena_allocation_policy",
         ":arena_cleanup",
+        ":arena_seed",
         ":cc_test_protos",
         ":lite_test_util",
         ":memory_align",
@@ -2030,6 +2037,7 @@ cc_test(
         ":protobuf_lite",
         ":test_util",
         "//src/google/protobuf/io",
+        "//src/google/protobuf/testing:protobuf_test",
         "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:flat_hash_set",
@@ -2068,6 +2076,7 @@ cc_test(
     deps = [
         ":arena",
         ":arena_allocation_policy",
+        ":arena_seed",
         ":port",
         ":protobuf",
         "//src/google/protobuf/stubs",

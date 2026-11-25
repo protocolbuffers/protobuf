@@ -13,17 +13,17 @@
 #include <string>
 #include <type_traits>
 
-#include "google/protobuf/message_traits.h"
-
 #include "absl/functional/overload.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/map.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/raw_ptr.h"
 #include "google/protobuf/repeated_ptr_field.h"
@@ -66,8 +66,11 @@ void MapFieldBase::MergeFromCrossFactory(Arena* arena,
   const ClassData* class_data =
       GetClassData(GetMapEntryValuePrototype(*GetPrototype()));
   MutableMap()->MergeFromImpl(
-      arena, other.GetMap(), [&](void* out, const MessageLite& in) {
-        DownCastMessage<Message>(class_data->PlacementNew(out, arena))
+      arena, other.GetMap(),
+      [&](void* out, const MessageLite& in,
+          EncodedArenaAlignment arena_alignment) {
+        DownCastMessage<Message>(
+            class_data->PlacementNew(out, {arena, arena_alignment}))
             ->MergeFrom(DownCastMessage<Message>(in));
       });
 }
@@ -592,14 +595,25 @@ absl::StatusOr<GenericMapRef::InsertResult> GenericMapRef::try_emplace(
   }
 
   Arena* arena = map_->arena();
-  auto* node = map_->AllocNode(arena);
-  map_->VisitValue(node, [&](auto* v) { InitializeKeyValue(v); });
+  internal::NodeBase* node;
+  if (value_type_ == FieldDescriptor::CPPTYPE_MESSAGE) {
+    auto result = map_->AllocMessageValuedNode(arena);
+    node = result.first;
+    auto* value = map_->GetValue<MessageLite>(node);
+    InitializeKeyValue(arena, value, result.second);
+  } else {
+    node = map_->AllocNode(arena);
+    map_->VisitValue(node, absl::Overload{
+                               [&](MessageLite* v) { internal::Unreachable(); },
+                               [&](auto* v) { InitializeKeyValue(arena, v); },
+                           });
+  }
   res.inserted = true;
   res.iter.iter_.node_ = node;
   res.iter.iter_.bucket_index_ = 0;
 
   internal::VisitMapKey(key, *map_, [&](auto& map, const auto& key) {
-    InitializeKeyValue(map.GetKey(node), key);
+    InitializeKeyValue(arena, map.GetKey(node), key);
     // Note: If we see enough usage of this we might want to refactor to avoid a
     // second lookup here.
     map.InsertOrReplaceNode(
