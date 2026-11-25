@@ -60,11 +60,13 @@ jobs:
     if: |
       (github.event_name != 'pull_request' &&
        github.event_name != 'pull_request_target' &&
-       github.event.repository.full_name == 'protocolbuffers/protobuf') ||
+       github.repository_owner == 'protocolbuffers') ||
       (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == 'protocolbuffers/protobuf') ||
+       github.repository_owner == 'protocolbuffers' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'pull_request_target' &&
-       github.event.pull_request.head.repo.full_name != 'protocolbuffers/protobuf')
+       github.repository_owner == 'protocolbuffers' &&
+       github.event.pull_request.head.repo.full_name != github.repository)
 
     runs-on: ubuntu-26.04
     outputs:
