@@ -13,6 +13,8 @@ import static java.util.Arrays.asList;
 import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.Internal.BooleanList;
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.Iterator;
@@ -562,6 +564,79 @@ public class BooleanArrayListTest {
     list.ensureCapacity(100);
     list.addBoolean(false);
     assertThat(list).containsExactly(true, false).inOrder();
+  }
+
+  @Test
+  public void ensureCapacity_initialExactSizeAndSubsequentGrowth() throws Exception {
+    Field arrayField = BooleanArrayList.class.getDeclaredField("array");
+    arrayField.setAccessible(true);
+
+    BooleanArrayList zeroList = new BooleanArrayList();
+    Object emptyArray = arrayField.get(zeroList);
+    zeroList.ensureCapacity(0);
+    assertThat(arrayField.get(zeroList)).isSameInstanceAs(emptyArray);
+    assertThat(Array.getLength(arrayField.get(zeroList))).isEqualTo(0);
+    zeroList.addBoolean(true);
+    assertThat(Array.getLength(arrayField.get(zeroList)))
+        .isEqualTo(AbstractProtobufList.DEFAULT_CAPACITY);
+
+    int[] initialSizes = {1, 2, 4, 10, 100};
+    for (int n : initialSizes) {
+      BooleanArrayList bools = new BooleanArrayList();
+      bools.ensureCapacity(n);
+      assertThat(Array.getLength(arrayField.get(bools))).isEqualTo(n);
+      for (int i = 0; i < n; i++) {
+        bools.addBoolean((i & 1) == 0);
+      }
+      assertThat(Array.getLength(arrayField.get(bools))).isEqualTo(n);
+      bools.addBoolean((n & 1) == 0);
+      int expectedGrownCapacity = Math.max((n * 3) / 2 + 1, AbstractProtobufList.DEFAULT_CAPACITY);
+      assertThat(Array.getLength(arrayField.get(bools))).isEqualTo(expectedGrownCapacity);
+      bools.ensureCapacity(n + 5);
+      for (int i = n + 1; i < n + 5; i++) {
+        bools.addBoolean((i & 1) == 0);
+      }
+      assertThat(bools).hasSize(n + 5);
+      for (int i = 0; i < n + 5; i++) {
+        assertThat(bools.getBoolean(i)).isEqualTo((i & 1) == 0);
+      }
+    }
+
+    BooleanArrayList smallList = new BooleanArrayList();
+    smallList.ensureCapacity(2);
+    assertThat(Array.getLength(arrayField.get(smallList))).isEqualTo(2);
+    smallList.addBoolean(true);
+    smallList.addBoolean(false);
+    assertThat(Array.getLength(arrayField.get(smallList))).isEqualTo(2);
+    smallList.ensureCapacity(3);
+    Object grownToDefault = arrayField.get(smallList);
+    assertThat(Array.getLength(grownToDefault)).isEqualTo(AbstractProtobufList.DEFAULT_CAPACITY);
+    assertThat(smallList).containsExactly(true, false).inOrder();
+    smallList.ensureCapacity(AbstractProtobufList.DEFAULT_CAPACITY);
+    assertThat(arrayField.get(smallList)).isSameInstanceAs(grownToDefault);
+    smallList.ensureCapacity(25);
+    assertThat(Array.getLength(arrayField.get(smallList))).isEqualTo(25);
+    assertThat(smallList).containsExactly(true, false).inOrder();
+
+    BooleanArrayList defaultCapList = new BooleanArrayList();
+    defaultCapList.ensureCapacity(10);
+    assertThat(Array.getLength(arrayField.get(defaultCapList))).isEqualTo(10);
+    for (int i = 0; i < 10; i++) {
+      defaultCapList.addBoolean((i & 1) == 0);
+    }
+    assertThat(Array.getLength(arrayField.get(defaultCapList))).isEqualTo(10);
+    defaultCapList.ensureCapacity(11);
+    assertThat(Array.getLength(arrayField.get(defaultCapList))).isEqualTo(16);
+    assertThat(defaultCapList).hasSize(10);
+    for (int i = 0; i < 10; i++) {
+      assertThat(defaultCapList.getBoolean(i)).isEqualTo((i & 1) == 0);
+    }
+    defaultCapList.ensureCapacity(30);
+    assertThat(Array.getLength(arrayField.get(defaultCapList))).isEqualTo(30);
+    assertThat(defaultCapList).hasSize(10);
+    for (int i = 0; i < 10; i++) {
+      assertThat(defaultCapList.getBoolean(i)).isEqualTo((i & 1) == 0);
+    }
   }
 
   @Test

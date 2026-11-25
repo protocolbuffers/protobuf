@@ -13,6 +13,8 @@ import static java.util.Arrays.asList;
 import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.Internal.IntList;
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.Iterator;
@@ -561,6 +563,79 @@ public class IntArrayListTest {
     list.ensureCapacity(100);
     list.addInt(2);
     assertThat(list).containsExactly(1, 2).inOrder();
+  }
+
+  @Test
+  public void ensureCapacity_initialExactSizeAndSubsequentGrowth() throws Exception {
+    Field arrayField = IntArrayList.class.getDeclaredField("array");
+    arrayField.setAccessible(true);
+
+    IntArrayList zeroList = new IntArrayList();
+    Object emptyArray = arrayField.get(zeroList);
+    zeroList.ensureCapacity(0);
+    assertThat(arrayField.get(zeroList)).isSameInstanceAs(emptyArray);
+    assertThat(Array.getLength(arrayField.get(zeroList))).isEqualTo(0);
+    zeroList.addInt(0);
+    assertThat(Array.getLength(arrayField.get(zeroList)))
+        .isEqualTo(AbstractProtobufList.DEFAULT_CAPACITY);
+
+    int[] initialSizes = {1, 2, 4, 10, 100};
+    for (int n : initialSizes) {
+      IntArrayList ints = new IntArrayList();
+      ints.ensureCapacity(n);
+      assertThat(Array.getLength(arrayField.get(ints))).isEqualTo(n);
+      for (int i = 0; i < n; i++) {
+        ints.addInt(i);
+      }
+      assertThat(Array.getLength(arrayField.get(ints))).isEqualTo(n);
+      ints.addInt(n);
+      int expectedGrownCapacity = Math.max((n * 3) / 2 + 1, AbstractProtobufList.DEFAULT_CAPACITY);
+      assertThat(Array.getLength(arrayField.get(ints))).isEqualTo(expectedGrownCapacity);
+      ints.ensureCapacity(n + 5);
+      for (int i = n + 1; i < n + 5; i++) {
+        ints.addInt(i);
+      }
+      assertThat(ints).hasSize(n + 5);
+      for (int i = 0; i < n + 5; i++) {
+        assertThat(ints.getInt(i)).isEqualTo(i);
+      }
+    }
+
+    IntArrayList smallList = new IntArrayList();
+    smallList.ensureCapacity(2);
+    assertThat(Array.getLength(arrayField.get(smallList))).isEqualTo(2);
+    smallList.addInt(10);
+    smallList.addInt(20);
+    assertThat(Array.getLength(arrayField.get(smallList))).isEqualTo(2);
+    smallList.ensureCapacity(3);
+    Object grownToDefault = arrayField.get(smallList);
+    assertThat(Array.getLength(grownToDefault)).isEqualTo(AbstractProtobufList.DEFAULT_CAPACITY);
+    assertThat(smallList).containsExactly(10, 20).inOrder();
+    smallList.ensureCapacity(AbstractProtobufList.DEFAULT_CAPACITY);
+    assertThat(arrayField.get(smallList)).isSameInstanceAs(grownToDefault);
+    smallList.ensureCapacity(25);
+    assertThat(Array.getLength(arrayField.get(smallList))).isEqualTo(25);
+    assertThat(smallList).containsExactly(10, 20).inOrder();
+
+    IntArrayList defaultCapList = new IntArrayList();
+    defaultCapList.ensureCapacity(10);
+    assertThat(Array.getLength(arrayField.get(defaultCapList))).isEqualTo(10);
+    for (int i = 0; i < 10; i++) {
+      defaultCapList.addInt(i + 1);
+    }
+    assertThat(Array.getLength(arrayField.get(defaultCapList))).isEqualTo(10);
+    defaultCapList.ensureCapacity(11);
+    assertThat(Array.getLength(arrayField.get(defaultCapList))).isEqualTo(16);
+    assertThat(defaultCapList).hasSize(10);
+    for (int i = 0; i < 10; i++) {
+      assertThat(defaultCapList.getInt(i)).isEqualTo(i + 1);
+    }
+    defaultCapList.ensureCapacity(30);
+    assertThat(Array.getLength(arrayField.get(defaultCapList))).isEqualTo(30);
+    assertThat(defaultCapList).hasSize(10);
+    for (int i = 0; i < 10; i++) {
+      assertThat(defaultCapList.getInt(i)).isEqualTo(i + 1);
+    }
   }
 
   @Test

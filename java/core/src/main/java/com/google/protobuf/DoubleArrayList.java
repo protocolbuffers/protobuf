@@ -299,7 +299,7 @@ final class DoubleArrayList extends AbstractProtobufList<Double>
       return;
     }
     if (array.length == 0) {
-      array = new double[max(minCapacity, DEFAULT_CAPACITY)];
+      array = new double[minCapacity];
       return;
     }
     // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x

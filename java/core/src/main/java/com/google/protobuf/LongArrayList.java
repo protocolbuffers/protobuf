@@ -298,7 +298,7 @@ final class LongArrayList extends AbstractProtobufList<Long>
       return;
     }
     if (array.length == 0) {
-      array = new long[max(minCapacity, DEFAULT_CAPACITY)];
+      array = new long[minCapacity];
       return;
     }
     // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x

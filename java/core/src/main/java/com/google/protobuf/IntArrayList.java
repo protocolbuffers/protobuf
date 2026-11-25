@@ -298,7 +298,7 @@ final class IntArrayList extends AbstractProtobufList<Integer>
       return;
     }
     if (array.length == 0) {
-      array = new int[max(minCapacity, DEFAULT_CAPACITY)];
+      array = new int[minCapacity];
       return;
     }
     // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x

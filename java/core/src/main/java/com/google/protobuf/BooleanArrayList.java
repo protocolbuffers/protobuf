@@ -300,7 +300,7 @@ final class BooleanArrayList extends AbstractProtobufList<Boolean>
       return;
     }
     if (array.length == 0) {
-      array = new boolean[max(minCapacity, DEFAULT_CAPACITY)];
+      array = new boolean[minCapacity];
       return;
     }
     // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x

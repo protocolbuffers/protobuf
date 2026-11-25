@@ -433,6 +433,12 @@ final class ArrayDecoders {
     return position;
   }
 
+  /** Returns {@code a + b} for non-negative inputs, saturating at {@link Integer#MAX_VALUE}. */
+  static int saturatedAdd(int a, int b) {
+    int sum = a + b;
+    return sum < 0 ? Integer.MAX_VALUE : sum;
+  }
+
   /** Decodes a packed 32-bit varint field. Returns the position after all read values. */
   static int decodePackedVarint32List(
       byte[] data, int position, ProtobufList<?> list, Registers registers) throws IOException {
@@ -551,7 +557,7 @@ final class ArrayDecoders {
     position = decodeLengthPrefixVarint(data, position, data.length, registers);
     final int packedDataByteSize = registers.int1;
     final int fieldLimit = position + packedDataByteSize;
-    output.ensureCapacity(output.size() + packedDataByteSize / 4);
+    output.ensureCapacity(saturatedAdd(output.size(), packedDataByteSize / 4));
     while (position < fieldLimit) {
       output.addInt(decodeFixed32(data, position));
       position += 4;
@@ -570,7 +576,7 @@ final class ArrayDecoders {
     position = decodeLengthPrefixVarint(data, position, data.length, registers);
     final int packedDataByteSize = registers.int1;
     final int fieldLimit = position + packedDataByteSize;
-    output.ensureCapacity(output.size() + packedDataByteSize / 8);
+    output.ensureCapacity(saturatedAdd(output.size(), packedDataByteSize / 8));
     while (position < fieldLimit) {
       output.addLong(decodeFixed64(data, position));
       position += 8;
@@ -589,7 +595,7 @@ final class ArrayDecoders {
     position = decodeLengthPrefixVarint(data, position, data.length, registers);
     final int packedDataByteSize = registers.int1;
     final int fieldLimit = position + packedDataByteSize;
-    output.ensureCapacity(output.size() + packedDataByteSize / 4);
+    output.ensureCapacity(saturatedAdd(output.size(), packedDataByteSize / 4));
     while (position < fieldLimit) {
       output.addFloat(decodeFloat(data, position));
       position += 4;
@@ -608,7 +614,7 @@ final class ArrayDecoders {
     position = decodeLengthPrefixVarint(data, position, data.length, registers);
     final int packedDataByteSize = registers.int1;
     final int fieldLimit = position + packedDataByteSize;
-    output.ensureCapacity(output.size() + packedDataByteSize / 8);
+    output.ensureCapacity(saturatedAdd(output.size(), packedDataByteSize / 8));
     while (position < fieldLimit) {
       output.addDouble(decodeDouble(data, position));
       position += 8;
@@ -627,6 +633,9 @@ final class ArrayDecoders {
     position = decodeLengthPrefixVarint(data, position, data.length, registers);
     final int packedDataByteSize = registers.int1;
     final int fieldLimit = position + packedDataByteSize;
+    // Canonical packed bools are 1 byte each, so packedDataByteSize is exact without a pre-scan
+    // and bounds non-canonical multi-byte bool allocations to <= 1x the wire payload.
+    output.ensureCapacity(saturatedAdd(output.size(), packedDataByteSize));
     while (position < fieldLimit) {
       position = decodeVarint64(data, position, registers);
       output.addBoolean(registers.long1 != 0);

@@ -298,7 +298,7 @@ final class FloatArrayList extends AbstractProtobufList<Float>
       return;
     }
     if (array.length == 0) {
-      array = new float[max(minCapacity, DEFAULT_CAPACITY)];
+      array = new float[minCapacity];
       return;
     }
     // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x
