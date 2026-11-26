@@ -304,7 +304,7 @@ public abstract class GeneratedMessageLite<
   }
 
   @Override
-  void setMemoizedSerializedSize(int size) {
+  final void setMemoizedSerializedSize(int size) {
     if (size < 0) {
       throw new IllegalStateException("serialized size must be non-negative, was " + size);
     }
@@ -321,7 +321,7 @@ public abstract class GeneratedMessageLite<
 
   @Override
   @SuppressWarnings("rawtypes")
-  int getSerializedSize(
+  final int getSerializedSize(
           Schema schema) {
     if (isMutable()) {
       // The serialized size should never be memoized for mutable instances.
