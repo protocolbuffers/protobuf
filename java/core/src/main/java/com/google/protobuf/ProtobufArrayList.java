@@ -84,7 +84,7 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E>
     ensureIsMutable();
 
     if (index < 0 || index > size) {
-      throw new IndexOutOfBoundsException(makeOutOfBoundsExceptionMessage(index));
+      throwIndexOutOfBoundsException(index);
     }
 
     if (size < array.length) {
@@ -226,8 +226,13 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E>
 
   private void ensureIndexInRange(int index) {
     if (index < 0 || index >= size) {
-      throw new IndexOutOfBoundsException(makeOutOfBoundsExceptionMessage(index));
+      throwIndexOutOfBoundsException(index);
     }
+  }
+
+  @DoNotInline
+  private void throwIndexOutOfBoundsException(int index) {
+    throw new IndexOutOfBoundsException(makeOutOfBoundsExceptionMessage(index));
   }
 
   private String makeOutOfBoundsExceptionMessage(int index) {
