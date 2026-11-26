@@ -1138,6 +1138,29 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
       return null;
     }
 
+    /**
+     * Stores the given bytes of a message field lazily, merging them into the existing value
+     * without parsing either if that is also lazy. Returns false, without storing them, if the
+     * field holds a parsed value.
+     */
+    boolean mergeLazyField(
+        final T descriptor,
+        MessageLite defaultInstance,
+        ExtensionRegistryLite extensionRegistry,
+        ByteString bytes) {
+      InternalLazyField existing = getLazyField(descriptor);
+      if (existing == null && hasField(descriptor)) {
+        return false;
+      }
+      InternalLazyField lazyField =
+          new InternalLazyField(defaultInstance, extensionRegistry, bytes);
+      if (existing != null) {
+        lazyField = InternalLazyField.mergeFrom(existing, lazyField);
+      }
+      setField(descriptor, lazyField);
+      return true;
+    }
+
     private void ensureIsMutable() {
       if (!isMutable) {
         fields = cloneAllFieldsMap(fields, /* copyList= */ true, /* resolveLazyFields= */ false);
