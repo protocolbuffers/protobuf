@@ -1536,11 +1536,11 @@ public final class Descriptors {
       // since these are used before feature resolution when parsing java feature set defaults
       // (custom options) into unknown fields.
       if (type == Type.MESSAGE
+          && this.features != null
+          && getFeatures().getMessageEncoding() == FeatureSet.MessageEncoding.DELIMITED
           && !(typeDescriptor != null
               && ((Descriptor) typeDescriptor).toProto().getOptions().getMapEntry())
-          && !(containingType != null && containingType.toProto().getOptions().getMapEntry())
-          && this.features != null
-          && getFeatures().getMessageEncoding() == FeatureSet.MessageEncoding.DELIMITED) {
+          && !(containingType != null && containingType.toProto().getOptions().getMapEntry())) {
         return Type.GROUP;
       }
       return type;
