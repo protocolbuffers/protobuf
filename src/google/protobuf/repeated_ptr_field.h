@@ -383,7 +383,10 @@ class PROTOBUF_EXPORT RepeatedPtrFieldBase {
   void DebugAssertAllSameType(const ClassData* class_data) const;
 
   // Specialized destructor routine for repeated message objects.
-  void DestroyMessageLites(const ClassDataPrefix* class_data);
+  void DestroyMessageLites(const ClassData* class_data);
+
+  template <bool kCheckElementType>
+  void DestroyMessageLitesImpl(const ClassData* class_data);
 #endif  // PROTOBUF_CUSTOM_VTABLE
 
   bool NeedsDestroy() const {
