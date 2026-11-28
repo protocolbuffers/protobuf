@@ -1223,6 +1223,38 @@ TEST_F(CodedStreamTest, Trim) {
   EXPECT_EQ(1 + sizeof(kTestData), cord.size());
 }
 
+TEST_F(CodedStreamTest, TrimArrayMode) {
+  // Trim() on an array-mode stream used to crash: the array-only
+  // constructor leaves stream_ null, and Trim() called BackUp() on it
+  // unconditionally. There is no underlying stream to back up over in that
+  // mode, so Trim() should just reset the stream state.
+
+  // Trim on a fresh array-mode stream.
+  {
+    uint8_t array[64] = {};
+    EpsCopyOutputStream out(array, sizeof(array),
+                            /*deterministic=*/false);
+    EXPECT_NE(nullptr, out.Trim(array));
+  }
+
+  // Trim after writing some bytes; the bytes already written must stay put.
+  {
+    uint8_t array[64] = {};
+    EpsCopyOutputStream out(array, sizeof(array),
+                            /*deterministic=*/false);
+    uint8_t* ptr = out.WriteRaw("abcdefghi", 9, array);
+    EXPECT_EQ(array + 9, ptr);
+    EXPECT_NE(nullptr, out.Trim(ptr));
+    EXPECT_EQ(0, memcmp(array, "abcdefghi", 9));
+  }
+
+  // Trim on a zero-size array.
+  {
+    EpsCopyOutputStream out(nullptr, 0, /*deterministic=*/false);
+    EXPECT_NE(nullptr, out.Trim(nullptr));
+  }
+}
+
 
 // -------------------------------------------------------------------
 // Skip
