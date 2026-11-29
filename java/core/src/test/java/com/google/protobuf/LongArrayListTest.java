@@ -10,6 +10,7 @@ package com.google.protobuf;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.Internal.LongList;
 import java.util.Collections;
@@ -397,7 +398,7 @@ public class LongArrayListTest {
     assertThat(toRemove).isEmpty();
   }
 
-  private void assertImmutable(LongList list) {
+  private void assertImmutable(LongArrayList list) {
     if (list.contains(1L)) {
       throw new RuntimeException("Cannot test the immutability of lists that contain 1.");
     }
@@ -548,6 +549,17 @@ public class LongArrayListTest {
     } catch (UnsupportedOperationException e) {
       // expected
     }
+
+    assertThrows(UnsupportedOperationException.class, () -> list.ensureCapacity(100));
+  }
+
+  @Test
+  public void ensureCapacity_preservesElements() {
+    list.addLong(1L);
+    list.ensureCapacity(-1);
+    list.ensureCapacity(100);
+    list.addLong(2L);
+    assertThat(list).containsExactly(1L, 2L).inOrder();
   }
 
   private static LongArrayList newImmutableLongArrayList(long... elements) {

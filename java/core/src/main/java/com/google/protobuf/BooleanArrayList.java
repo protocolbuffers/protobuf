@@ -294,6 +294,7 @@ final class BooleanArrayList extends AbstractProtobufList<Boolean>
 
   /** Ensures the backing array can fit at least minCapacity elements. */
   void ensureCapacity(int minCapacity) {
+    ensureIsMutable();
     if (minCapacity <= array.length) {
       return;
     }

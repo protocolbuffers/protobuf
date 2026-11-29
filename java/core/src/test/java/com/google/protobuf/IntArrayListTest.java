@@ -10,6 +10,7 @@ package com.google.protobuf;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.Internal.IntList;
 import java.util.Collections;
@@ -397,7 +398,7 @@ public class IntArrayListTest {
     assertThat(toRemove).isEmpty();
   }
 
-  private void assertImmutable(IntList list) {
+  private void assertImmutable(IntArrayList list) {
     if (list.contains(1)) {
       throw new RuntimeException("Cannot test the immutability of lists that contain 1.");
     }
@@ -548,6 +549,17 @@ public class IntArrayListTest {
     } catch (UnsupportedOperationException e) {
       // expected
     }
+
+    assertThrows(UnsupportedOperationException.class, () -> list.ensureCapacity(100));
+  }
+
+  @Test
+  public void ensureCapacity_preservesElements() {
+    list.addInt(1);
+    list.ensureCapacity(-1);
+    list.ensureCapacity(100);
+    list.addInt(2);
+    assertThat(list).containsExactly(1, 2).inOrder();
   }
 
   private static IntArrayList newImmutableIntArrayList(int... elements) {

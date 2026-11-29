@@ -202,6 +202,7 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E>
   /** Ensures the backing array can fit at least minCapacity elements. */
   @SuppressWarnings("unchecked") // Casting an Object[] with no values inside to E[] is safe.
   void ensureCapacity(int minCapacity) {
+    ensureIsMutable();
     if (minCapacity <= array.length) {
       return;
     }

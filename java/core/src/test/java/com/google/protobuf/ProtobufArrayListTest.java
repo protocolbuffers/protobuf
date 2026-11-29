@@ -9,6 +9,7 @@ package com.google.protobuf;
 
 import static com.google.common.truth.Truth.assertThat;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertThrows;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -18,7 +19,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.Iterator;
-import java.util.List;
 import junit.framework.TestCase;
 
 /** Tests for {@link ProtobufArrayList}. */
@@ -225,7 +225,7 @@ public class ProtobufArrayListTest extends TestCase {
     assertEquals(4, list.size());
   }
 
-  private void assertImmutable(List<Integer> list) {
+  private void assertImmutable(ProtobufArrayList<Integer> list) {
     if (list.contains(1)) {
       throw new RuntimeException("Cannot test the immutability of lists that contain 1.");
     }
@@ -362,6 +362,21 @@ public class ProtobufArrayListTest extends TestCase {
     } catch (UnsupportedOperationException e) {
       // expected
     }
+
+    assertThrows(UnsupportedOperationException.class, () -> list.ensureCapacity(100));
+  }
+
+  public void testEnsureCapacityPreservesElements() {
+    list.add(1);
+    list.ensureCapacity(-1);
+    list.ensureCapacity(100);
+    list.add(2);
+    assertEquals(asList(1, 2), list);
+  }
+
+  public void testAddAllEmptyCollectionIntoImmutableListIsNoOp() {
+    AbstractMessageLite.Builder.addAll(Collections.emptyList(), ProtobufArrayList.emptyList());
+    assertTrue(ProtobufArrayList.emptyList().isEmpty());
   }
 
   private static ProtobufArrayList<Integer> newImmutableProtoArrayList(int... elements) {

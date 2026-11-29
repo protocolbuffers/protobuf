@@ -292,6 +292,7 @@ final class IntArrayList extends AbstractProtobufList<Integer>
 
   /** Ensures the backing array can fit at least minCapacity elements. */
   void ensureCapacity(int minCapacity) {
+    ensureIsMutable();
     if (minCapacity <= array.length) {
       return;
     }

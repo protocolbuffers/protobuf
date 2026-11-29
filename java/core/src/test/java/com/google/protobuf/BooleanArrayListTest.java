@@ -10,6 +10,7 @@ package com.google.protobuf;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.Internal.BooleanList;
 import java.util.Collections;
@@ -402,7 +403,7 @@ public class BooleanArrayListTest {
     assertThat(toRemove).isEmpty();
   }
 
-  private void assertImmutable(BooleanList list) {
+  private void assertImmutable(BooleanArrayList list) {
 
     try {
       list.add(true);
@@ -550,6 +551,17 @@ public class BooleanArrayListTest {
     } catch (UnsupportedOperationException e) {
       // expected
     }
+
+    assertThrows(UnsupportedOperationException.class, () -> list.ensureCapacity(100));
+  }
+
+  @Test
+  public void ensureCapacity_preservesElements() {
+    list.addBoolean(true);
+    list.ensureCapacity(-1);
+    list.ensureCapacity(100);
+    list.addBoolean(false);
+    assertThat(list).containsExactly(true, false).inOrder();
   }
 
   private static BooleanArrayList newImmutableBooleanArrayList(boolean... elements) {
