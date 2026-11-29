@@ -935,7 +935,7 @@ public abstract class GeneratedMessageLite<
     }
 
     private void verifyExtensionContainingType(final GeneratedExtension<MessageT, ?> extension) {
-      if (extension.getContainingTypeDefaultInstance() != getDefaultInstanceForType()) {
+      if (extension.getContainingTypeDefaultInstance().getClass() != getClass()) {
         // This can only happen if someone uses unchecked operations.
         throw new IllegalArgumentException(
             "This extension is for a different message type.  Please make "
