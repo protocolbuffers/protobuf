@@ -128,7 +128,7 @@ function(protobuf_generate)
     endforeach()
 
     if(NOT _suitable_include_found)
-      message(SEND_ERROR "Error: protobuf_generate could not find any correct proto include directory.")
+      message(SEND_ERROR "Error: protobuf_generate could not find a proto include directory that contains '${_proto}'. Add a directory that contains this file to IMPORT_DIRS (or pass APPEND_PATH so the file's own directory is used). Note that --proto_path passed via PROTOC_OPTIONS is not considered here; use IMPORT_DIRS instead.")
       return()
     endif()
 
