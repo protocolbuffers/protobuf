@@ -7954,6 +7954,17 @@ void internal::DescriptorBuilder::ValidateOptions(
     }
   }
 
+  // Only optional message type fields may be weak.
+  PROTOBUF_IGNORE_DEPRECATION_START
+  if (field->options().weak() &&
+      (field->type() != FieldDescriptor::TYPE_MESSAGE ||
+       field->label_ != FieldDescriptor::LABEL_OPTIONAL)) {
+    AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::TYPE,
+             "[weak = true] can only be specified for optional submessage "
+             "fields.");
+  }
+  PROTOBUF_IGNORE_DEPRECATION_STOP
+
   // Only repeated primitive fields may be packed.
   if (field->options().packed() && !field->is_packable()) {
     AddError(

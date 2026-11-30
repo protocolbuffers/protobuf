@@ -8045,6 +8045,35 @@ TEST_F(ValidationErrorTest, OutputTypeNotAMessage) {
 }
 
 
+TEST_F(ValidationErrorTest, WeakOnNonOptionalSubmessageField) {
+  constexpr absl::string_view kExtraErrors = "";
+  constexpr absl::string_view kError =
+      "foo.proto: Foo.bar: TYPE: [weak = true] can only be specified for "
+      "optional submessage fields.\n";
+
+  // Non-message field.
+  BuildFileWithErrors(
+      "name: \"foo.proto\" "
+      "message_type { "
+      "  name: \"Foo\" "
+      "  field { name:\"bar\" number:1 label:LABEL_OPTIONAL "
+      "          type:TYPE_INT32 "
+      "          options { weak: true } } "
+      "} ",
+      absl::StrCat(kError, kExtraErrors));
+
+  // Repeated message field.
+  BuildFileWithErrors(
+      "name: \"foo.proto\" "
+      "message_type { "
+      "  name: \"Foo\" "
+      "  field { name:\"bar\" number:1 label:LABEL_REPEATED "
+      "          type:TYPE_MESSAGE type_name:\"Foo\" "
+      "          options { weak: true } } "
+      "} ",
+      absl::StrCat(kError, kExtraErrors));
+}
+
 TEST_F(ValidationErrorTest, IllegalPackedField) {
   BuildFileWithErrors(
       R"pb(
