@@ -75,6 +75,8 @@ public final class Descriptors {
   private static final EnumDescriptor[] EMPTY_ENUM_DESCRIPTORS = new EnumDescriptor[0];
   private static final ServiceDescriptor[] EMPTY_SERVICE_DESCRIPTORS = new ServiceDescriptor[0];
   private static final OneofDescriptor[] EMPTY_ONEOF_DESCRIPTORS = new OneofDescriptor[0];
+  private static final FileDescriptor[] EMPTY_FILE_DESCRIPTORS = new FileDescriptor[0];
+  private static final GenericDescriptor[] EMPTY_GENERIC_DESCRIPTORS = new GenericDescriptor[0];
   private static final ConcurrentHashMap<FeatureSet, FeatureSet> FEATURE_CACHE =
       new ConcurrentHashMap<>();
 
@@ -443,17 +445,14 @@ public final class Descriptors {
       // Building descriptors involves two steps:  translating and linking.
       // In the translation step (implemented by FileDescriptor's
       // constructor), we build an object tree mirroring the
-      // FileDescriptorProto's tree and put all of the descriptors into the
-      // FileDescriptorTables's lookup tables.  In the linking step, we look up all
-      // type references in the FileDescriptorTables, so that, for example, a
+      // FileDescriptorProto's tree and put all of the descriptors into
+      // FileDescriptorTables.Builder.  In the linking step, we look up all
+      // type references in the builder, so that, for example, a
       // FieldDescriptor for an embedded message contains a pointer directly
       // to the Descriptor for that message's type.  We also detect undefined
-      // types in the linking step.
-      FileDescriptorTables tables =
-          new FileDescriptorTables(dependencies, allowUnknownDependencies);
-      FileDescriptor result =
-          new FileDescriptor(proto, dependencies, tables, allowUnknownDependencies);
-      result.crossLink();
+      // types in the linking step, then freeze the lookup tables before the
+      // constructor finishes so FileDescriptor.tables stays final.
+      FileDescriptor result = new FileDescriptor(proto, dependencies, allowUnknownDependencies);
       // Skip feature resolution until later for calls from gencode.
       if (!allowUnresolvedFeatures) {
         // We do not need to force feature resolution for proto1 dependencies
@@ -630,17 +629,19 @@ public final class Descriptors {
     private final FieldDescriptor[] extensions;
     private final FileDescriptor[] dependencies;
     private final FileDescriptor[] publicDependencies;
-    private final FileDescriptorTables tables;
+    // Package-private for testing. Null while FileDescriptor is constructing/cross-linking;
+    // same-file lookups before freeze() must go through FileDescriptorTables.Builder.
+    final FileDescriptorTables tables;
     private final boolean placeholder;
     private volatile boolean featuresResolved;
 
     private FileDescriptor(
         final FileDescriptorProto proto,
         final FileDescriptor[] dependencies,
-        final FileDescriptorTables tables,
         boolean allowUnknownDependencies)
         throws DescriptorValidationException {
-      this.tables = tables;
+      FileDescriptorTables.Builder tablesBuilder =
+          new FileDescriptorTables.Builder(dependencies, allowUnknownDependencies);
       this.proto = proto;
       this.dependencies = dependencies.clone();
       this.featuresResolved = false;
@@ -670,14 +671,14 @@ public final class Descriptors {
 
       placeholder = false;
 
-      tables.addPackage(getPackage(), this);
+      tablesBuilder.addPackage(getPackage(), this);
 
       messageTypes =
           (proto.getMessageTypeCount() > 0)
               ? new Descriptor[proto.getMessageTypeCount()]
               : EMPTY_DESCRIPTORS;
       for (int i = 0; i < proto.getMessageTypeCount(); i++) {
-        messageTypes[i] = new Descriptor(proto.getMessageType(i), this, null, i);
+        messageTypes[i] = new Descriptor(proto.getMessageType(i), this, null, i, tablesBuilder);
       }
 
       enumTypes =
@@ -685,7 +686,7 @@ public final class Descriptors {
               ? new EnumDescriptor[proto.getEnumTypeCount()]
               : EMPTY_ENUM_DESCRIPTORS;
       for (int i = 0; i < proto.getEnumTypeCount(); i++) {
-        enumTypes[i] = new EnumDescriptor(proto.getEnumType(i), this, null, i);
+        enumTypes[i] = new EnumDescriptor(proto.getEnumType(i), this, null, i, tablesBuilder);
       }
 
       services =
@@ -693,7 +694,7 @@ public final class Descriptors {
               ? new ServiceDescriptor[proto.getServiceCount()]
               : EMPTY_SERVICE_DESCRIPTORS;
       for (int i = 0; i < proto.getServiceCount(); i++) {
-        services[i] = new ServiceDescriptor(proto.getService(i), this, i);
+        services[i] = new ServiceDescriptor(proto.getService(i), this, i, tablesBuilder);
       }
 
       extensions =
@@ -701,8 +702,12 @@ public final class Descriptors {
               ? new FieldDescriptor[proto.getExtensionCount()]
               : EMPTY_FIELD_DESCRIPTORS;
       for (int i = 0; i < proto.getExtensionCount(); i++) {
-        extensions[i] = new FieldDescriptor(proto.getExtension(i), this, null, i, true);
+        extensions[i] =
+            new FieldDescriptor(proto.getExtension(i), this, null, i, true, tablesBuilder);
       }
+
+      crossLink(tablesBuilder);
+      this.tables = tablesBuilder.freeze();
     }
 
     /** Create a placeholder FileDescriptor */
@@ -714,8 +719,8 @@ public final class Descriptors {
         throws DescriptorValidationException {
       this.tables = FileDescriptorTables.EMPTY;
       this.proto = proto;
-      this.dependencies = new FileDescriptor[0];
-      this.publicDependencies = new FileDescriptor[0];
+      this.dependencies = EMPTY_FILE_DESCRIPTORS;
+      this.publicDependencies = EMPTY_FILE_DESCRIPTORS;
       this.featuresResolved = false;
 
       messageTypes = messages;
@@ -819,17 +824,18 @@ public final class Descriptors {
     }
 
     /** Look up and cross-link all field types, etc. */
-    private void crossLink() throws DescriptorValidationException {
+    private void crossLink(final FileDescriptorTables.Builder tables)
+        throws DescriptorValidationException {
       for (final Descriptor messageType : messageTypes) {
-        messageType.crossLink();
+        messageType.crossLink(tables);
       }
 
       for (final ServiceDescriptor service : services) {
-        service.crossLink();
+        service.crossLink(tables);
       }
 
       for (final FieldDescriptor extension : extensions) {
-        extension.crossLink();
+        extension.crossLink(tables);
       }
     }
 
@@ -1252,7 +1258,8 @@ public final class Descriptors {
         final DescriptorProto proto,
         final FileDescriptor file,
         final Descriptor parent,
-        final int index)
+        final int index,
+        final FileDescriptorTables.Builder tables)
         throws DescriptorValidationException {
       if (parent == null) {
         this.parent = file;
@@ -1268,7 +1275,7 @@ public final class Descriptors {
               ? new OneofDescriptor[proto.getOneofDeclCount()]
               : EMPTY_ONEOF_DESCRIPTORS;
       for (int i = 0; i < proto.getOneofDeclCount(); i++) {
-        oneofs[i] = new OneofDescriptor(proto.getOneofDecl(i), this, i);
+        oneofs[i] = new OneofDescriptor(proto.getOneofDecl(i), this, i, tables);
       }
 
       nestedTypes =
@@ -1276,7 +1283,7 @@ public final class Descriptors {
               ? new Descriptor[proto.getNestedTypeCount()]
               : EMPTY_DESCRIPTORS;
       for (int i = 0; i < proto.getNestedTypeCount(); i++) {
-        nestedTypes[i] = new Descriptor(proto.getNestedType(i), file, this, i);
+        nestedTypes[i] = new Descriptor(proto.getNestedType(i), file, this, i, tables);
       }
 
       enumTypes =
@@ -1284,7 +1291,7 @@ public final class Descriptors {
               ? new EnumDescriptor[proto.getEnumTypeCount()]
               : EMPTY_ENUM_DESCRIPTORS;
       for (int i = 0; i < proto.getEnumTypeCount(); i++) {
-        enumTypes[i] = new EnumDescriptor(proto.getEnumType(i), file, this, i);
+        enumTypes[i] = new EnumDescriptor(proto.getEnumType(i), file, this, i, tables);
       }
 
       fields =
@@ -1293,7 +1300,7 @@ public final class Descriptors {
               : EMPTY_FIELD_DESCRIPTORS;
       boolean fieldsSorted = true;
       for (int i = 0; i < proto.getFieldCount(); i++) {
-        fields[i] = new FieldDescriptor(proto.getField(i), file, this, i, false);
+        fields[i] = new FieldDescriptor(proto.getField(i), file, this, i, false, tables);
         if (fieldsSorted && i > 0 && fields[i].getNumber() < fields[i - 1].getNumber()) {
           fieldsSorted = false;
         }
@@ -1311,7 +1318,7 @@ public final class Descriptors {
               ? new FieldDescriptor[proto.getExtensionCount()]
               : EMPTY_FIELD_DESCRIPTORS;
       for (int i = 0; i < proto.getExtensionCount(); i++) {
-        extensions[i] = new FieldDescriptor(proto.getExtension(i), file, this, i, true);
+        extensions[i] = new FieldDescriptor(proto.getExtension(i), file, this, i, true, tables);
       }
 
       for (int i = 0; i < proto.getOneofDeclCount(); i++) {
@@ -1339,7 +1346,7 @@ public final class Descriptors {
 
       placeholder = false;
 
-      file.tables.addSymbol(this);
+      tables.addSymbol(this);
 
       // NOTE: The defined extension ranges are guaranteed to be disjoint.
       if (proto.getExtensionRangeCount() > 0) {
@@ -1388,19 +1395,20 @@ public final class Descriptors {
     }
 
     /** Look up and cross-link all field types, etc. */
-    private void crossLink() throws DescriptorValidationException {
+    private void crossLink(final FileDescriptorTables.Builder tables)
+        throws DescriptorValidationException {
       for (final Descriptor nestedType : nestedTypes) {
-        nestedType.crossLink();
+        nestedType.crossLink(tables);
       }
 
       for (final FieldDescriptor field : fields) {
-        field.crossLink();
+        field.crossLink(tables);
       }
       validateNoDuplicateFieldNumbers();
       validateMapEntry();
 
       for (final FieldDescriptor extension : extensions) {
-        extension.crossLink();
+        extension.crossLink(tables);
       }
     }
 
@@ -2048,7 +2056,8 @@ public final class Descriptors {
         final FileDescriptor file,
         final Descriptor parent,
         final int index,
-        final boolean isExtension)
+        final boolean isExtension,
+        final FileDescriptorTables.Builder tables)
         throws DescriptorValidationException {
       this.index = index;
       this.proto = proto;
@@ -2109,7 +2118,7 @@ public final class Descriptors {
         extensionScope = null;
       }
 
-      file.tables.addSymbol(this);
+      tables.addSymbol(this);
     }
 
     @SuppressWarnings("unchecked") // List<EnumValueDescriptor> guaranteed by protobuf runtime.
@@ -2239,16 +2248,15 @@ public final class Descriptors {
     }
 
     /** Look up and cross-link all field types, etc. */
-    private void crossLink() throws DescriptorValidationException {
+    private void crossLink(final FileDescriptorTables.Builder tables)
+        throws DescriptorValidationException {
       if (proto.hasExtendee()) {
         final GenericDescriptor extendee =
-            getFile()
-                .tables
-                .lookupSymbol(
-                    proto.getExtendee(),
-                    this,
-                    FileDescriptorTables.SearchFilter.TYPES_ONLY,
-                    /* expectingEnum= */ false);
+            tables.lookupSymbol(
+                proto.getExtendee(),
+                this,
+                FileDescriptorTables.SearchFilter.TYPES_ONLY,
+                /* expectingEnum= */ false);
         if (!(extendee instanceof Descriptor)) {
           throw new DescriptorValidationException(
               this, '\"' + proto.getExtendee() + "\" is not a message type.");
@@ -2270,13 +2278,11 @@ public final class Descriptors {
         boolean expectingEnum =
             proto.getType() == FieldDescriptorProto.Type.TYPE_ENUM || proto.hasDefaultValue();
         final GenericDescriptor typeDescriptor =
-            getFile()
-                .tables
-                .lookupSymbol(
-                    proto.getTypeName(),
-                    this,
-                    FileDescriptorTables.SearchFilter.TYPES_ONLY,
-                    expectingEnum);
+            tables.lookupSymbol(
+                proto.getTypeName(),
+                this,
+                FileDescriptorTables.SearchFilter.TYPES_ONLY,
+                expectingEnum);
 
         if (!proto.hasType()) {
           // Choose field type based on symbol.
@@ -2393,7 +2399,11 @@ public final class Descriptors {
               break;
             case ENUM:
               if (!getEnumType().isPlaceholder()) {
-                defaultValue = getEnumType().findValueByName(proto.getDefaultValue());
+                EnumDescriptor enumType = getEnumType();
+                defaultValue =
+                    (enumType.getFile() == getFile())
+                        ? enumType.findValueByName(proto.getDefaultValue(), tables)
+                        : enumType.findValueByName(proto.getDefaultValue());
                 if (defaultValue == null) {
                   throw new DescriptorValidationException(
                       this, "Unknown enum default value: \"" + proto.getDefaultValue() + '\"');
@@ -2605,6 +2615,17 @@ public final class Descriptors {
       }
     }
 
+    @SuppressWarnings("PatternMatchingInstanceof") // Java 8 compatibility.
+    private EnumValueDescriptor findValueByName(
+        final String name, final FileDescriptorTables.Builder tables) {
+      final GenericDescriptor result = tables.findSymbol(fullName + '.' + name);
+      if (result instanceof EnumValueDescriptor) {
+        return (EnumValueDescriptor) result;
+      } else {
+        return null;
+      }
+    }
+
     /**
      * Find an enum value by number. If multiple enum values have the same number, this returns the
      * first defined value with that number.
@@ -2718,7 +2739,8 @@ public final class Descriptors {
         final EnumDescriptorProto proto,
         final FileDescriptor file,
         final Descriptor parent,
-        final int index)
+        final int index,
+        final FileDescriptorTables.Builder tables)
         throws DescriptorValidationException {
       if (parent == null) {
         this.parent = file;
@@ -2738,7 +2760,7 @@ public final class Descriptors {
 
       values = new EnumValueDescriptor[proto.getValueCount()];
       for (int i = 0; i < proto.getValueCount(); i++) {
-        values[i] = new EnumValueDescriptor(proto.getValue(i), this, i);
+        values[i] = new EnumValueDescriptor(proto.getValue(i), this, i, tables);
       }
       valuesSortedByNumber = values.clone();
       Arrays.sort(valuesSortedByNumber, EnumValueDescriptor.BY_NUMBER);
@@ -2754,7 +2776,7 @@ public final class Descriptors {
       this.distinctNumbers = j + 1;
       Arrays.fill(valuesSortedByNumber, distinctNumbers, proto.getValueCount(), null);
 
-      file.tables.addSymbol(this);
+      tables.addSymbol(this);
     }
 
     /** See {@link FileDescriptor#resolveAllFeatures}. */
@@ -2882,13 +2904,16 @@ public final class Descriptors {
     private final EnumDescriptor type;
 
     private EnumValueDescriptor(
-        final EnumValueDescriptorProto proto, final EnumDescriptor parent, final int index)
+        final EnumValueDescriptorProto proto,
+        final EnumDescriptor parent,
+        final int index,
+        final FileDescriptorTables.Builder tables)
         throws DescriptorValidationException {
       this.index = index;
       this.proto = proto;
       this.type = parent;
       this.fullName = parent.getFullName() + '.' + proto.getName();
-      type.getFile().tables.addSymbol(this);
+      tables.addSymbol(this);
     }
 
     // Create an unknown enum value.
@@ -3019,7 +3044,10 @@ public final class Descriptors {
     private MethodDescriptor[] methods;
 
     private ServiceDescriptor(
-        final ServiceDescriptorProto proto, final FileDescriptor file, final int index)
+        final ServiceDescriptorProto proto,
+        final FileDescriptor file,
+        final int index,
+        final FileDescriptorTables.Builder tables)
         throws DescriptorValidationException {
       this.index = index;
       this.proto = proto;
@@ -3028,10 +3056,10 @@ public final class Descriptors {
 
       methods = new MethodDescriptor[proto.getMethodCount()];
       for (int i = 0; i < proto.getMethodCount(); i++) {
-        methods[i] = new MethodDescriptor(proto.getMethod(i), this, i);
+        methods[i] = new MethodDescriptor(proto.getMethod(i), this, i, tables);
       }
 
-      file.tables.addSymbol(this);
+      tables.addSymbol(this);
     }
 
     /** See {@link FileDescriptor#resolveAllFeatures}. */
@@ -3043,9 +3071,10 @@ public final class Descriptors {
       }
     }
 
-    private void crossLink() throws DescriptorValidationException {
+    private void crossLink(final FileDescriptorTables.Builder tables)
+        throws DescriptorValidationException {
       for (final MethodDescriptor method : methods) {
-        method.crossLink();
+        method.crossLink(tables);
       }
     }
 
@@ -3160,7 +3189,10 @@ public final class Descriptors {
     private Descriptor outputType;
 
     private MethodDescriptor(
-        final MethodDescriptorProto proto, final ServiceDescriptor parent, final int index)
+        final MethodDescriptorProto proto,
+        final ServiceDescriptor parent,
+        final int index,
+        final FileDescriptorTables.Builder tables)
         throws DescriptorValidationException {
       this.index = index;
       this.proto = proto;
@@ -3168,7 +3200,7 @@ public final class Descriptors {
 
       fullName = parent.getFullName() + '.' + proto.getName();
 
-      service.file.tables.addSymbol(this);
+      tables.addSymbol(this);
     }
 
     /** See {@link FileDescriptor#resolveAllFeatures}. */
@@ -3176,15 +3208,14 @@ public final class Descriptors {
       resolveFeatures(proto.getOptions().getFeatures());
     }
 
-    private void crossLink() throws DescriptorValidationException {
+    private void crossLink(final FileDescriptorTables.Builder tables)
+        throws DescriptorValidationException {
       final GenericDescriptor input =
-          getFile()
-              .tables
-              .lookupSymbol(
-                  proto.getInputType(),
-                  this,
-                  FileDescriptorTables.SearchFilter.TYPES_ONLY,
-                  /* expectingEnum= */ false);
+          tables.lookupSymbol(
+              proto.getInputType(),
+              this,
+              FileDescriptorTables.SearchFilter.TYPES_ONLY,
+              /* expectingEnum= */ false);
       if (!(input instanceof Descriptor)) {
         throw new DescriptorValidationException(
             this, '\"' + proto.getInputType() + "\" is not a message type.");
@@ -3192,13 +3223,11 @@ public final class Descriptors {
       inputType = (Descriptor) input;
 
       final GenericDescriptor output =
-          getFile()
-              .tables
-              .lookupSymbol(
-                  proto.getOutputType(),
-                  this,
-                  FileDescriptorTables.SearchFilter.TYPES_ONLY,
-                  /* expectingEnum= */ false);
+          tables.lookupSymbol(
+              proto.getOutputType(),
+              this,
+              FileDescriptorTables.SearchFilter.TYPES_ONLY,
+              /* expectingEnum= */ false);
       if (!(output instanceof Descriptor)) {
         throw new DescriptorValidationException(
             this, '\"' + proto.getOutputType() + "\" is not a message type.");
@@ -3396,10 +3425,29 @@ public final class Descriptors {
   // =================================================================
 
   /**
-   * A private helper class which contains lookup tables containing all the descriptors defined in a
-   * particular file.
+   * An internal, immutable lookup table containing all the descriptors defined in a particular
+   * file. Package-private for testing.
+   *
+   * <p>During {@link FileDescriptor} construction and cross-linking, {@link Builder} accumulates
+   * symbols and dependencies. Once cross-linking completes, {@link Builder#freeze()} produces a
+   * compact {@code FileDescriptorTables} backed by a {@code GenericDescriptor[]} (a zero-null
+   * linear-scan array when {@code size <= LINEAR_SCAN_THRESHOLD}, or a power-of-two open-addressed
+   * table of length {@code >= 16} at {@code <= 50%} load factor), falling back to a {@code
+   * Map<String, GenericDescriptor>} if insertion encounters hash flooding, plus a flat {@code
+   * FileDescriptor[]} of dependencies.
    */
-  private static final class FileDescriptorTables {
+  static final class FileDescriptorTables {
+    /** Tables at or below this size use a flat array linear scan with no nulls. */
+    private static final int LINEAR_SCAN_THRESHOLD = 4;
+
+    /**
+     * Maximum probe steps before insertion falls back to a {@code HashMap} and lookup stops
+     * probing.
+     */
+    private static final int MAX_LINEAR_PROBES = 32;
+
+    /** Maximum entry count whose doubled power-of-two table capacity fits in signed {@code int}. */
+    private static final int MAX_OPEN_ADDRESSED_SIZE = 1 << 29;
 
     /** Defines what subclass of descriptors to search in the descriptor tables. */
     enum SearchFilter {
@@ -3408,60 +3456,21 @@ public final class Descriptors {
       ALL_SYMBOLS
     }
 
-    static final FileDescriptorTables EMPTY = new FileDescriptorTables();
+    static final FileDescriptorTables EMPTY =
+        new FileDescriptorTables(EMPTY_GENERIC_DESCRIPTORS, EMPTY_FILE_DESCRIPTORS);
 
-    private FileDescriptorTables() {
-      this.dependencies = Collections.emptySet();
-      this.allowUnknownDependencies = false;
-      this.descriptorsByName = Collections.emptyMap();
+    private final Object table;
+    private final FileDescriptor[] dependencies;
+
+    private FileDescriptorTables(Object table, FileDescriptor[] dependencies) {
+      this.table = table;
+      this.dependencies = dependencies;
     }
 
-    FileDescriptorTables(final FileDescriptor[] dependencies, boolean allowUnknownDependencies) {
-      this.dependencies =
-          Collections.newSetFromMap(
-              new IdentityHashMap<FileDescriptor, Boolean>(dependencies.length));
-      this.allowUnknownDependencies = allowUnknownDependencies;
-      this.descriptorsByName = new HashMap<>();
-
-      for (Descriptors.FileDescriptor dependency : dependencies) {
-        this.dependencies.add(dependency);
-        importPublicDependencies(dependency);
-      }
-
-      for (final FileDescriptor dependency : this.dependencies) {
-        try {
-          addPackage(dependency.getPackage(), dependency);
-        } catch (DescriptorValidationException e) {
-          // Can't happen, because addPackage() only fails when the name
-          // conflicts with a non-package, but we have not yet added any
-          // non-packages at this point.
-          throw new AssertionError(e);
-        }
-      }
+    // Package-private for testing.
+    boolean isUsingFallbackMap() {
+      return table instanceof Map<?, ?>;
     }
-
-    /** Find and put public dependencies of the file into dependencies set. */
-    private void importPublicDependencies(final FileDescriptor file) {
-      if (file.publicDependencies.length == 0) {
-        return; // Avoid allocating a stack in the common case.
-      }
-      // Use an explicit stack rather than recursion, so that a long chain of public imports can't
-      // overflow the call stack.
-      ArrayDeque<FileDescriptor> pending = new ArrayDeque<>();
-      pending.push(file);
-      while (!pending.isEmpty()) {
-        for (FileDescriptor dependency : pending.pop().publicDependencies) {
-          if (dependencies.add(dependency)) {
-            pending.push(dependency);
-          }
-        }
-      }
-    }
-
-    private final Set<FileDescriptor> dependencies;
-    private final boolean allowUnknownDependencies;
-
-    private final Map<String, GenericDescriptor> descriptorsByName;
 
     /** Find a generic descriptor by fully-qualified name. */
     GenericDescriptor findSymbol(final String fullName) {
@@ -3472,237 +3481,97 @@ public final class Descriptors {
      * Find a descriptor by fully-qualified name and given option to only search valid field type
      * descriptors.
      */
+    @SuppressWarnings("PatternMatchingInstanceof") // Java 8 compatibility.
     GenericDescriptor findSymbol(final String fullName, final SearchFilter filter) {
-      GenericDescriptor result = descriptorsByName.get(fullName);
-      if (result != null) {
-        if ((filter == SearchFilter.ALL_SYMBOLS)
-            || ((filter == SearchFilter.TYPES_ONLY) && isType(result))
-            || ((filter == SearchFilter.AGGREGATES_ONLY) && isAggregate(result))) {
+      if (fullName == null) {
+        return null;
+      }
+      if (dependencies.length == 0 && table instanceof GenericDescriptor[]) {
+        GenericDescriptor[] descriptors = (GenericDescriptor[]) table;
+        if (descriptors.length <= LINEAR_SCAN_THRESHOLD) {
+          GenericDescriptor result = findInLinearArray(descriptors, fullName);
+          return (result != null && matchesFilter(result, filter)) ? result : null;
+        }
+      }
+      int smearedHash = smear(fullName.hashCode());
+      GenericDescriptor result = findLocalSymbol(fullName, smearedHash);
+      if (result != null && matchesFilter(result, filter)) {
+        return result;
+      }
+      for (FileDescriptor dependency : dependencies) {
+        result = dependency.tables.findLocalSymbol(fullName, smearedHash);
+        if (result != null && matchesFilter(result, filter)) {
           return result;
         }
       }
+      return null;
+    }
 
-      for (final FileDescriptor dependency : dependencies) {
-        result = dependency.tables.descriptorsByName.get(fullName);
-        if (result != null) {
-          if ((filter == SearchFilter.ALL_SYMBOLS)
-              || ((filter == SearchFilter.TYPES_ONLY) && isType(result))
-              || ((filter == SearchFilter.AGGREGATES_ONLY) && isAggregate(result))) {
-            return result;
-          }
+    /**
+     * Finds a descriptor defined directly in this table (excluding dependencies) by fully-qualified
+     * name, given its pre-smeared hash code.
+     */
+    @SuppressWarnings("PatternMatchingInstanceof") // Java 8 compatibility.
+    GenericDescriptor findLocalSymbol(final String fullName, final int smearedHash) {
+      if (table instanceof GenericDescriptor[]) {
+        GenericDescriptor[] descriptors = (GenericDescriptor[]) table;
+        if (descriptors.length <= LINEAR_SCAN_THRESHOLD) {
+          return findInLinearArray(descriptors, fullName);
+        }
+        return findInOpenAddressedArray(descriptors, fullName, smearedHash);
+      }
+      @SuppressWarnings(
+          "unchecked") // table is only GenericDescriptor[] or Map<String, GenericDescriptor>.
+      Map<String, GenericDescriptor> fallback = (Map<String, GenericDescriptor>) table;
+      return fallback.get(fullName);
+    }
+
+    private static GenericDescriptor findInLinearArray(
+        GenericDescriptor[] descriptors, String fullName) {
+      for (GenericDescriptor descriptor : descriptors) {
+        if (descriptor.getFullName().equals(fullName)) {
+          return descriptor;
         }
       }
+      return null;
+    }
 
+    private static GenericDescriptor findInOpenAddressedArray(
+        GenericDescriptor[] descriptors, String fullName, int smearedHash) {
+      int mask = descriptors.length - 1;
+      int slot = smearedHash & mask;
+      // Insertion aborts when any key reaches MAX_LINEAR_PROBES steps from its home slot,
+      // so bounded probing remains O(1) across adjacent clusters.
+      for (int probes = 0; probes < MAX_LINEAR_PROBES; probes++) {
+        GenericDescriptor candidate = descriptors[slot];
+        if (candidate == null) {
+          return null;
+        }
+        if (candidate.getFullName().equals(fullName)) {
+          return candidate;
+        }
+        slot = (slot + 1) & mask;
+      }
       return null;
     }
 
     /** Checks if the descriptor is a valid type for a message field. */
-    boolean isType(GenericDescriptor descriptor) {
+    static boolean isType(GenericDescriptor descriptor) {
       return (descriptor instanceof Descriptor) || (descriptor instanceof EnumDescriptor);
     }
 
     /** Checks if the descriptor is a valid namespace type. */
-    boolean isAggregate(GenericDescriptor descriptor) {
+    static boolean isAggregate(GenericDescriptor descriptor) {
       return (descriptor instanceof Descriptor)
           || (descriptor instanceof EnumDescriptor)
           || (descriptor instanceof PackageDescriptor)
           || (descriptor instanceof ServiceDescriptor);
     }
 
-    /**
-     * Look up a type descriptor by name, relative to some other descriptor. The name may be
-     * fully-qualified (with a leading '.'), partially-qualified, or unqualified. C++-like name
-     * lookup semantics are used to search for the matching descriptor.
-     */
-    GenericDescriptor lookupSymbol(
-        final String name,
-        final GenericDescriptor relativeTo,
-        final FileDescriptorTables.SearchFilter filter,
-        final boolean expectingEnum)
-        throws DescriptorValidationException {
-
-      GenericDescriptor result;
-      String fullname;
-      if (name.startsWith(".")) {
-        // Fully-qualified name.
-        fullname = name.substring(1);
-        result = findSymbol(fullname, filter);
-      } else {
-        // If "name" is a compound identifier, we want to search for the
-        // first component of it, then search within it for the rest.
-        // If name is something like "Foo.Bar.baz", and symbols named "Foo" are
-        // defined in multiple parent scopes, we only want to find "Bar.baz" in
-        // the innermost one.  E.g., the following should produce an error:
-        //   message Bar { message Baz {} }
-        //   message Foo {
-        //     message Bar {
-        //     }
-        //     optional Bar.Baz baz = 1;
-        //   }
-        // So, we look for just "Foo" first, then look for "Bar.baz" within it
-        // if found.
-        final int firstPartLength = name.indexOf('.');
-        final String firstPart;
-        if (firstPartLength == -1) {
-          firstPart = name;
-        } else {
-          firstPart = name.substring(0, firstPartLength);
-        }
-
-        // We will search each parent scope of "relativeTo" looking for the
-        // symbol.
-        final StringBuilder scopeToTry = new StringBuilder(relativeTo.getFullName());
-
-        while (true) {
-          // Chop off the last component of the scope.
-          final int dotpos = scopeToTry.lastIndexOf(".");
-          if (dotpos == -1) {
-            fullname = name;
-            result = findSymbol(name, filter);
-            break;
-          } else {
-            scopeToTry.setLength(dotpos + 1);
-
-            // Append firstPart and try to find
-            scopeToTry.append(firstPart);
-            result =
-                findSymbol(
-                    scopeToTry.toString(), FileDescriptorTables.SearchFilter.AGGREGATES_ONLY);
-
-            if (result != null) {
-              if (firstPartLength != -1) {
-                // We only found the first part of the symbol.  Now look for
-                // the whole thing.  If this fails, we *don't* want to keep
-                // searching parent scopes.
-                scopeToTry.setLength(dotpos + 1);
-                scopeToTry.append(name);
-                result = findSymbol(scopeToTry.toString(), filter);
-                fullname = scopeToTry.toString();
-                break;
-              }
-              if (filter != FileDescriptorTables.SearchFilter.TYPES_ONLY || isType(result)) {
-                fullname = scopeToTry.toString();
-                break;
-              }
-              // We found the symbol, but it's not a type and we're looking for types only.
-              // Keep looking.
-            }
-
-            // Not found.  Remove the name so we can try again.
-            scopeToTry.setLength(dotpos);
-          }
-        }
-      }
-
-      if (result == null) {
-        if (allowUnknownDependencies && filter == SearchFilter.TYPES_ONLY) {
-          // If we have good reason to believe that the type is an enum, create an EnumDescriptor
-          // placeholder here. Otherwise, create a Descriptor placeholder.  If we're wrong, a
-          // DescriptorValidationException will be thrown later.
-          if (expectingEnum) {
-            result = new EnumDescriptor(fullname);
-          } else {
-            result = new Descriptor(fullname);
-          }
-          return result;
-        } else {
-          throw new DescriptorValidationException(relativeTo, '\"' + name + "\" is not defined.");
-        }
-      } else {
-        return result;
-      }
-    }
-
-    /**
-     * Adds a symbol to the symbol table. If a symbol with the same name already exists, throws an
-     * error.
-     */
-    void addSymbol(final GenericDescriptor descriptor) throws DescriptorValidationException {
-      validateSymbolName(descriptor);
-
-      final String fullName = descriptor.getFullName();
-
-      final GenericDescriptor old = descriptorsByName.put(fullName, descriptor);
-      if (old != null) {
-        descriptorsByName.put(fullName, old);
-
-        if (descriptor.getFile() == old.getFile()) {
-          final int dotpos = fullName.lastIndexOf('.');
-          if (dotpos == -1) {
-            throw new DescriptorValidationException(
-                descriptor, '\"' + fullName + "\" is already defined.");
-          } else {
-            throw new DescriptorValidationException(
-                descriptor,
-                '\"'
-                    + fullName.substring(dotpos + 1)
-                    + "\" is already defined in \""
-                    + fullName.substring(0, dotpos)
-                    + "\".");
-          }
-        } else {
-          throw new DescriptorValidationException(
-              descriptor,
-              '\"'
-                  + fullName
-                  + "\" is already defined in file \""
-                  + old.getFile().getName()
-                  + "\".");
-        }
-      }
-    }
-
-    /**
-     * Represents a package in the symbol table. We use PackageDescriptors just as placeholders so
-     * that someone cannot define, say, a message type that has the same name as an existing
-     * package.
-     */
-    private static final class PackageDescriptor extends GenericDescriptor {
-      @Override
-      public Message toProto() {
-        return file.toProto();
-      }
-
-      @Override
-      public String getName() {
-        return name;
-      }
-
-      @Override
-      public String getFullName() {
-        return fullName;
-      }
-
-      @Override
-      GenericDescriptor getParent() {
-        return file;
-      }
-
-      @Override
-      public FileDescriptor getFile() {
-        return file;
-      }
-
-      PackageDescriptor(final String name, final String fullName, final FileDescriptor file) {
-        this.file = file;
-        this.fullName = fullName;
-        this.name = name;
-      }
-
-      private final String name;
-      private final String fullName;
-      private final FileDescriptor file;
-    }
-
-    /**
-     * Adds a package to the symbol tables. If a package by the same name already exists, that is
-     * fine, but if some other kind of symbol exists under the same name, an exception is thrown. If
-     * the package has multiple components, this also adds the parent package(s).
-     */
-    void addPackage(final String fullName, final FileDescriptor file)
-        throws DescriptorValidationException {
-      validatePackageName(fullName, file);
-      addPackageInternal(fullName, file);
+    static boolean matchesFilter(GenericDescriptor descriptor, SearchFilter filter) {
+      return (filter == SearchFilter.ALL_SYMBOLS)
+          || ((filter == SearchFilter.TYPES_ONLY) && isType(descriptor))
+          || ((filter == SearchFilter.AGGREGATES_ONLY) && isAggregate(descriptor));
     }
 
     static void validatePackageName(final String fullName, final FileDescriptor file)
@@ -3722,34 +3591,6 @@ public final class Descriptors {
               "Package name has too many components (exceeds limit of "
                   + MAX_PACKAGE_PERIODS
                   + " periods).");
-        }
-      }
-    }
-
-    private void addPackageInternal(final String fullName, final FileDescriptor file)
-        throws DescriptorValidationException {
-      final int dotpos = fullName.lastIndexOf('.');
-      final String name;
-      if (dotpos == -1) {
-        name = fullName;
-      } else {
-        addPackageInternal(fullName.substring(0, dotpos), file);
-        name = fullName.substring(dotpos + 1);
-      }
-
-      final GenericDescriptor old =
-          descriptorsByName.put(fullName, new PackageDescriptor(name, fullName, file));
-      if (old != null) {
-        descriptorsByName.put(fullName, old);
-        if (!(old instanceof PackageDescriptor)) {
-          throw new DescriptorValidationException(
-              file,
-              '\"'
-                  + name
-                  + "\" is already defined (as something other than a "
-                  + "package) in file \""
-                  + old.getFile().getName()
-                  + "\".");
         }
       }
     }
@@ -3780,6 +3621,373 @@ public final class Descriptors {
         }
         throw new DescriptorValidationException(
             descriptor, '\"' + name + "\" is not a valid identifier.");
+      }
+    }
+
+    /**
+     * MurmurHash3 32-bit finalizer for full avalanche into both high and low bits. Package-private
+     * for testing.
+     */
+    static int smear(int hashCode) {
+      hashCode ^= hashCode >>> 16;
+      hashCode *= 0x85ebca6b;
+      hashCode ^= hashCode >>> 13;
+      hashCode *= 0xc2b2ae35;
+      return hashCode ^ (hashCode >>> 16);
+    }
+
+    /**
+     * Represents a package in the symbol table. We use PackageDescriptors just as placeholders so
+     * that someone cannot define, say, a message type that has the same name as an existing
+     * package.
+     */
+    private static final class PackageDescriptor extends GenericDescriptor {
+      private final String name;
+      private final String fullName;
+      private final FileDescriptor file;
+
+      PackageDescriptor(final String name, final String fullName, final FileDescriptor file) {
+        this.file = file;
+        this.fullName = fullName;
+        this.name = name;
+      }
+
+      @Override
+      public Message toProto() {
+        return file.toProto();
+      }
+
+      @Override
+      public String getName() {
+        return name;
+      }
+
+      @Override
+      public String getFullName() {
+        return fullName;
+      }
+
+      @Override
+      GenericDescriptor getParent() {
+        return file;
+      }
+
+      @Override
+      public FileDescriptor getFile() {
+        return file;
+      }
+    }
+
+    /**
+     * Mutable build-time table used during {@link FileDescriptor} construction and cross-linking.
+     */
+    static final class Builder {
+      private Set<FileDescriptor> dependencies;
+      private final boolean allowUnknownDependencies;
+      private Map<String, GenericDescriptor> descriptorsByName = new HashMap<>();
+
+      Builder(final FileDescriptor[] dependencies, boolean allowUnknownDependencies) {
+        this.allowUnknownDependencies = allowUnknownDependencies;
+        if (dependencies.length > 0) {
+          this.dependencies =
+              Collections.newSetFromMap(
+                  new IdentityHashMap<FileDescriptor, Boolean>(dependencies.length));
+          for (FileDescriptor dependency : dependencies) {
+            this.dependencies.add(dependency);
+            importPublicDependencies(dependency);
+          }
+
+          for (final FileDescriptor dependency : this.dependencies) {
+            try {
+              addPackage(dependency.getPackage(), dependency);
+            } catch (DescriptorValidationException e) {
+              // Can't happen, because addPackage() only fails when the name
+              // conflicts with a non-package, but we have not yet added any
+              // non-packages at this point.
+              throw new AssertionError(e);
+            }
+          }
+        }
+      }
+
+      /** Find and return a generic descriptor by fully-qualified name. */
+      GenericDescriptor findSymbol(final String fullName) {
+        return findSymbol(fullName, SearchFilter.ALL_SYMBOLS);
+      }
+
+      GenericDescriptor findSymbol(final String fullName, final SearchFilter filter) {
+        checkNotFrozen();
+        if (fullName == null) {
+          return null;
+        }
+        GenericDescriptor result = descriptorsByName.get(fullName);
+        if (result != null && matchesFilter(result, filter)) {
+          return result;
+        }
+
+        if (dependencies != null) {
+          int smearedHash = smear(fullName.hashCode());
+          for (final FileDescriptor dependency : dependencies) {
+            result = dependency.tables.findLocalSymbol(fullName, smearedHash);
+            if (result != null && matchesFilter(result, filter)) {
+              return result;
+            }
+          }
+        }
+
+        return null;
+      }
+
+      /**
+       * Look up a type descriptor by name, relative to some other descriptor. The name may be
+       * fully-qualified (with a leading '.'), partially-qualified, or unqualified. C++-like name
+       * lookup semantics are used to search for the matching descriptor.
+       */
+      GenericDescriptor lookupSymbol(
+          final String name,
+          final GenericDescriptor relativeTo,
+          final SearchFilter filter,
+          final boolean expectingEnum)
+          throws DescriptorValidationException {
+        checkNotFrozen();
+        GenericDescriptor result;
+        String fullname;
+        if (name.startsWith(".")) {
+          // Fully-qualified name.
+          fullname = name.substring(1);
+          result = findSymbol(fullname, filter);
+        } else {
+          // If "name" is a compound identifier, we want to search for the
+          // first component of it, then search within it for the rest.
+          // If name is something like "Foo.Bar.baz", and symbols named "Foo" are
+          // defined in multiple parent scopes, we only want to find "Bar.baz" in
+          // the innermost one.  E.g., the following should produce an error:
+          //   message Bar { message Baz {} }
+          //   message Foo {
+          //     message Bar {
+          //     }
+          //     optional Bar.Baz baz = 1;
+          //   }
+          // So, we look for just "Foo" first, then look for "Bar.baz" within it
+          // if found.
+          final int firstPartLength = name.indexOf('.');
+          final String firstPart;
+          if (firstPartLength == -1) {
+            firstPart = name;
+          } else {
+            firstPart = name.substring(0, firstPartLength);
+          }
+
+          // We will search each parent scope of "relativeTo" looking for the
+          // symbol.
+          final StringBuilder scopeToTry = new StringBuilder(relativeTo.getFullName());
+
+          while (true) {
+            // Chop off the last component of the scope.
+            final int dotpos = scopeToTry.lastIndexOf(".");
+            if (dotpos == -1) {
+              fullname = name;
+              result = findSymbol(name, filter);
+              break;
+            } else {
+              scopeToTry.setLength(dotpos + 1);
+
+              // Append firstPart and try to find
+              scopeToTry.append(firstPart);
+              result = findSymbol(scopeToTry.toString(), SearchFilter.AGGREGATES_ONLY);
+
+              if (result != null) {
+                if (firstPartLength != -1) {
+                  // We only found the first part of the symbol.  Now look for
+                  // the whole thing.  If this fails, we *don't* want to keep
+                  // searching parent scopes.
+                  scopeToTry.setLength(dotpos + 1);
+                  scopeToTry.append(name);
+                  result = findSymbol(scopeToTry.toString(), filter);
+                  fullname = scopeToTry.toString();
+                  break;
+                }
+                if (filter != SearchFilter.TYPES_ONLY || isType(result)) {
+                  fullname = scopeToTry.toString();
+                  break;
+                }
+                // We found the symbol, but it's not a type and we're looking for types only.
+                // Keep looking.
+              }
+
+              // Not found.  Remove the name so we can try again.
+              scopeToTry.setLength(dotpos);
+            }
+          }
+        }
+
+        if (result == null) {
+          if (allowUnknownDependencies && filter == SearchFilter.TYPES_ONLY) {
+            // If we have good reason to believe that the type is an enum, create an EnumDescriptor
+            // placeholder here. Otherwise, create a Descriptor placeholder.  If we're wrong, a
+            // DescriptorValidationException will be thrown later.
+            if (expectingEnum) {
+              result = new EnumDescriptor(fullname);
+            } else {
+              result = new Descriptor(fullname);
+            }
+            return result;
+          } else {
+            throw new DescriptorValidationException(relativeTo, '\"' + name + "\" is not defined.");
+          }
+        } else {
+          return result;
+        }
+      }
+
+      /**
+       * Adds a symbol to the symbol table. If a symbol with the same name already exists, throws an
+       * error.
+       */
+      void addSymbol(final GenericDescriptor descriptor) throws DescriptorValidationException {
+        checkNotFrozen();
+        validateSymbolName(descriptor);
+
+        final String fullName = descriptor.getFullName();
+        final GenericDescriptor old = descriptorsByName.putIfAbsent(fullName, descriptor);
+        if (old != null) {
+          if (descriptor.getFile() == old.getFile()) {
+            final int dotpos = fullName.lastIndexOf('.');
+            if (dotpos == -1) {
+              throw new DescriptorValidationException(
+                  descriptor, '\"' + fullName + "\" is already defined.");
+            } else {
+              throw new DescriptorValidationException(
+                  descriptor,
+                  '\"'
+                      + fullName.substring(dotpos + 1)
+                      + "\" is already defined in \""
+                      + fullName.substring(0, dotpos)
+                      + "\".");
+            }
+          } else {
+            throw new DescriptorValidationException(
+                descriptor,
+                '\"'
+                    + fullName
+                    + "\" is already defined in file \""
+                    + old.getFile().getName()
+                    + "\".");
+          }
+        }
+      }
+
+      /**
+       * Adds a package to the symbol tables. If a package by the same name already exists, that is
+       * fine, but if some other kind of symbol exists under the same name, an exception is thrown.
+       * If the package has multiple components, this also adds the parent package(s).
+       */
+      void addPackage(final String fullName, final FileDescriptor file)
+          throws DescriptorValidationException {
+        checkNotFrozen();
+        validatePackageName(fullName, file);
+        addPackageInternal(fullName, file);
+      }
+
+      /** Freezes this builder into a compact, immutable lookup table. */
+      FileDescriptorTables freeze() {
+        checkNotFrozen();
+        Map<String, GenericDescriptor> map = descriptorsByName;
+        FileDescriptor[] frozenDependencies =
+            (dependencies == null || dependencies.isEmpty())
+                ? EMPTY_FILE_DESCRIPTORS
+                : dependencies.toArray(new FileDescriptor[dependencies.size()]);
+        this.descriptorsByName = null;
+        this.dependencies = null;
+
+        int size = map.size();
+        if (size == 0) {
+          return frozenDependencies.length == 0
+              ? EMPTY
+              : new FileDescriptorTables(EMPTY_GENERIC_DESCRIPTORS, frozenDependencies);
+        }
+        if (size <= LINEAR_SCAN_THRESHOLD) {
+          GenericDescriptor[] descriptors = map.values().toArray(new GenericDescriptor[size]);
+          return new FileDescriptorTables(descriptors, frozenDependencies);
+        }
+
+        return new FileDescriptorTables(
+            buildOpenAddressedTableOrFallback(map, size), frozenDependencies);
+      }
+
+      private void checkNotFrozen() {
+        if (descriptorsByName == null) {
+          throw new IllegalStateException("FileDescriptorTables.Builder is already frozen.");
+        }
+      }
+
+      /** Find and put public dependencies of the file into dependencies set. */
+      private void importPublicDependencies(final FileDescriptor file) {
+        if (file.publicDependencies.length == 0) {
+          return; // Avoid allocating a stack in the common case.
+        }
+        // Use an explicit stack rather than recursion, so that a long chain of public imports can't
+        // overflow the call stack.
+        ArrayDeque<FileDescriptor> pending = new ArrayDeque<>();
+        pending.push(file);
+        while (!pending.isEmpty()) {
+          for (FileDescriptor dependency : pending.pop().publicDependencies) {
+            if (dependencies.add(dependency)) {
+              pending.push(dependency);
+            }
+          }
+        }
+      }
+
+      private void addPackageInternal(final String fullName, final FileDescriptor file)
+          throws DescriptorValidationException {
+        final int dotpos = fullName.lastIndexOf('.');
+        final String name;
+        if (dotpos == -1) {
+          name = fullName;
+        } else {
+          addPackageInternal(fullName.substring(0, dotpos), file);
+          name = fullName.substring(dotpos + 1);
+        }
+
+        final GenericDescriptor old = descriptorsByName.get(fullName);
+        if (old != null) {
+          if (!(old instanceof PackageDescriptor)) {
+            throw new DescriptorValidationException(
+                file,
+                '\"'
+                    + name
+                    + "\" is already defined (as something other than a "
+                    + "package) in file \""
+                    + old.getFile().getName()
+                    + "\".");
+          }
+          return;
+        }
+        descriptorsByName.put(fullName, new PackageDescriptor(name, fullName, file));
+      }
+
+      private static Object buildOpenAddressedTableOrFallback(
+          Map<String, GenericDescriptor> descriptorsByName, int size) {
+        if (size > MAX_OPEN_ADDRESSED_SIZE) {
+          return descriptorsByName;
+        }
+        // Power-of-two capacity >= 2 * size (always >= 16 > LINEAR_SCAN_THRESHOLD).
+        int tableSize = Integer.highestOneBit((size << 1) - 1) << 1;
+        int mask = tableSize - 1;
+        GenericDescriptor[] descriptors = new GenericDescriptor[tableSize];
+        for (GenericDescriptor descriptor : descriptorsByName.values()) {
+          int slot = smear(descriptor.getFullName().hashCode()) & mask;
+          int probes = 0;
+          while (descriptors[slot] != null) {
+            if (++probes >= MAX_LINEAR_PROBES) {
+              return descriptorsByName;
+            }
+            slot = (slot + 1) & mask;
+          }
+          descriptors[slot] = descriptor;
+        }
+        return descriptors;
       }
     }
   }
@@ -3867,7 +4075,10 @@ public final class Descriptors {
     }
 
     private OneofDescriptor(
-        final OneofDescriptorProto proto, final Descriptor parent, final int index)
+        final OneofDescriptorProto proto,
+        final Descriptor parent,
+        final int index,
+        final FileDescriptorTables.Builder tables)
         throws DescriptorValidationException {
       this.proto = proto;
       fullName = computeFullName(null, parent, proto.getName());
@@ -3876,7 +4087,7 @@ public final class Descriptors {
       containingType = parent;
       fieldCount = 0;
 
-      parent.getFile().tables.addSymbol(this);
+      tables.addSymbol(this);
     }
 
     private final int index;

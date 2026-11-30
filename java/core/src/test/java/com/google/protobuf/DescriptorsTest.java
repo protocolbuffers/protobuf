@@ -32,7 +32,10 @@ import com.google.protobuf.Descriptors.EnumDescriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.FileDescriptor;
+import com.google.protobuf.Descriptors.FileDescriptorTables;
+import com.google.protobuf.Descriptors.MethodDescriptor;
 import com.google.protobuf.Descriptors.OneofDescriptor;
+import com.google.protobuf.Descriptors.ServiceDescriptor;
 import com.google.protobuf.test.UnittestImport;
 import com.google.protobuf.test.UnittestImport.ImportEnum;
 import com.google.protobuf.test.UnittestImport.ImportEnumForMap;
@@ -55,9 +58,14 @@ import proto2_unittest.UnittestProto.TestReservedFields;
 import proto2_unittest.UnittestRetention;
 import protobuf_unittest.UnittestProto3Extensions.Proto3FileExtensions;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import org.junit.Before;
 import org.junit.Test;
@@ -175,7 +183,8 @@ public class DescriptorsTest {
                   Descriptors.FileDescriptor.buildFrom(protoTooHighEdition, new FileDescriptor[0]));
       assertThat(highException)
           .hasMessageThat()
-          .contains("Edition EDITION_99999_TEST_ONLY is greater than the maximum supported edition");
+          .contains(
+              "Edition EDITION_99999_TEST_ONLY is greater than the maximum supported edition");
     }
 
     @Test
@@ -2557,6 +2566,949 @@ public class DescriptorsTest {
       FileDescriptor descriptor = buildFrom(fileProto.build());
       assertThat(getTestFeature(descriptor.getServices().get(0).getMethods().get(0).features))
           .isEqualTo(5);
+    }
+  }
+
+  public static class FileDescriptorTablesTest {
+    @Test
+    public void testEmptyFrozenTableAndNullLookups() throws Exception {
+      FileDescriptor emptyFrozen =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder().setName("dummy.proto").build(),
+              new FileDescriptor[0]);
+      assertThat(emptyFrozen.tables.isUsingFallbackMap()).isFalse();
+      assertThat(emptyFrozen.tables.findSymbol(null)).isNull();
+      assertThat(emptyFrozen.tables.findSymbol(null, FileDescriptorTables.SearchFilter.TYPES_ONLY))
+          .isNull();
+      assertThat(
+              emptyFrozen.tables.findSymbol(
+                  null, FileDescriptorTables.SearchFilter.AGGREGATES_ONLY))
+          .isNull();
+
+      FileDescriptorTables.Builder builder =
+          new FileDescriptorTables.Builder(new FileDescriptor[0], false);
+      assertThat(builder.findSymbol(null)).isNull();
+      assertThat(builder.findSymbol("missing")).isNull();
+
+      FileDescriptorTables zeroEntryFrozen = builder.freeze();
+      assertThat(zeroEntryFrozen.isUsingFallbackMap()).isFalse();
+      assertThat(zeroEntryFrozen.findSymbol(null)).isNull();
+      assertThat(zeroEntryFrozen.findSymbol("missing")).isNull();
+      assertThat(zeroEntryFrozen.findSymbol("", FileDescriptorTables.SearchFilter.ALL_SYMBOLS))
+          .isNull();
+    }
+
+    @Test
+    public void testFrozenBuilderThrowsOnPostFreezeAccess() throws Exception {
+      FileDescriptor emptyFrozen =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder().setName("dummy.proto").build(),
+              new FileDescriptor[0]);
+      FileDescriptorTables.Builder builder =
+          new FileDescriptorTables.Builder(new FileDescriptor[0], false);
+      FileDescriptorTables unused = builder.freeze();
+
+      assertThrows(IllegalStateException.class, () -> builder.freeze());
+      assertThrows(IllegalStateException.class, () -> builder.addPackage("pkg", emptyFrozen));
+      assertThrows(IllegalStateException.class, () -> builder.addSymbol(emptyFrozen));
+      assertThrows(IllegalStateException.class, () -> builder.findSymbol("Foo"));
+      assertThrows(
+          IllegalStateException.class,
+          () ->
+              builder.lookupSymbol(
+                  "Foo", emptyFrozen, FileDescriptorTables.SearchFilter.TYPES_ONLY, false));
+    }
+
+    @Test
+    public void testLookupAcrossSizeBoundaries() throws Exception {
+      // With 1 package symbol ("size_test"), messageCounts exercise n = 1, 2, 4 (linear scan),
+      // n = 5, 8 (first power-of-2 table of 16 slots), and n = 9, 16, 87, 1000 (larger tables).
+      int[] messageCounts = {0, 1, 3, 4, 7, 8, 15, 86, 999};
+      for (int count : messageCounts) {
+        FileDescriptorProto.Builder fileProto =
+            FileDescriptorProto.newBuilder()
+                .setName("size_" + count + ".proto")
+                .setPackage("size_test");
+        for (int i = 0; i < count; i++) {
+          fileProto.addMessageType(DescriptorProto.newBuilder().setName("Msg" + i));
+        }
+
+        FileDescriptor file = FileDescriptor.buildFrom(fileProto.build(), new FileDescriptor[0]);
+        assertThat(file.tables.isUsingFallbackMap()).isFalse();
+        assertThat(file.tables.findSymbol(null)).isNull();
+        assertThat(
+                file.tables.findSymbol("size_test", FileDescriptorTables.SearchFilter.TYPES_ONLY))
+            .isNull();
+        assertThat(
+                file.tables.findSymbol(
+                    "size_test", FileDescriptorTables.SearchFilter.AGGREGATES_ONLY))
+            .isNotNull();
+        assertThat(
+                file.tables.findSymbol("size_test", FileDescriptorTables.SearchFilter.ALL_SYMBOLS))
+            .isNotNull();
+        assertThat(file.findMessageTypeByName("NonExistent")).isNull();
+        assertThat(file.findEnumTypeByName("Msg0")).isNull();
+
+        for (int i = 0; i < count; i++) {
+          Descriptor msg = file.findMessageTypeByName("Msg" + i);
+          assertWithMessage("count=%s, index=%s", count, i).that(msg).isNotNull();
+          assertThat(msg.getFullName()).isEqualTo("size_test.Msg" + i);
+        }
+        if (count > 0) {
+          assertThat(
+                  file.tables.findSymbol(
+                      "size_test.Msg0", FileDescriptorTables.SearchFilter.TYPES_ONLY))
+              .isNotNull();
+          assertThat(
+                  file.tables.findSymbol(
+                      "size_test.Msg0", FileDescriptorTables.SearchFilter.AGGREGATES_ONLY))
+              .isNotNull();
+        }
+      }
+    }
+
+    @Test
+    public void testLookupBeyond65535Symbols() throws Exception {
+      // 70 messages x 1,000 fields = 70,071 symbols (> 65,535).
+      int messageCount = 70;
+      int fieldsPerMessage = 1000;
+      FileDescriptorProto.Builder fileProto =
+          FileDescriptorProto.newBuilder().setName("huge.proto").setPackage("huge_pkg");
+      for (int m = 0; m < messageCount; m++) {
+        DescriptorProto.Builder msg = DescriptorProto.newBuilder().setName("M" + m);
+        for (int f = 0; f < fieldsPerMessage; f++) {
+          msg.addField(
+              FieldDescriptorProto.newBuilder()
+                  .setName("f_" + f)
+                  .setNumber(f + 1)
+                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                  .setType(FieldDescriptorProto.Type.TYPE_INT32));
+        }
+        fileProto.addMessageType(msg);
+      }
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto.build(), new FileDescriptor[0]);
+      assertThat(file.tables.isUsingFallbackMap()).isFalse();
+      assertThat(file.tables.findSymbol(null)).isNull();
+      for (int m = 0; m < messageCount; m++) {
+        Descriptor msg = file.findMessageTypeByName("M" + m);
+        assertThat(msg).isNotNull();
+        assertThat(msg.findFieldByName("f_0").getNumber()).isEqualTo(1);
+        assertThat(msg.findFieldByName("f_500").getNumber()).isEqualTo(501);
+        assertThat(msg.findFieldByName("f_999").getNumber()).isEqualTo(1000);
+        assertThat(msg.findFieldByName("f_1000")).isNull();
+      }
+      assertThat(file.findMessageTypeByName("M70")).isNull();
+    }
+
+    @Test
+    public void testHashCollisionChainsAndArrayWrapAround() throws Exception {
+      // "Aa" and "BB" share the exact same String.hashCode(). Package "wrap_5" puts all 32
+      // 5-pair colliding full names at slot 28 of a 32-slot table (n = 16 -> tableSize = 32),
+      // so inserting 14 colliding fields wraps past the end of the array without exceeding
+      // MAX_LINEAR_PROBES.
+      List<String> collidingNames = buildCollidingNames(5);
+      FileDescriptorProto fileProto =
+          buildCollidingFieldsFileProto(
+              "wrap.proto", "wrap_5", "Msg", collidingNames.subList(0, 14));
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+
+      assertThat(file.tables.isUsingFallbackMap()).isFalse();
+
+      Descriptor descriptor = file.findMessageTypeByName("Msg");
+      assertThat(descriptor).isNotNull();
+      for (int i = 0; i < 14; i++) {
+        FieldDescriptor field = descriptor.findFieldByName(collidingNames.get(i));
+        assertWithMessage("collision field %s", i).that(field).isNotNull();
+        assertThat(field.getNumber()).isEqualTo(i + 1);
+      }
+      for (int i = 14; i < collidingNames.size(); i++) {
+        assertWithMessage("colliding miss %s", i)
+            .that(descriptor.findFieldByName(collidingNames.get(i)))
+            .isNull();
+      }
+    }
+
+    @Test
+    public void testHashFloodingFallbackToMap() throws Exception {
+      // 7 pairs of "Aa"/"BB" yield 128 distinct valid proto identifier names with identical
+      // String.hashCode(). Inserting 64 colliding fields exceeds MAX_LINEAR_PROBES and triggers the
+      // HashMap fallback.
+      List<String> collidingNames = buildCollidingNames(7);
+      FileDescriptorProto fileProto =
+          buildCollidingFieldsFileProto(
+              "flood.proto", "flood", "Msg", collidingNames.subList(0, 64));
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+
+      FileDescriptorTables frozen = file.tables;
+      assertThat(frozen.isUsingFallbackMap()).isTrue();
+      assertThat(frozen.findSymbol(null)).isNull();
+      assertThat(frozen.findSymbol("flood", FileDescriptorTables.SearchFilter.TYPES_ONLY)).isNull();
+      assertThat(frozen.findSymbol("flood", FileDescriptorTables.SearchFilter.AGGREGATES_ONLY))
+          .isNotNull();
+
+      Descriptor descriptor = file.findMessageTypeByName("Msg");
+      assertThat(descriptor).isNotNull();
+      for (int i = 0; i < 64; i++) {
+        FieldDescriptor field = descriptor.findFieldByName(collidingNames.get(i));
+        assertWithMessage("colliding hit %s", i).that(field).isNotNull();
+        assertThat(field.getNumber()).isEqualTo(i + 1);
+      }
+      for (int i = 64; i < collidingNames.size(); i++) {
+        assertWithMessage("colliding miss %s", i)
+            .that(descriptor.findFieldByName(collidingNames.get(i)))
+            .isNull();
+      }
+      assertThat(descriptor.findFieldByName("nonexistent")).isNull();
+    }
+
+    @Test
+    public void testCrossFileLookupWhenDependencyUsesFallbackMap() throws Exception {
+      // Build a dependency whose FileDescriptorTables falls back to HashMap due to hash flooding
+      // (64 top-level messages with identical String.hashCode()).
+      List<String> collidingNames = buildCollidingNames(7);
+
+      FileDescriptorProto.Builder depProto =
+          FileDescriptorProto.newBuilder().setName("flood_dep.proto").setPackage("flood_dep");
+      for (int i = 0; i < 64; i++) {
+        depProto.addMessageType(DescriptorProto.newBuilder().setName(collidingNames.get(i)));
+      }
+      FileDescriptor depFile = FileDescriptor.buildFrom(depProto.build(), new FileDescriptor[0]);
+      assertThat(depFile.tables.isUsingFallbackMap()).isTrue();
+
+      // Consumer 1: small linear-scan table (n <= 4) referencing colliding types from depFile.
+      FileDescriptor smallConsumer =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("small_consumer.proto")
+                  .setPackage("small_c")
+                  .addDependency("flood_dep.proto")
+                  .addMessageType(
+                      DescriptorProto.newBuilder()
+                          .setName("SmallHolder")
+                          .addField(
+                              FieldDescriptorProto.newBuilder()
+                                  .setName("ref0")
+                                  .setNumber(1)
+                                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                  .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                  .setTypeName(".flood_dep." + collidingNames.get(0))))
+                  .build(),
+              new FileDescriptor[] {depFile});
+      assertThat(smallConsumer.tables.isUsingFallbackMap()).isFalse();
+      assertThat(
+              smallConsumer
+                  .findMessageTypeByName("SmallHolder")
+                  .findFieldByName("ref0")
+                  .getMessageType())
+          .isSameInstanceAs(depFile.findMessageTypeByName(collidingNames.get(0)));
+
+      // Consumer 2: open-addressed table (n > 4) referencing multiple colliding types from depFile.
+      DescriptorProto.Builder openHolder = DescriptorProto.newBuilder().setName("OpenHolder");
+      for (int i = 0; i < 8; i++) {
+        openHolder.addField(
+            FieldDescriptorProto.newBuilder()
+                .setName("f" + i)
+                .setNumber(i + 1)
+                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                .setTypeName(".flood_dep." + collidingNames.get(i * 7)));
+      }
+      FileDescriptor openConsumer =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("open_consumer.proto")
+                  .setPackage("open_c")
+                  .addDependency("flood_dep.proto")
+                  .addMessageType(openHolder)
+                  .build(),
+              new FileDescriptor[] {depFile});
+      assertThat(openConsumer.tables.isUsingFallbackMap()).isFalse();
+      for (int i = 0; i < 8; i++) {
+        assertThat(
+                openConsumer
+                    .findMessageTypeByName("OpenHolder")
+                    .findFieldByName("f" + i)
+                    .getMessageType())
+            .isSameInstanceAs(depFile.findMessageTypeByName(collidingNames.get(i * 7)));
+      }
+
+      // Post-freeze cross-file lookups through both linear-scan and open-addressed consumers into
+      // the HashMap-backed dependency must return exact hits and nulls for colliding misses.
+      for (FileDescriptor consumer : new FileDescriptor[] {smallConsumer, openConsumer}) {
+        for (int i = 0; i < 64; i++) {
+          String fullName = "flood_dep." + collidingNames.get(i);
+          assertWithMessage("hit %s via %s", i, consumer.getName())
+              .that(
+                  consumer.tables.findSymbol(
+                      fullName, FileDescriptorTables.SearchFilter.TYPES_ONLY))
+              .isSameInstanceAs(depFile.findMessageTypeByName(collidingNames.get(i)));
+        }
+        for (int i = 64; i < collidingNames.size(); i++) {
+          String fullName = "flood_dep." + collidingNames.get(i);
+          assertWithMessage("miss %s via %s", i, consumer.getName())
+              .that(
+                  consumer.tables.findSymbol(
+                      fullName, FileDescriptorTables.SearchFilter.ALL_SYMBOLS))
+              .isNull();
+        }
+        assertThat(
+                consumer.tables.findSymbol(
+                    "flood_dep", FileDescriptorTables.SearchFilter.TYPES_ONLY))
+            .isNull();
+        assertThat(
+                consumer.tables.findSymbol(
+                    "flood_dep", FileDescriptorTables.SearchFilter.AGGREGATES_ONLY))
+            .isNotNull();
+      }
+    }
+
+    @Test
+    public void testPackageShadowingThrows() throws Exception {
+      FileDescriptor depFile =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("dep.proto")
+                  .setPackage("alpha.beta")
+                  .addMessageType(DescriptorProto.newBuilder().setName("DepMsg"))
+                  .build(),
+              new FileDescriptor[0]);
+
+      // A message whose full name conflicts with an imported dependency's package must fail.
+      FileDescriptorProto conflictingWithDepPackage =
+          FileDescriptorProto.newBuilder()
+              .setName("conflict.proto")
+              .setPackage("alpha")
+              .addDependency("dep.proto")
+              .addMessageType(DescriptorProto.newBuilder().setName("beta"))
+              .build();
+      DescriptorValidationException pkgConflict =
+          assertThrows(
+              DescriptorValidationException.class,
+              () ->
+                  FileDescriptor.buildFrom(
+                      conflictingWithDepPackage, new FileDescriptor[] {depFile}));
+      assertThat(pkgConflict)
+          .hasMessageThat()
+          .contains("\"alpha.beta\" is already defined in file \"dep.proto\"");
+    }
+
+    @Test
+    public void testDuplicateSymbolErrorsThrow() {
+      FileDescriptorProto dupTopLevel =
+          FileDescriptorProto.newBuilder()
+              .setName("dup_top.proto")
+              .addMessageType(DescriptorProto.newBuilder().setName("Dup"))
+              .addMessageType(DescriptorProto.newBuilder().setName("Dup"))
+              .build();
+      DescriptorValidationException dupTopErr =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(dupTopLevel, new FileDescriptor[0]));
+      assertThat(dupTopErr).hasMessageThat().contains("\"Dup\" is already defined.");
+
+      FileDescriptorProto dupInPkg =
+          FileDescriptorProto.newBuilder()
+              .setName("dup_pkg.proto")
+              .setPackage("my_pkg")
+              .addMessageType(DescriptorProto.newBuilder().setName("Dup"))
+              .addMessageType(DescriptorProto.newBuilder().setName("Dup"))
+              .build();
+      DescriptorValidationException dupPkgErr =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(dupInPkg, new FileDescriptor[0]));
+      assertThat(dupPkgErr).hasMessageThat().contains("\"Dup\" is already defined in \"my_pkg\".");
+    }
+
+    @Test
+    public void testOverlappingDependencyPackagesAndDuplicateDepDeduplicated() throws Exception {
+      FileDescriptor depFile =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("dep.proto")
+                  .setPackage("alpha.beta")
+                  .addMessageType(DescriptorProto.newBuilder().setName("DepMsg"))
+                  .build(),
+              new FileDescriptor[0]);
+      FileDescriptor depFile2 =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("dep2.proto")
+                  .setPackage("alpha.gamma")
+                  .addMessageType(DescriptorProto.newBuilder().setName("DepMsg2"))
+                  .build(),
+              new FileDescriptor[0]);
+      FileDescriptor consumer =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("consumer.proto")
+                  .setPackage("alpha.delta")
+                  .addDependency("dep.proto")
+                  .addDependency("dep2.proto")
+                  .addMessageType(
+                      DescriptorProto.newBuilder()
+                          .setName("UseBoth")
+                          .addField(
+                              FieldDescriptorProto.newBuilder()
+                                  .setName("f1")
+                                  .setNumber(1)
+                                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                  .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                  .setTypeName("beta.DepMsg"))
+                          .addField(
+                              FieldDescriptorProto.newBuilder()
+                                  .setName("f2")
+                                  .setNumber(2)
+                                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                  .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                  .setTypeName("gamma.DepMsg2")))
+                  .build(),
+              // Pass duplicate depFile references to verify identity deduplication.
+              new FileDescriptor[] {depFile, depFile, depFile2});
+      Descriptor useBoth = consumer.findMessageTypeByName("UseBoth");
+      assertThat(useBoth.findFieldByName("f1").getMessageType().getFullName())
+          .isEqualTo("alpha.beta.DepMsg");
+      assertThat(useBoth.findFieldByName("f2").getMessageType().getFullName())
+          .isEqualTo("alpha.gamma.DepMsg2");
+    }
+
+    @Test
+    public void testPostFreezeFindSymbolDoesNotLeakHiddenTransitiveDependencies() throws Exception {
+      FileDescriptor leaf =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("leaf.proto")
+                  .addMessageType(DescriptorProto.newBuilder().setName("LeafMsg"))
+                  .build(),
+              new FileDescriptor[0]);
+      FileDescriptor mid =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("mid.proto")
+                  .addDependency("leaf.proto")
+                  .build(),
+              new FileDescriptor[] {leaf});
+      FileDescriptor consumer =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("consumer.proto")
+                  .addDependency("mid.proto")
+                  .build(),
+              new FileDescriptor[] {mid});
+      assertThat(consumer.tables.findSymbol("LeafMsg")).isNull();
+    }
+
+    @Test
+    public void testPostFreezeFindSymbolExposesPublicTransitiveDependencies() throws Exception {
+      FileDescriptor leaf =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("leaf.proto")
+                  .addMessageType(DescriptorProto.newBuilder().setName("LeafMsg"))
+                  .build(),
+              new FileDescriptor[0]);
+      FileDescriptor publicMid =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("public_mid.proto")
+                  .addDependency("leaf.proto")
+                  .addPublicDependency(0)
+                  .build(),
+              new FileDescriptor[] {leaf});
+      FileDescriptor publicConsumer =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("public_consumer.proto")
+                  .addDependency("public_mid.proto")
+                  .build(),
+              new FileDescriptor[] {publicMid});
+      assertThat(publicConsumer.tables.findSymbol("LeafMsg"))
+          .isSameInstanceAs(leaf.findMessageTypeByName("LeafMsg"));
+    }
+
+    @Test
+    public void testFindSymbolFilterMismatchLocallyFallsThroughToDependency() throws Exception {
+      FileDescriptor dep =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("dep.proto")
+                  .addMessageType(DescriptorProto.newBuilder().setName("Foo"))
+                  .build(),
+              new FileDescriptor[0]);
+      FileDescriptor consumer =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("consumer.proto")
+                  .setPackage("Foo")
+                  .addDependency("dep.proto")
+                  .addMessageType(
+                      DescriptorProto.newBuilder()
+                          .setName("Holder")
+                          .addField(
+                              FieldDescriptorProto.newBuilder()
+                                  .setName("f")
+                                  .setNumber(1)
+                                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                  .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                  .setTypeName(".Foo")))
+                  .build(),
+              new FileDescriptor[] {dep});
+      assertThat(consumer.tables.findSymbol("Foo", FileDescriptorTables.SearchFilter.TYPES_ONLY))
+          .isSameInstanceAs(dep.findMessageTypeByName("Foo"));
+    }
+
+    @Test
+    public void testSameFileAndCrossFileEnumDefaults() throws Exception {
+      // Exercises findValueByName during crossLink() on BOTH the builder table (same-file enum)
+      // and a frozen dependency table (imported enum).
+      FileDescriptor depFile =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("dep_enum.proto")
+                  .setPackage("dep")
+                  .addEnumType(
+                      EnumDescriptorProto.newBuilder()
+                          .setName("DepEnum")
+                          .addValue(
+                              EnumValueDescriptorProto.newBuilder()
+                                  .setName("DEP_ONE")
+                                  .setNumber(1)))
+                  .build(),
+              new FileDescriptor[0]);
+
+      FileDescriptor mainFile =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("main.proto")
+                  .setPackage("main_pkg")
+                  .addDependency("dep_enum.proto")
+                  .addEnumType(
+                      EnumDescriptorProto.newBuilder()
+                          .setName("LocalEnum")
+                          .addValue(
+                              EnumValueDescriptorProto.newBuilder()
+                                  .setName("LOCAL_ZERO")
+                                  .setNumber(0))
+                          .addValue(
+                              EnumValueDescriptorProto.newBuilder()
+                                  .setName("LOCAL_TWO")
+                                  .setNumber(2)))
+                  .addMessageType(
+                      DescriptorProto.newBuilder()
+                          .setName("Holder")
+                          .addField(
+                              FieldDescriptorProto.newBuilder()
+                                  .setName("local_enum")
+                                  .setNumber(1)
+                                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                  .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                                  .setTypeName("LocalEnum")
+                                  .setDefaultValue("LOCAL_TWO"))
+                          .addField(
+                              FieldDescriptorProto.newBuilder()
+                                  .setName("dep_enum")
+                                  .setNumber(2)
+                                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                  .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                                  .setTypeName(".dep.DepEnum")
+                                  .setDefaultValue("DEP_ONE")))
+                  .addService(
+                      ServiceDescriptorProto.newBuilder()
+                          .setName("Svc")
+                          .addMethod(
+                              MethodDescriptorProto.newBuilder()
+                                  .setName("Call")
+                                  .setInputType("Holder")
+                                  .setOutputType("Holder")))
+                  .build(),
+              new FileDescriptor[] {depFile});
+
+      assertThat(mainFile.tables.isUsingFallbackMap()).isFalse();
+      assertThat(mainFile.tables.findSymbol(null)).isNull();
+      assertThat(
+              mainFile.tables.findSymbol(
+                  "dep.DepEnum", FileDescriptorTables.SearchFilter.TYPES_ONLY))
+          .isSameInstanceAs(depFile.findEnumTypeByName("DepEnum"));
+      assertThat(mainFile.tables.findSymbol("dep", FileDescriptorTables.SearchFilter.TYPES_ONLY))
+          .isNull();
+      assertThat(
+              mainFile.tables.findSymbol("dep", FileDescriptorTables.SearchFilter.AGGREGATES_ONLY))
+          .isNotNull();
+      Descriptor holder = mainFile.findMessageTypeByName("Holder");
+      assertThat(holder.findFieldByName("local_enum").getDefaultValue())
+          .isSameInstanceAs(mainFile.findEnumTypeByName("LocalEnum").findValueByName("LOCAL_TWO"));
+      assertThat(holder.findFieldByName("dep_enum").getDefaultValue())
+          .isSameInstanceAs(depFile.findEnumTypeByName("DepEnum").findValueByName("DEP_ONE"));
+
+      ServiceDescriptor svc = mainFile.findServiceByName("Svc");
+      MethodDescriptor method = svc.findMethodByName("Call");
+      assertThat(method.getInputType()).isSameInstanceAs(holder);
+      assertThat(method.getOutputType()).isSameInstanceAs(holder);
+    }
+
+    @Test
+    public void testPlaceholderDependenciesFreezeCleanly() throws Exception {
+      FileDescriptor mainFile =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("main_placeholder.proto")
+                  .setPackage("main_pkg")
+                  .addDependency("missing.proto")
+                  .addMessageType(
+                      DescriptorProto.newBuilder()
+                          .setName("Holder")
+                          .addField(
+                              FieldDescriptorProto.newBuilder()
+                                  .setName("missing_msg")
+                                  .setNumber(1)
+                                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                  .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                  .setTypeName(".unknown.MissingMsg"))
+                          .addField(
+                              FieldDescriptorProto.newBuilder()
+                                  .setName("missing_enum")
+                                  .setNumber(2)
+                                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                  .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                                  .setTypeName(".unknown.MissingEnum")))
+                  .build(),
+              new FileDescriptor[0],
+              /* allowUnknownDependencies= */ true);
+
+      Descriptor holder = mainFile.findMessageTypeByName("Holder");
+      FileDescriptor placeholderMsgFile =
+          holder.findFieldByName("missing_msg").getMessageType().getFile();
+      FileDescriptor placeholderEnumFile =
+          holder.findFieldByName("missing_enum").getEnumType().getFile();
+      assertThat(placeholderMsgFile.isPlaceholder()).isTrue();
+      assertThat(placeholderMsgFile.tables.isUsingFallbackMap()).isFalse();
+      assertThat(placeholderMsgFile.findMessageTypeByName("MissingMsg")).isNull();
+      assertThat(placeholderEnumFile.isPlaceholder()).isTrue();
+      assertThat(placeholderEnumFile.tables.isUsingFallbackMap()).isFalse();
+      assertThat(placeholderEnumFile.findEnumTypeByName("MissingEnum")).isNull();
+    }
+
+    @Test
+    public void testUnknownSameFileEnumDefaultValueThrows() {
+      FileDescriptorProto fileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("bad_enum_default.proto")
+              .setPackage("bad_default")
+              .addEnumType(
+                  EnumDescriptorProto.newBuilder()
+                      .setName("LocalEnum")
+                      .addValue(
+                          EnumValueDescriptorProto.newBuilder().setName("LOCAL_ZERO").setNumber(0)))
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Holder")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("enum_field")
+                              .setNumber(1)
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                              .setTypeName("LocalEnum")
+                              .setDefaultValue("NO_SUCH_VALUE")))
+              .build();
+
+      DescriptorValidationException exception =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]));
+      assertThat(exception)
+          .hasMessageThat()
+          .contains("Unknown enum default value: \"NO_SUCH_VALUE\"");
+    }
+
+    @Test
+    public void testAddPackageConflictsWithExistingSymbol() throws Exception {
+      FileDescriptor msgFile =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("conflict.proto")
+                  .addMessageType(DescriptorProto.newBuilder().setName("Conflict"))
+                  .build(),
+              new FileDescriptor[0]);
+      Descriptor conflictMsg = msgFile.findMessageTypeByName("Conflict");
+
+      FileDescriptorTables.Builder builder =
+          new FileDescriptorTables.Builder(new FileDescriptor[0], false);
+      builder.addSymbol(conflictMsg);
+
+      DescriptorValidationException exception =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> builder.addPackage("Conflict.sub", msgFile));
+      assertThat(exception)
+          .hasMessageThat()
+          .contains(
+              "\"Conflict\" is already defined (as something other than a package) in file"
+                  + " \"conflict.proto\".");
+      assertThat(builder.findSymbol("Conflict")).isSameInstanceAs(conflictMsg);
+    }
+
+    @Test
+    public void testInvalidSymbolIdentifierRejected() {
+      FileDescriptorProto digitStartProto =
+          FileDescriptorProto.newBuilder()
+              .setName("digit_start.proto")
+              .addMessageType(DescriptorProto.newBuilder().setName("1Bad"))
+              .build();
+      DescriptorValidationException digitStartException =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(digitStartProto, new FileDescriptor[0]));
+      assertThat(digitStartException)
+          .hasMessageThat()
+          .contains("\"1Bad\" is not a valid identifier.");
+
+      FileDescriptorProto badCharProto =
+          FileDescriptorProto.newBuilder()
+              .setName("bad_char.proto")
+              .addMessageType(DescriptorProto.newBuilder().setName("bad-name"))
+              .build();
+      DescriptorValidationException badCharException =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(badCharProto, new FileDescriptor[0]));
+      assertThat(badCharException)
+          .hasMessageThat()
+          .contains("\"bad-name\" is not a valid identifier.");
+    }
+
+    @Test
+    public void testConcurrentLookupsOnFrozenTable() throws Exception {
+      FileDescriptorProto.Builder fileProto =
+          FileDescriptorProto.newBuilder().setName("concurrent.proto").setPackage("conc");
+      for (int i = 0; i < 100; i++) {
+        fileProto.addMessageType(DescriptorProto.newBuilder().setName("Message" + i));
+      }
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto.build(), new FileDescriptor[0]);
+
+      int threadCount = 16;
+      ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+      CountDownLatch start = new CountDownLatch(1);
+      List<Future<Void>> futures = new ArrayList<>(threadCount);
+      try {
+        for (int t = 0; t < threadCount; t++) {
+          futures.add(
+              executor.submit(() -> {
+                start.await();
+                for (int i = 0; i < 100; i++) {
+                  Descriptor d = file.findMessageTypeByName("Message" + i);
+                  assertWithMessage("Message%s", i).that(d).isNotNull();
+                  assertThat(d.getName()).isEqualTo("Message" + i);
+                }
+                assertThat(file.findMessageTypeByName("Missing")).isNull();
+                return null;
+              }));
+        }
+        start.countDown();
+        for (Future<Void> future : futures) {
+          future.get();
+        }
+      } finally {
+        executor.shutdown();
+      }
+    }
+
+    @Test
+    public void testExactMaxLinearProbes32_staysInOpenAddressedArray() throws Exception {
+      List<String> collidingNames = buildCollidingNames(6);
+      assertSingleClusterLayout("probe_32", "Msg", collidingNames.get(0), 128);
+      FileDescriptorProto fileProto =
+          buildCollidingFieldsFileProto(
+              "probe_32.proto", "probe_32", "Msg", collidingNames.subList(0, 32));
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+      Descriptor descriptor = file.findMessageTypeByName("Msg");
+
+      assertThat(file.tables.isUsingFallbackMap()).isFalse();
+      assertThat(descriptor).isNotNull();
+      for (int i = 0; i < 32; i++) {
+        FieldDescriptor field = descriptor.findFieldByName(collidingNames.get(i));
+        assertWithMessage("colliding hit %s", i).that(field).isNotNull();
+        assertWithMessage("colliding field number %s", i).that(field.getNumber()).isEqualTo(i + 1);
+      }
+      for (int i = 32; i < collidingNames.size(); i++) {
+        assertWithMessage("colliding miss %s", i)
+            .that(descriptor.findFieldByName(collidingNames.get(i)))
+            .isNull();
+      }
+      assertThat(file.tables.isUsingFallbackMap()).isFalse();
+    }
+
+    @Test
+    public void testExceedingMaxLinearProbes33_triggersFallbackMap() throws Exception {
+      List<String> collidingNames = buildCollidingNames(6);
+      assertSingleClusterLayout("probe_32", "Msg", collidingNames.get(0), 128);
+      FileDescriptorProto fileProto =
+          buildCollidingFieldsFileProto(
+              "probe_33.proto", "probe_32", "Msg", collidingNames.subList(0, 33));
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+      Descriptor descriptor = file.findMessageTypeByName("Msg");
+
+      assertThat(file.tables.isUsingFallbackMap()).isTrue();
+      assertThat(descriptor).isNotNull();
+      for (int i = 0; i < 33; i++) {
+        FieldDescriptor field = descriptor.findFieldByName(collidingNames.get(i));
+        assertWithMessage("colliding hit %s", i).that(field).isNotNull();
+        assertWithMessage("colliding field number %s", i).that(field.getNumber()).isEqualTo(i + 1);
+      }
+      for (int i = 33; i < collidingNames.size(); i++) {
+        assertWithMessage("colliding miss %s", i)
+            .that(descriptor.findFieldByName(collidingNames.get(i)))
+            .isNull();
+      }
+    }
+
+    @Test
+    public void testConcatenatedAdjacentMaxClusters_stayOffFallbackAndBoundMissProbing()
+        throws Exception {
+      // Prefixes "c424_" (home slot 26 -> [26, 57]) and "c56_" (home slot 58 -> [58, 89]) form two
+      // adjacent 32-element clusters in a 256-slot table (66 symbols total) with no empty slot
+      // between them, while "adj" (slot 24) and "adj.Msg" (slot 251) stay disjoint.
+      List<String> cluster1 = buildCollidingNames("c424_", 6);
+      List<String> cluster2 = buildCollidingNames("c56_", 6);
+      assertAdjacentClustersLayout("adj", "Msg", cluster1.get(0), cluster2.get(0), 256);
+
+      List<String> allFields = new ArrayList<>(64);
+      allFields.addAll(cluster1.subList(0, 32));
+      allFields.addAll(cluster2.subList(0, 32));
+      FileDescriptorProto fileProto =
+          buildCollidingFieldsFileProto("adjacent_clusters.proto", "adj", "Msg", allFields);
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+      Descriptor descriptor = file.findMessageTypeByName("Msg");
+
+      assertThat(file.tables.isUsingFallbackMap()).isFalse();
+      assertThat(descriptor).isNotNull();
+      for (int i = 0; i < 32; i++) {
+        FieldDescriptor firstClusterField = descriptor.findFieldByName(cluster1.get(i));
+        assertWithMessage("cluster1 hit %s", i).that(firstClusterField).isNotNull();
+        assertWithMessage("cluster1 field number %s", i)
+            .that(firstClusterField.getNumber())
+            .isEqualTo(i + 1);
+
+        FieldDescriptor secondClusterField = descriptor.findFieldByName(cluster2.get(i));
+        assertWithMessage("cluster2 hit %s", i).that(secondClusterField).isNotNull();
+        assertWithMessage("cluster2 field number %s", i)
+            .that(secondClusterField.getNumber())
+            .isEqualTo(33 + i);
+      }
+      for (int i = 32; i < 64; i++) {
+        assertWithMessage("cluster1 colliding miss %s", i)
+            .that(descriptor.findFieldByName(cluster1.get(i)))
+            .isNull();
+        assertWithMessage("cluster2 colliding miss %s", i)
+            .that(descriptor.findFieldByName(cluster2.get(i)))
+            .isNull();
+      }
+      assertThat(
+              file.tables.findSymbol(
+                  "adj.Msg." + cluster1.get(0), FileDescriptorTables.SearchFilter.TYPES_ONLY))
+          .isNull();
+      assertThat(
+              file.tables.findSymbol(
+                  "adj.Msg." + cluster2.get(31), FileDescriptorTables.SearchFilter.ALL_SYMBOLS))
+          .isSameInstanceAs(descriptor.findFieldByName(cluster2.get(31)));
+      assertThat(file.tables.isUsingFallbackMap()).isFalse();
+    }
+
+    private static List<String> buildCollidingNames(int pairCount) {
+      return buildCollidingNames("", pairCount);
+    }
+
+    private static List<String> buildCollidingNames(String prefix, int pairCount) {
+      int count = 1 << pairCount;
+      List<String> names = new ArrayList<>(count);
+      int expectedHash = 0;
+      for (int mask = 0; mask < count; mask++) {
+        StringBuilder name = new StringBuilder(prefix.length() + pairCount * 2);
+        name.append(prefix);
+        for (int bit = 0; bit < pairCount; bit++) {
+          name.append(((mask >>> bit) & 1) == 0 ? "Aa" : "BB");
+        }
+        String candidate = name.toString();
+        if (mask == 0) {
+          expectedHash = candidate.hashCode();
+        } else if (candidate.hashCode() != expectedHash) {
+          throw new IllegalStateException("Expected colliding hash for " + candidate);
+        }
+        names.add(candidate);
+      }
+      return names;
+    }
+
+    private static FileDescriptorProto buildCollidingFieldsFileProto(
+        String fileName, String packageName, String messageName, List<String> fieldNames) {
+      DescriptorProto.Builder message = DescriptorProto.newBuilder().setName(messageName);
+      for (int i = 0; i < fieldNames.size(); i++) {
+        message.addField(
+            FieldDescriptorProto.newBuilder()
+                .setName(fieldNames.get(i))
+                .setNumber(i + 1)
+                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                .setType(FieldDescriptorProto.Type.TYPE_INT32));
+      }
+      return FileDescriptorProto.newBuilder()
+          .setName(fileName)
+          .setPackage(packageName)
+          .addMessageType(message)
+          .build();
+    }
+
+    private static void assertSingleClusterLayout(
+        String packageName, String messageName, String sampleField, int tableSize) {
+      int mask = tableSize - 1;
+      int pkgSlot = FileDescriptorTables.smear(packageName.hashCode()) & mask;
+      int msgSlot = FileDescriptorTables.smear((packageName + "." + messageName).hashCode()) & mask;
+      int fieldSlot =
+          FileDescriptorTables.smear(
+                  (packageName + "." + messageName + "." + sampleField).hashCode())
+              & mask;
+      for (int offset = 0; offset < 32; offset++) {
+        int slot = (fieldSlot + offset) & mask;
+        if (slot == pkgSlot || slot == msgSlot) {
+          throw new IllegalStateException(
+              "Metadata symbol unexpectedly overlaps cluster slot " + slot);
+        }
+      }
+    }
+
+    private static void assertAdjacentClustersLayout(
+        String packageName,
+        String messageName,
+        String firstClusterSample,
+        String secondClusterSample,
+        int tableSize) {
+      int mask = tableSize - 1;
+      int pkgSlot = FileDescriptorTables.smear(packageName.hashCode()) & mask;
+      int msgSlot = FileDescriptorTables.smear((packageName + "." + messageName).hashCode()) & mask;
+      int cluster1Slot =
+          FileDescriptorTables.smear(
+                  (packageName + "." + messageName + "." + firstClusterSample).hashCode())
+              & mask;
+      int cluster2Slot =
+          FileDescriptorTables.smear(
+                  (packageName + "." + messageName + "." + secondClusterSample).hashCode())
+              & mask;
+      if (((cluster1Slot + 32) & mask) != cluster2Slot) {
+        throw new IllegalStateException(
+            "Expected adjacent cluster slots, got " + cluster1Slot + " and " + cluster2Slot);
+      }
+      for (int offset = -1; offset <= 64; offset++) {
+        int slot = (cluster1Slot + offset) & mask;
+        if (slot == pkgSlot || slot == msgSlot) {
+          throw new IllegalStateException(
+              "Metadata symbol unexpectedly overlaps or borders adjacent clusters at slot " + slot);
+        }
+      }
     }
   }
 }
