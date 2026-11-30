@@ -62,6 +62,11 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
     this.fields = new SmallSortedMap<>();
   }
 
+  /** Construct a new FieldSet with the given initial capacity. */
+  private FieldSet(int initialCapacity) {
+    this.fields = new SmallSortedMap<>(initialCapacity);
+  }
+
   /** Construct an empty FieldSet. This is only used to initialize DEFAULT_INSTANCE. */
   @SuppressWarnings("unused")
   private FieldSet(final boolean dummy) {
@@ -77,6 +82,11 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
   /** Construct a new FieldSet. */
   public static <T extends FieldSet.FieldDescriptorLite<T>> FieldSet<T> newFieldSet() {
     return new FieldSet<T>();
+  }
+
+  /** Construct a new FieldSet with the given initial capacity. */
+  static <T extends FieldSet.FieldDescriptorLite<T>> FieldSet<T> newFieldSet(int initialCapacity) {
+    return new FieldSet<T>(initialCapacity);
   }
 
   /** Get an immutable empty FieldSet. */
@@ -188,9 +198,8 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
   public FieldSet<T> clone() {
     // We can't just call fields.clone because List objects in the map
     // should not be shared.
-    // TODO: b/513203684 - Consider passing the capacity to the new FieldSet and SmallSortedMap.
-    FieldSet<T> clone = FieldSet.newFieldSet();
     int n = fields.size(); // Optimisation: hoist out of hot loop.
+    FieldSet<T> clone = FieldSet.newFieldSet(n);
     for (int i = 0; i < n; i++) {
       Map.Entry<T, Object> entry = fields.getArrayEntryAt(i);
       clone.setField(entry.getKey(), entry.getValue());
@@ -512,6 +521,9 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
   /** Like {@link Message.Builder#mergeFrom(Message)}, but merges from another {@link FieldSet}. */
   public void mergeFrom(final FieldSet<T> other) {
     int n = other.fields.size(); // Optimisation: hoist out of hot loop.
+    if (fields.isEmpty() && n > 0) {
+      fields.ensureCapacityForAdditional(n);
+    }
     for (int i = 0; i < n; i++) {
       mergeFromField(other.fields.getArrayEntryAt(i));
     }
@@ -1357,6 +1369,9 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
     public void mergeFrom(final FieldSet<T> other) {
       ensureIsMutable();
       int n = other.fields.size(); // Optimisation: hoist out of hot loop.
+      if (fields.isEmpty() && n > 0) {
+        fields.ensureCapacityForAdditional(n);
+      }
       for (int i = 0; i < n; i++) {
         mergeFromField(other.fields.getArrayEntryAt(i));
       }
