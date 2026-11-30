@@ -466,15 +466,18 @@ PB_TEST(ReadPackedFixedTest, ChunkedInputAllocatesOnce) {
 
   Arena flat_arena;
   auto* flat = Arena::Create<proto2_unittest::TestPackedTypes>(&flat_arena);
+  const uint64_t flat_before = flat_arena.SpaceUsed();
   ASSERT_TRUE(ParseInChunks(wire, -1, *flat));
   Arena chunked_arena;
   auto* chunked =
       Arena::Create<proto2_unittest::TestPackedTypes>(&chunked_arena);
+  const uint64_t chunked_before = chunked_arena.SpaceUsed();
   ASSERT_TRUE(ParseInChunks(wire, block_size, *chunked));
 
   EXPECT_THAT(PackedFixedField<T>(*chunked),
               ElementsAreArray(PackedFixedField<T>(*flat)));
-  EXPECT_EQ(chunked_arena.SpaceUsed(), flat_arena.SpaceUsed());
+  EXPECT_EQ(chunked_arena.SpaceUsed() - chunked_before,
+            flat_arena.SpaceUsed() - flat_before);
 }
 
 // The tests below check SpaceAllocated() rather than SpaceUsed() because a
