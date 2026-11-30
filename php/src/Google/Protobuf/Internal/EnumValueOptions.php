@@ -27,6 +27,7 @@ class EnumValueOptions extends \Google\Protobuf\Internal\Message
     protected $deprecated = null;
     /**
      * Any features defined in the specific edition.
+     * See https://protobuf.dev/editions/features/
      * WARNING: This field should only be used by protobuf plugins or special
      * cases like the proto compiler. Other uses are discouraged and
      * developers should rely on the protoreflect APIs for their client language.
@@ -68,6 +69,7 @@ class EnumValueOptions extends \Google\Protobuf\Internal\Message
      *           this is a formalization for deprecating enum values.
      *     @type \Google\Protobuf\Internal\FeatureSet $features
      *           Any features defined in the specific edition.
+     *           See https://protobuf.dev/editions/features/
      *           WARNING: This field should only be used by protobuf plugins or special
      *           cases like the proto compiler. Other uses are discouraged and
      *           developers should rely on the protoreflect APIs for their client language.
@@ -130,6 +132,7 @@ class EnumValueOptions extends \Google\Protobuf\Internal\Message
 
     /**
      * Any features defined in the specific edition.
+     * See https://protobuf.dev/editions/features/
      * WARNING: This field should only be used by protobuf plugins or special
      * cases like the proto compiler. Other uses are discouraged and
      * developers should rely on the protoreflect APIs for their client language.
@@ -154,6 +157,7 @@ class EnumValueOptions extends \Google\Protobuf\Internal\Message
 
     /**
      * Any features defined in the specific edition.
+     * See https://protobuf.dev/editions/features/
      * WARNING: This field should only be used by protobuf plugins or special
      * cases like the proto compiler. Other uses are discouraged and
      * developers should rely on the protoreflect APIs for their client language.
