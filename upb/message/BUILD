@@ -473,6 +473,8 @@ cc_test(
         ":copy",
         ":internal",
         ":message",
+        ":message_test_upb_minitable_proto",
+        ":message_test_upb_proto",
         ":message_unknowns",
         "//src/google/protobuf",
         "//upb/base",

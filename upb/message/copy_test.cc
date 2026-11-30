@@ -23,16 +23,22 @@
 #include <gtest/gtest.h>
 #include "google/protobuf/test_messages_proto2.upb.h"
 #include "google/protobuf/test_messages_proto2.upb_minitable.h"
+#include "upb/base/descriptor_constants.h"
 #include "upb/base/string_view.h"
 #include "upb/base/upcast.h"
 #include "upb/mem/arena.h"
+#include "upb/mem/arena.hpp"
 #include "upb/message/accessors.h"
+#include "upb/message/array.h"
 #include "upb/message/internal/accessors.h"
 #include "upb/message/internal/extension.h"
 #include "upb/message/internal/message.h"
 #include "upb/message/map.h"
 #include "upb/message/message.h"
+#include "upb/message/test.upb.h"
+#include "upb/message/test.upb_minitable.h"
 #include "upb/message/unknown_fields.h"
+#include "upb/message/value.h"
 #include "upb/mini_table/extension_registry.h"
 #include "upb/mini_table/field.h"
 #include "upb/mini_table/message.h"
@@ -787,6 +793,385 @@ TEST(GeneratedCode, DeepCloneMessageNonCanonicalExtensions) {
                              upb_StringView_FromString("LifecycleValue")));
 
   upb_Arena_Free(arena);
+}
+
+using MessageSet =
+    protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrect;
+using MessageSetExt2 =
+    protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrectExtension2;
+
+const upb_MiniTable* const kFreezeMt = &upb_0test__TestFreeze_msg_init;
+const upb_MiniTable* const kMessageSetMt =
+    &protobuf_0test_0messages__proto2__TestAllTypesProto2__MessageSetCorrect_msg_init;
+
+upb_test_TestFreeze* MakeFreezeChain(upb_Arena* arena, int depth,
+                                     const char* leaf_str = "leaf") {
+  upb_test_TestFreeze* root = upb_test_TestFreeze_new(arena);
+  upb_test_TestFreeze* cur = root;
+  for (int i = 0; i < depth; ++i) {
+    upb_test_TestFreeze* child = upb_test_TestFreeze_new(arena);
+    upb_test_TestFreeze_set_msg(cur, child);
+    cur = child;
+  }
+  upb_test_TestFreeze_set_str(cur, upb_StringView_FromString(leaf_str));
+  return root;
+}
+
+const upb_test_TestFreeze* FollowFreezeChain(const upb_test_TestFreeze* msg,
+                                             int depth) {
+  const upb_test_TestFreeze* cur = msg;
+  for (int i = 0; i < depth && cur != nullptr; ++i) {
+    cur = upb_test_TestFreeze_msg(cur);
+  }
+  return cur;
+}
+
+TEST(GeneratedCode, DeepCloneAndCopyWithMaxDepthZeroAllowsFlatMessage) {
+  upb::Arena arena;
+  upb_test_TestFreeze* flat = MakeFreezeChain(arena.ptr(), /*depth=*/0, "flat");
+  ASSERT_TRUE(upb_test_TestFreeze_add_array_int(flat, 7, arena.ptr()));
+  ASSERT_TRUE(upb_test_TestFreeze_map_int_set(flat, 7, 13, arena.ptr()));
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_AddUnknown)(
+      UPB_UPCAST(flat), "\xc0\x3e\x01", 3, arena.ptr(), kUpb_AddUnknown_Copy));
+
+  auto* clone = (upb_test_TestFreeze*)upb_Message_DeepCloneWithMaxDepth(
+      UPB_UPCAST(flat), kFreezeMt, arena.ptr(), /*max_depth=*/0);
+  ASSERT_NE(clone, nullptr);
+  EXPECT_TRUE(upb_StringView_IsEqual(upb_test_TestFreeze_str(clone),
+                                     upb_StringView_FromString("flat")));
+  size_t array_size = 0;
+  const int32_t* array = upb_test_TestFreeze_array_int(clone, &array_size);
+  ASSERT_EQ(array_size, 1u);
+  EXPECT_EQ(array[0], 7);
+  int32_t map_val = 0;
+  EXPECT_TRUE(upb_test_TestFreeze_map_int_get(clone, 7, &map_val));
+  EXPECT_EQ(map_val, 13);
+  EXPECT_EQ(GetUnknownFields(UPB_UPCAST(clone)),
+            std::vector<std::string_view>{"\xc0\x3e\x01"});
+
+  upb_test_TestFreeze* dst = upb_test_TestFreeze_new(arena.ptr());
+  EXPECT_TRUE(upb_Message_DeepCopyWithMaxDepth(
+      UPB_UPCAST(dst), UPB_UPCAST(flat), kFreezeMt, arena.ptr(),
+      /*max_depth=*/0));
+  EXPECT_TRUE(upb_StringView_IsEqual(upb_test_TestFreeze_str(dst),
+                                     upb_StringView_FromString("flat")));
+}
+
+TEST(GeneratedCode, DeepCloneAndCopyWithMaxDepthNegativeFailsAndClearsDst) {
+  upb::Arena arena;
+  upb_test_TestFreeze* flat = MakeFreezeChain(arena.ptr(), /*depth=*/0);
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(flat), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/-1),
+            nullptr);
+
+  upb_test_TestFreeze* dst = MakeFreezeChain(arena.ptr(), /*depth=*/0, "stale");
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_AddUnknown)(
+      UPB_UPCAST(dst), "\xc8\x3e\x02", 3, arena.ptr(), kUpb_AddUnknown_Copy));
+  EXPECT_FALSE(upb_Message_DeepCopyWithMaxDepth(
+      UPB_UPCAST(dst), UPB_UPCAST(flat), kFreezeMt, arena.ptr(),
+      /*max_depth=*/-1));
+  EXPECT_FALSE(upb_test_TestFreeze_has_str(dst));
+  EXPECT_TRUE(GetUnknownFields(UPB_UPCAST(dst)).empty());
+}
+
+TEST(GeneratedCode, DeepCloneAndCopyWithMaxDepthScalarChainBoundary) {
+  upb::Arena arena;
+  upb_test_TestFreeze* chain = MakeFreezeChain(arena.ptr(), /*depth=*/3, "end");
+
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(chain), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/2),
+            nullptr);
+  auto* clone = (upb_test_TestFreeze*)upb_Message_DeepCloneWithMaxDepth(
+      UPB_UPCAST(chain), kFreezeMt, arena.ptr(), /*max_depth=*/3);
+  ASSERT_NE(clone, nullptr);
+  const upb_test_TestFreeze* clone_leaf = FollowFreezeChain(clone, 3);
+  ASSERT_NE(clone_leaf, nullptr);
+  EXPECT_TRUE(upb_StringView_IsEqual(upb_test_TestFreeze_str(clone_leaf),
+                                     upb_StringView_FromString("end")));
+
+  upb_test_TestFreeze* dst = upb_test_TestFreeze_new(arena.ptr());
+  EXPECT_FALSE(upb_Message_DeepCopyWithMaxDepth(
+      UPB_UPCAST(dst), UPB_UPCAST(chain), kFreezeMt, arena.ptr(),
+      /*max_depth=*/2));
+  ASSERT_TRUE(upb_Message_DeepCopyWithMaxDepth(
+      UPB_UPCAST(dst), UPB_UPCAST(chain), kFreezeMt, arena.ptr(),
+      /*max_depth=*/3));
+  const upb_test_TestFreeze* copy_leaf = FollowFreezeChain(dst, 3);
+  ASSERT_NE(copy_leaf, nullptr);
+  EXPECT_TRUE(upb_StringView_IsEqual(upb_test_TestFreeze_str(copy_leaf),
+                                     upb_StringView_FromString("end")));
+}
+
+TEST(GeneratedCode, DeepCloneWithMaxDepthRepeatedSubmessageBoundary) {
+  upb::Arena arena;
+  upb_test_TestFreeze* root = upb_test_TestFreeze_new(arena.ptr());
+  upb_test_TestFreeze* item =
+      upb_test_TestFreeze_add_array_msg(root, arena.ptr());
+  upb_test_TestFreeze_set_msg(item, upb_test_TestFreeze_new(arena.ptr()));
+
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/1),
+            nullptr);
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/2),
+            nullptr);
+}
+
+TEST(GeneratedCode, DeepCloneWithMaxDepthIntMapSubmessageBoundary) {
+  upb::Arena arena;
+  upb_test_TestFreeze* root = upb_test_TestFreeze_new(arena.ptr());
+  ASSERT_TRUE(upb_test_TestFreeze_map_msg_set(
+      root, 1, MakeFreezeChain(arena.ptr(), /*depth=*/1), arena.ptr()));
+
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/1),
+            nullptr);
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/2),
+            nullptr);
+}
+
+TEST(GeneratedCode, DeepCloneWithMaxDepthStringMapSubmessageBoundary) {
+  upb::Arena arena;
+  const upb_MiniTable* mt =
+      &protobuf_0test_0messages__proto2__TestAllTypesProto2_msg_init;
+  protobuf_test_messages_proto2_TestAllTypesProto2* root =
+      protobuf_test_messages_proto2_TestAllTypesProto2_new(arena.ptr());
+  protobuf_test_messages_proto2_TestAllTypesProto2_NestedMessage* val =
+      protobuf_test_messages_proto2_TestAllTypesProto2_NestedMessage_new(
+          arena.ptr());
+  protobuf_test_messages_proto2_TestAllTypesProto2_NestedMessage_set_corecursive(
+      val, protobuf_test_messages_proto2_TestAllTypesProto2_new(arena.ptr()));
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_nested_message_set(
+          root, upb_StringView_FromString("k"), val, arena.ptr()));
+
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), mt, arena.ptr(),
+                                              /*max_depth=*/1),
+            nullptr);
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), mt, arena.ptr(),
+                                              /*max_depth=*/2),
+            nullptr);
+}
+
+TEST(GeneratedCode, DeepCloneWithMaxDepthCanonicalExtensionBoundary) {
+  upb::Arena arena;
+  upb_test_TestFreeze* root = upb_test_TestFreeze_new(arena.ptr());
+  upb_test_set_nest(root, MakeFreezeChain(arena.ptr(), /*depth=*/1),
+                    arena.ptr());
+
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/1),
+            nullptr);
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/2),
+            nullptr);
+}
+
+TEST(GeneratedCode, DeepCloneWithMaxDepthRepeatedExtensionBoundary) {
+  upb::Arena arena;
+  upb_test_TestFreeze* root = upb_test_TestFreeze_new(arena.ptr());
+  upb_Array* arr = upb_Array_New(arena.ptr(), kUpb_CType_Message);
+  upb_MessageValue elem;
+  elem.msg_val = UPB_UPCAST(upb_test_Proto2EnumMessage_new(arena.ptr()));
+  ASSERT_TRUE(upb_Array_Append(arr, elem, arena.ptr()));
+  ASSERT_TRUE(upb_Message_SetExtension(UPB_UPCAST(root), upb_test_rep_msg_ext,
+                                       &arr, arena.ptr()));
+
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/0),
+            nullptr);
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/1),
+            nullptr);
+}
+
+TEST(GeneratedCode,
+     DeepCloneWithMaxDepthZeroAllowsNonCanonicalScalarExtension) {
+  upb::Arena arena;
+  upb_test_TestFreeze* root = upb_test_TestFreeze_new(arena.ptr());
+  int32_t ext_val = 42;
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(root), upb_test_TestExtensions_optional_int32_ext_ext,
+      &ext_val, arena.ptr()));
+
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/0),
+            nullptr);
+}
+
+TEST(GeneratedCode, DeepCloneWithMaxDepthNonCanonicalExtensionBoundary) {
+  upb::Arena arena;
+  upb_test_TestFreeze* root = upb_test_TestFreeze_new(arena.ptr());
+  upb_test_TestFreeze* ext_val = MakeFreezeChain(arena.ptr(), /*depth=*/1);
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(root), upb_test_nest_ext, &ext_val, arena.ptr()));
+
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/0),
+            nullptr);
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/1),
+            nullptr);
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/2),
+            nullptr);
+}
+
+TEST(GeneratedCode,
+     DeepCloneWithMaxDepthRepeatedNonCanonicalExtensionBoundary) {
+  upb::Arena arena;
+  upb_test_TestFreeze* root = upb_test_TestFreeze_new(arena.ptr());
+  upb_Array* arr = upb_Array_New(arena.ptr(), kUpb_CType_Message);
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(root), upb_test_rep_msg_ext, &arr, arena.ptr()));
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/0),
+            nullptr);
+
+  upb_MessageValue elem;
+  elem.msg_val = UPB_UPCAST(upb_test_Proto2EnumMessage_new(arena.ptr()));
+  ASSERT_TRUE(upb_Array_Append(arr, elem, arena.ptr()));
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/0),
+            nullptr);
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/1),
+            nullptr);
+}
+
+TEST(GeneratedCode, DeepCloneWithMaxDepthNonCanonicalMessageSetBoundary) {
+  upb::Arena arena;
+  MessageSet* mset =
+      protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrect_new(
+          arena.ptr());
+  MessageSetExt2* ext =
+      protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrectExtension2_new(
+          arena.ptr());
+  protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrectExtension2_set_sub_msg(
+      ext,
+      protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrect_new(
+          arena.ptr()));
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(mset),
+      protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrectExtension2_message_set_extension_ext,
+      &ext, arena.ptr()));
+
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(mset), kMessageSetMt,
+                                              arena.ptr(), /*max_depth=*/1),
+            nullptr);
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(mset), kMessageSetMt,
+                                              arena.ptr(), /*max_depth=*/2),
+            nullptr);
+}
+
+TEST(GeneratedCode, DeepCopyWithMaxDepthOverLimitClearsPartiallyCopiedDst) {
+  upb::Arena arena;
+  upb_test_TestFreeze* dst = MakeFreezeChain(arena.ptr(), /*depth=*/0, "stale");
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_AddUnknown)(
+      UPB_UPCAST(dst), "\xc8\x3e\x02", 3, arena.ptr(), kUpb_AddUnknown_Copy));
+
+  // Populate base and unknown fields before a submessage extension exceeding
+  // max_depth=1 so _upb_Message_Copy() triggers rollback after partial copies.
+  upb_test_TestFreeze* src =
+      MakeFreezeChain(arena.ptr(), /*depth=*/0, "partial");
+  ASSERT_TRUE(upb_test_TestFreeze_add_array_int(src, 7, arena.ptr()));
+  ASSERT_TRUE(upb_test_TestFreeze_map_int_set(src, 1, 2, arena.ptr()));
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_AddUnknown)(
+      UPB_UPCAST(src), "\xc0\x3e\x01", 3, arena.ptr(), kUpb_AddUnknown_Copy));
+  upb_test_set_nest(src, MakeFreezeChain(arena.ptr(), /*depth=*/1),
+                    arena.ptr());
+
+  EXPECT_FALSE(upb_Message_DeepCopyWithMaxDepth(
+      UPB_UPCAST(dst), UPB_UPCAST(src), kFreezeMt, arena.ptr(),
+      /*max_depth=*/1));
+  EXPECT_FALSE(upb_test_TestFreeze_has_str(dst));
+  size_t array_size = 0;
+  upb_test_TestFreeze_array_int(dst, &array_size);
+  EXPECT_EQ(array_size, 0u);
+  EXPECT_EQ(upb_test_TestFreeze_map_int_size(dst), 0u);
+  EXPECT_FALSE(upb_test_has_nest(dst));
+  EXPECT_TRUE(GetUnknownFields(UPB_UPCAST(dst)).empty());
+}
+
+TEST(GeneratedCode, DeepCloneAndCopyWithMaxDepthRejectSubmessageCycle) {
+  upb::Arena arena;
+  upb_test_TestFreeze* self = upb_test_TestFreeze_new(arena.ptr());
+  upb_test_TestFreeze_set_msg(self, self);
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(self), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/100),
+            nullptr);
+
+  upb_test_TestFreeze* dst = MakeFreezeChain(arena.ptr(), /*depth=*/0, "stale");
+  EXPECT_FALSE(upb_Message_DeepCopyWithMaxDepth(
+      UPB_UPCAST(dst), UPB_UPCAST(self), kFreezeMt, arena.ptr(),
+      /*max_depth=*/100));
+  EXPECT_FALSE(upb_test_TestFreeze_has_str(dst));
+}
+
+TEST(GeneratedCode, DeepCloneWithMaxDepthRejectsNonCanonicalMessageSetCycle) {
+  upb::Arena arena;
+  MessageSet* mset =
+      protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrect_new(
+          arena.ptr());
+  MessageSetExt2* ext =
+      protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrectExtension2_new(
+          arena.ptr());
+  protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrectExtension2_set_sub_msg(
+      ext, mset);
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(mset),
+      protobuf_test_messages_proto2_TestAllTypesProto2_MessageSetCorrectExtension2_message_set_extension_ext,
+      &ext, arena.ptr()));
+
+  EXPECT_EQ(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(mset), kMessageSetMt,
+                                              arena.ptr(), /*max_depth=*/100),
+            nullptr);
+}
+
+TEST(GeneratedCode, DeepCloneAndCopyDefaultUnlimitedBehaviorUnchanged) {
+  upb::Arena arena;
+  constexpr int kDeepDepth = 105;
+  upb_test_TestFreeze* deep = MakeFreezeChain(arena.ptr(), kDeepDepth, "deep");
+
+  auto* clone = (upb_test_TestFreeze*)upb_Message_DeepClone(
+      UPB_UPCAST(deep), kFreezeMt, arena.ptr());
+  ASSERT_NE(clone, nullptr);
+  const upb_test_TestFreeze* clone_leaf = FollowFreezeChain(clone, kDeepDepth);
+  ASSERT_NE(clone_leaf, nullptr);
+  EXPECT_TRUE(upb_StringView_IsEqual(upb_test_TestFreeze_str(clone_leaf),
+                                     upb_StringView_FromString("deep")));
+
+  upb_test_TestFreeze* dst = upb_test_TestFreeze_new(arena.ptr());
+  ASSERT_TRUE(upb_Message_DeepCopy(UPB_UPCAST(dst), UPB_UPCAST(deep), kFreezeMt,
+                                   arena.ptr()));
+  const upb_test_TestFreeze* copy_leaf = FollowFreezeChain(dst, kDeepDepth);
+  ASSERT_NE(copy_leaf, nullptr);
+  EXPECT_TRUE(upb_StringView_IsEqual(upb_test_TestFreeze_str(copy_leaf),
+                                     upb_StringView_FromString("deep")));
+}
+
+TEST(GeneratedCode, DeepCloneAndCopyWithMaxDepthClampsAboveUint16Max) {
+  upb::Arena arena;
+  // Total depth 106 exceeds the pre-existing encoder default (100), while 65536
+  // (UINT16_MAX + 1) on `root` would cast to (uint16_t)0 (selecting default
+  // 100 and failing) unless clamped to UINT16_MAX.
+  upb_test_TestFreeze* root = upb_test_TestFreeze_new(arena.ptr());
+  upb_test_TestFreeze* deep_ext = MakeFreezeChain(arena.ptr(), /*depth=*/105);
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(root), upb_test_nest_ext, &deep_ext, arena.ptr()));
+
+  EXPECT_EQ(upb_Message_DeepClone(UPB_UPCAST(root), kFreezeMt, arena.ptr()),
+            nullptr);
+  upb_test_TestFreeze* dst = upb_test_TestFreeze_new(arena.ptr());
+  EXPECT_FALSE(upb_Message_DeepCopy(UPB_UPCAST(dst), UPB_UPCAST(root),
+                                    kFreezeMt, arena.ptr()));
+  EXPECT_NE(upb_Message_DeepCloneWithMaxDepth(UPB_UPCAST(root), kFreezeMt,
+                                              arena.ptr(), /*max_depth=*/65536),
+            nullptr);
+  EXPECT_TRUE(upb_Message_DeepCopyWithMaxDepth(
+      UPB_UPCAST(dst), UPB_UPCAST(root), kFreezeMt, arena.ptr(),
+      /*max_depth=*/65536));
 }
 
 }  // namespace
