@@ -13,6 +13,7 @@ import json
 import math
 import struct
 import unittest
+from unittest import mock
 
 from absl.testing import parameterized
 from google.protobuf import descriptor_pb2
@@ -1484,6 +1485,40 @@ class JsonFormatTest(JsonFormatBase):
         text,
         message,
     )
+
+  def testErrorPathThroughNestedStructAndList(self):
+    class UnknownClass(object):
+
+      def __str__(self):
+        return 'v'
+
+    self.assertRaisesRegex(
+        json_format.ParseError,
+        r'unexpected type .* at Struct\.a\.b\[1\]\.c$',
+        json_format.ParseDict,
+        {'a': {'b': [0, {'c': UnknownClass()}]}},
+        struct_pb2.Struct(),
+    )
+
+  def testErrorPathNotMaterializedOnValidParse(self):
+    with mock.patch.object(
+        json_format._LazyPath,
+        '__str__',
+        side_effect=AssertionError('path should not be formatted'),
+    ):
+      struct_msg = struct_pb2.Struct()
+      json_format.ParseDict({'a': {'b': [0, 1, 2]}}, struct_msg)
+      self.assertLen(
+          struct_msg.fields['a'].struct_value.fields['b'].list_value.values, 3
+      )
+
+      enum_msg = json_format_proto3_pb2.TestMessage()
+      json_format.ParseDict(
+          {'repeatedEnumValue': ['UNKNOWN_ENUM']},
+          enum_msg,
+          ignore_unknown_fields=True,
+      )
+      self.assertEmpty(enum_msg.repeated_enum_value)
 
   def testTimestampInvalidStringValue(self):
     message = json_format_proto3_pb2.TestTimestamp()
