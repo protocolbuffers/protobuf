@@ -2534,7 +2534,7 @@ int Reflection::GetEnumValue(const Message& message,
 
 void Reflection::SetEnum(Message* message, const FieldDescriptor* field,
                          const EnumValueDescriptor* value) const {
-  // Usage checked by SetEnumValue.
+  USAGE_MUTABLE_CHECK_ALL(SetEnum, SINGULAR, ENUM);
   USAGE_CHECK_ENUM_VALUE(SetEnum);
   SetEnumValueInternal(message, field, value->number());
 }
@@ -2590,7 +2590,7 @@ int Reflection::GetRepeatedEnumValue(const Message& message,
 void Reflection::SetRepeatedEnum(Message* message, const FieldDescriptor* field,
                                  int index,
                                  const EnumValueDescriptor* value) const {
-  // Usage checked by SetRepeatedEnumValue.
+  USAGE_MUTABLE_CHECK_ALL(SetRepeatedEnum, REPEATED, ENUM);
   USAGE_CHECK_ENUM_VALUE(SetRepeatedEnum);
   SetRepeatedEnumValueInternal(message, field, index, value->number());
 }
@@ -2625,7 +2625,7 @@ void Reflection::SetRepeatedEnumValueInternal(Message* message,
 
 void Reflection::AddEnum(Message* message, const FieldDescriptor* field,
                          const EnumValueDescriptor* value) const {
-  // Usage checked by AddEnumValue.
+  USAGE_MUTABLE_CHECK_ALL(AddEnum, REPEATED, ENUM);
   USAGE_CHECK_ENUM_VALUE(AddEnum);
   AddEnumValueInternal(message, field, value->number());
 }
