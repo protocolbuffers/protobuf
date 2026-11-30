@@ -8739,10 +8739,10 @@ bool upb_Array_Append(upb_Array* arr, upb_MessageValue val, upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(arr));
   UPB_ASSERT(arena);
   if (!UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-          arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+          arr, UPB_PRIVATE(_upb_Array_GetSize)(arr) + 1, arena)) {
     return false;
   }
-  upb_Array_Set(arr, arr->UPB_PRIVATE(size) - 1, val);
+  upb_Array_Set(arr, UPB_PRIVATE(_upb_Array_GetSize)(arr) - 1, val);
   return true;
 }
 
@@ -8798,12 +8798,12 @@ bool upb_Array_Insert(upb_Array* arr, size_t i, size_t count,
                       upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(arr));
   UPB_ASSERT(arena);
-  UPB_ASSERT(i <= arr->UPB_PRIVATE(size));
+  const size_t oldsize = UPB_PRIVATE(_upb_Array_GetSize)(arr);
+  UPB_ASSERT(i <= oldsize);
   size_t new_size;
-  const bool ok = !upb_AddOverflow(arr->UPB_PRIVATE(size), count, &new_size);
+  const bool ok = !upb_AddOverflow(oldsize, count, &new_size);
   UPB_ASSERT(ok);
   if (UPB_UNLIKELY(!ok)) return false;
-  const size_t oldsize = arr->UPB_PRIVATE(size);
   if (!UPB_PRIVATE(_upb_Array_ResizeUninitialized)(arr, new_size, arena)) {
     return false;
   }
@@ -8820,19 +8820,20 @@ void upb_Array_Delete(upb_Array* arr, size_t i, size_t count) {
   size_t end;
   const bool ok = !upb_AddOverflow(i, count, &end);
   UPB_ASSERT(ok);
-  UPB_ASSERT(end <= arr->UPB_PRIVATE(size));
-  upb_Array_Move(arr, i, end, arr->UPB_PRIVATE(size) - end);
-  arr->UPB_PRIVATE(size) -= count;
+  const size_t size = UPB_PRIVATE(_upb_Array_GetSize)(arr);
+  UPB_ASSERT(end <= size);
+  upb_Array_Move(arr, i, end, size - end);
+  UPB_PRIVATE(_upb_Array_SetSize)(arr, size - count);
 }
 
 bool upb_Array_Resize(upb_Array* arr, size_t size, upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(arr));
-  const size_t oldsize = arr->UPB_PRIVATE(size);
+  const size_t oldsize = UPB_PRIVATE(_upb_Array_GetSize)(arr);
   if (UPB_UNLIKELY(
           !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(arr, size, arena))) {
     return false;
   }
-  const size_t newsize = arr->UPB_PRIVATE(size);
+  const size_t newsize = UPB_PRIVATE(_upb_Array_GetSize)(arr);
   if (newsize > oldsize) {
     const int lg2 = UPB_PRIVATE(_upb_Array_ElemSizeLg2)(arr);
     char* data = upb_Array_MutableDataPtr(arr);
@@ -8848,7 +8849,7 @@ bool UPB_PRIVATE(_upb_Array_Realloc)(upb_Array* array, size_t min_capacity,
   if (new_capacity == SIZE_MAX) return false;
 
   const int lg2 = UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array);
-  size_t old_bytes = array->UPB_PRIVATE(capacity) << lg2;
+  size_t old_bytes = UPB_PRIVATE(_upb_Array_GetCapacity)(array) << lg2;
   void* ptr = upb_Array_MutableDataPtr(array);
   UPB_ASSERT(ptr);
 
@@ -8857,7 +8858,7 @@ bool UPB_PRIVATE(_upb_Array_Realloc)(upb_Array* array, size_t min_capacity,
     return false;
   }
   if (upb_Arena_TryExtend(arena, ptr, old_bytes, new_bytes)) {
-    array->UPB_PRIVATE(capacity) = new_capacity;
+    UPB_PRIVATE(_upb_Array_SetCapacity)(array, new_capacity);
   } else {
     size_t pool_bytes =
         UPB_MAX(new_bytes, UPB_PRIVATE(kUpb_Arena_MinPoolBlockSize));
@@ -8878,7 +8879,7 @@ bool UPB_PRIVATE(_upb_Array_Realloc)(upb_Array* array, size_t min_capacity,
 
     ptr = new_ptr;
     UPB_PRIVATE(_upb_Array_SetTaggedPtr)(array, ptr, lg2);
-    array->UPB_PRIVATE(capacity) = pool_bytes >> lg2;
+    UPB_PRIVATE(_upb_Array_SetCapacity)(array, pool_bytes >> lg2);
   }
   return true;
 }
@@ -18731,13 +18732,23 @@ enum {
 #define OP_VARPCK_LG2(n) (n + 9) /* n in [0, 2, 3] => op in [9, 11, 12] */
 
 static bool _upb_Decoder_Reserve(upb_Decoder* d, upb_Array* arr, size_t elem) {
-  bool need_realloc =
-      arr->UPB_PRIVATE(capacity) - arr->UPB_PRIVATE(size) < elem;
-  if (need_realloc && !UPB_PRIVATE(_upb_Array_Realloc)(
-                          arr, arr->UPB_PRIVATE(size) + elem, &d->arena)) {
+  const size_t size = UPB_PRIVATE(_upb_Array_GetSize)(arr);
+  bool need_realloc = UPB_PRIVATE(_upb_Array_GetCapacity)(arr) - size < elem;
+  if (need_realloc &&
+      !UPB_PRIVATE(_upb_Array_Realloc)(arr, size + elem, &d->arena)) {
     upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
   }
   return need_realloc;
+}
+
+// Adds `count` to the size of `arr`, which must already have room for them
+// (see _upb_Decoder_Reserve()).
+UPB_FORCEINLINE void _upb_Decoder_AddToArraySize(upb_Array* arr, size_t count) {
+  size_t size;
+  const bool overflow =
+      upb_AddOverflow(UPB_PRIVATE(_upb_Array_GetSize)(arr), count, &size);
+  UPB_ASSERT(!overflow);
+  UPB_PRIVATE(_upb_Array_SetSize)(arr, size);
 }
 
 typedef struct {
@@ -18894,8 +18905,8 @@ const char* _upb_Decoder_DecodeFixedPacked(upb_Decoder* d, const char* ptr,
   if (count == 0) return ptr;
   _upb_Decoder_Reserve(d, arr, count);
   void* mem = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                         arr->UPB_PRIVATE(size) << lg2, void);
-  arr->UPB_PRIVATE(size) += count;
+                         UPB_PRIVATE(_upb_Array_GetSize)(arr) << lg2, void);
+  _upb_Decoder_AddToArraySize(arr, count);
   if (upb_IsLittleEndian()) {
     memcpy(mem, sv.data, sv.size);
   } else {
@@ -18931,16 +18942,16 @@ const char* _upb_Decoder_DecodeVarintPacked(upb_Decoder* d, const char* ptr,
   int scale = 1 << lg2;
   ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(&d->input, ptr, val->size);
   char* out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                         arr->UPB_PRIVATE(size) << lg2, void);
+                         UPB_PRIVATE(_upb_Array_GetSize)(arr) << lg2, void);
   while (!upb_EpsCopyInputStream_IsDone(EPS(d), &ptr)) {
     wireval elem;
     ptr = upb_WireReader_ReadVarint(ptr, &elem.uint64_val, EPS(d));
     _upb_Decoder_Munge(field, &elem);
     if (_upb_Decoder_Reserve(d, arr, 1)) {
       out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                       arr->UPB_PRIVATE(size) << lg2, void);
+                       UPB_PRIVATE(_upb_Array_GetSize)(arr) << lg2, void);
     }
-    arr->UPB_PRIVATE(size)++;
+    _upb_Decoder_AddToArraySize(arr, 1);
     memcpy(out, &elem, scale);
     out += scale;
   }
@@ -18955,7 +18966,7 @@ static const char* _upb_Decoder_DecodeEnumPacked(
   const upb_MiniTableEnum* e = upb_MiniTable_GetSubEnumTable(field);
   ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(&d->input, ptr, val->size);
   char* out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                         arr->UPB_PRIVATE(size) * 4, void);
+                         UPB_PRIVATE(_upb_Array_GetSize)(arr) * 4, void);
   while (!upb_EpsCopyInputStream_IsDone(EPS(d), &ptr)) {
     wireval elem;
     ptr = upb_WireReader_ReadVarint(ptr, &elem.uint64_val, EPS(d));
@@ -18974,9 +18985,9 @@ static const char* _upb_Decoder_DecodeEnumPacked(
     _upb_Decoder_MungeInt32(&elem);
     if (_upb_Decoder_Reserve(d, arr, 1)) {
       out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                       arr->UPB_PRIVATE(size) * 4, void);
+                       UPB_PRIVATE(_upb_Array_GetSize)(arr) * 4, void);
     }
-    arr->UPB_PRIVATE(size)++;
+    _upb_Decoder_AddToArraySize(arr, 1);
     memcpy(out, &elem, 4);
     out += 4;
   }
@@ -19018,35 +19029,35 @@ static const char* _upb_Decoder_DecodeToArray(upb_Decoder* d, const char* ptr,
     case kUpb_DecodeOp_Scalar8Byte:
       /* Append scalar value. */
       mem = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                       arr->UPB_PRIVATE(size) << op, void);
-      arr->UPB_PRIVATE(size)++;
+                       UPB_PRIVATE(_upb_Array_GetSize)(arr) << op, void);
+      _upb_Decoder_AddToArraySize(arr, 1);
       memcpy(mem, val, 1 << op);
       return ptr;
     case kUpb_DecodeOp_String: {
       /* Append string. */
       upb_StringView* str = (upb_StringView*)upb_Array_MutableDataPtr(arr) +
-                            arr->UPB_PRIVATE(size);
+                            UPB_PRIVATE(_upb_Array_GetSize)(arr);
       ptr = _upb_Decoder_ReadString2(d, ptr, val->size, str,
                                      /*validate_utf8=*/true);
-      arr->UPB_PRIVATE(size)++;
+      _upb_Decoder_AddToArraySize(arr, 1);
       return ptr;
     }
     case kUpb_DecodeOp_Bytes: {
       /* Append bytes. */
       upb_StringView* str = (upb_StringView*)upb_Array_MutableDataPtr(arr) +
-                            arr->UPB_PRIVATE(size);
+                            UPB_PRIVATE(_upb_Array_GetSize)(arr);
       ptr = _upb_Decoder_ReadString2(d, ptr, val->size, str,
                                      /*validate_utf8=*/false);
-      arr->UPB_PRIVATE(size)++;
+      _upb_Decoder_AddToArraySize(arr, 1);
       return ptr;
     }
     case kUpb_DecodeOp_SubMessage: {
       /* Append submessage / group. */
-      upb_Message** target =
-          UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                     arr->UPB_PRIVATE(size) * sizeof(void*), upb_Message*);
+      upb_Message** target = UPB_PTR_AT(
+          upb_Array_MutableDataPtr(arr),
+          UPB_PRIVATE(_upb_Array_GetSize)(arr) * sizeof(void*), upb_Message*);
       upb_Message* submsg = _upb_Decoder_NewSubMessage(d, field, target);
-      arr->UPB_PRIVATE(size)++;
+      _upb_Decoder_AddToArraySize(arr, 1);
       if (UPB_UNLIKELY(field->UPB_PRIVATE(descriptortype) ==
                        kUpb_FieldType_Group)) {
         return _upb_Decoder_DecodeKnownGroup(d, ptr, submsg, field);
