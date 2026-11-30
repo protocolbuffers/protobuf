@@ -7,6 +7,7 @@
 
 package com.google.protobuf;
 
+import static com.google.protobuf.Internal.checkNotNull;
 import static com.google.protobuf.MessageSchema.getMutableUnknownFields;
 
 import com.google.protobuf.GeneratedMessageLite.ExtensionDescriptor;
@@ -54,10 +55,7 @@ final class ArrayDecoders {
     }
 
     Registers(ExtensionRegistryLite extensionRegistry) {
-      if (extensionRegistry == null) {
-        throw new NullPointerException();
-      }
-      this.extensionRegistry = extensionRegistry;
+      this.extensionRegistry = checkNotNull(extensionRegistry);
     }
   }
 
