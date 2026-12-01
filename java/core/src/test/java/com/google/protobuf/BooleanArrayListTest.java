@@ -564,6 +564,13 @@ public class BooleanArrayListTest {
     assertThat(list).containsExactly(true, false).inOrder();
   }
 
+  @Test
+  public void ensureCapacity_largeMinCapacity_throwsOutOfMemoryErrorWithoutHanging() {
+    list.addBoolean(true);
+    assertThrows(OutOfMemoryError.class, () -> list.ensureCapacity(Integer.MAX_VALUE));
+    assertThat(list).containsExactly(true);
+  }
+
   private static BooleanArrayList newImmutableBooleanArrayList(boolean... elements) {
     BooleanArrayList list = new BooleanArrayList();
     for (boolean element : elements) {

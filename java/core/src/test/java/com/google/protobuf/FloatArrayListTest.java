@@ -564,6 +564,13 @@ public class FloatArrayListTest {
     assertThat(list).containsExactly(1.0f, 2.0f).inOrder();
   }
 
+  @Test
+  public void ensureCapacity_largeMinCapacity_throwsOutOfMemoryErrorWithoutHanging() {
+    list.addFloat(1.0f);
+    assertThrows(OutOfMemoryError.class, () -> list.ensureCapacity(Integer.MAX_VALUE));
+    assertThat(list).containsExactly(1.0f);
+  }
+
   private static FloatArrayList newImmutableFloatArrayList(float... elements) {
     FloatArrayList list = new FloatArrayList();
     for (float element : elements) {

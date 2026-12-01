@@ -562,6 +562,13 @@ public class LongArrayListTest {
     assertThat(list).containsExactly(1L, 2L).inOrder();
   }
 
+  @Test
+  public void ensureCapacity_largeMinCapacity_throwsOutOfMemoryErrorWithoutHanging() {
+    list.addLong(1L);
+    assertThrows(OutOfMemoryError.class, () -> list.ensureCapacity(Integer.MAX_VALUE));
+    assertThat(list).containsExactly(1L);
+  }
+
   private static LongArrayList newImmutableLongArrayList(long... elements) {
     LongArrayList list = new LongArrayList();
     for (long element : elements) {

@@ -16,6 +16,7 @@ import com.google.protobuf.Internal.IntList;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.Iterator;
+import java.util.List;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -560,6 +561,21 @@ public class IntArrayListTest {
     list.ensureCapacity(100);
     list.addInt(2);
     assertThat(list).containsExactly(1, 2).inOrder();
+  }
+
+  @Test
+  public void ensureCapacity_largeMinCapacity_throwsOutOfMemoryErrorWithoutHanging() {
+    list.addInt(1);
+    assertThrows(OutOfMemoryError.class, () -> list.ensureCapacity(Integer.MAX_VALUE));
+    assertThat(list).containsExactly(1);
+  }
+
+  @Test
+  public void addAll_overflowingSize_throwsOutOfMemoryError() {
+    list.addInt(1);
+    List<Integer> hugeList = Collections.nCopies(Integer.MAX_VALUE, 0);
+    assertThrows(
+        OutOfMemoryError.class, () -> AbstractMessageLite.Builder.addAll(hugeList, list));
   }
 
   private static IntArrayList newImmutableIntArrayList(int... elements) {

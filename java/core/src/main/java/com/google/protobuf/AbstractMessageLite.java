@@ -355,10 +355,14 @@ public abstract class AbstractMessageLite<
       if (values instanceof Collection) {
         int growth = ((Collection<T>) values).size();
         if (growth > 0) {
+          int minCapacity = list.size() + growth;
+          if (minCapacity < 0) {
+            throw new OutOfMemoryError();
+          }
           if (list instanceof ArrayList) {
-            ((ArrayList<T>) list).ensureCapacity(list.size() + growth);
+            ((ArrayList<T>) list).ensureCapacity(minCapacity);
           } else if (list instanceof ProtobufArrayList) {
-            ((ProtobufArrayList<T>) list).ensureCapacity(list.size() + growth);
+            ((ProtobufArrayList<T>) list).ensureCapacity(minCapacity);
           }
         }
       }

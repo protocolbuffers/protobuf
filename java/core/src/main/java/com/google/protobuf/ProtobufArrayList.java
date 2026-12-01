@@ -76,7 +76,11 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E>
 
   private static int growSize(int previousSize) {
     // Resize to 1.5x the size.
-    return ((previousSize * 3) / 2) + 1;
+    long newSize = ((long) previousSize * 3L) / 2L + 1L;
+    if (newSize > Integer.MAX_VALUE) {
+      return Integer.MAX_VALUE;
+    }
+    return (int) newSize;
   }
 
   @Override
@@ -210,14 +214,9 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E>
       array = (E[]) new Object[max(minCapacity, DEFAULT_CAPACITY)];
       return;
     }
-    // To avoid quadratic copying when calling .addAllFoo(List) in a loop, we must not size to
-    // exactly the requested capacity, but must exponentially grow instead. This is similar
-    // behaviour to ArrayList.
-    int n = array.length;
-    while (n < minCapacity) {
-      n = growSize(n);
-    }
-    array = Arrays.copyOf(array, n);
+    // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x
+    // (or directly to minCapacity if larger), similar to ArrayList.
+    array = Arrays.copyOf(array, max(minCapacity, growSize(array.length)));
   }
 
   @SuppressWarnings("unchecked")

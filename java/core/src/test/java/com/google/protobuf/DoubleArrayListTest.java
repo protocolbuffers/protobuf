@@ -564,6 +564,13 @@ public class DoubleArrayListTest {
     assertThat(list).containsExactly(1.0, 2.0).inOrder();
   }
 
+  @Test
+  public void ensureCapacity_largeMinCapacity_throwsOutOfMemoryErrorWithoutHanging() {
+    list.addDouble(1.0);
+    assertThrows(OutOfMemoryError.class, () -> list.ensureCapacity(Integer.MAX_VALUE));
+    assertThat(list).containsExactly(1.0);
+  }
+
   private static DoubleArrayList newImmutableDoubleArrayList(double... elements) {
     DoubleArrayList list = new DoubleArrayList();
     for (double element : elements) {

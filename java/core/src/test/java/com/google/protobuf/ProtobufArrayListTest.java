@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.Iterator;
+import java.util.List;
 import junit.framework.TestCase;
 
 /** Tests for {@link ProtobufArrayList}. */
@@ -374,9 +375,22 @@ public class ProtobufArrayListTest extends TestCase {
     assertEquals(asList(1, 2), list);
   }
 
+  public void testEnsureCapacityLargeMinCapacityThrowsOutOfMemoryErrorWithoutHanging() {
+    list.add(1);
+    assertThrows(OutOfMemoryError.class, () -> list.ensureCapacity(Integer.MAX_VALUE));
+    assertEquals(asList(1), list);
+  }
+
   public void testAddAllEmptyCollectionIntoImmutableListIsNoOp() {
     AbstractMessageLite.Builder.addAll(Collections.emptyList(), ProtobufArrayList.emptyList());
     assertTrue(ProtobufArrayList.emptyList().isEmpty());
+  }
+
+  public void testAddAllOverflowingSizeThrowsOutOfMemoryError() {
+    list.add(1);
+    List<Integer> hugeList = Collections.nCopies(Integer.MAX_VALUE, 0);
+    assertThrows(
+        OutOfMemoryError.class, () -> AbstractMessageLite.Builder.addAll(hugeList, list));
   }
 
   private static ProtobufArrayList<Integer> newImmutableProtoArrayList(int... elements) {
