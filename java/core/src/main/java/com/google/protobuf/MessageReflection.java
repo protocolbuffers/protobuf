@@ -1450,8 +1450,9 @@ class MessageReflection {
     }
     input.checkLastTagWas(WireFormat.MESSAGE_SET_ITEM_END_TAG);
 
-    // Process the raw bytes.
-    if (rawBytes != null && typeId != 0) { // Zero is not a valid type ID.
+    // Process the raw bytes. Zero is not a valid type ID, nor are uint32 values above
+    // Integer.MAX_VALUE, which readUInt32() returns as negative ints.
+    if (rawBytes != null && typeId > 0) {
       if (extension != null) { // We known the type
         mergeMessageSetExtensionFromBytes(rawBytes, extension, extensionRegistry, target, input);
       } else { // We don't know how to parse this. Ignore it.
