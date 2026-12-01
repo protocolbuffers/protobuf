@@ -614,6 +614,117 @@ PB_TEST(InitFromZeroCopyStreamTest, SkipsEmptyChunks) {
   }
 }
 
+// Simple reference: every byte without the continuation bit ends a varint.
+int CountVarintsReference(const char* ptr, const char* end) {
+  int count = 0;
+  for (; ptr != end; ++ptr) {
+    count += (static_cast<uint8_t>(*ptr) & 0x80) == 0;
+  }
+  return count;
+}
+
+TEST(ParseContextTest, CountVarintsAssumingLargeArrayMatchesReference) {
+  // An undercount here would make ReadPackedVarintArrayWithField write past
+  // the reserved elements, so check the exact count for the scalar path
+  // (< 32 bytes), the 16-byte SIMD tail, the 64-byte SIMD loop and its flush
+  // after 255 iterations (16320 bytes), at every start alignment.
+  std::vector<int> lengths;
+  for (int len = 8; len <= 1100; ++len) lengths.push_back(len);
+  for (int flush : {16320, 2 * 16320, 3 * 16320}) {
+    for (int len = flush - 80; len <= flush + 80; ++len) lengths.push_back(len);
+  }
+  const int max_len = *std::max_element(lengths.begin(), lengths.end());
+
+  uint32_t state = 12345;
+  auto next_random_byte = [&] {
+    state = state * 1103515245 + 12345;
+    return static_cast<char>(state >> 24);
+  };
+  enum Pattern { kAllContinuation, kNoContinuation, kAlternating, kRandom };
+  for (Pattern pattern :
+       {kAllContinuation, kNoContinuation, kAlternating, kRandom}) {
+    std::string data(max_len + 16, '\0');
+    for (size_t i = 0; i < data.size(); ++i) {
+      switch (pattern) {
+        case kAllContinuation:
+          data[i] = static_cast<char>(0xff);
+          break;
+        case kNoContinuation:
+          data[i] = 0x7f;
+          break;
+        case kAlternating:
+          data[i] = static_cast<char>(i % 2 ? 0x80 : 0x01);
+          break;
+        case kRandom:
+          data[i] = next_random_byte();
+          break;
+      }
+    }
+    for (int len : lengths) {
+      for (int offset = 0; offset < 16; offset += len <= 1100 ? 1 : 5) {
+        // Copy into an exactly sized buffer so that sanitizers catch overreads.
+        const std::vector<char> buf(data.begin() + offset,
+                                    data.begin() + offset + len);
+        const char* begin = buf.data();
+        const char* end = begin + buf.size();
+        ASSERT_EQ(CountVarintsAssumingLargeArray(begin, end),
+                  CountVarintsReference(begin, end))
+            << "pattern=" << pattern << " len=" << len
+            << " offset=" << offset;
+      }
+    }
+  }
+}
+
+TEST(ParseContextTest, ReadPackedVarintBoundaries) {
+  // Round-trips packed varint fields whose payloads cross the
+  // CountVarintsAssumingLargeArray size thresholds (16, 32 and 64 bytes) and
+  // the SIMD flush (16320 bytes). A flat parse counts all but the last
+  // kSlopBytes (16) bytes of the payload, which go through the slop buffer,
+  // so the exact counting boundaries are covered by the test above.
+  constexpr int kCounts[] = {1, 5, 10, 16, 20, 31, 32, 33, 63, 64, 65,
+                             408, 409, 1632, 1633, 2100};
+  for (int count : kCounts) {
+    // 1. All 1-byte varints (exercises the all-single-byte fast path).
+    {
+      proto2_unittest::TestPackedTypes src;
+      for (int i = 0; i < count; ++i) {
+        src.add_packed_uint64(static_cast<uint64_t>(i & 0x7f));
+      }
+      const std::string wire = src.SerializeAsString();
+      proto2_unittest::TestPackedTypes dst;
+      ASSERT_TRUE(dst.ParseFromString(wire)) << "1-byte count=" << count;
+      EXPECT_THAT(dst.packed_uint64(), ElementsAreArray(src.packed_uint64()));
+    }
+    // 2. Max 10-byte varints (2100 * 10 = 21000 bytes spans a SIMD flush).
+    {
+      proto2_unittest::TestPackedTypes src;
+      for (int i = 0; i < count; ++i) {
+        src.add_packed_uint64(std::numeric_limits<uint64_t>::max() -
+                              static_cast<uint64_t>(i));
+      }
+      const std::string wire = src.SerializeAsString();
+      proto2_unittest::TestPackedTypes dst;
+      ASSERT_TRUE(dst.ParseFromString(wire)) << "10-byte count=" << count;
+      EXPECT_THAT(dst.packed_uint64(), ElementsAreArray(src.packed_uint64()));
+    }
+    // 3. Mixed 1- to 10-byte varints producing odd/unaligned byte lengths.
+    {
+      proto2_unittest::TestPackedTypes src;
+      for (int i = 0; i < count; ++i) {
+        const uint64_t v = (i % 5 == 0)
+                               ? static_cast<uint64_t>(i & 0x7f)
+                               : (uint64_t{1} << ((i % 9) * 7));
+        src.add_packed_uint64(v);
+      }
+      const std::string wire = src.SerializeAsString();
+      proto2_unittest::TestPackedTypes dst;
+      ASSERT_TRUE(dst.ParseFromString(wire)) << "mixed count=" << count;
+      EXPECT_THAT(dst.packed_uint64(), ElementsAreArray(src.packed_uint64()));
+    }
+  }
+}
+
 }  // namespace
 }  // namespace internal
 }  // namespace protobuf

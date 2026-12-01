@@ -79,7 +79,8 @@ inline void WriteLengthDelimited(uint32_t num, absl::string_view val,
 // Counts the number of varints in the array, assuming that end - ptr >= 8.
 // If varints are valid only up to some point, then returns at least the number
 // of valid varints.
-int CountVarintsAssumingLargeArray(const char* ptr, const char* end);
+PROTOBUF_EXPORT int CountVarintsAssumingLargeArray(const char* ptr,
+                                                   const char* end);
 
 // Checks if each byte in the array is a valid representation for a bool, i.e.
 // 0 or 1, assuming that end - ptr >= 8. Optimized for the result being true.
@@ -1180,9 +1181,14 @@ static const char* VarintParseSlowArm(const char* p, uint64_t* out,
 }
 #endif
 
+// Same as VarintParse(), but always inlined. Only for hot loops such as
+// EpsCopyInputStream::ReadPackedVarintArray: without it, GCC may outline the
+// fast path there once the enclosing function grows, adding a call and a
+// stack spill per element. The slow paths stay out of line.
 // The caller must ensure that p points to at least 10 valid bytes.
 template <typename T>
-[[nodiscard]] const char* VarintParse(const char* p, T* out) {
+[[nodiscard]] PROTOBUF_ALWAYS_INLINE const char* VarintParseInlined(
+    const char* p, T* out) {
   AssertBytesAreReadable(p, 10);
 #if defined(__aarch64__) && defined(ABSL_IS_LITTLE_ENDIAN) && !defined(_MSC_VER)
   // This optimization is not supported in big endian mode
@@ -1211,6 +1217,12 @@ template <typename T>
   }
   return VarintParseSlow(p, res, out);
 #endif  // __aarch64__
+}
+
+// The caller must ensure that p points to at least 10 valid bytes.
+template <typename T>
+[[nodiscard]] const char* VarintParse(const char* p, T* out) {
+  return VarintParseInlined(p, out);
 }
 
 // Used for tags, could read up to 5 bytes which must be available.
@@ -1575,7 +1587,7 @@ const char* EpsCopyInputStream::ReadPackedVarintArray(const char* ptr,
                                                       Add add) {
   while (ptr < end) {
     uint64_t varint;
-    ptr = VarintParse(ptr, &varint);
+    ptr = VarintParseInlined(ptr, &varint);
     if (ptr == nullptr) return nullptr;
     add(varint);
   }
@@ -1625,10 +1637,16 @@ const char* EpsCopyInputStream::ReadPackedVarintArrayWithField(
       int old_size = out.size();
       out.ReserveWithArena(arena, internal::CheckedAdd(old_size, count));
       T* x = out.AddNAlreadyReserved(count);
-      ptr = ReadPackedVarintArray(ptr, end, [&](uint64_t varint) {
+      // Hot loop, written out (rather than via ReadPackedVarintArray) so that
+      // `x` stays in a register even if the compiler does not inline a
+      // helper.
+      while (ptr < end) {
+        uint64_t varint;
+        ptr = VarintParseInlined(ptr, &varint);
+        if (ptr == nullptr) break;
         *x = conv(varint);
         ++x;
-      });
+      }
       int new_size = x - out.data();
       ABSL_DCHECK_LE(new_size, old_size + count);
       // We may have overreserved if the data are truncated or malformed,
