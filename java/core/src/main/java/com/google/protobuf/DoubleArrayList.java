@@ -292,6 +292,7 @@ final class DoubleArrayList extends AbstractProtobufList<Double>
   }
 
   /** Ensures the backing array can fit at least minCapacity elements. */
+  @Override
   void ensureCapacity(int minCapacity) {
     ensureIsMutable();
     if (minCapacity <= array.length) {

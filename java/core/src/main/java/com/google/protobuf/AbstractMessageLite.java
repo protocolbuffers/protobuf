@@ -361,8 +361,8 @@ public abstract class AbstractMessageLite<
           }
           if (list instanceof ArrayList) {
             ((ArrayList<T>) list).ensureCapacity(minCapacity);
-          } else if (list instanceof ProtobufArrayList) {
-            ((ProtobufArrayList<T>) list).ensureCapacity(minCapacity);
+          } else if (list instanceof AbstractProtobufList) {
+            ((AbstractProtobufList<T>) list).ensureCapacity(minCapacity);
           }
         }
       }

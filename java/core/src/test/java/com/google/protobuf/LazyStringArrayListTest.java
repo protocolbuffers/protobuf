@@ -10,6 +10,7 @@ package com.google.protobuf;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertThrows;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -505,5 +506,21 @@ public class LazyStringArrayListTest {
 
     assertThat(list1.get(0)).isEqualTo("\uFFFD");
     assertThat(list2.get(0)).isEqualTo("\uFFFD");
+  }
+
+  @Test
+  public void ensureCapacity_preservesElementsAndRespectsImmutability() {
+    LazyStringArrayList list = new LazyStringArrayList();
+    list.add(STRING_A);
+    list.ensureCapacity(100);
+    list.add(STRING_B);
+
+    assertThat(list).containsExactly(STRING_A, STRING_B).inOrder();
+
+    list.makeImmutable();
+    assertThrows(UnsupportedOperationException.class, () -> list.ensureCapacity(200));
+    // Adding an empty collection via AbstractMessageLite.Builder.addAll should remain a no-op.
+    AbstractMessageLite.Builder.addAll(Collections.emptyList(), list);
+    assertThat(list).containsExactly(STRING_A, STRING_B).inOrder();
   }
 }

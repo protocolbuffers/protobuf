@@ -171,6 +171,9 @@ abstract class AbstractProtobufList<E> extends AbstractList<E> implements Protob
     }
   }
 
+  /** Ensures the backing array can fit at least minCapacity elements. */
+  abstract void ensureCapacity(int minCapacity);
+
   @DoNotInline
   private void throwUnsupportedOperationException() {
     throw new UnsupportedOperationException();
