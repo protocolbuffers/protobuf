@@ -114,6 +114,34 @@ public final class InternalLazyFieldTest {
   }
 
   @Test
+  public void testGetValueWithUnexpectedEndGroupTagRemainsCorrupted() throws Exception {
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    CodedOutputStream output = CodedOutputStream.newInstance(baos);
+    output.writeInt32(TestAllTypes.OPTIONAL_INT32_FIELD_NUMBER, 42);
+    output.writeTag(1, WireFormat.WIRETYPE_END_GROUP);
+    output.flush();
+
+    InternalLazyField lazyField =
+        new InternalLazyField(
+            TestAllTypes.getDefaultInstance(),
+            EXTENSION_REGISTRY,
+            ByteString.copyFrom(baos.toByteArray()));
+
+    if (mode == ExtensionRegistryLite.LazyExtensionMode.LAZY_VERIFY_ON_ACCESS) {
+      assertThrows(InvalidProtobufRuntimeException.class, lazyField::getValue);
+      Throwable exception =
+          assertThrows(InvalidProtobufRuntimeException.class, lazyField::getValue);
+      assertThat(exception).hasMessageThat().contains("Repeat access to corrupted lazy field");
+    } else {
+      MessageLite firstValue = lazyField.getValue();
+      MessageLite secondValue = lazyField.getValue();
+      assertThat(firstValue).isSameInstanceAs(TestAllTypes.getDefaultInstance());
+      assertThat(secondValue).isSameInstanceAs(TestAllTypes.getDefaultInstance());
+    }
+    assertThat(lazyField.value).isNull();
+  }
+
+  @Test
   public void testGetValueOnInvalidData() {
     InternalLazyField lazyField =
         new InternalLazyField(
