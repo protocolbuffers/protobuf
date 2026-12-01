@@ -797,6 +797,20 @@ class TimeUtilTest(TimeUtilTestBase):
     self.assertEqual(expected_nano, msg.optional_timestamp.nanos)
 
 
+def _MakeNestedDict(depth):
+  result = {'leaf': 1}
+  for _ in range(depth - 1):
+    result = {'n': result}
+  return result
+
+
+def _MakeNestedList(depth):
+  result = [1]
+  for _ in range(depth - 1):
+    result = [result]
+  return result
+
+
 @testing_refleaks.TestCase
 class StructTest(unittest.TestCase):
 
@@ -1111,6 +1125,79 @@ class StructTest(unittest.TestCase):
     self.assertEqual(1, len(struct['key5'].values))
     self.assertEqual(False, struct['key5'][0][0])
     self.assertEqual(5, struct['key5'][0][1])
+
+  def testStructAtRecursionLimit(self):
+    nested_dict = _MakeNestedDict(100)
+    struct = struct_pb2.Struct()
+    struct.update(nested_dict)
+    self.assertEqual(struct, nested_dict)
+
+  def testListValueAtRecursionLimit(self):
+    nested_list = _MakeNestedList(100)
+    list_value = struct_pb2.ListValue()
+    list_value.extend(nested_list)
+    self.assertEqual(list_value, nested_list)
+
+  def testStructExceedsRecursionLimit(self):
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.Struct().update(_MakeNestedDict(101))
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.Struct()['k'] = _MakeNestedDict(100)
+
+  def testListValueExceedsRecursionLimit(self):
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.ListValue().extend(_MakeNestedList(101))
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.ListValue().append(_MakeNestedList(100))
+
+  def testCyclicContainersRaiseValueError(self):
+    cyclic_dict = {}
+    cyclic_dict['self'] = cyclic_dict
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.Struct().update(cyclic_dict)
+
+    cyclic_list = []
+    cyclic_list.append(cyclic_list)
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.ListValue().extend(cyclic_list)
+
+  def testCompareExceedsRecursionLimit(self):
+    deep_struct = struct_pb2.Struct()
+    current = deep_struct
+    for _ in range(100):
+      current = current.fields['n'].struct_value
+    current.fields['leaf'].number_value = 1
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      _ = deep_struct == _MakeNestedDict(101)
+
+  def testSharedNonCyclicContainers(self):
+    shared_dict = {'x': 1}
+    shared_list = [1, 2]
+    struct = struct_pb2.Struct()
+    struct.update({
+        'a': shared_dict,
+        'b': shared_dict,
+        'c': [shared_list, shared_list],
+    })
+    self.assertEqual(
+        struct,
+        {'a': {'x': 1}, 'b': {'x': 1}, 'c': [[1, 2], [1, 2]]},
+    )
+
+  def testCompareTypeMismatch(self):
+    # pylint: disable=g-generic-assert
+    struct = struct_pb2.Struct()
+    struct.update({'num': 1, 'lst': [1], 'obj': {'a': 1}})
+    self.assertFalse(struct == {'num': {'a': 1}, 'lst': [1], 'obj': {'a': 1}})
+    self.assertFalse(struct == {'num': 1, 'lst': {'a': 1}, 'obj': {'a': 1}})
+    self.assertFalse(struct == {'num': 1, 'lst': [1], 'obj': [1]})
+
+    list_value = struct_pb2.ListValue()
+    list_value.extend([1, [2], {'a': 3}])
+    self.assertFalse(list_value == [{'a': 1}, [2], {'a': 3}])
+    self.assertFalse(list_value == [1, {'a': 2}, {'a': 3}])
+    self.assertFalse(list_value == [1, [2], [3]])
+    # pylint: enable=g-generic-assert
 
 
 @testing_refleaks.TestCase
