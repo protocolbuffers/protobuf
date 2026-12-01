@@ -197,7 +197,6 @@ sh_test(
     data = [":pddm"] + glob([
         "**/*.h",
         "**/*.m",
-        "**/*.pddm",
     ]),
 )
 
@@ -219,7 +218,6 @@ pkg_files(
         "ProtocolBuffers_iOS.xcodeproj/**/*",
         "ProtocolBuffers_OSX.xcodeproj/**/*",
         "ProtocolBuffers_tvOS.xcodeproj/**/*",
-        "Tests/*.pddm",
         "Tests/*.txt",
         "Tests/*.plist",
         "Tests/*.proto",
