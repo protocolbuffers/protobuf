@@ -2734,4 +2734,13 @@ class EncodeDecodeTest extends TestBase
         };
         $this->assertJsonEncodeDepthLimit($makeNestedList(100), $makeNestedList(101));
     }
+
+    public function testSerializeToJsonStringLarge()
+    {
+        $value = str_repeat('a', 2048);
+        $m = new TestMessage();
+        $m->setOptionalString($value);
+        $json = $m->serializeToJsonString();
+        $this->assertSame('{"optionalString":"' . $value . '"}', $json);
+    }
 }

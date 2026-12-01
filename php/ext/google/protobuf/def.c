@@ -994,10 +994,15 @@ bool DescriptorPool_HasFile(const char* filename) {
 void DescriptorPool_AddDescriptor(const char* filename, const char* data,
                                   int size) {
   upb_Arena* arena = upb_Arena_New();
+  if (!arena) {
+    zend_error(E_ERROR, "Out of memory");
+    return;
+  }
   const google_protobuf_FileDescriptorProto* file =
       google_protobuf_FileDescriptorProto_parse(data, size, arena);
 
   if (!file) {
+    upb_Arena_Free(arena);
     zend_error(E_ERROR, "Failed to parse binary descriptor for %s\n", filename);
     return;
   }
@@ -1031,6 +1036,10 @@ PHP_METHOD(DescriptorPool, internalAddGeneratedFile) {
   (void)custom_json_names;
 
   arena = upb_Arena_New();
+  if (!arena) {
+    OutOfMemory();
+    return;
+  }
   add_descriptor_set(intern->symtab, data, data_len, arena);
   upb_Arena_Free(arena);
 }

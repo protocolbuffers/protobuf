@@ -906,12 +906,18 @@ PHP_METHOD(Message, serializeToJsonString) {
   }
 
   if (size >= sizeof(buf)) {
-    char* buf2 = malloc(size + 1);
+    zend_string* str = zend_string_safe_alloc(1, size, 0, 0);
     upb_JsonEncode(intern->msg, intern->desc->msgdef,
-                   DescriptorPool_GetSymbolTable(), options, buf2, size + 1,
-                   &status);
-    RETVAL_STRINGL(buf2, size);
-    free(buf2);
+                   DescriptorPool_GetSymbolTable(), options, ZSTR_VAL(str),
+                   size + 1, &status);
+    if (!upb_Status_IsOk(&status)) {
+      zend_string_release(str);
+      zend_throw_exception_ex(NULL, 0,
+                              "Error occurred during JSON serialization: %s",
+                              upb_Status_ErrorMessage(&status));
+      return;
+    }
+    RETVAL_NEW_STR(str);
   } else {
     RETVAL_STRINGL(buf, size);
   }
