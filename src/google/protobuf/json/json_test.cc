@@ -1405,6 +1405,29 @@ TEST_P(JsonTest, TestAnyWrappingEmptyValue) {
   EXPECT_EQ(round_trip->value(), "");
 }
 
+TEST_P(JsonTest, TestPrintingInvalidAnyPayload) {
+  google::protobuf::Any any;
+  any.set_type_url("type.googleapis.com/proto3.TestMessage");
+  any.set_value(
+      "\x08\x05\x12\x05"
+      "abc");
+  EXPECT_THAT(ToJson(any), StatusIs(absl::StatusCode::kInvalidArgument));
+
+  google::protobuf::Struct root;
+  google::protobuf::Struct* cur = &root;
+  for (int i = 1; i < 33; ++i) {
+    cur = (*cur->mutable_fields())["a"].mutable_struct_value();
+  }
+  (*cur->mutable_fields())["a"].set_string_value("leaf");
+  ASSERT_TRUE(any.PackFrom(root));
+  EXPECT_OK(ToJson(any));
+
+  cur = (*cur->mutable_fields())["a"].mutable_struct_value();
+  (*cur->mutable_fields())["a"].set_string_value("leaf");
+  ASSERT_TRUE(any.PackFrom(root));
+  EXPECT_THAT(ToJson(any), StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
 TEST_P(JsonTest, TestDuration) {
   auto m = ToProto<proto3::TestDuration>(R"json(
     {
