@@ -5933,10 +5933,18 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
 
   // Validate options. See comments at InternalSetLazilyBuildDependencies about
   // error checking and lazy import building.
-  if (!has_errors() && !pool_->lazily_build_dependencies_) {
+  if (!has_errors()) {
     internal::VisitDescriptors(
         *result, proto, [&](const auto& descriptor, const auto& desc_proto) {
-          ValidateOptions(&descriptor, desc_proto);
+          if (!pool_->lazily_build_dependencies_) {
+            ValidateOptions(&descriptor, desc_proto);
+          } else if constexpr (std::is_same_v<
+                                   std::decay_t<decltype(descriptor)>,
+                                   FieldDescriptor>) {
+            // Validating MessageSet extensions needs neither lazily resolved
+            // types nor imports, so do it for lazily built files too.
+            ValidateMessageSetField(&descriptor, desc_proto);
+          }
         });
   }
 
@@ -7972,24 +7980,7 @@ void internal::DescriptorBuilder::ValidateOptions(
         "[packed = true] can only be specified for repeated primitive fields.");
   }
 
-  // Note:  Default instance may not yet be initialized here, so we have to
-  //   avoid reading from it.
-  if (field->containing_type_ != nullptr &&
-      &field->containing_type()->options() !=
-          &MessageOptions::default_instance() &&
-      field->containing_type()->options().message_set_wire_format()) {
-    if (field->is_extension()) {
-      if ((field->is_required() || field->is_repeated()) ||
-          field->type() != FieldDescriptor::TYPE_MESSAGE) {
-        AddError(field->full_name(), proto,
-                 DescriptorPool::ErrorCollector::TYPE,
-                 "Extensions of MessageSets must be optional messages.");
-      }
-    } else {
-      AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
-               "MessageSets cannot have fields, only extensions.");
-    }
-  }
+  ValidateMessageSetField(field, proto);
 
   // Lite extensions can only be of Lite types.
   if (IsLite(field->file()) && field->containing_type_ != nullptr &&
@@ -8173,6 +8164,28 @@ void internal::DescriptorBuilder::ValidateFileFeatures(
         file->name(), proto, DescriptorPool::ErrorCollector::EDITIONS,
         "File option java_string_check_utf8 is not allowed under editions. Use "
         "the (pb.java).utf8_validation feature to control this behavior.");
+  }
+}
+
+void internal::DescriptorBuilder::ValidateMessageSetField(
+    const FieldDescriptor* field, const FieldDescriptorProto& proto) {
+  // Note:  Default instance may not yet be initialized here, so we have to
+  //   avoid reading from it.
+  if (field->containing_type_ != nullptr &&
+      &field->containing_type()->options() !=
+          &MessageOptions::default_instance() &&
+      field->containing_type()->options().message_set_wire_format()) {
+    if (field->is_extension()) {
+      if ((field->is_required() || field->is_repeated()) ||
+          field->type() != FieldDescriptor::TYPE_MESSAGE) {
+        AddError(field->full_name(), proto,
+                 DescriptorPool::ErrorCollector::TYPE,
+                 "Extensions of MessageSets must be optional messages.");
+      }
+    } else {
+      AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "MessageSets cannot have fields, only extensions.");
+    }
   }
 }
 

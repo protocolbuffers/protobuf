@@ -464,6 +464,8 @@ class DescriptorBuilder {
                        const OneofDescriptorProto& proto);
   void ValidateOptions(const FieldDescriptor* field,
                        const FieldDescriptorProto& proto);
+  void ValidateMessageSetField(const FieldDescriptor* field,
+                               const FieldDescriptorProto& proto);
   void ValidateFieldFeatures(const FieldDescriptor* field,
                              const FieldDescriptorProto& proto);
   void ValidateOptions(const EnumDescriptor* enm,
