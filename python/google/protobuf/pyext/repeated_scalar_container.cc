@@ -42,7 +42,8 @@ namespace protobuf {
 namespace python {
 
 // Bool that can be used with std::vector without bit packing issues.
-enum class Bool : bool { kFalse = false, kTrue = true };
+// Uses uint8_t so loading non-0/1 bytes from external '?' buffers is not UB.
+enum class Bool : uint8_t { kFalse = 0, kTrue = 1 };
 
 class RepeatedScalarContainerFriend {
  public:
@@ -118,7 +119,11 @@ namespace {
 template <typename Dest, typename Source>
 bool SafeCast(Source source, Dest* dest) {
   if constexpr (std::is_same_v<Dest, Bool>) {
-    *dest = Dest(source != 0);
+    if constexpr (std::is_same_v<Source, Bool>) {
+      *dest = (source != Bool::kFalse) ? Bool::kTrue : Bool::kFalse;
+    } else {
+      *dest = (source != 0) ? Bool::kTrue : Bool::kFalse;
+    }
     return true;
   } else if constexpr (std::is_same_v<Source, Bool>) {
     *dest =
@@ -251,7 +256,7 @@ std::optional<SourceSpan<T>> TrySourceSpanFromRepeatedScalarContainer(
             is_self_assign);
       }
     }
-    if constexpr (std::is_integral_v<T>) {
+    if constexpr (std::is_integral_v<T> || std::is_same_v<T, Bool>) {
       switch (field->cpp_type()) {
         case FieldDescriptor::CPPTYPE_INT32:
           return SourceSpan<T>(
@@ -348,6 +353,17 @@ std::optional<SourceSpan<T>> TrySourceSpanFromBuffer(const Message* message,
         } else if (fmt == 'Q' || fmt == 'L') {
           return SourceSpan<T>(absl::MakeConstSpan(
               reinterpret_cast<const uint64_t*>(view.buf), size));
+        }
+        break;
+      default:
+        break;
+    }
+  } else if constexpr (std::is_same_v<T, Bool>) {
+    switch (view.itemsize) {
+      case 1:
+        if (fmt == '?') {
+          return SourceSpan<T>(absl::MakeConstSpan(
+              reinterpret_cast<const uint8_t*>(view.buf), size));
         }
         break;
       default:
