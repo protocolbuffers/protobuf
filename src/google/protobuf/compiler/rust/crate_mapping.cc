@@ -76,11 +76,17 @@ GetImportPathToCrateNameMap(const Options* opts) {
   while (idx < len) {
     absl::string_view crate_name = lines[idx++];
     size_t files_cnt;
-    if (!absl::SimpleAtoi(lines[idx++], &files_cnt)) {
+    // A truncated file may end right after the crate name.
+    if (idx >= len || !absl::SimpleAtoi(lines[idx++], &files_cnt)) {
       return absl::InvalidArgumentError(
           "Couldn't parse number of import paths in mapping file");
     }
     for (size_t i = 0; i < files_cnt; ++i) {
+      // The declared count may exceed the number of remaining lines.
+      if (idx >= len) {
+        return absl::InvalidArgumentError(
+            "Mapping file ended before all import paths were listed");
+      }
       mapping.insert({std::string(lines[idx++]), std::string(crate_name)});
     }
   }
