@@ -1007,6 +1007,29 @@ inline int CheckedAdd(ScalarType1 a, ScalarType2 b) {
 }
 #endif
 
+// Converts `value` to `T` if representable; otherwise returns `absl::nullopt`.
+template <typename T, typename U>
+[[nodiscard]] inline absl::optional<T> TryNarrow(U value) {
+  static_assert(std::is_integral_v<T> && std::is_integral_v<U>);
+  static_assert(!std::is_same_v<std::remove_cv_t<T>, bool> &&
+                !std::is_same_v<std::remove_cv_t<U>, bool>);
+  static_assert(sizeof(T) <= 8 && sizeof(U) <= 8);
+#if ABSL_HAVE_BUILTIN(__builtin_add_overflow)
+  T result;
+  if (__builtin_add_overflow(value, 0, &result)) {
+    return absl::nullopt;
+  }
+  return result;
+#else
+  const absl::int128 v128 = absl::int128(value);
+  const T result = static_cast<T>(value);
+  if (v128 != absl::int128(result)) {
+    return absl::nullopt;
+  }
+  return result;
+#endif
+}
+
 [[noreturn]] PROTOBUF_EXPORT PROTOBUF_NOINLINE void HandleNarrowOverflow(
     absl::int128 value, absl::int128 min, absl::int128 max);
 
@@ -1019,24 +1042,11 @@ template <typename T, typename U>
 
 template <typename T, typename U>
 inline T CheckedNarrow(U value) {
-  static_assert(std::is_integral_v<T> && std::is_integral_v<U>);
-  static_assert(!std::is_same_v<std::remove_cv_t<T>, bool> &&
-                !std::is_same_v<std::remove_cv_t<U>, bool>);
-  static_assert(sizeof(T) <= 8 && sizeof(U) <= 8);
-#if ABSL_HAVE_BUILTIN(__builtin_add_overflow)
-  T result;
-  if (ABSL_PREDICT_FALSE(__builtin_add_overflow(value, 0, &result))) {
-    HandleNarrowOverflow<T>(value);
+  if (absl::optional<T> result = TryNarrow<T>(value);
+      ABSL_PREDICT_TRUE(result.has_value())) {
+    return *result;
   }
-  return result;
-#else
-  const absl::int128 v128 = absl::int128(value);
-  const T result = static_cast<T>(value);
-  if (ABSL_PREDICT_FALSE(v128 != absl::int128(result))) {
-    HandleNarrowOverflow<T>(value);
-  }
-  return result;
-#endif
+  HandleNarrowOverflow<T>(value);
 }
 
 enum class BoundsCheckMode { kNoEnforcement, kReturnDefault, kAbort };

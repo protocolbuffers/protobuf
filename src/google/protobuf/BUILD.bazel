@@ -533,6 +533,7 @@ cc_test(
         ":varint_shuffle",
         "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/types:optional",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
