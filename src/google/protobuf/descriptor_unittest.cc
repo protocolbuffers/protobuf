@@ -55,6 +55,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
 #include "absl/strings/substitute.h"
+#include "absl/synchronization/barrier.h"
 #include "absl/synchronization/notification.h"
 #include "google/protobuf/compiler/importer.h"
 #include "google/protobuf/compiler/parser.h"
@@ -571,6 +572,380 @@ TEST(DescriptorPoolTest, OptionsUnderlayAndFallbackDatabase) {
   EXPECT_EQ(ext101->file()->pool(), &pool);
   EXPECT_EQ(ext101->containing_type(), mid_msg);
 }
+
+void RunConcurrently(int num_threads, absl::AnyInvocable<void(int) const> fn) {
+  absl::Barrier barrier(num_threads);
+  std::vector<std::thread> threads;
+  threads.reserve(num_threads);
+  for (int t = 0; t < num_threads; ++t) {
+    threads.emplace_back([&, t] {
+      barrier.Block();
+      fn(t);
+    });
+  }
+  for (std::thread& thread : threads) {
+    thread.join();
+  }
+}
+
+FileDescriptorProto MakeSimpleFile(absl::string_view file_name,
+                                   absl::string_view message_name) {
+  FileDescriptorProto proto;
+  proto.set_name(file_name);
+  AddMessage(&proto, std::string(message_name));
+  return proto;
+}
+
+class CountingErrorCollector : public DescriptorPool::ErrorCollector {
+ public:
+  void RecordError(absl::string_view filename, absl::string_view element_name,
+                   const Message* descriptor, ErrorLocation location,
+                   absl::string_view message) override {
+    error_count_.fetch_add(1, std::memory_order_relaxed);
+  }
+  int error_count() const {
+    return error_count_.load(std::memory_order_relaxed);
+  }
+
+ private:
+  std::atomic<int> error_count_{0};
+};
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileAndFind) {
+  DescriptorPool::Options options;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+
+  constexpr int kNumThreads = 10;
+  constexpr int kFilesPerThread = 10;
+  RunConcurrently(kNumThreads, [&](int t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      std::string file_name = absl::StrCat("file_", t, "_", i, ".proto");
+      std::string msg_name = absl::StrCat("Msg_", t, "_", i);
+      const FileDescriptor* file =
+          pool.BuildFile(MakeSimpleFile(file_name, msg_name));
+      ASSERT_NE(file, nullptr);
+      EXPECT_TRUE(pool.InternalIsFileLoaded(file_name));
+      EXPECT_EQ(pool.FindFileByName(file_name), file);
+      EXPECT_EQ(pool.FindFileContainingSymbol(msg_name), file);
+      EXPECT_NE(pool.FindMessageTypeByName(msg_name), nullptr);
+    }
+  });
+
+  for (int t = 0; t < kNumThreads; ++t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      EXPECT_NE(pool.FindFileByName(absl::StrCat("file_", t, "_", i, ".proto")),
+                nullptr);
+      EXPECT_NE(pool.FindMessageTypeByName(absl::StrCat("Msg_", t, "_", i)),
+                nullptr);
+    }
+  }
+}
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileWithUnderlay) {
+  DescriptorPool::Options underlay_options;
+  underlay_options.thread_safe = true;
+  DescriptorPool underlay(underlay_options);
+  ASSERT_NE(underlay.BuildFile(MakeSimpleFile("base.proto", "BaseMsg")),
+            nullptr);
+  const Descriptor* expected_base = underlay.FindMessageTypeByName("BaseMsg");
+  ASSERT_NE(expected_base, nullptr);
+
+  DescriptorPool::Options options;
+  options.underlay = &underlay;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+
+  constexpr int kNumUnderlayThreads = 4;
+  constexpr int kNumOverlayThreads = 6;
+  constexpr int kFilesPerThread = 10;
+  RunConcurrently(kNumUnderlayThreads + kNumOverlayThreads, [&](int t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      if (t < kNumUnderlayThreads) {
+        std::string msg_name = absl::StrCat("UnderlayMsg_", t, "_", i);
+        const FileDescriptor* file = underlay.BuildFile(MakeSimpleFile(
+            absl::StrCat("underlay_", t, "_", i, ".proto"), msg_name));
+        ASSERT_NE(file, nullptr);
+        EXPECT_EQ(underlay.FindMessageTypeByName(msg_name)->file(), file);
+      } else {
+        int ot = t - kNumUnderlayThreads;
+        ASSERT_EQ(pool.FindMessageTypeByName("BaseMsg"), expected_base);
+        std::string msg_name = absl::StrCat("SubMsg_", ot, "_", i);
+        FileDescriptorProto proto = MakeSimpleFile(
+            absl::StrCat("sub_", ot, "_", i, ".proto"), msg_name);
+        proto.add_dependency("base.proto");
+        AddField(proto.mutable_message_type(0), "base_field", 1,
+                 FieldDescriptorProto::LABEL_OPTIONAL,
+                 FieldDescriptorProto::TYPE_MESSAGE)
+            ->set_type_name(".BaseMsg");
+
+        const FileDescriptor* file = pool.BuildFile(proto);
+        ASSERT_NE(file, nullptr);
+        const Descriptor* desc = pool.FindMessageTypeByName(msg_name);
+        ASSERT_NE(desc, nullptr);
+        EXPECT_EQ(desc->FindFieldByName("base_field")->message_type(),
+                  expected_base);
+      }
+    }
+  });
+
+  for (int t = 0; t < kNumUnderlayThreads; ++t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      const Descriptor* desc =
+          pool.FindMessageTypeByName(absl::StrCat("UnderlayMsg_", t, "_", i));
+      ASSERT_NE(desc, nullptr);
+      EXPECT_EQ(desc->file()->pool(), &underlay);
+    }
+  }
+  for (int t = 0; t < kNumOverlayThreads; ++t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      const Descriptor* desc =
+          pool.FindMessageTypeByName(absl::StrCat("SubMsg_", t, "_", i));
+      ASSERT_NE(desc, nullptr);
+      EXPECT_EQ(desc->file()->pool(), &pool);
+    }
+  }
+}
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileFailuresAndRollback) {
+  DescriptorPool::Options options;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+  CountingErrorCollector error_collector;
+
+  constexpr int kNumThreads = 10;
+  constexpr int kFilesPerThread = 10;
+  RunConcurrently(kNumThreads, [&](int t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      if (t % 2 == 0) {
+        std::string msg_name = absl::StrCat("ValidMsg_", t, "_", i);
+        ASSERT_NE(pool.BuildFile(MakeSimpleFile(
+                      absl::StrCat("valid_", t, "_", i, ".proto"), msg_name)),
+                  nullptr);
+        EXPECT_NE(pool.FindMessageTypeByName(msg_name), nullptr);
+      } else {
+        // Include a valid message before the broken field so rollback must
+        // clean up partially inserted symbols.
+        FileDescriptorProto proto =
+            MakeSimpleFile(absl::StrCat("invalid_", t, "_", i, ".proto"),
+                           absl::StrCat("PartialMsg_", t, "_", i));
+        DescriptorProto* broken =
+            AddMessage(&proto, absl::StrCat("BrokenMsg_", t, "_", i));
+        AddField(broken, "bad_field", 1, FieldDescriptorProto::LABEL_OPTIONAL,
+                 FieldDescriptorProto::TYPE_MESSAGE)
+            ->set_type_name(".MissingType");
+        EXPECT_EQ(pool.BuildFileCollectingErrors(proto, &error_collector),
+                  nullptr);
+      }
+    }
+  });
+
+  EXPECT_GE(error_collector.error_count(), (kNumThreads / 2) * kFilesPerThread);
+  for (int t = 0; t < kNumThreads; ++t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      if (t % 2 == 0) {
+        EXPECT_NE(
+            pool.FindMessageTypeByName(absl::StrCat("ValidMsg_", t, "_", i)),
+            nullptr);
+      } else {
+        EXPECT_FALSE(pool.InternalIsFileLoaded(
+            absl::StrCat("invalid_", t, "_", i, ".proto")));
+        EXPECT_EQ(
+            pool.FindMessageTypeByName(absl::StrCat("PartialMsg_", t, "_", i)),
+            nullptr);
+      }
+    }
+  }
+}
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileDuplicateAndConflictingNames) {
+  DescriptorPool::Options options;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+
+  constexpr int kNumThreads = 8;
+
+  // Identical protos: all threads should receive the same FileDescriptor*.
+  {
+    FileDescriptorProto proto = MakeSimpleFile("dup_same.proto", "DupSameMsg");
+    std::vector<const FileDescriptor*> results(kNumThreads, nullptr);
+    RunConcurrently(kNumThreads,
+                    [&](int t) { results[t] = pool.BuildFile(proto); });
+
+    ASSERT_NE(results[0], nullptr);
+    for (int t = 1; t < kNumThreads; ++t) {
+      EXPECT_EQ(results[t], results[0]);
+    }
+  }
+
+  // Conflicting protos with the same filename: exactly one should win.
+  {
+    CountingErrorCollector error_collector;
+    std::vector<const FileDescriptor*> results(kNumThreads, nullptr);
+    RunConcurrently(kNumThreads, [&](int t) {
+      FileDescriptorProto proto =
+          MakeSimpleFile("dup_conflict.proto", absl::StrCat("ConflictMsg_", t));
+      results[t] = pool.BuildFileCollectingErrors(proto, &error_collector);
+    });
+
+    int winner = -1;
+    int success_count = 0;
+    for (int t = 0; t < kNumThreads; ++t) {
+      if (results[t] != nullptr) {
+        winner = t;
+        ++success_count;
+      }
+    }
+    ASSERT_EQ(success_count, 1);
+    EXPECT_EQ(pool.FindFileByName("dup_conflict.proto"), results[winner]);
+    EXPECT_GE(error_collector.error_count(), kNumThreads - 1);
+    for (int t = 0; t < kNumThreads; ++t) {
+      EXPECT_EQ(pool.FindMessageTypeByName(absl::StrCat("ConflictMsg_", t)) !=
+                    nullptr,
+                t == winner);
+    }
+  }
+}
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileAndExtensions) {
+  DescriptorPool::Options options;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+
+  FileDescriptorProto extendee_proto =
+      MakeSimpleFile("extendee.proto", "ExtendeeMsg");
+  AddExtensionRange(extendee_proto.mutable_message_type(0), 100, 1000);
+  ASSERT_NE(pool.BuildFile(extendee_proto), nullptr);
+  const Descriptor* extendee = pool.FindMessageTypeByName("ExtendeeMsg");
+  ASSERT_NE(extendee, nullptr);
+
+  constexpr int kNumThreads = 8;
+  constexpr int kFilesPerThread = 8;
+  RunConcurrently(kNumThreads, [&](int t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      int field_number = 100 + t * kFilesPerThread + i;
+      std::string ext_name = absl::StrCat("ext_", t, "_", i);
+      FileDescriptorProto proto;
+      proto.set_name(absl::StrCat("ext_", t, "_", i, ".proto"));
+      proto.add_dependency("extendee.proto");
+      AddExtension(&proto, ".ExtendeeMsg", ext_name, field_number,
+                   FieldDescriptorProto::LABEL_OPTIONAL,
+                   FieldDescriptorProto::TYPE_INT32);
+
+      ASSERT_NE(pool.BuildFile(proto), nullptr);
+      const FieldDescriptor* ext =
+          pool.FindExtensionByNumber(extendee, field_number);
+      ASSERT_NE(ext, nullptr);
+      EXPECT_EQ(pool.FindExtensionByName(ext_name), ext);
+      EXPECT_EQ(pool.FindExtensionByPrintableName(extendee, ext_name), ext);
+
+      std::vector<const FieldDescriptor*> all_extensions;
+      pool.FindAllExtensions(extendee, &all_extensions);
+      EXPECT_FALSE(all_extensions.empty());
+    }
+  });
+
+  std::vector<const FieldDescriptor*> all_extensions;
+  pool.FindAllExtensions(extendee, &all_extensions);
+  EXPECT_THAT(all_extensions, SizeIs(kNumThreads * kFilesPerThread));
+}
+
+TEST(DescriptorPoolTest, ThreadSafeUnderlayAndFallbackCombinations) {
+  // Generated pool underlay with cross-linking.
+  {
+    DescriptorPool::Options options;
+    options.underlay = DescriptorPool::generated_pool();
+    options.thread_safe = true;
+    DescriptorPool pool(options);
+
+    const Descriptor* generated_desc =
+        proto2_unittest::TestAllTypes::descriptor();
+    FileDescriptorProto overlay =
+        MakeSimpleFile("overlay_using_generated.proto", "OverlayMsg");
+    overlay.add_dependency(std::string(generated_desc->file()->name()));
+    AddField(overlay.mutable_message_type(0), "gen_field", 1,
+             FieldDescriptorProto::LABEL_OPTIONAL,
+             FieldDescriptorProto::TYPE_MESSAGE)
+        ->set_type_name(absl::StrCat(".", generated_desc->full_name()));
+
+    const FileDescriptor* file = pool.BuildFile(overlay);
+    ASSERT_NE(file, nullptr);
+    EXPECT_EQ(
+        file->message_type(0)->FindFieldByName("gen_field")->message_type(),
+        generated_desc);
+  }
+
+  // Database-backed underlay layered over generated_pool().
+  {
+    SimpleDescriptorDatabase db;
+    ASSERT_TRUE(db.Add(MakeSimpleFile("db_over_gen.proto", "DbOverGenMsg")));
+
+    DescriptorPool::Options mid_options;
+    mid_options.underlay = DescriptorPool::generated_pool();
+    mid_options.fallback_database = &db;
+    DescriptorPool mid_pool(mid_options);
+
+    DescriptorPool::Options top_options;
+    top_options.underlay = &mid_pool;
+    top_options.thread_safe = true;
+    DescriptorPool top_pool(top_options);
+
+    const Descriptor* desc = top_pool.FindMessageTypeByName("DbOverGenMsg");
+    ASSERT_NE(desc, nullptr);
+    EXPECT_EQ(desc->file()->pool(), &mid_pool);
+  }
+
+  // fallback_database + thread_safe = true with concurrent lookups.
+  {
+    SimpleDescriptorDatabase db;
+    constexpr int kNumFiles = 8;
+    for (int i = 0; i < kNumFiles; ++i) {
+      ASSERT_TRUE(db.Add(MakeSimpleFile(absl::StrCat("ts_db_", i, ".proto"),
+                                        absl::StrCat("TsDbMsg_", i))));
+    }
+
+    DescriptorPool::Options options;
+    options.fallback_database = &db;
+    options.underlay = DescriptorPool::generated_pool();
+    options.thread_safe = true;
+    DescriptorPool pool(options);
+
+    RunConcurrently(kNumFiles, [&](int i) {
+      const Descriptor* desc =
+          pool.FindMessageTypeByName(absl::StrCat("TsDbMsg_", i));
+      ASSERT_NE(desc, nullptr);
+      EXPECT_EQ(desc->file()->pool(), &pool);
+    });
+  }
+}
+
+#if GTEST_HAS_DEATH_TEST
+TEST(DescriptorPoolDeathTest, ThreadSafeRejectsNonThreadSafeUnderlay) {
+  DescriptorPool non_thread_safe;
+
+  DescriptorPool::Options direct;
+  direct.underlay = &non_thread_safe;
+  direct.thread_safe = true;
+  EXPECT_DEATH((void)DescriptorPool(direct), "underlay is not thread-safe");
+
+  SimpleDescriptorDatabase db;
+  DescriptorPool::Options with_db;
+  with_db.fallback_database = &db;
+  with_db.underlay = &non_thread_safe;
+  with_db.thread_safe = true;
+  EXPECT_DEATH((void)DescriptorPool(with_db), "underlay is not thread-safe");
+
+  DescriptorPool::Options mid_options;
+  mid_options.underlay = &non_thread_safe;
+  mid_options.fallback_database = &db;
+  DescriptorPool mid_pool(mid_options);
+
+  DescriptorPool::Options transitive;
+  transitive.underlay = &mid_pool;
+  transitive.thread_safe = true;
+  EXPECT_DEATH((void)DescriptorPool(transitive), "underlay is not thread-safe");
+}
+#endif  // GTEST_HAS_DEATH_TEST
 
 // Test simple files.
 class FileDescriptorTest : public testing::Test {
