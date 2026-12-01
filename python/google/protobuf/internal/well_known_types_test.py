@@ -1217,24 +1217,38 @@ class AnyTest(unittest.TestCase):
         type_url='type.googleapis.com/google.protobuf.internal.TestAny',
         value=b'\x10\x00\x10\x01',
     )
-    # TODO: b/578046804 - The cpp backend still unpacks Any in __eq__.
-    if api_implementation.Type() != 'cpp':
-      self.assertNotEqual(any1, any2)
+    # Also test with google.protobuf.Any itself, which is registered in the
+    # C++ generated descriptor pool.
+    nested_any1 = any_pb2.Any(
+        type_url='type.googleapis.com/google.protobuf.Any',
+        value=b'\x0a\x01a',
+    )
+    nested_any2 = any_pb2.Any(
+        type_url='type.googleapis.com/google.protobuf.Any',
+        value=b'\x0a\x01b\x0a\x01a',
+    )
+    self.assertNotEqual(any1, any2)
+    self.assertNotEqual(nested_any1, nested_any2)
+    self.assertNotEqual(
+        well_known_types_test_pb2.TestAny(value=nested_any1),
+        well_known_types_test_pb2.TestAny(value=nested_any2),
+    )
 
   def testDeeplyNestedAnyEquals(self):
-    # Comparing deeply nested Any-in-Any chains must not recursively unpack.
+    # Comparing deeply nested Any-in-Any chains compares raw type_url and value
+    # fields without unpacking nested payloads.
+    leaf = any_pb2.Any()
+    leaf.Pack(well_known_types_test_pb2.TestAny(int_value=42))
+    payload = leaf.SerializeToString()
+    for _ in range(5000):
+      payload = any_pb2.Any(
+          type_url='type.googleapis.com/google.protobuf.Any',
+          value=payload,
+      ).SerializeToString()
     nested1 = any_pb2.Any()
+    nested1.ParseFromString(payload)
     nested2 = any_pb2.Any()
-    leaf = well_known_types_test_pb2.TestAny(int_value=42)
-    nested1.Pack(leaf)
-    nested2.Pack(leaf)
-    for _ in range(1000):
-      parent1 = any_pb2.Any()
-      parent1.Pack(nested1)
-      nested1 = parent1
-      parent2 = any_pb2.Any()
-      parent2.Pack(nested2)
-      nested2 = parent2
+    nested2.ParseFromString(payload)
     self.assertEqual(nested1, nested2)
 
   def testJsonStruct(self):

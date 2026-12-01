@@ -2628,10 +2628,13 @@ static PyObject* RichCompare(CMessage* self, PyObject* other, int opid) {
         if (equals && self_msg->GetDescriptor() != other_msg->GetDescriptor()) {
           equals = false;
         }
-        // Check the message contents.
-        if (equals &&
-            !google::protobuf::util::MessageDifferencer::Equals(*self_msg, *other_msg)) {
-          equals = false;
+        // Check the message contents. Any is compared by its raw type_url and
+        // value fields rather than by its unpacked payload, consistent with
+        // upb.
+        if (equals) {
+          google::protobuf::util::MessageDifferencer differencer;
+          differencer.set_unpack_any(false);
+          equals = differencer.Compare(*self_msg, *other_msg);
         }
 
         if (equals ^ (opid == Py_EQ)) {
