@@ -205,6 +205,9 @@ class InternalLazyField {
     }
 
     synchronized (this) {
+      if (value != null) {
+        return;
+      }
       if (corrupted) {
         throw new InvalidProtocolBufferException("Repeat access to corrupted lazy field");
       }

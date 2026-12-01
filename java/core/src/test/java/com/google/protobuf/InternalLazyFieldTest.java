@@ -8,6 +8,7 @@
 package com.google.protobuf;
 
 import static com.google.common.truth.Truth.assertThat;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.Assert.assertThrows;
 
 import proto2_unittest.UnittestProto;
@@ -15,8 +16,11 @@ import proto2_unittest.UnittestProto.TestAllExtensions;
 import proto2_unittest.UnittestProto.TestAllTypes;
 import proto2_unittest.UnittestProto.TestRequired;
 import java.io.ByteArrayOutputStream;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -81,6 +85,32 @@ public final class InternalLazyFieldTest {
 
     assertThat(lazyFieldMessage1).isEqualTo(message);
     assertThat(lazyFieldMessage1).isSameInstanceAs(lazyFieldMessage2);
+  }
+
+  @Test
+  public void testGetValueConcurrentReaderDoesNotReparse() throws Exception {
+    MessageLite message = TestUtil.getAllSet();
+    InternalLazyField lazyField = createLazyFieldWithBytesFromMessage(message);
+    FutureTask<MessageLite> reader = new FutureTask<>(lazyField::getValue);
+    Thread readerThread = new Thread(reader);
+    MessageLite value;
+    // Hold lazyField's monitor so the reader passes the unlocked null check and blocks.
+    synchronized (lazyField) {
+      readerThread.start();
+      long deadlineNanos = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+      while (readerThread.getState() != Thread.State.BLOCKED
+          && System.nanoTime() < deadlineNanos) {
+        assertThat(readerThread.isAlive()).isTrue();
+        LockSupport.parkNanos(Duration.ofMillis(1).toNanos());
+      }
+      assertThat(readerThread.getState()).isEqualTo(Thread.State.BLOCKED);
+      value = lazyField.getValue();
+    }
+    assertThat(value).isEqualTo(message);
+    assertThat(reader.get(10, SECONDS)).isSameInstanceAs(value);
+    assertThat(lazyField.getValue()).isSameInstanceAs(value);
+    readerThread.join(Duration.ofSeconds(10).toMillis());
+    assertThat(readerThread.isAlive()).isFalse();
   }
 
   @Test
