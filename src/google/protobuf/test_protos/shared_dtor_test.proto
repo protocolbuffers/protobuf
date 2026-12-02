@@ -1,0 +1,237 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+edition = "2024";
+
+import option "google/protobuf/cpp_features.proto";
+
+package proto2_unittest.shared_dtor;
+
+message PodOnlyA {
+  int32 a = 1;
+  int64 b = 2;
+}
+
+message PodOnlyB {
+  float x = 1;
+  double y = 2;
+}
+
+message WithTrivialOneof {
+  oneof choice {
+    int32 a = 1;
+    int64 b = 2;
+  }
+}
+
+message ArenaStrA {
+  string s = 1 [
+    features.(pb.cpp).string_type = STRING
+  ];
+}
+
+message ArenaStrB {
+  bytes b = 1 [
+    features.(pb.cpp).string_type = STRING
+  ];
+}
+
+message CordA {
+  string s = 1 [features.(pb.cpp).string_type = CORD];
+}
+
+message CordB {
+  bytes b = 1 [features.(pb.cpp).string_type = CORD];
+}
+
+message ExtA {
+  int32 a = 1;
+  extensions 100 to max;
+}
+
+message ExtB {
+  float b = 1;
+  extensions 200 to max;
+}
+
+extend ExtA {
+  string ext_a_str = 100;
+}
+
+message RepBoolA {
+  repeated bool v = 1;
+}
+
+message RepBoolB {
+  repeated bool v = 1;
+}
+
+message RepInt32 {
+  repeated int32 v = 1;
+}
+
+message RepFloat {
+  repeated float v = 1;
+}
+
+message RepInt64 {
+  repeated int64 v = 1;
+}
+
+message RepDouble {
+  repeated double v = 1;
+}
+
+message RepCordA {
+  repeated string v = 1 [features.(pb.cpp).string_type = CORD];
+}
+
+message RepCordB {
+  repeated bytes v = 1 [features.(pb.cpp).string_type = CORD];
+}
+
+message RepMsgA {
+  repeated PodOnlyA v = 1;
+}
+
+message RepMsgB {
+  repeated PodOnlyB v = 1;
+}
+
+message RepStrA {
+  repeated string v = 1;
+}
+
+message RepStrB {
+  repeated bytes v = 1;
+}
+
+message MapA {
+  map<int32, string> m = 1;
+}
+
+message MapB {
+  map<string, PodOnlyA> m = 1;
+}
+
+message ThreeFieldsA {
+  string s = 1 [
+    features.(pb.cpp).string_type = STRING
+  ];
+  repeated int32 r = 2;
+  map<int32, int64> m = 3;
+}
+
+message ThreeFieldsB {
+  bytes s = 1 [
+    features.(pb.cpp).string_type = STRING
+  ];
+  repeated float r = 2;
+  map<string, PodOnlyB> m = 3;
+}
+
+message FourFieldsA {
+  string s1 = 1;
+  string s2 = 2;
+  string s3 = 3;
+  string s4 = 4;
+}
+
+message FourFieldsB {
+  bytes b1 = 1;
+  bytes b2 = 2;
+  bytes b3 = 3;
+  bytes b4 = 4;
+}
+
+// Singular message field -> custom delete + tail-call SharedDtorImpl.
+message WithSingularMsgA {
+  PodOnlyA sub = 1;
+}
+
+message MixedCustomAndSharedA {
+  PodOnlyA sub = 1;
+  string s = 2;
+  repeated int32 r = 3;
+}
+
+// Non-trivial oneof -> custom clear_oneof + tail-call SharedDtorImpl.
+message WithNonTrivialOneofA {
+  oneof choice {
+    string s = 1;
+    int32 i = 2;
+  }
+  string extra = 3;
+  repeated string reps = 4;
+}
+
+message OneofArenaStrA {
+  oneof choice {
+    string s1 = 1 [features.(pb.cpp).string_type = STRING];
+    string s2 = 2 [features.(pb.cpp).string_type = STRING];
+  }
+}
+
+message OneofArenaStrB {
+  oneof other {
+    bytes b1 = 10 [features.(pb.cpp).string_type = STRING];
+    string b2 = 20 [features.(pb.cpp).string_type = STRING];
+    bytes b3 = 30 [features.(pb.cpp).string_type = STRING];
+  }
+}
+
+message OneofMsgA {
+  oneof choice {
+    PodOnlyA a = 1;
+    PodOnlyB b = 2;
+  }
+}
+
+message OneofMsgB {
+  oneof other {
+    ArenaStrA x = 5;
+    RepInt32 y = 6;
+    MapA z = 7;
+  }
+}
+
+message TwoHomogeneousOneofsA {
+  oneof first {
+    string s1 = 1 [features.(pb.cpp).string_type = STRING];
+    bytes s2 = 2 [features.(pb.cpp).string_type = STRING];
+  }
+  oneof second {
+    PodOnlyA m1 = 3;
+    ArenaStrA m2 = 4;
+  }
+}
+
+message TwoHomogeneousOneofsB {
+  oneof alpha {
+    bytes a1 = 11 [features.(pb.cpp).string_type = STRING];
+    string a2 = 12 [features.(pb.cpp).string_type = STRING];
+  }
+  oneof beta {
+    RepInt32 b1 = 13;
+    MapA b2 = 14;
+    PodOnlyB b3 = 15;
+  }
+}
+
+message OneofCordA {
+  oneof choice {
+    bytes c1 = 1 [features.(pb.cpp).string_type = CORD];
+    bytes c2 = 2 [features.(pb.cpp).string_type = CORD];
+  }
+}
+
+message OneofMixedStrAndMsg {
+  oneof choice {
+    string s = 1 [features.(pb.cpp).string_type = STRING];
+    PodOnlyA m = 2;
+  }
+}

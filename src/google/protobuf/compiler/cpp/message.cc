@@ -1686,11 +1686,23 @@ void MessageGenerator::GeneratePrivateHelpers(io::Printer* p) {
           {"decl_non_simple_base",
            [&] {
              if (HasSimpleBaseClass(descriptor_, options_)) return;
-             p->Emit(R"cc(
-               void SharedCtor($pb$::Arena* $nullable$ arena);
-               static void SharedDtor(MessageLite& self);
-               void InternalSwap($Msg$* $nonnull$ other);
-             )cc");
+             p->Emit({{"shared_dtor_decl",
+                       [&] {
+                         if (!GetSharedDtorMembers().has_custom_code()) {
+                           p->Emit(R"cc(
+                             static Super_::SharedDtorF& SharedDtor;
+                           )cc");
+                         } else {
+                           p->Emit(R"cc(
+                             static void SharedDtor(MessageLite& self);
+                           )cc");
+                         }
+                       }}},
+                     R"cc(
+                       void SharedCtor($pb$::Arena* $nullable$ arena);
+                       $shared_dtor_decl$;
+                       void InternalSwap($Msg$* $nonnull$ other);
+                     )cc");
            }},
           {"decl_split_methods", [&] { GenerateSplitMethods(p); }},
           {"decl_field_accessors_private_helpers",
@@ -1706,6 +1718,87 @@ void MessageGenerator::GeneratePrivateHelpers(io::Printer* p) {
 
         $decl_field_accessors_private_helpers$;
       )cc");
+}
+
+MessageGenerator::SharedDtorMembers MessageGenerator::GetSharedDtorMembers()
+    const {
+  SharedDtorMembers res;
+  if (HasSimpleBaseClass(descriptor_, options_) ||
+      IsMapEntryMessage(descriptor_)) {
+    return res;
+  }
+
+  res.split = ShouldSplit(descriptor_, options_);
+
+  // Partition shared fields so flat/local destructors run while `this` is hot
+  // in L1 and pointer-chasing/recursive subtrees run last. Keeping
+  // `optimized_order()` within each tier preserves canonical template sharing.
+  std::vector<SharedDtorField> flat_fields;
+  std::vector<SharedDtorField> repeated_flat_fields;
+  std::vector<SharedDtorField> heavy_fields;
+  for (const auto* field : field_layout_.optimized_order()) {
+    if (ShouldSplit(field, options_)) continue;
+    const auto& fg = field_generators_.get(field);
+    if (fg.is_trivial()) continue;
+
+    // For singular non-lazy messages we prefer devirtualized destruction on the
+    // custom path unless the file/field is optimizing for size or already
+    // type-erased.
+    if (fg.is_message() && !field->is_repeated() && !fg.is_lazy() &&
+        HasGeneratedMethods(descriptor_->file(), options_) &&
+        !IsWeak(field, options_) && !IsRarelyPresent(field, options_)) {
+      res.custom_fields.push_back(field);
+      continue;
+    }
+
+    SharedDtorField elem{FieldMemberName(field, false), std::nullopt};
+    if (field->is_map() || fg.is_message()) {
+      heavy_fields.push_back(std::move(elem));
+    } else if (field->is_repeated() && fg.is_string()) {
+      repeated_flat_fields.push_back(std::move(elem));
+    } else {
+      flat_fields.push_back(std::move(elem));
+    }
+  }
+
+  using OneofDtorKind = FieldGenerator::OneofDtorKind;
+  for (const auto* oneof : OneOfRange(descriptor_)) {
+    if (oneof->field_count() == 0) continue;
+    const OneofDtorKind first_kind =
+        field_generators_.get(oneof->field(0)).OneofSharedDtorKind();
+    bool all_same = first_kind != OneofDtorKind::kCustom;
+    for (int i = 1; i < oneof->field_count() && all_same; ++i) {
+      if (field_generators_.get(oneof->field(i)).OneofSharedDtorKind() !=
+          first_kind) {
+        all_same = false;
+      }
+    }
+    if (!all_same) {
+      res.custom_oneofs.push_back(oneof);
+    } else if (first_kind != OneofDtorKind::kTrivial) {
+      SharedDtorField elem{FieldMemberName(oneof->field(0), false),
+                           oneof->index()};
+      if (first_kind == OneofDtorKind::kMessagePtr ||
+          first_kind == OneofDtorKind::kLazyField) {
+        heavy_fields.push_back(std::move(elem));
+      } else {
+        flat_fields.push_back(std::move(elem));
+      }
+    }
+  }
+
+  if (descriptor_->extension_range_count() > 0) {
+    heavy_fields.push_back({"_impl_._extensions_", std::nullopt});
+  }
+  res.shared_fields.reserve(flat_fields.size() + repeated_flat_fields.size() +
+                            heavy_fields.size());
+  for (auto* tier : {&flat_fields, &repeated_flat_fields, &heavy_fields}) {
+    res.shared_fields.insert(res.shared_fields.end(),
+                             std::make_move_iterator(tier->begin()),
+                             std::make_move_iterator(tier->end()));
+  }
+
+  return res;
 }
 
 void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
@@ -1739,10 +1832,21 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
               .WithSuffix(""),
           {"decl_dtor",
            [&] {
-             if (HasSimpleBaseClass(descriptor_, options_)) return;
+             if (HasSimpleBaseClass(descriptor_, options_)) {
+               // For messages using simple base classes, having no destructor
+               // allows our vtable to share the same destructor as every other
+               // message with a simple base class.  This works only as long as
+               // we have no fields needing destruction, of course.  (No strings
+               // or extensions)
+               return;
+             }
 
              p->Emit(R"cc(
-               ~$Msg$() PROTOBUF_FINAL;
+               ~$Msg$() PROTOBUF_FINAL {
+                 // @@protoc_insertion_point(destructor:$full_name$)
+                 $WeakDescriptorSelfPin$;
+                 SharedDtor(*this);
+               }
              )cc");
            }},
           {"decl_annotate", [&] { GenerateAnnotationDecl(p); }},
@@ -2052,6 +2156,7 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
           //~ Define a derived `operator delete` to avoid dynamic dispatch when
           //~ the type is statically known
           void operator delete($Msg$* $nonnull$ msg, ::std::destroying_delete_t) {
+            $WeakDescriptorSelfPin$;
             SharedDtor(*msg);
             $pbi$::SizedDelete(msg, sizeof($Msg$));
           }
@@ -2181,6 +2286,47 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
       )cc");
 }  // NOLINT(readability/fn_size)
 
+void MessageGenerator::EmitSharedDtorTemplateArgs(
+    io::Printer* p, const std::vector<SharedDtorField>& fields,
+    bool check_has_bits) const {
+  p->Emit(
+      {{"use_ufs",
+        UseUnknownFieldSet(descriptor_->file(), options_) ? "true" : "false"},
+       {"check_has_bits",
+        [&] {
+          if (!check_has_bits) p->Emit(", false");
+        }},
+       {"fields",
+        [&] {
+          for (const auto& field : fields) {
+            if (field.oneof_index.has_value()) {
+              p->Emit(
+                  {{"name", field.name}, {"oneof_index", *field.oneof_index}},
+                  R"cc(
+                    //~
+                    , $pbi$::MakeSharedDtorOneofElem<
+                          decltype($name$),
+                          PROTOBUF_FIELD_OFFSET($Msg$, $name$),
+                          PROTOBUF_FIELD_OFFSET(
+                              $Msg$, _impl_._oneof_case_[$oneof_index$])>()
+                  )cc");
+            } else {
+              p->Emit(
+                  {{"name", field.name}},
+                  R"cc(
+                    //~
+                    , $pbi$::MakeSharedDtorElem<decltype($name$),
+                                                PROTOBUF_FIELD_OFFSET($Msg$,
+                                                                      $name$)>()
+                  )cc");
+            }
+          }
+        }}},
+      R"cc(
+        $pbi$::kSharedDtorFlags<$use_ufs$$check_has_bits$> $fields$
+      )cc");
+}
+
 void MessageGenerator::GenerateInlineMethods(io::Printer* p) {
   auto v = p->WithVars(ClassVars(descriptor_, options_));
   auto t = p->WithVars(MakeTrackerCalls(descriptor_, options_));
@@ -2202,6 +2348,20 @@ void MessageGenerator::GenerateInlineMethods(io::Printer* p) {
             return $Msg$::$OneofName$($oneof_case$[$oneof_index$]);
           }
         )cc");
+  }
+
+  const auto members = GetSharedDtorMembers();
+  if (!HasSimpleBaseClass(descriptor_, options_) &&
+      !members.has_custom_code()) {
+    p->Emit({{"args",
+              [&] {
+                EmitSharedDtorTemplateArgs(p, members.shared_fields,
+                                           /*check_has_bits=*/true);
+              }}},
+            R"cc(
+              inline constexpr $Msg$::Super_::SharedDtorF& $Msg$::SharedDtor =
+                  Super_::SharedDtorImpl<$args$>;
+            )cc");
   }
 }
 
@@ -2702,22 +2862,29 @@ void MessageGenerator::GenerateInitDefaultSplitInstance(io::Printer* p) {
 
 void MessageGenerator::GenerateSharedDestructorCode(io::Printer* p) {
   if (HasSimpleBaseClass(descriptor_, options_)) return;
+  const auto members = GetSharedDtorMembers();
+  if (!members.has_custom_code()) return;
+
   p->Emit(
       {
           {"has_bit_consistency",
            [&] { GenerateCheckHasBitConsistency(p, "this_."); }},
+          {"inline_metadata_dtor",
+           [&] {
+             if (!members.shared_fields.empty()) return;
+             p->Emit(R"cc(
+               this_._internal_metadata_.Delete<$unknown_fields_type$>();
+             )cc");
+           }},
           {"field_dtors",
            [&] {
-             // Write the destructors for each field except oneof members.
-             // optimized_order_ does not contain oneof fields.
-             for (const auto* field : field_layout_.optimized_order()) {
-               if (ShouldSplit(field, options_)) continue;
+             for (const auto* field : members.custom_fields) {
                field_generators_.get(field).GenerateDestructorCode(p);
              }
            }},
           {"split_field_dtors",
            [&] {
-             if (!ShouldSplit(descriptor_, options_)) return;
+             if (!members.split) return;
              p->Emit(
                  R"cc(
                    if (ABSL_PREDICT_FALSE(!this_.IsSplitMessageDefault())) {
@@ -2727,7 +2894,7 @@ void MessageGenerator::GenerateSharedDestructorCode(io::Printer* p) {
            }},
           {"oneof_field_dtors",
            [&] {
-             for (const auto* oneof : OneOfRange(descriptor_)) {
+             for (const auto* oneof : members.custom_oneofs) {
                p->Emit({{"name", oneof->name()}},
                        R"cc(
                          if (this_.has_$name$()) {
@@ -2736,21 +2903,30 @@ void MessageGenerator::GenerateSharedDestructorCode(io::Printer* p) {
                        )cc");
              }
            }},
-
-          {"impl_dtor", [&] { p->Emit("this_._impl_.~Impl_();\n"); }},
+          {"shared_tail",
+           [&] {
+             if (members.shared_fields.empty()) return;
+             p->Emit({{"args",
+                       [&] {
+                         EmitSharedDtorTemplateArgs(p, members.shared_fields,
+                                                    /*check_has_bits=*/false);
+                       }}},
+                     R"cc(
+                       PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<$args$>(
+                           self);
+                     )cc");
+           }},
       },
       R"cc(
-        PROTOBUF_NO_CUSTOM_VTABLE_INLINE void $Msg$::SharedDtor(
-            MessageLite& self) {
+        void $Msg$::SharedDtor(MessageLite& self) {
           $Msg$& this_ = static_cast<$Msg$&>(self);
           $has_bit_consistency$;
-          this_._internal_metadata_.Delete<$unknown_fields_type$>();
+          $inline_metadata_dtor$;
           $DCHK$(!::_pbi::HasArena(this_));
-          $WeakDescriptorSelfPin$;
           $field_dtors$;
           $split_field_dtors$;
           $oneof_field_dtors$;
-          $impl_dtor$;
+          $shared_tail$;
         }
       )cc");
 }
@@ -3157,23 +3333,6 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
 
   // Generate the shared constructor code.
   GenerateSharedConstructorCode(p);
-
-  // Generate the destructor.
-  if (HasSimpleBaseClass(descriptor_, options_)) {
-    // For messages using simple base classes, having no destructor
-    // allows our vtable to share the same destructor as every other
-    // message with a simple base class.  This works only as long as
-    // we have no fields needing destruction, of course.  (No strings
-    // or extensions)
-  } else {
-    p->Emit(
-        R"cc(
-          $Msg$::~$Msg$() {
-            // @@protoc_insertion_point(destructor:$full_name$)
-            SharedDtor(*this);
-          }
-        )cc");
-  }
 
   // Generate the shared destructor code.
   GenerateSharedDestructorCode(p);

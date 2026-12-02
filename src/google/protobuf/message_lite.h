@@ -334,6 +334,14 @@ inline const TcParseTableBase* ClassData::GetTcParseTable() const {
   return MessageGlobalsBase::ToParseTableBase(this);
 }
 
+struct SharedDtorFlags {
+  enum : uint32_t {
+    kNone = 0,
+    kHasUnknownFieldSet = uint32_t{1} << 0,
+    kCheckHasBitConsistency = uint32_t{1} << 1,
+  };
+};
+
 }  // namespace internal
 
 // Interface to light weight protocol messages.
@@ -974,6 +982,25 @@ class PROTOBUF_EXPORT MessageLite {
 
   void CheckHasBitConsistency() const;
 
+  using SharedDtorF = void(MessageLite&);
+
+  // Shared out-of-line destructor for non-arena-allocated messages. Deletes
+  // `_internal_metadata_` (as `UnknownFieldSet` or `std::string`), optionally
+  // runs `CheckHasBitConsistency()`, and destroys the listed fields in order.
+  //
+  // `kFlags` is a bitmask of `internal::SharedDtorFlags` (kept as `uint32_t`
+  // rather than multiple `bool`s or an enum type to keep mangled symbol names
+  // compact and uniform).
+  // `kFields...` are packed `uint64_t` descriptors produced by
+  // `internal::MakeSharedDtorElem` and `internal::MakeSharedDtorOneofElem`
+  // (low 32 bits: `(offset << kSharedDtorKindBits) | kind`; high 32 bits: `0`
+  // for unconditional fields, or `oneof_case_offset + 1` for homogeneous
+  // oneofs), keeping them C++17 NTTP-compatible and compact in mangled names.
+  template <uint32_t kFlags>
+  static void SharedDtorImpl(MessageLite& msg);
+  template <uint32_t kFlags, uint64_t kFirstField, uint64_t... kFields>
+  PROTOBUF_NOINLINE static void SharedDtorImpl(MessageLite& msg);
+
  public:
   enum ParseFlags {
     // Merge vs. Parse:
@@ -1372,6 +1399,7 @@ inline MessageLite* NewMessage(const MessageLite& prototype,
 [[noreturn]] PROTOBUF_EXPORT void FailDynamicCast(
     const MessageLite& from,
     std::variant<const char*, const MessageLite*> to_type_name);
+
 }  // namespace internal
 
 template <typename T>

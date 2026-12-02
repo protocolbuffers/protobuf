@@ -14,6 +14,7 @@
 #ifndef GOOGLE_PROTOBUF_MESSAGE_TRAITS_H__
 #define GOOGLE_PROTOBUF_MESSAGE_TRAITS_H__
 
+#include <cstdint>
 #include <type_traits>
 
 #include "google/protobuf/private_access.h"
@@ -74,6 +75,38 @@ inline const ClassDataPrefix* PrivateAccess::GetClassDataPrefix(
     return MessageTraits<MessageT>::class_data();
   }
 }
+
+// Compact integer tag identifying how a member field is destroyed inside
+// `MessageLite::SharedDtorImpl`. Using integer tags keeps mangled names short
+// and lets structurally identical destructors share one instantiation.
+//
+// Each destroyable field type registers in its own header by specializing:
+//   - `kSharedDtorKind<T>` (maps field type `T` -> `SharedDtorKind`)
+//   - `SharedDtorDestroy<kKind>(void*)` (destroys the field at the given
+//     pointer).
+enum class SharedDtorKind : uint8_t {
+  kNone = 0,
+  kArenaString,
+  kInlinedString,
+  kMicroString,
+  kCord,
+  kExtensionSet,
+  kMessagePtr,
+  kRepeatedField1,
+  kRepeatedField4,
+  kRepeatedField8,
+  kRepeatedFieldCord,
+  kRepeatedPtrMessage,
+  kRepeatedPtrString,
+  kMap,
+  kMapField,
+};
+
+template <typename T>
+inline constexpr SharedDtorKind kSharedDtorKind = SharedDtorKind::kNone;
+
+template <SharedDtorKind kKind>
+void SharedDtorDestroy(void* ptr) = delete;
 
 }  // namespace internal
 }  // namespace protobuf

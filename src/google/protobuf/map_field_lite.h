@@ -16,6 +16,7 @@
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/map.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/parse_context.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/wire_format_lite.h"
@@ -115,6 +116,11 @@ PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool AllAreInitialized(
 
 template <typename MEntry>
 struct MapEntryToMapField : MapEntryToMapField<typename MEntry::SuperType> {};
+
+// MapFieldLite has `Map<Key, T>` as its sole member at offset 0.
+template <typename Key, typename T>
+inline constexpr SharedDtorKind kSharedDtorKind<MapFieldLite<Key, T>> =
+    SharedDtorKind::kMap;
 
 }  // namespace internal
 }  // namespace protobuf

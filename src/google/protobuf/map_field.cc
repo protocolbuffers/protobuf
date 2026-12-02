@@ -53,6 +53,11 @@ bool IsCrossFactoryMessage(const Message& entry_prototype,
 
 MapFieldBase::~MapFieldBase() { delete maybe_payload(); }
 
+void MapFieldBase::Destroy() {
+  GetMapRaw().Destroy();
+  this->~MapFieldBase();
+}
+
 void MapFieldBase::MergeFrom(Arena* arena, const MapFieldBase& other) {
   if (IsCrossFactoryMessage(*GetPrototype(), *other.GetPrototype())) {
     MergeFromCrossFactory(arena, other);

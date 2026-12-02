@@ -14,10 +14,12 @@
 #include <type_traits>
 
 #include "google/protobuf/generated_message_reflection.h"
+#include "google/protobuf/generated_message_util.h"
 #include "google/protobuf/has_bits.h"
 #include "google/protobuf/map_type_handler.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/parse_context.h"
 #include "google/protobuf/unknown_field_set.h"
 #include "google/protobuf/wire_format_lite.h"
@@ -103,12 +105,7 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MapEntry : public Message {
  protected:
   friend class google::protobuf::Arena;
 
-  static void SharedDtor(MessageLite& msg) {
-    auto& this_ = static_cast<MapEntry&>(msg);
-    this_._internal_metadata_.template Delete<UnknownFieldSet>();
-    KeyTypeHandler::DeleteNoArena(this_._impl_.key_);
-    ValueTypeHandler::DeleteNoArena(this_._impl_.value_);
-  }
+  static SharedDtorF& SharedDtor;
 
   // Field naming follows the convention of generated messages to make code
   // sharing easier.
@@ -119,7 +116,43 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MapEntry : public Message {
     KeyOnMemory key_{KeyTypeHandler::Constinit()};
     ValueOnMemory value_{ValueTypeHandler::Constinit()};
   } _impl_;
+
+ private:
+  static constexpr SharedDtorF& SelectSharedDtor() {
+    using Self = MapEntry;
+    constexpr bool kHasKey =
+        kSharedDtorKind<KeyOnMemory> != SharedDtorKind::kNone;
+    constexpr bool kHasVal =
+        kSharedDtorKind<ValueOnMemory> != SharedDtorKind::kNone;
+    constexpr uint32_t kFlags =
+        kSharedDtorFlags</*kHasUFS=*/true, /*kCheckHasBitConsistency=*/false>;
+    if constexpr (!kHasKey && !kHasVal) {
+      return MessageLite::SharedDtorImpl<kFlags>;
+    } else if constexpr (kHasKey && !kHasVal) {
+      return MessageLite::SharedDtorImpl<
+          kFlags, MakeSharedDtorElem<KeyOnMemory, PROTOBUF_FIELD_OFFSET(
+                                                      Self, _impl_.key_)>()>;
+    } else if constexpr (!kHasKey && kHasVal) {
+      return MessageLite::SharedDtorImpl<
+          kFlags,
+          MakeSharedDtorElem<ValueOnMemory,
+                             PROTOBUF_FIELD_OFFSET(Self, _impl_.value_)>()>;
+    } else {
+      return MessageLite::SharedDtorImpl<
+          kFlags,
+          MakeSharedDtorElem<KeyOnMemory,
+                             PROTOBUF_FIELD_OFFSET(Self, _impl_.key_)>(),
+          MakeSharedDtorElem<ValueOnMemory,
+                             PROTOBUF_FIELD_OFFSET(Self, _impl_.value_)>()>;
+    }
+  }
 };
+
+template <typename Key, typename Value, WireFormatLite::FieldType kKeyFieldType,
+          WireFormatLite::FieldType kValueFieldType>
+inline constexpr MessageLite::SharedDtorF&
+    MapEntry<Key, Value, kKeyFieldType, kValueFieldType>::SharedDtor =
+        MapEntry::SelectSharedDtor();
 
 }  // namespace internal
 }  // namespace protobuf

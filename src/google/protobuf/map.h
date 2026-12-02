@@ -45,6 +45,7 @@
 #include "google/protobuf/internal_metadata_locator.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/serial_arena.h"
 #include "google/protobuf/wire_format_lite.h"
@@ -348,6 +349,12 @@ class PROTOBUF_EXPORT UntypedMapBase {
     ABSL_DCHECK_EQ(static_cast<int>(StaticTypeKind<T>()),
                    static_cast<int>(type_info_.value_type));
     return reinterpret_cast<T*>(GetVoidValue(node));
+  }
+
+  // To be called from SharedDtorImpl.
+  void Destroy() {
+    ABSL_DCHECK_EQ(arena(), nullptr);
+    ClearTable(nullptr, /*reset=*/false);
   }
 
   void ClearTable(Arena* arena, bool reset) {
@@ -1928,6 +1935,16 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Map
 };
 
 namespace internal {
+
+// For maps we use UntypedMapBase for SharedDtor.
+// The destructor of Map<> runs through type erasure anyway.
+template <typename... T>
+inline constexpr SharedDtorKind kSharedDtorKind<Map<T...>> =
+    SharedDtorKind::kMap;
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kMap>(void* ptr) {
+  static_cast<UntypedMapBase*>(ptr)->Destroy();
+}
 
 template <typename Key, typename T>
 using MapWithArena = FieldWithArena<Map<Key, T>>;

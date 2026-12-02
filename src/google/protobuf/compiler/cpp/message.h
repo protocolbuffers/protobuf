@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -210,6 +211,35 @@ class MessageGenerator {
   ArenaDtorNeeds NeedsArenaDestructor() const;
 
   bool ShouldGenerateEnclosingIf(const FieldDescriptor& field) const;
+
+  // Destructor breakdown for `Msg::SharedDtor`:
+  // - `shared_fields`: members and homogeneous oneofs handled by
+  //   `MessageLite::SharedDtorImpl` (ordered with flat fields before recursive
+  //   fields; using string member names so non-field members like
+  //   `_impl_._extensions_` and oneof union members can be included).
+  // - `custom_fields`: non-split fields that emit custom destruction code
+  //   before tail-calling `SharedDtorImpl`.
+  // - `custom_oneofs`: non-trivial oneofs that cannot share a single
+  //   `SharedDtorKind` across all members.
+  // - `split`: whether the message has split fields requiring `DestroySplit`.
+  struct SharedDtorField {
+    std::string name;
+    std::optional<int> oneof_index;
+  };
+  struct SharedDtorMembers {
+    std::vector<SharedDtorField> shared_fields;
+    std::vector<const FieldDescriptor*> custom_fields;
+    std::vector<const OneofDescriptor*> custom_oneofs;
+    bool split = false;
+
+    bool has_custom_code() const {
+      return !custom_fields.empty() || !custom_oneofs.empty() || split;
+    }
+  };
+  SharedDtorMembers GetSharedDtorMembers() const;
+  void EmitSharedDtorTemplateArgs(io::Printer* p,
+                                  const std::vector<SharedDtorField>& fields,
+                                  bool check_has_bits) const;
 
   absl::flat_hash_map<absl::string_view, std::string> HasBitVars(
       const FieldDescriptor* field) const;

@@ -1838,6 +1838,19 @@ GetExtensionReflection(
       extension.number());
 }
 
+namespace internal {
+
+template <>
+inline constexpr SharedDtorKind kSharedDtorKind<ExtensionSet> =
+    SharedDtorKind::kExtensionSet;
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kExtensionSet>(
+    void* ptr) {
+  static_cast<ExtensionSet*>(ptr)->~ExtensionSet();
+}
+
+}  // namespace internal
+
 }  // namespace protobuf
 }  // namespace google
 

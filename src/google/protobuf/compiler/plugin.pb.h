@@ -146,7 +146,10 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Version final : publi
 
  public:
   Version() : Version(nullptr) {}
-  ~Version() PROTOBUF_FINAL;
+  ~Version() PROTOBUF_FINAL {
+    // @@protoc_insertion_point(destructor:google.protobuf.compiler.Version)
+    SharedDtor(*this);
+  }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Version* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -324,7 +327,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Version final : publi
       const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NULLABLE target,
       ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
   void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  static void SharedDtor(MessageLite& self);
+  static Super_::SharedDtorF& SharedDtor;
   void InternalSwap(Version* PROTOBUF_NONNULL other);
 
   // optional string suffix = 4;
@@ -370,7 +373,10 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
 
  public:
   CodeGeneratorResponse_File() : CodeGeneratorResponse_File(nullptr) {}
-  ~CodeGeneratorResponse_File() PROTOBUF_FINAL;
+  ~CodeGeneratorResponse_File() PROTOBUF_FINAL {
+    // @@protoc_insertion_point(destructor:google.protobuf.compiler.CodeGeneratorResponse.File)
+    SharedDtor(*this);
+  }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(CodeGeneratorResponse_File* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -608,7 +614,10 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
 
  public:
   CodeGeneratorResponse() : CodeGeneratorResponse(nullptr) {}
-  ~CodeGeneratorResponse() PROTOBUF_FINAL;
+  ~CodeGeneratorResponse() PROTOBUF_FINAL {
+    // @@protoc_insertion_point(destructor:google.protobuf.compiler.CodeGeneratorResponse)
+    SharedDtor(*this);
+  }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(CodeGeneratorResponse* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -819,7 +828,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
       const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NULLABLE target,
       ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
   void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  static void SharedDtor(MessageLite& self);
+  static Super_::SharedDtorF& SharedDtor;
   void InternalSwap(CodeGeneratorResponse* PROTOBUF_NONNULL other);
 
   // repeated .google.protobuf.compiler.CodeGeneratorResponse.File file = 15;
@@ -870,7 +879,10 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorRequest 
 
  public:
   CodeGeneratorRequest() : CodeGeneratorRequest(nullptr) {}
-  ~CodeGeneratorRequest() PROTOBUF_FINAL;
+  ~CodeGeneratorRequest() PROTOBUF_FINAL {
+    // @@protoc_insertion_point(destructor:google.protobuf.compiler.CodeGeneratorRequest)
+    SharedDtor(*this);
+  }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(CodeGeneratorRequest* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -1296,6 +1308,11 @@ inline void Version::set_allocated_suffix(::std::string* PROTOBUF_NULLABLE value
   // @@protoc_insertion_point(field_set_allocated:google.protobuf.compiler.Version.suffix)
 }
 
+inline constexpr Version::Super_::SharedDtorF& Version::SharedDtor =
+    Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.suffix_),
+                                PROTOBUF_FIELD_OFFSET(Version,
+                                                      _impl_.suffix_)>()
+    >;
 // -------------------------------------------------------------------
 
 // CodeGeneratorRequest
@@ -2162,6 +2179,14 @@ CodeGeneratorResponse::_internal_mutable_file() {
   return &_impl_.file_;
 }
 
+inline constexpr CodeGeneratorResponse::Super_::SharedDtorF& CodeGeneratorResponse::SharedDtor =
+    Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.error_),
+                                PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse,
+                                                      _impl_.error_)>()
+    , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.file_),
+                                PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse,
+                                                      _impl_.file_)>()
+    >;
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif  // __GNUC__

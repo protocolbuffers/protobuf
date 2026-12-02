@@ -323,7 +323,10 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JavaFeatures final : 
 
  public:
   JavaFeatures() : JavaFeatures(nullptr) {}
-  ~JavaFeatures() PROTOBUF_FINAL;
+  ~JavaFeatures() PROTOBUF_FINAL {
+    // @@protoc_insertion_point(destructor:pb.JavaFeatures)
+    SharedDtor(*this);
+  }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(JavaFeatures* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -525,7 +528,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JavaFeatures final : 
       const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NULLABLE target,
       ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
   void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  static void SharedDtor(MessageLite& self);
+  static Super_::SharedDtorF& SharedDtor;
   void InternalSwap(JavaFeatures* PROTOBUF_NONNULL other);
 
   // optional .pb.JavaFeatures.Utf8Validation utf8_validation = 2 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
@@ -736,6 +739,9 @@ inline void JavaFeatures::_internal_set_nest_in_file_class(::pb::JavaFeatures_Ne
                                           _impl_.nest_in_file_class_ = value;
 }
 
+inline constexpr JavaFeatures::Super_::SharedDtorF& JavaFeatures::SharedDtor =
+    Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true> 
+    >;
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif  // __GNUC__

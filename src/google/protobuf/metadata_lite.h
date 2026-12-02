@@ -76,7 +76,7 @@ class PROTOBUF_EXPORT InternalMetadata {
   template <typename T>
   void Delete() {
     // Note that Delete<> should be called not more than once.
-    if (have_unknown_fields()) {
+    if (ABSL_PREDICT_FALSE(have_unknown_fields())) {
       DeleteOutOfLineHelper<T>();
     }
   }

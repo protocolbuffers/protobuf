@@ -79,7 +79,10 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CSharpFeatures final 
 
  public:
   CSharpFeatures() : CSharpFeatures(nullptr) {}
-  ~CSharpFeatures() PROTOBUF_FINAL;
+  ~CSharpFeatures() PROTOBUF_FINAL {
+    // @@protoc_insertion_point(destructor:pb.CSharpFeatures)
+    SharedDtor(*this);
+  }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(CSharpFeatures* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -235,7 +238,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CSharpFeatures final 
       const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NULLABLE target,
       ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
   void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  static void SharedDtor(MessageLite& self);
+  static Super_::SharedDtorF& SharedDtor;
   void InternalSwap(CSharpFeatures* PROTOBUF_NONNULL other);
 
   // optional bool nullable_reference_types = 1 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FILE, edition_defaults = {
@@ -308,6 +311,9 @@ inline void CSharpFeatures::_internal_set_nullable_reference_types(bool value) {
   _impl_.nullable_reference_types_ = value;
 }
 
+inline constexpr CSharpFeatures::Super_::SharedDtorF& CSharpFeatures::SharedDtor =
+    Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true> 
+    >;
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif  // __GNUC__

@@ -33,6 +33,7 @@
 #include "google/protobuf/map_type_handler.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/repeated_field.h"
 #include "google/protobuf/repeated_ptr_field.h"
@@ -316,6 +317,9 @@ class PROTOBUF_EXPORT MapFieldBase : public MapFieldBaseForParse {
       : MapFieldBaseForParse(prototype) {}
   MapFieldBase(const MapFieldBase&) = delete;
   MapFieldBase& operator=(const MapFieldBase&) = delete;
+
+  // To be called from SharedDtorImpl.
+  void Destroy();
 
  protected:
   // "protected" stops users from deleting a `MapFieldBase *`
@@ -629,6 +633,18 @@ struct FieldArenaRep<const MapField<kGlobals, Key, T>> {
     return &arena_rep->field();
   }
 };
+
+// For MapField we use MapFieldBase for SharedDtor.
+// We don't use `auto* kGlobals` here because GCC fails to deduce the
+// specialization.
+template <typename Globals, const Globals* kGlobals, typename Key, typename T>
+inline constexpr SharedDtorKind kSharedDtorKind<MapField<kGlobals, Key, T>> =
+    SharedDtorKind::kMapField;
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kMapField>(
+    void* ptr) {
+  static_cast<MapFieldBase*>(ptr)->Destroy();
+}
 
 }  // namespace internal
 
