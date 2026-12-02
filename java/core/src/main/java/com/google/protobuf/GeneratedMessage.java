@@ -134,7 +134,7 @@ public abstract class GeneratedMessage extends AbstractMessage implements Serial
     // giant oneofs) are typically very sparse in practice, so allocating a massive array upfront
     // would be pointlessly wasteful.
     final SmallSortedMap<FieldDescriptor> result =
-        new SmallSortedMap<>(min(fieldAccessorTable.fields.length, 256));
+        new SmallSortedMap<>(min(fieldAccessorTable.descriptor.getFieldCount(), 256));
 
     final Descriptor descriptor = fieldAccessorTable.descriptor;
     final List<FieldDescriptor> fields = descriptor.getFields();
@@ -621,7 +621,7 @@ public abstract class GeneratedMessage extends AbstractMessage implements Serial
       // giant oneofs) are typically very sparse in practice, so allocating a massive array upfront
       // would be pointlessly wasteful.
       final SmallSortedMap<FieldDescriptor> result =
-          new SmallSortedMap<>(min(fieldAccessorTable.fields.length, 256));
+          new SmallSortedMap<>(min(fieldAccessorTable.descriptor.getFieldCount(), 256));
       final Descriptor descriptor = fieldAccessorTable.descriptor;
       final List<FieldDescriptor> fields = descriptor.getFields();
 
@@ -2267,8 +2267,6 @@ public abstract class GeneratedMessage extends AbstractMessage implements Serial
     public FieldAccessorTable(final Descriptor descriptor, final String[] camelCaseNames) {
       this.descriptor = descriptor;
       this.camelCaseNames = camelCaseNames;
-      fields = new FieldAccessor[descriptor.getFieldCount()];
-      oneofs = new OneofAccessor[descriptor.getOneofCount()];
       initialized = false;
     }
 
@@ -2289,6 +2287,16 @@ public abstract class GeneratedMessage extends AbstractMessage implements Serial
         if (initialized) {
           return this;
         }
+        // The accessors are only needed for reflection, which most message types never use, so
+        // they are allocated here rather than in the constructor.
+        final FieldAccessor[] fields =
+            descriptor.getFieldCount() == 0
+                ? EMPTY_FIELD_ACCESSORS
+                : new FieldAccessor[descriptor.getFieldCount()];
+        final OneofAccessor[] oneofs =
+            descriptor.getOneofCount() == 0
+                ? EMPTY_ONEOF_ACCESSORS
+                : new OneofAccessor[descriptor.getOneofCount()];
         int fieldsSize = fields.length;
         for (int i = 0; i < fieldsSize; i++) {
           FieldDescriptor field = descriptor.getField(i);
@@ -2360,17 +2368,56 @@ public abstract class GeneratedMessage extends AbstractMessage implements Serial
             oneofs[i] = new SyntheticOneofAccessor(descriptor, i);
           }
         }
+        this.fields = fields;
+        this.oneofs = oneofs;
         initialized = true;
         camelCaseNames = null;
         return this;
       }
     }
 
+    private static final FieldAccessor[] EMPTY_FIELD_ACCESSORS = new FieldAccessor[0];
+    private static final OneofAccessor[] EMPTY_ONEOF_ACCESSORS = new OneofAccessor[0];
     private final Descriptor descriptor;
-    private final FieldAccessor[] fields;
+    // fields and oneofs are written before initialized is set, and only read after a thread has
+    // observed initialized == true via ensureFieldAccessorsInitialized().
+    private FieldAccessor[] fields;
     private String[] camelCaseNames;
-    private final OneofAccessor[] oneofs;
+    private OneofAccessor[] oneofs;
     private volatile boolean initialized;
+
+    // Used in tests only.
+    synchronized boolean hasAllocatedFields() {
+      return fields != null;
+    }
+
+    // Used in tests only.
+    synchronized boolean hasAllocatedOneofs() {
+      return oneofs != null;
+    }
+
+    // Used in tests only.
+    @SuppressWarnings("ReferenceEquality") // Compare singletons.
+    synchronized boolean usesEmptyFieldAccessors() {
+      return initialized && fields == EMPTY_FIELD_ACCESSORS && fields.length == 0;
+    }
+
+    // Used in tests only.
+    @SuppressWarnings("ReferenceEquality") // Compare singletons.
+    synchronized boolean usesEmptyOneofAccessors() {
+      return initialized && oneofs == EMPTY_ONEOF_ACCESSORS && oneofs.length == 0;
+    }
+
+    // Used in tests only.
+    Object getFieldForTest(final GeneratedMessage message, final FieldDescriptor field) {
+      return getField(field).get(message);
+    }
+
+    // Used in tests only.
+    FieldDescriptor getOneofFieldForTest(
+        final GeneratedMessage message, final OneofDescriptor oneof) {
+      return getOneof(oneof).get(message);
+    }
 
     /** Get the FieldAccessor for a particular field. */
     private FieldAccessor getField(final FieldDescriptor field) {

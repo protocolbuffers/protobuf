@@ -9,6 +9,7 @@ package com.google.protobuf;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.Descriptors.Descriptor;
@@ -49,11 +50,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -2169,6 +2175,144 @@ public class GeneratedMessageTest {
       assertThat(logHandler.getStoredLogRecords()).isEmpty();
     } finally {
       System.clearProperty("com.google.protobuf.use_unsafe_pre22_gencode");
+    }
+  }
+
+  @Test
+  public void testFieldAccessorTableAllocatesFieldsLazily() {
+    GeneratedMessage.FieldAccessorTable table = newForeignMessageFieldAccessorTable();
+    assertThat(table.hasAllocatedFields()).isFalse();
+    assertThat(table.hasAllocatedOneofs()).isFalse();
+
+    assertThat(
+            table.ensureFieldAccessorsInitialized(
+                ForeignMessage.class, ForeignMessage.Builder.class))
+        .isSameInstanceAs(table);
+    assertThat(table.hasAllocatedFields()).isTrue();
+    assertThat(table.hasAllocatedOneofs()).isTrue();
+    assertThat(table.usesEmptyFieldAccessors()).isFalse();
+    assertThat(table.usesEmptyOneofAccessors()).isTrue();
+  }
+
+  @Test
+  public void testEmptyMessageSharesAccessorSingletons() {
+    GeneratedMessage.FieldAccessorTable emptyTable =
+        new GeneratedMessage.FieldAccessorTable(
+            UnittestProto.TestEmptyMessage.getDescriptor(), new String[0]);
+    assertThat(emptyTable.hasAllocatedFields()).isFalse();
+    assertThat(emptyTable.hasAllocatedOneofs()).isFalse();
+
+    emptyTable.ensureFieldAccessorsInitialized(
+        UnittestProto.TestEmptyMessage.class, UnittestProto.TestEmptyMessage.Builder.class);
+
+    assertThat(emptyTable.hasAllocatedFields()).isTrue();
+    assertThat(emptyTable.hasAllocatedOneofs()).isTrue();
+    assertThat(emptyTable.usesEmptyFieldAccessors()).isTrue();
+    assertThat(emptyTable.usesEmptyOneofAccessors()).isTrue();
+  }
+
+  @Test
+  public void testOneofMessageAllocatesAccessorsLazily() {
+    GeneratedMessage.FieldAccessorTable oneofTable =
+        new GeneratedMessage.FieldAccessorTable(
+            UnittestProto.TestOneof.getDescriptor(),
+            new String[] {"FooInt", "FooString", "FooMessage", "FooGroup", "Foo"});
+    assertThat(oneofTable.hasAllocatedFields()).isFalse();
+    assertThat(oneofTable.hasAllocatedOneofs()).isFalse();
+
+    oneofTable.ensureFieldAccessorsInitialized(
+        UnittestProto.TestOneof.class, UnittestProto.TestOneof.Builder.class);
+
+    assertThat(oneofTable.hasAllocatedFields()).isTrue();
+    assertThat(oneofTable.hasAllocatedOneofs()).isTrue();
+    assertThat(oneofTable.usesEmptyFieldAccessors()).isFalse();
+    assertThat(oneofTable.usesEmptyOneofAccessors()).isFalse();
+    UnittestProto.TestOneof message = UnittestProto.TestOneof.newBuilder().setFooInt(12).build();
+    Descriptors.OneofDescriptor fooOneof = UnittestProto.TestOneof.getDescriptor().getOneofs().get(0);
+    assertThat(oneofTable.getOneofFieldForTest(message, fooOneof))
+        .isEqualTo(UnittestProto.TestOneof.getDescriptor().findFieldByName("foo_int"));
+  }
+
+  @Test
+  public void testFieldAccessorTableInitializedConcurrently() throws Exception {
+    GeneratedMessage.FieldAccessorTable table = newForeignMessageFieldAccessorTable();
+    ForeignMessage message = ForeignMessage.newBuilder().setC(7).build();
+    FieldDescriptor fieldC = ForeignMessage.getDescriptor().findFieldByName("c");
+    int threadCount = 8;
+    ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+    try {
+      CyclicBarrier barrier = new CyclicBarrier(threadCount);
+      List<Future<Object>> futures = new ArrayList<>();
+      for (int i = 0; i < threadCount; i++) {
+        futures.add(
+            executor.submit(() -> {
+              barrier.await(10, SECONDS);
+              GeneratedMessage.FieldAccessorTable initialized =
+                  table.ensureFieldAccessorsInitialized(
+                      ForeignMessage.class, ForeignMessage.Builder.class);
+              assertThat(initialized).isSameInstanceAs(table);
+              // Dereference the lazily published fields array inside the racing worker thread.
+              return initialized.getFieldForTest(message, fieldC);
+            }));
+      }
+      for (Future<Object> future : futures) {
+        assertThat(future.get(10, SECONDS)).isEqualTo(7);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+    assertThat(table.hasAllocatedFields()).isTrue();
+    assertThat(table.hasAllocatedOneofs()).isTrue();
+  }
+
+  @Test
+  public void testGetAllFieldsVariantsAgree_regularMessage() {
+    assertGetAllFieldsVariantsAgree(TestUtil.getAllSet());
+  }
+
+  @Test
+  public void testGetAllFieldsVariantsAgree_extendableMessage() {
+    assertGetAllFieldsVariantsAgree(TestUtil.getAllExtensionsSet());
+  }
+
+  @Test
+  public void testGetAllFieldsVariantsAgree_extendableMessageWithRegularFields() {
+    UnittestProto.TestFieldOrderings message =
+        UnittestProto.TestFieldOrderings.newBuilder()
+            .setMyString("regular_value")
+            .setMyInt(42L)
+            .setMyFloat(3.5f)
+            .setExtension(UnittestProto.myExtensionString, "extension_value")
+            .setExtension(UnittestProto.myExtensionInt, 99)
+            .build();
+    assertGetAllFieldsVariantsAgree(message);
+  }
+
+  private static GeneratedMessage.FieldAccessorTable newForeignMessageFieldAccessorTable() {
+    return new GeneratedMessage.FieldAccessorTable(
+        ForeignMessage.getDescriptor(), new String[] {"C", "D"});
+  }
+
+  private static void assertGetAllFieldsVariantsAgree(GeneratedMessage message) {
+    Map<FieldDescriptor, Object> fields = message.getAllFields();
+    assertThat(fields).isNotEmpty();
+    assertThat(message.toBuilder().getAllFields()).isEqualTo(fields);
+
+    Map<FieldDescriptor, Object> rawFields = message.getAllFieldsRaw();
+    assertThat(rawFields.keySet()).containsExactlyElementsIn(fields.keySet()).inOrder();
+    // GeneratedMessage.ExtendableMessage.getAllFieldsRaw() passes getBytesForString=false (which
+    // legacy GeneratedMessageV3 gencode inherits), whereas GeneratedMessage.getAllFieldsRaw()
+    // returns ByteString for singular string fields.
+    boolean expectsBytesForStrings = !(message instanceof GeneratedMessage.ExtendableMessage<?>);
+    for (Map.Entry<FieldDescriptor, Object> entry : rawFields.entrySet()) {
+      FieldDescriptor field = entry.getKey();
+      Object expected =
+          expectsBytesForStrings
+                  && !field.isRepeated()
+                  && field.getJavaType() == FieldDescriptor.JavaType.STRING
+              ? ByteString.copyFromUtf8((String) fields.get(field))
+              : fields.get(field);
+      assertWithMessage("field %s", field.getName()).that(entry.getValue()).isEqualTo(expected);
     }
   }
 }
