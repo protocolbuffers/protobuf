@@ -608,6 +608,101 @@ class FreeThreadingTest(unittest.TestCase):
       t.join()
     self.assertEqual([], errors)
 
+  @unittest.skipIf(
+      api_implementation.Type() == 'upb',
+      'upb DescriptorPool.AddSerializedFile is not yet thread-safe.',
+  )
+  def testConcurrentAddSerializedFileDataRace(self):
+    """Tests concurrent AddSerializedFile on the default descriptor pool."""
+    pool = descriptor_pool.Default()
+    num_threads = 10
+    files_per_thread = 5
+    protos = []
+    for t in range(num_threads):
+      thread_protos = []
+      for i in range(files_per_thread):
+        f = descriptor_pb2.FileDescriptorProto()
+        f.name = f'concurrent_add_{t}_{i}.proto'
+        msg = f.message_type.add()
+        msg.name = f'Msg_{t}_{i}'
+        thread_protos.append(f.SerializeToString())
+      protos.append(thread_protos)
+
+    barrier = threading.Barrier(num_threads)
+    errors = []
+
+    def Worker(t):
+      try:
+        barrier.wait()
+        for serialized in protos[t]:
+          pool.AddSerializedFile(serialized)
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        errors.append(e)
+
+    threads = [
+        threading.Thread(target=Worker, args=(t,)) for t in range(num_threads)
+    ]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+
+    self.assertEqual([], errors)
+    for t in range(num_threads):
+      for i in range(files_per_thread):
+        self.assertIsNotNone(
+            pool.FindFileByName(f'concurrent_add_{t}_{i}.proto')
+        )
+        self.assertIsNotNone(pool.FindMessageTypeByName(f'Msg_{t}_{i}'))
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'upb',
+      'upb DescriptorPool.AddSerializedFile is not yet thread-safe.',
+  )
+  def testConcurrentAddSerializedFileCustomPoolDataRace(self):
+    """Tests concurrent AddSerializedFile on a custom descriptor pool."""
+    pool = descriptor_pool.DescriptorPool()
+    num_threads = 10
+    files_per_thread = 5
+    protos = []
+    for t in range(num_threads):
+      thread_protos = []
+      for i in range(files_per_thread):
+        f = descriptor_pb2.FileDescriptorProto()
+        f.name = f'custom_pool_concurrent_add_{t}_{i}.proto'
+        msg = f.message_type.add()
+        msg.name = f'CustomMsg_{t}_{i}'
+        thread_protos.append(f.SerializeToString())
+      protos.append(thread_protos)
+
+    barrier = threading.Barrier(num_threads)
+    errors = []
+
+    def Worker(t):
+      try:
+        barrier.wait()
+        for serialized in protos[t]:
+          pool.AddSerializedFile(serialized)
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        errors.append(e)
+
+    threads = [
+        threading.Thread(target=Worker, args=(t,)) for t in range(num_threads)
+    ]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+
+    self.assertEqual([], errors)
+
+    for t in range(num_threads):
+      for i in range(files_per_thread):
+        self.assertIsNotNone(
+            pool.FindFileByName(f'custom_pool_concurrent_add_{t}_{i}.proto')
+        )
+        self.assertIsNotNone(pool.FindMessageTypeByName(f'CustomMsg_{t}_{i}'))
+
   def testConcurrentDescriptorDeallocRace(self):
     """Tests descriptor cache interning under concurrent deallocation."""
     pool = descriptor_pool.DescriptorPool()

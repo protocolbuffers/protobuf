@@ -12,6 +12,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -169,8 +170,13 @@ static PyDescriptorPool* PyDescriptorPool_NewWithUnderlay(
   if (cpool == nullptr) {
     return nullptr;
   }
+  DescriptorPool::Options options;
+  options.underlay = underlay;
+#if defined(Py_GIL_DISABLED)
+  options.thread_safe = true;
+#endif
   cpool->pool =
-      new std::shared_ptr<const DescriptorPool>(new DescriptorPool(underlay));
+      new std::shared_ptr<const DescriptorPool>(new DescriptorPool(options));
   cpool->is_mutable = true;
   cpool->underlay = underlay;
 
@@ -201,7 +207,11 @@ static PyDescriptorPool* PyDescriptorPool_NewWithDatabase(
     cpool->is_mutable = false;
     cpool->database = new std::shared_ptr<const DescriptorDatabase>(database);
   } else {
-    pool_sp = std::make_shared<DescriptorPool>();
+    DescriptorPool::Options options;
+#if defined(Py_GIL_DISABLED)
+    options.thread_safe = true;
+#endif
+    pool_sp = std::make_shared<DescriptorPool>(options);
     cpool->is_mutable = true;
   }
   cpool->pool = new std::shared_ptr<const DescriptorPool>(pool_sp);
