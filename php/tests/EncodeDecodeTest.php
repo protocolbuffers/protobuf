@@ -2626,32 +2626,15 @@ class EncodeDecodeTest extends TestBase
         $m->mergeFromJsonString('{"optionalDouble": false}');
     }
 
-    public function testDecodeNonArrayForRepeatedFieldWarns()
+    public function testDecodeNonArrayForRepeatedFieldFails()
     {
-        $m = new TestMessage();
-
-        // On upb this case raises an exception, on pure PHP we currently only
-        // trigger a warning and don't throw an exception.
         if (extension_loaded('protobuf')) {
             $this->expectException(Exception::class);
-            $m->mergeFromJsonString('{"repeatedInt32": 123}');
         } else {
-            $warnings = [];
-            set_error_handler(function($errno, $errstr) use (&$warnings) {
-                $warnings[] = $errstr;
-                return true;
-            }, E_USER_WARNING);
-
-            try {
-                $m->mergeFromJsonString('{"repeatedInt32": 123}');
-            } finally {
-                restore_error_handler();
-            }
-
-            $this->assertCount(1, $warnings);
-            $this->assertStringContainsString("Invalid data type for repeated field", $warnings[0]);
-            $this->assertSame(0, count($m->getRepeatedInt32()));
+            $this->expectException(\Google\Protobuf\Internal\GPBDecodeException::class);
         }
+        $m = new TestMessage();
+        $m->mergeFromJsonString('{"repeatedInt32": 123}');
     }
 
     private function assertJsonEncodeDepthLimit($atLimit, $overLimit)
