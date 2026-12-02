@@ -20,6 +20,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/cpp/field_layout.h"
+#include "google/protobuf/compiler/cpp/helpers.h"
 #include "google/protobuf/compiler/cpp/options.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/has_bits.h"
@@ -173,8 +174,8 @@ TEST(PartitionToMinimizeExpectedBranchesTest,
 
   // Without a profile, default presence probability is 0.0 (absence 1.0), so
   // batching all fields together costs 1.0 expected branch check.
-  std::vector<FieldChunk> partitioned =
-      PartitionToMinimizeExpectedBranches(chunk, Options{});
+  std::vector<FieldChunk> partitioned = PartitionToMinimizeExpectedBranches(
+      chunk, Options{}, PresenceType::kSerialize);
 
   std::vector<std::vector<int>> expected = {{0, 1, 2, 3}};
   EXPECT_EQ(ExtractBatchFieldIndices(partitioned), expected);
