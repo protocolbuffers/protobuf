@@ -364,6 +364,8 @@ PROTOBUF_CONSTINIT PROTOC_EXPORT
 }  // namespace pb
 namespace google {
 namespace protobuf {
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::pb::CSharpFeatures>(Arena* PROTOBUF_NULLABLE);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::pb::CSharpFeatures>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
 }  // namespace protobuf
 }  // namespace google
 // @@protoc_insertion_point(global_scope)

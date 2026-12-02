@@ -69,6 +69,10 @@ internal::EnumTraitsT<::pb::JavaFeatures_NestInFileClassFeature_NestInFileClass_
 template <>
 internal::EnumTraitsT<::pb::JavaFeatures_Utf8Validation_internal_data_>
     internal::EnumTraitsImpl::value<::pb::JavaFeatures_Utf8Validation>;
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::pb::JavaFeatures>(Arena* PROTOBUF_NULLABLE);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::pb::JavaFeatures>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::pb::JavaFeatures_NestInFileClassFeature>(Arena* PROTOBUF_NULLABLE);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::pb::JavaFeatures_NestInFileClassFeature>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
 template <>
 internal::GeneratedMessageTraitsT<&::pb::JavaFeatures_globals_>
     internal::MessageTraitsImpl::value<::pb::JavaFeatures>;

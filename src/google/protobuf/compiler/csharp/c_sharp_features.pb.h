@@ -53,6 +53,8 @@ PROTOC_EXPORT extern const CSharpFeaturesGlobalsTypeInternal
 }  // namespace pb
 namespace google {
 namespace protobuf {
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::pb::CSharpFeatures>(Arena* PROTOBUF_NULLABLE);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::pb::CSharpFeatures>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
 template <>
 internal::GeneratedMessageTraitsT<&::pb::CSharpFeatures_globals_>
     internal::MessageTraitsImpl::value<::pb::CSharpFeatures>;

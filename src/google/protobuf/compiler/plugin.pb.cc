@@ -1897,6 +1897,14 @@ void CodeGeneratorResponse::InternalSwap(CodeGeneratorResponse* PROTOBUF_RESTRIC
 }  // namespace google
 namespace google {
 namespace protobuf {
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::google::protobuf::compiler::Version>(Arena* PROTOBUF_NULLABLE);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::google::protobuf::compiler::Version>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::google::protobuf::compiler::CodeGeneratorRequest>(Arena* PROTOBUF_NULLABLE);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::google::protobuf::compiler::CodeGeneratorRequest>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::google::protobuf::compiler::CodeGeneratorResponse_File>(Arena* PROTOBUF_NULLABLE);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::google::protobuf::compiler::CodeGeneratorResponse_File>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::google::protobuf::compiler::CodeGeneratorResponse>(Arena* PROTOBUF_NULLABLE);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::google::protobuf::compiler::CodeGeneratorResponse>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
 }  // namespace protobuf
 }  // namespace google
 // @@protoc_insertion_point(global_scope)
