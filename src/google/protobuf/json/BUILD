@@ -67,6 +67,40 @@ cc_test(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:cord",
+        "@abseil-cpp//absl/types:optional",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "param_traits",
+    hdrs = ["internal/param_traits.h"],
+    copts = COPTS,
+    strip_include_prefix = "/src",
+)
+
+cc_library(
+    name = "status_macros",
+    hdrs = ["internal/status_macros.h"],
+    copts = COPTS,
+    strip_include_prefix = "/src",
+    deps = [
+        "//src/google/protobuf:port",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/status",
+    ],
+)
+
+cc_test(
+    name = "status_macros_test",
+    srcs = ["internal/status_macros_test.cc"],
+    copts = COPTS,
+    deps = [
+        ":status_macros",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/status:statusor",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -79,9 +113,9 @@ cc_library(
     copts = COPTS,
     strip_include_prefix = "/src",
     deps = [
+        ":param_traits",
         "//src/google/protobuf",
         "//src/google/protobuf:port",
-        "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/strings",
     ],
 )
@@ -224,13 +258,13 @@ cc_library(
     strip_include_prefix = "/src",
     deps = [
         ":lexer",
+        ":status_macros",
         ":untyped_message",
         "//:type_cc_proto",
         "//:wrappers_cc_proto",
         "//src/google/protobuf",
         "//src/google/protobuf:json_enumvalue_options_cc_proto",
         "//src/google/protobuf:port",
-        "//src/google/protobuf/stubs",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log:absl_log",
@@ -256,6 +290,8 @@ cc_library(
     deps = [
         ":descriptor_traits",
         ":lexer",
+        ":param_traits",
+        ":status_macros",
         ":zero_copy_buffered_stream",
         "//:type_cc_proto",
         "//src/google/protobuf",
@@ -263,7 +299,6 @@ cc_library(
         "//src/google/protobuf:protobuf_lite",
         "//src/google/protobuf/io",
         "//src/google/protobuf/io:zero_copy_sink",
-        "//src/google/protobuf/stubs",
         "//src/google/protobuf/util:type_resolver",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",

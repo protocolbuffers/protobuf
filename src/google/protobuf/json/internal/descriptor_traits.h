@@ -30,9 +30,9 @@
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/json/internal/lexer.h"
+#include "google/protobuf/json/internal/status_macros.h"
 #include "google/protobuf/json/internal/untyped_message.h"
 #include "google/protobuf/json_enumvalue_options.pb.h"
-#include "google/protobuf/stubs/status_macros.h"
 
 
 // Must be included last.
@@ -552,10 +552,9 @@ struct Proto3Type {
   static absl::StatusOr<int32_t> EnumNumberByName(Field f,
                                                   absl::string_view name,
                                                   bool case_insensitive) {
-    auto e = f->EnumType();
-    RETURN_IF_ERROR(e.status());
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(e, f->EnumType());
 
-    for (const auto& ev : (**e).proto().enumvalue()) {
+    for (const auto& ev : (*e).proto().enumvalue()) {
       if (case_insensitive) {
         // Two ifs to avoid doing operator== twice if the names are not equal.
         if (absl::EqualsIgnoreCase(ev.name(), name)) {
@@ -570,10 +569,9 @@ struct Proto3Type {
   }
 
   static absl::StatusOr<std::string> EnumNameByNumber(Field f, int32_t number) {
-    auto e = f->EnumType();
-    RETURN_IF_ERROR(e.status());
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(e, f->EnumType());
 
-    for (const auto& ev : (**e).proto().enumvalue()) {
+    for (const auto& ev : (*e).proto().enumvalue()) {
       if (ev.number() == number) {
         return ev.name();
       }
@@ -584,17 +582,16 @@ struct Proto3Type {
 
   template <typename F>
   static absl::Status WithFieldType(Field f, F body) {
-    auto m = f->MessageType();
-    RETURN_IF_ERROR(m.status());
-    return body(**m);
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(m, f->MessageType());
+    return body(*m);
   }
 
   template <typename F>
   static absl::Status WithDynamicType(const Desc& desc,
                                       const std::string& type_url, F body) {
-    auto dyn_desc = desc.pool()->FindMessage(type_url);
-    RETURN_IF_ERROR(dyn_desc.status());
-    return body(**dyn_desc);
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(dyn_desc,
+                                      desc.pool()->FindMessage(type_url));
+    return body(*dyn_desc);
   }
 };
 }  // namespace json_internal
