@@ -395,10 +395,8 @@ PyObject* MapReflectionFriend::MergeFrom(PyObject* _self, PyObject* arg) {
         // both maps. Detach any live Python wrappers for those values first
         // (as __delitem__ does), so that they keep the old values instead of
         // pointing at freed memory.
-        if (CMessage::SubMessagesMap* subs = parent->child_submessages.TryGet();
-            subs != nullptr && !subs->IsEmpty() &&
-            self_entry->map_value()->cpp_type() ==
-                FieldDescriptor::CPPTYPE_MESSAGE) {
+        if (parent->HasSubmessages(w) && self_entry->map_value()->cpp_type() ==
+                                             FieldDescriptor::CPPTYPE_MESSAGE) {
           auto other_entries = other_reflection->GetMap(
               *other_message, other_map->parent_field_descriptor);
           if (!other_entries.ok()) {

@@ -152,6 +152,14 @@ struct TreeLockable : public ContainerBase {
   template <typename F>
   bool WithWrite(F&& f);
 
+  // Like WithWrite(), but runs `pre_check(const ReadAccess&)` under the write
+  // lock *before* promoting Owner() via AssureWritable(). If `pre_check`
+  // returns false, returns `on_fail` without promoting Owner() or invoking `f`.
+  // Passing ReadAccess to `pre_check` prevents calling
+  // TargetMessage(WriteAccess) before AssureWritable().
+  template <typename OnFail, typename PreCheck, typename F>
+  auto WithWriteIf(OnFail&& on_fail, PreCheck&& pre_check, F&& f);
+
   // Acquires write access to dst's tree and read access to src's tree (a
   // single write lock if they share a tree), promotes dst->Owner() to mutable,
   // and invokes f(const WriteAccess& w, const ReadAccess& r).
@@ -264,6 +272,25 @@ bool TreeLockable<Derived>::WithRead(F&& f) const {
     f(a);
     return true;
   });
+}
+
+template <typename Derived>
+template <typename OnFail, typename PreCheck, typename F>
+auto TreeLockable<Derived>::WithWriteIf(OnFail&& on_fail, PreCheck&& pre_check,
+                                        F&& f) {
+  using RetT = std::invoke_result_t<F, const WriteAccess&>;
+  return WithTreeAccess<WriteAccess>(
+      on_fail, [&](const WriteAccess& access) -> RetT {
+        const ReadAccess& read_access = access;
+        if (!pre_check(read_access)) {
+          return free_threading_internal::Fail<RetT>(on_fail);
+        }
+        using cmessage::AssureWritable;
+        if (AssureWritable(derived()->Owner(access), access) == nullptr) {
+          return free_threading_internal::Fail<RetT>(on_fail);
+        }
+        return f(access);
+      });
 }
 
 template <typename Derived>

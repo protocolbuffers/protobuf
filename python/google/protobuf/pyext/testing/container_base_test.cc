@@ -211,6 +211,41 @@ TEST_F(ContainerBaseTest, SubmessageWithWritePromotesToMutable) {
   tree->Unref();
 }
 
+TEST_F(ContainerBaseTest,
+       SubmessageWithWriteIfSkipsPromotionWhenPreCheckFails) {
+  MessageTree* tree = new MessageTree();
+  TestMessage root(tree);
+  TestMessage sub(tree, &root);
+
+  bool body_called = false;
+  EXPECT_FALSE(sub.WithWriteIf(
+      false, [](const ReadAccess&) { return false; },
+      [&](const WriteAccess&) {
+        body_called = true;
+        return true;
+      }));
+  EXPECT_FALSE(body_called);
+  // Pre-check returned false before AssureWritable(), so root has no options.
+  EXPECT_FALSE(root.WithRead(true, [&](const ReadAccess& r) {
+    return static_cast<const DescriptorProto*>(root.TargetMessage(r))
+        ->has_options();
+  }));
+
+  EXPECT_TRUE(sub.WithWriteIf(
+      false, [](const ReadAccess&) { return true; },
+      [&](const WriteAccess& w) {
+        static_cast<MessageOptions*>(sub.TargetMessage(w))
+            ->set_deprecated(true);
+        return true;
+      }));
+  EXPECT_TRUE(root.WithRead(false, [&](const ReadAccess& r) {
+    const auto* msg =
+        static_cast<const DescriptorProto*>(root.TargetMessage(r));
+    return msg->has_options() && msg->options().deprecated();
+  }));
+  tree->Unref();
+}
+
 TEST_F(ContainerBaseTest, ContainerTargetsParentMessage) {
   MessageTree* tree = new MessageTree();
   TestMessage root(tree);

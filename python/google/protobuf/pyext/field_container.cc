@@ -73,10 +73,8 @@ void FieldContainer::RemoveFromParentCache() {
   // Only called from container tp_dealloc, when no other thread can reach this
   // container.
   if (CMessage* parent = this->parent.GetQuiescent()) {
-    if (CMessage::CompositeFieldsMap* fields =
-            parent->composite_fields.TryGet()) {
-      fields->EraseIfEqual(this->parent_field_descriptor, this->AsPyObject());
-    }
+    parent->composite_fields.EraseIfEqualSelf(this->parent_field_descriptor,
+                                              this->AsPyObject());
     Py_DECREF(this->parent.TakeQuiescent());
   }
 }

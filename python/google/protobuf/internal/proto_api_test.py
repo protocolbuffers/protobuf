@@ -27,6 +27,25 @@ class ProtoApiTest(unittest.TestCase):
     self.assertEqual(456, msg.optional_int32)
     self.assertFalse(msg.HasField('optional_string'))
 
+  def test_get_mutable_message_pointer_does_not_promote_on_failure(self):
+    parent = unittest_pb2.NestedTestAllTypes()
+    sub = parent.child
+    # Touch a child submessage on `sub` so GetMutableMessagePointer fails.
+    _ = sub.payload
+    self.assertFalse(parent.HasField('child'))
+    with self.assertRaises(ValueError):
+      proto_api_test_ext.check_get_mutable_message_pointer(sub)
+    # The failed check must not promote `sub` to mutable on `parent`.
+    self.assertFalse(parent.HasField('child'))
+
+    # On a clean unpromoted submessage with no child wrappers, it succeeds and
+    # promotes the submessage.
+    parent2 = unittest_pb2.NestedTestAllTypes()
+    sub2 = parent2.child
+    self.assertFalse(parent2.HasField('child'))
+    proto_api_test_ext.check_get_mutable_message_pointer(sub2)
+    self.assertTrue(parent2.HasField('child'))
+
   def test_dynamic_message(self):
     result = proto_api_test_ext.repr_dynamic_message(789)
     self.assertEqual(result, 'optional_int32: 789\n')

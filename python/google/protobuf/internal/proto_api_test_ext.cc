@@ -25,6 +25,9 @@
 #include "third_party/pybind11/include/pybind11/pybind11.h"
 #include "third_party/pybind11/include/pybind11/stl.h"
 
+// Must be included last.
+#include "google/protobuf/port_def.inc"
+
 namespace google {
 namespace protobuf {
 namespace python {
@@ -66,6 +69,17 @@ auto SetMessageFieldWithMutator(py::handle py_msg, int value) {
   TestAllTypes* msg = DownCastMessage<TestAllTypes>(status_or_mutator->get());
   msg->set_optional_int32(value);
   // On destruction, the mutator will copy content back to python message.
+}
+
+// Test for GetMutableMessagePointer
+void CheckGetMutableMessagePointer(py::handle py_msg) {
+  const PyProto_API* api = GetProtoApi();
+  PROTOBUF_IGNORE_DEPRECATION_START
+  Message* msg = api->GetMutableMessagePointer(py_msg.ptr());
+  PROTOBUF_IGNORE_DEPRECATION_STOP
+  if (msg == nullptr) {
+    throw py::error_already_set();
+  }
 }
 
 // Test for DescriptorPool_FromPool and NewMessageOwnedExternally
@@ -378,6 +392,7 @@ void CallWithExternallyOwnedMessages(py::function callback) {
 PYBIND11_MODULE(proto_api_test_ext, m) {
   m.def("get_const_message", &GetConstMessage);
   m.def("set_message_field_with_mutator", &SetMessageFieldWithMutator);
+  m.def("check_get_mutable_message_pointer", &CheckGetMutableMessagePointer);
   m.def("repr_dynamic_message", &ReprDynamicMessage);
   m.def("repr_dynamic_message_shared_pool", &ReprDynamicMessageSharedPool);
   m.def("repr_dynamic_message_shared_pool_and_db",
@@ -390,3 +405,5 @@ PYBIND11_MODULE(proto_api_test_ext, m) {
 }  // namespace python
 }  // namespace protobuf
 }  // namespace google
+
+#include "google/protobuf/port_undef.inc"
