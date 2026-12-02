@@ -39,6 +39,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -682,6 +683,11 @@ public final class Descriptors {
     private final FileDescriptor[] dependencies;
     private final FileDescriptor[] publicDependencies;
     private final FileDescriptorTables tables;
+
+    // Used in tests only.
+    boolean hasSymbolInTables(String fullName) {
+      return tables.findSymbol(fullName) != null;
+    }
     private final boolean placeholder;
     private volatile boolean featuresResolved;
 
@@ -1734,8 +1740,11 @@ public final class Descriptors {
       if (getJavaType() == JavaType.MESSAGE) {
         throw new UnsupportedOperationException(
             "FieldDescriptor.getDefaultValue() called on an embedded message field.");
+      } else if (getJavaType() == JavaType.ENUM && defaultValue instanceof Integer) {
+        return getEnumType().getValue((Integer) defaultValue);
+      } else {
+        return defaultValue;
       }
-      return defaultValue;
     }
 
     /** Get the {@code FieldOptions}, defined in {@code descriptor.proto}. */
@@ -1996,6 +2005,14 @@ public final class Descriptors {
     private Descriptor containingType;
     private OneofDescriptor containingOneof;
     private GenericDescriptor typeDescriptor;
+
+    /**
+     * The default value. For singular enum fields, this is the {@code Integer} index of the default
+     * value within the enum type (including index {@code 0} for placeholder enum fields without an
+     * explicit default; placeholder enum fields with an explicit default store {@code null}, and
+     * repeated enum fields store {@code Collections.emptyList()}), so that building the descriptor
+     * does not create the enum type's value descriptors.
+     */
     private Object defaultValue;
 
     public enum Type {
@@ -2444,11 +2461,14 @@ public final class Descriptors {
               break;
             case ENUM:
               if (!getEnumType().isPlaceholder()) {
-                defaultValue = getEnumType().findValueByName(proto.getDefaultValue());
-                if (defaultValue == null) {
+                final int defaultIndex =
+                    getEnumType().findValueIndexByName(proto.getDefaultValue());
+                if (defaultIndex < 0) {
                   throw new DescriptorValidationException(
                       this, "Unknown enum default value: \"" + proto.getDefaultValue() + '\"');
                 }
+                // See getDefaultValue().
+                defaultValue = defaultIndex;
               }
               break;
             case MESSAGE:
@@ -2467,8 +2487,8 @@ public final class Descriptors {
           switch (type.getJavaType()) {
             case ENUM:
               // We guarantee elsewhere that an enum type always has at least
-              // one possible value.
-              defaultValue = getEnumType().getValue(0);
+              // one possible value. See getDefaultValue().
+              defaultValue = 0;
               break;
             case MESSAGE:
               defaultValue = null;
@@ -2609,15 +2629,15 @@ public final class Descriptors {
 
     /** Get a list of defined values for this enum. */
     public List<EnumValueDescriptor> getValues() {
-      return Collections.unmodifiableList(Arrays.asList(values));
+      return Collections.unmodifiableList(Arrays.asList(getOrCreateValues().byIndex));
     }
 
     public int getValueCount() {
-      return values.length;
+      return proto.getValueCount();
     }
 
     public EnumValueDescriptor getValue(int index) {
-      return values[index];
+      return getOrCreateValues().byIndex[index];
     }
 
     /** Determines if the given field number is reserved. */
@@ -2648,11 +2668,11 @@ public final class Descriptors {
      * @return the value's descriptor, or {@code null} if not found
      */
     public EnumValueDescriptor findValueByName(final String name) {
-      final GenericDescriptor result = getFile().tables.findSymbol(fullName + '.' + name);
-      if (result instanceof EnumValueDescriptor) {
-        return (EnumValueDescriptor) result;
-      } else {
+      // Placeholder values are synthesized and were never findable by name.
+      if (name == null || placeholder) {
         return null;
+      } else {
+        return getOrCreateValues().findByName(name);
       }
     }
 
@@ -2665,8 +2685,8 @@ public final class Descriptors {
      */
     @Override
     public EnumValueDescriptor findValueByNumber(final int number) {
-      return binarySearch(
-          valuesSortedByNumber, distinctNumbers, EnumValueDescriptor.NUMBER_GETTER, number);
+      final EnumValueDescriptor[] byNumber = getOrCreateValues().byNumber;
+      return binarySearch(byNumber, byNumber.length, EnumValueDescriptor.NUMBER_GETTER, number);
     }
 
     private static class UnknownEnumValueReference extends WeakReference<EnumValueDescriptor> {
@@ -2721,17 +2741,114 @@ public final class Descriptors {
       return unknownValues.size();
     }
 
+    // Used in tests only.
+    boolean hasCreatedValueDescriptors() {
+      return values != null;
+    }
+
+    // Used in tests only.
+    boolean hasByNameMap() {
+      Values current = values;
+      return current != null && current.byName != null;
+    }
+
+    private static final int PAIRWISE_NAME_VALIDATION_LIMIT = 8;
+
     private final int index;
-    private EnumDescriptorProto proto;
+    // Volatile so unsynchronized readers (e.g. findValueIndexByName, toProto, getName) safely
+    // observe updates published by synchronized setProto().
+    private volatile EnumDescriptorProto proto;
     private volatile EnumOptions options;
     private final String fullName;
     private final GenericDescriptor parent;
-    private final EnumValueDescriptor[] values;
-    private final EnumValueDescriptor[] valuesSortedByNumber;
-    private final int distinctNumbers;
+
+    /**
+     * The value descriptors, created on first use. Most enums in a binary are never used
+     * reflectively, so creating their value descriptors eagerly would waste memory.
+     */
+    private volatile Values values;
+
     private Map<Integer, WeakReference<EnumValueDescriptor>> unknownValues = null;
     private ReferenceQueue<EnumValueDescriptor> cleanupQueue = null;
     private final boolean placeholder;
+
+    /** The {@link EnumValueDescriptor}s of an enum, in the orders needed for lookups. */
+    private static final class Values {
+      private static final int LINEAR_NAME_SCAN_LIMIT = 16;
+
+      /** All values, in definition order. */
+      final EnumValueDescriptor[] byIndex;
+
+      /** The first defined value for each distinct number, sorted by number. */
+      final EnumValueDescriptor[] byNumber;
+
+      /**
+       * Lazily built name lookup map for enums larger than {@link #LINEAR_NAME_SCAN_LIMIT}. Avoids
+       * extra index allocations for small enums and for enums never looked up by name.
+       */
+      volatile Map<String, EnumValueDescriptor> byName;
+
+      Values(EnumValueDescriptor[] byIndex) {
+        this.byIndex = byIndex;
+        this.byNumber = buildByNumber(byIndex);
+      }
+
+      private static EnumValueDescriptor[] buildByNumber(EnumValueDescriptor[] byIndex) {
+        boolean strictlyIncreasing = true;
+        for (int i = 1; i < byIndex.length; i++) {
+          if (byIndex[i - 1].getNumber() >= byIndex[i].getNumber()) {
+            strictlyIncreasing = false;
+            break;
+          }
+        }
+        if (strictlyIncreasing) {
+          return byIndex;
+        } else {
+          // Arrays.sort is stable, so the first defined value with each number sorts first.
+          EnumValueDescriptor[] sortedByNumber = byIndex.clone();
+          Arrays.sort(sortedByNumber, EnumValueDescriptor.BY_NUMBER);
+          int distinctNumbers = 1;
+          for (int i = 1; i < sortedByNumber.length; i++) {
+            if (sortedByNumber[distinctNumbers - 1].getNumber() != sortedByNumber[i].getNumber()) {
+              sortedByNumber[distinctNumbers++] = sortedByNumber[i];
+            }
+          }
+          return distinctNumbers == sortedByNumber.length
+              ? sortedByNumber
+              : Arrays.copyOf(sortedByNumber, distinctNumbers);
+        }
+      }
+
+      EnumValueDescriptor findByName(final String name) {
+        if (byIndex.length <= LINEAR_NAME_SCAN_LIMIT) {
+          for (EnumValueDescriptor value : byIndex) {
+            if (value.getName().equals(name)) {
+              return value;
+            }
+          }
+          return null;
+        } else {
+          return getByNameMap().get(name);
+        }
+      }
+
+      private Map<String, EnumValueDescriptor> getByNameMap() {
+        Map<String, EnumValueDescriptor> map = byName;
+        if (map == null) {
+          synchronized (this) {
+            map = byName;
+            if (map == null) {
+              map = new HashMap<>((int) (byIndex.length / 0.75f) + 1);
+              for (EnumValueDescriptor value : byIndex) {
+                map.put(value.getName(), value);
+              }
+              byName = map;
+            }
+          }
+        }
+        return map;
+      }
+    }
 
     // Used to create a placeholder when the type cannot be found.
     private EnumDescriptor(final String fullName) throws DescriptorValidationException {
@@ -2754,10 +2871,7 @@ public final class Descriptors {
               .build();
       this.fullName = fullName;
 
-      this.values = new EnumValueDescriptor[1];
-      this.values[0] = new EnumValueDescriptor(this, 0);
-      this.valuesSortedByNumber = this.values.clone();
-      this.distinctNumbers = 1;
+      this.values = new Values(new EnumValueDescriptor[] {new EnumValueDescriptor(this, 0)});
 
       // Create a placeholder FileDescriptor to hold this message.
       this.parent = new FileDescriptor(packageName, this);
@@ -2787,44 +2901,149 @@ public final class Descriptors {
         throw new DescriptorValidationException(this, "Enums must contain at least one value.");
       }
 
-      values = new EnumValueDescriptor[proto.getValueCount()];
-      for (int i = 0; i < proto.getValueCount(); i++) {
-        values[i] = new EnumValueDescriptor(proto.getValue(i), this, i);
-      }
-      valuesSortedByNumber = values.clone();
-      Arrays.sort(valuesSortedByNumber, EnumValueDescriptor.BY_NUMBER);
-      // deduplicate
-      int j = 0;
-      for (int i = 1; i < proto.getValueCount(); i++) {
-        EnumValueDescriptor oldValue = valuesSortedByNumber[j];
-        EnumValueDescriptor newValue = valuesSortedByNumber[i];
-        if (oldValue.getNumber() != newValue.getNumber()) {
-          valuesSortedByNumber[++j] = newValue;
-        }
-      }
-      this.distinctNumbers = j + 1;
-      Arrays.fill(valuesSortedByNumber, distinctNumbers, proto.getValueCount(), null);
+      validateValueNames();
 
       file.tables.addSymbol(this);
     }
 
-    /** See {@link FileDescriptor#resolveAllFeatures}. */
-    private void resolveAllFeatures() throws DescriptorValidationException {
-      resolveFeatures(proto.getOptions().getFeatures());
-
-      for (EnumValueDescriptor value : values) {
-        value.resolveAllFeatures();
+    /**
+     * Performs the validation that adding each value to the symbol table used to perform, without
+     * creating the value descriptors: each value name must be a valid identifier, and value names
+     * must be unique within the enum.
+     */
+    private void validateValueNames() throws DescriptorValidationException {
+      final int count = proto.getValueCount();
+      // Small enums are checked pairwise, to avoid allocating a set while loading the file.
+      final Set<String> names =
+          count > PAIRWISE_NAME_VALIDATION_LIMIT ? new HashSet<>((int) (count / 0.75f) + 1) : null;
+      for (int i = 0; i < count; i++) {
+        final EnumValueDescriptorProto valueProto = proto.getValue(i);
+        final String name = valueProto.getName();
+        String error = FileDescriptorTables.getSymbolNameError(name);
+        if (error == null && (names != null ? !names.add(name) : hasValueNamedBefore(i, name))) {
+          error = '\"' + name + "\" is already defined in \"" + fullName + "\".";
+        }
+        if (error != null) {
+          throw new DescriptorValidationException(
+              new EnumValueDescriptor(valueProto, this, i), error);
+        }
       }
     }
 
-    /** See {@link FileDescriptor#setProto}. */
-    private void setProto(final EnumDescriptorProto proto) throws DescriptorValidationException {
+    private boolean hasValueNamedBefore(final int index, final String name) {
+      for (int i = 0; i < index; i++) {
+        if (proto.getValue(i).getName().equals(name)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns the index of the first value with the given name, or -1 if there is none. Unlike
+     * {@link #findValueByName}, this does not create the value descriptors.
+     */
+    private int findValueIndexByName(final String name) {
+      if (values != null) {
+        final EnumValueDescriptor value = findValueByName(name);
+        return value != null ? value.getIndex() : -1;
+      } else {
+        final EnumDescriptorProto currentProto = this.proto;
+        for (int i = 0; i < currentProto.getValueCount(); i++) {
+          if (currentProto.getValue(i).getName().equals(name)) {
+            return i;
+          }
+        }
+        return -1;
+      }
+    }
+
+    private Values getOrCreateValues() {
+      Values result = values;
+      if (result == null) {
+        synchronized (this) {
+          result = values;
+          if (result == null) {
+            try {
+              result = createValues();
+            } catch (DescriptorValidationException e) {
+              // Values with explicit features are resolved eagerly by resolveAllFeatures() and
+              // setProto(); this can only fail if a caller caught and ignored a prior validation
+              // error on this file.
+              throw new IllegalStateException(e);
+            }
+            values = result;
+          }
+        }
+      }
+      return result;
+    }
+
+    /**
+     * Creates the value descriptors from the current proto. Must be called while synchronized on
+     * {@code this} (to serialize with {@link #resolveAllFeatures} and {@link #setProto}).
+     */
+    private Values createValues() throws DescriptorValidationException {
+      final EnumValueDescriptor[] byIndex = new EnumValueDescriptor[proto.getValueCount()];
+      for (int i = 0; i < byIndex.length; i++) {
+        byIndex[i] = new EnumValueDescriptor(proto.getValue(i), this, i);
+      }
+      // If this enum's features are not resolved yet, resolveAllFeatures() will resolve the values'
+      // features when it runs.
+      if (features != null) {
+        for (EnumValueDescriptor value : byIndex) {
+          value.resolveAllFeatures();
+        }
+      }
+      return new Values(byIndex);
+    }
+
+    /**
+     * Returns true if any value sets features explicitly. Resolving such features may fail, so the
+     * values of such enums are created eagerly to report any errors when the file is built.
+     * Otherwise a value simply inherits this enum's features, which cannot fail.
+     */
+    private boolean hasValueWithExplicitFeatures() {
+      for (EnumValueDescriptorProto value : proto.getValueList()) {
+        if (value.getOptions().hasFeatures()) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * See {@link FileDescriptor#resolveAllFeatures}. Synchronized on {@code this} so concurrent
+     * lazy value creation in {@link #getOrCreateValues} cannot miss feature resolution.
+     */
+    private synchronized void resolveAllFeatures() throws DescriptorValidationException {
+      resolveFeatures(proto.getOptions().getFeatures());
+
+      if (values != null) {
+        for (EnumValueDescriptor value : values.byIndex) {
+          value.resolveAllFeatures();
+        }
+      } else if (hasValueWithExplicitFeatures()) {
+        values = createValues();
+      }
+    }
+
+    /**
+     * See {@link FileDescriptor#setProto}. Synchronized on {@code this} so concurrent lazy value
+     * creation in {@link #getOrCreateValues} either sees the updated proto or is updated here.
+     */
+    private synchronized void setProto(final EnumDescriptorProto proto)
+        throws DescriptorValidationException {
       this.proto = proto;
       this.options = null;
       resolveFeatures(proto.getOptions().getFeatures());
 
-      for (int i = 0; i < values.length; i++) {
-        values[i].setProto(proto.getValue(i));
+      if (values != null) {
+        for (int i = 0; i < values.byIndex.length; i++) {
+          values.byIndex[i].setProto(proto.getValue(i));
+        }
+      } else if (hasValueWithExplicitFeatures()) {
+        values = createValues();
       }
     }
   }
@@ -2888,7 +3107,12 @@ public final class Descriptors {
      */
     @Override
     public String getFullName() {
-      return fullName;
+      String result = fullName;
+      if (result == null) {
+        result = type.getFullName() + '.' + proto.getName();
+        fullName = result;
+      }
+      return result;
     }
 
     /** Get the {@link FileDescriptor} containing this descriptor. */
@@ -2929,17 +3153,16 @@ public final class Descriptors {
     private final int index;
     private EnumValueDescriptorProto proto;
     private volatile EnumValueOptions options;
-    private final String fullName;
+    // Computed on first use since it is rarely needed. Volatile avoids data-race reports from
+    // unsynchronized concurrent first-use writes/reads without adding heap overhead or load writes.
+    private volatile String fullName;
     private final EnumDescriptor type;
 
     private EnumValueDescriptor(
-        final EnumValueDescriptorProto proto, final EnumDescriptor parent, final int index)
-        throws DescriptorValidationException {
+        final EnumValueDescriptorProto proto, final EnumDescriptor parent, final int index) {
       this.index = index;
       this.proto = proto;
       this.type = parent;
-      this.fullName = parent.getFullName() + '.' + proto.getName();
-      type.getFile().tables.addSymbol(this);
     }
 
     // Create an unknown enum value.
@@ -2950,7 +3173,6 @@ public final class Descriptors {
       this.index = -1;
       this.proto = proto;
       this.type = parent;
-      this.fullName = parent.getFullName() + '.' + proto.getName();
 
       // Don't add this descriptor into tables.
     }
@@ -3802,9 +4024,16 @@ public final class Descriptors {
      */
     static void validateSymbolName(final GenericDescriptor descriptor)
         throws DescriptorValidationException {
-      final String name = descriptor.getName();
+      final String error = getSymbolNameError(descriptor.getName());
+      if (error != null) {
+        throw new DescriptorValidationException(descriptor, error);
+      }
+    }
+
+    /** Returns why {@code name} is not a valid symbol name, or null if it is valid. */
+    static String getSymbolNameError(final String name) {
       if (name.length() == 0) {
-        throw new DescriptorValidationException(descriptor, "Missing name.");
+        return "Missing name.";
       }
 
       // Non-ASCII characters are not valid in protobuf identifiers, even
@@ -3820,9 +4049,9 @@ public final class Descriptors {
           // Valid
           continue;
         }
-        throw new DescriptorValidationException(
-            descriptor, '\"' + name + "\" is not a valid identifier.");
+        return '\"' + name + "\" is not a valid identifier.";
       }
+      return null;
     }
   }
 
