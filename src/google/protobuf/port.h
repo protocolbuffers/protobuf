@@ -340,6 +340,15 @@ constexpr bool DebugHardenClearOneofMessageOnArena() {
 #endif
 }
 
+// Returns true if Clear() avoids retaining or reusing memory/objects.
+constexpr bool ClearDoesNotReuse() {
+#if defined(PROTOBUF_CLEAR_NO_REUSE)
+  return true;
+#else
+  return false;
+#endif
+}
+
 constexpr bool HasAnySanitizer() {
 #if defined(ABSL_HAVE_ADDRESS_SANITIZER) ||   \
     defined(ABSL_HAVE_HWADDRESS_SANITIZER) || \
