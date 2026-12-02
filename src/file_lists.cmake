@@ -171,8 +171,10 @@ set(libprotobuf_hdrs
   ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/descriptor_traits.h
   ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/lexer.h
   ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/message_path.h
+  ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/param_traits.h
   ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/parser.h
   ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/parser_traits.h
+  ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/status_macros.h
   ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/unparser.h
   ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/unparser_traits.h
   ${protobuf_SOURCE_DIR}/src/google/protobuf/json/internal/untyped_message.h
