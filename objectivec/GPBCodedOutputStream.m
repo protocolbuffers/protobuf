@@ -132,11 +132,6 @@ static void GPBWriteInt32NoTag(GPBOutputBufferState *state, int32_t value) {
   }
 }
 
-static void GPBWriteUInt32(GPBOutputBufferState *state, int32_t fieldNumber, uint32_t value) {
-  GPBWriteTagWithFormat(state, fieldNumber, GPBWireFormatVarint);
-  GPBWriteRawVarint32(state, value);
-}
-
 static void GPBWriteTagWithFormat(GPBOutputBufferState *state, uint32_t fieldNumber,
                                   GPBWireFormat format) {
   GPBWriteRawVarint32(state, GPBWireFormatMakeTag(fieldNumber, format));
@@ -383,7 +378,8 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 }
 
 - (void)writeUInt32:(int32_t)fieldNumber value:(uint32_t)value {
-  GPBWriteUInt32(&state_, fieldNumber, value);
+  GPBWriteTagWithFormat(&state_, fieldNumber, GPBWireFormatVarint);
+  GPBWriteRawVarint32(&state_, value);
 }
 
 - (void)writeEnumNoTag:(int32_t)value {
@@ -437,10 +433,7 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 - (void)writeDoubleArray:(int32_t)fieldNumber values:(GPBDoubleArray *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(double value, __unused NSUInteger idx, __unused BOOL *stop) {
-      dataSize += GPBComputeDoubleSizeNoTag(value);
-    }];
+    size_t dataSize = values.count * sizeof(double);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values enumerateValuesWithBlock:^(double value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -456,10 +449,7 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 - (void)writeFloatArray:(int32_t)fieldNumber values:(GPBFloatArray *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(float value, __unused NSUInteger idx, __unused BOOL *stop) {
-      dataSize += GPBComputeFloatSizeNoTag(value);
-    }];
+    size_t dataSize = values.count * sizeof(float);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values enumerateValuesWithBlock:^(float value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -563,11 +553,7 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 - (void)writeFixed64Array:(int32_t)fieldNumber values:(GPBUInt64Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values
-        enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-          dataSize += GPBComputeFixed64SizeNoTag(value);
-        }];
+    size_t dataSize = values.count * sizeof(uint64_t);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values
@@ -585,11 +571,7 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 - (void)writeFixed32Array:(int32_t)fieldNumber values:(GPBUInt32Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values
-        enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-          dataSize += GPBComputeFixed32SizeNoTag(value);
-        }];
+    size_t dataSize = values.count * sizeof(uint32_t);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values
@@ -651,11 +633,7 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 - (void)writeSFixed64Array:(int32_t)fieldNumber values:(GPBInt64Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values
-        enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-          dataSize += GPBComputeSFixed64SizeNoTag(value);
-        }];
+    size_t dataSize = values.count * sizeof(int64_t);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values
@@ -673,11 +651,7 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 - (void)writeSFixed32Array:(int32_t)fieldNumber values:(GPBInt32Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values
-        enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-          dataSize += GPBComputeSFixed32SizeNoTag(value);
-        }];
+    size_t dataSize = values.count * sizeof(int32_t);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values
@@ -695,10 +669,7 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 - (void)writeBoolArray:(int32_t)fieldNumber values:(GPBBoolArray *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(BOOL value, __unused NSUInteger idx, __unused BOOL *stop) {
-      dataSize += GPBComputeBoolSizeNoTag(value);
-    }];
+    size_t dataSize = values.count * sizeof(BOOL);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values enumerateValuesWithBlock:^(BOOL value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -760,14 +731,16 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 
 - (void)writeMessageSetExtension:(int32_t)fieldNumber value:(GPBMessage *)value {
   GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetItem, GPBWireFormatStartGroup);
-  GPBWriteUInt32(&state_, GPBWireFormatMessageSetTypeId, fieldNumber);
+  GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetTypeId, GPBWireFormatVarint);
+  GPBWriteRawVarint32(&state_, fieldNumber);
   [self writeMessage:GPBWireFormatMessageSetMessage value:value];
   GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetItem, GPBWireFormatEndGroup);
 }
 
 - (void)writeRawMessageSetExtension:(int32_t)fieldNumber value:(NSData *)value {
   GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetItem, GPBWireFormatStartGroup);
-  GPBWriteUInt32(&state_, GPBWireFormatMessageSetTypeId, fieldNumber);
+  GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetTypeId, GPBWireFormatVarint);
+  GPBWriteRawVarint32(&state_, fieldNumber);
   [self writeBytes:GPBWireFormatMessageSetMessage value:value];
   GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetItem, GPBWireFormatEndGroup);
 }

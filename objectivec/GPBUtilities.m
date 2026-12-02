@@ -354,18 +354,6 @@ void GPBClearAutocreatedMessageIvarWithField(GPBMessage *self, GPBFieldDescripto
   [oldValue release];
 }
 
-// This exists only for bridging some aliased types, nothing else should use it.
-static void GPBSetObjectIvarWithField(GPBMessage *self, GPBFieldDescriptor *field, id value) {
-  if (self == nil || field == nil) return;
-  GPBSetRetainedObjectIvarWithFieldPrivate(self, field, [value retain]);
-}
-
-// This exists only for bridging some aliased types, nothing else should use it.
-static void GPBSetCopyObjectIvarWithField(GPBMessage *self, GPBFieldDescriptor *field, id value) {
-  if (self == nil || field == nil) return;
-  GPBSetRetainedObjectIvarWithFieldPrivate(self, field, [value copy]);
-}
-
 void GPBSetObjectIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, id value) {
   GPBSetRetainedObjectIvarWithFieldPrivate(self, field, [value retain]);
 }
@@ -936,13 +924,14 @@ NSString *GPBGetMessageStringField(GPBMessage *self, GPBFieldDescriptor *field) 
 
 // Only exists for public api, no core code should use this.
 void GPBSetMessageStringField(GPBMessage *self, GPBFieldDescriptor *field, NSString *value) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeString),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type NSString.",
             [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
-  GPBSetCopyObjectIvarWithField(self, field, (id)value);
+  GPBSetRetainedObjectIvarWithFieldPrivate(self, field, [value copy]);
 }
 
 // Only exists for public api, no core code should use this.
@@ -958,13 +947,14 @@ NSData *GPBGetMessageBytesField(GPBMessage *self, GPBFieldDescriptor *field) {
 
 // Only exists for public api, no core code should use this.
 void GPBSetMessageBytesField(GPBMessage *self, GPBFieldDescriptor *field, NSData *value) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeBytes),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type NSData.",
             [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
-  GPBSetCopyObjectIvarWithField(self, field, (id)value);
+  GPBSetRetainedObjectIvarWithFieldPrivate(self, field, [value copy]);
 }
 
 // Only exists for public api, no core code should use this.
@@ -980,13 +970,14 @@ GPBMessage *GPBGetMessageMessageField(GPBMessage *self, GPBFieldDescriptor *fiel
 
 // Only exists for public api, no core code should use this.
 void GPBSetMessageMessageField(GPBMessage *self, GPBFieldDescriptor *field, GPBMessage *value) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeMessage),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type GPBMessage.",
             [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
-  GPBSetObjectIvarWithField(self, field, (id)value);
+  GPBSetObjectIvarWithFieldPrivate(self, field, value);
 }
 
 // Only exists for public api, no core code should use this.
@@ -1002,13 +993,14 @@ GPBMessage *GPBGetMessageGroupField(GPBMessage *self, GPBFieldDescriptor *field)
 
 // Only exists for public api, no core code should use this.
 void GPBSetMessageGroupField(GPBMessage *self, GPBFieldDescriptor *field, GPBMessage *value) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeGroup),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type GPBMessage.",
             [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
-  GPBSetObjectIvarWithField(self, field, (id)value);
+  GPBSetObjectIvarWithFieldPrivate(self, field, value);
 }
 // @@protoc_objc_autogen_end
 
@@ -1016,6 +1008,7 @@ void GPBSetMessageGroupField(GPBMessage *self, GPBFieldDescriptor *field, GPBMes
 
 // Only exists for public api, no core code should use this.
 void GPBSetMessageRepeatedField(GPBMessage *self, GPBFieldDescriptor *field, id array) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   if (field.fieldType != GPBFieldTypeRepeated) {
     [NSException raise:NSInvalidArgumentException
@@ -1066,7 +1059,7 @@ void GPBSetMessageRepeatedField(GPBMessage *self, GPBFieldDescriptor *field, id 
                        expectedClass, [array class]];
   }
 #endif
-  GPBSetObjectIvarWithField(self, field, array);
+  GPBSetObjectIvarWithFieldPrivate(self, field, array);
 }
 
 static GPBDataType BaseDataType(GPBDataType type) {
@@ -1138,6 +1131,7 @@ static NSString *TypeToString(GPBDataType dataType) {
 
 // Only exists for public api, no core code should use this.
 void GPBSetMessageMapField(GPBMessage *self, GPBFieldDescriptor *field, id dictionary) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   if (field.fieldType != GPBFieldTypeMap) {
     [NSException raise:NSInvalidArgumentException
@@ -1166,7 +1160,7 @@ void GPBSetMessageMapField(GPBMessage *self, GPBFieldDescriptor *field, id dicti
     }
   }
 #endif
-  GPBSetObjectIvarWithField(self, field, dictionary);
+  GPBSetObjectIvarWithFieldPrivate(self, field, dictionary);
 }
 
 #pragma mark - Misc Dynamic Runtime Utils
