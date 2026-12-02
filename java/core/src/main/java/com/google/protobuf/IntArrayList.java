@@ -306,15 +306,6 @@ final class IntArrayList extends AbstractProtobufList<Integer>
     array = Arrays.copyOf(array, max(minCapacity, growSize(array.length)));
   }
 
-  private static int growSize(int previousSize) {
-    // Resize to 1.5x the size, rounding up to DEFAULT_CAPACITY.
-    long newSize = ((long) previousSize * 3L) / 2L + 1L;
-    if (newSize > Integer.MAX_VALUE) {
-      return Integer.MAX_VALUE;
-    }
-    return max((int) newSize, DEFAULT_CAPACITY);
-  }
-
   /**
    * Ensures that the provided {@code index} is within the range of {@code [0, size]}. Throws an
    * {@link IndexOutOfBoundsException} if it is not.

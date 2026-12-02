@@ -62,7 +62,7 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E>
     ensureIsMutable();
 
     if (size == array.length) {
-      int length = growSize(array.length);
+      int length = growSize(array.length, /* minCapacity= */ 0);
       E[] newArray = Arrays.copyOf(array, length);
 
       array = newArray;
@@ -72,15 +72,6 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E>
     modCount++;
 
     return true;
-  }
-
-  private static int growSize(int previousSize) {
-    // Resize to 1.5x the size.
-    long newSize = ((long) previousSize * 3L) / 2L + 1L;
-    if (newSize > Integer.MAX_VALUE) {
-      return Integer.MAX_VALUE;
-    }
-    return (int) newSize;
   }
 
   @Override
@@ -95,7 +86,7 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E>
       // Shift everything over to make room
       System.arraycopy(array, index, array, index + 1, size - index);
     } else {
-      int length = growSize(array.length);
+      int length = growSize(array.length, /* minCapacity= */ 0);
       E[] newArray = createArray(length);
 
       // Copy the first part directly
@@ -217,7 +208,7 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E>
     }
     // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x
     // (or directly to minCapacity if larger), similar to ArrayList.
-    array = Arrays.copyOf(array, max(minCapacity, growSize(array.length)));
+    array = Arrays.copyOf(array, growSize(array.length, minCapacity));
   }
 
   @SuppressWarnings("unchecked")
