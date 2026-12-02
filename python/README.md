@@ -40,6 +40,18 @@ tarball.
 To build a source package from this repo, see the instructions in the previous
 section.
 
+By default, building the source package compiles the `upb` extension module,
+which requires a C compiler. To skip it and build a pure-Python package
+instead, set the `PROTOBUF_PYTHON_NO_EXTENSIONS` environment variable 
+and make pip build from the source package with [`--no-binary`](https://pip.pypa.io/en/stable/cli/pip_install/#cmdoption-no-binary):
+
+```
+$ PROTOBUF_PYTHON_NO_EXTENSIONS=1 pip install --no-binary protobuf protobuf
+```
+
+The resulting package uses the pure-Python backend (see
+[Implementation backends](#implementation-backends)).
+
 # Implementation backends
 
 There are three separate implementations of Python Protobuf. All of them offer
