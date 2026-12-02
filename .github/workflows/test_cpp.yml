@@ -201,7 +201,7 @@ jobs:
             flags: -DCMAKE_CXX_STANDARD=17 -Dprotobuf_FORCE_FETCH_DEPENDENCIES=ON
 
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} Linux CMake ${{ matrix.name}}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24-4core
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
@@ -244,7 +244,7 @@ jobs:
             flags: -Dprotobuf_FORCE_FETCH_DEPENDENCIES=ON -Dprotobuf_BUILD_SHARED_LIBS=ON
             continuous-only: true
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }}Linux CMake ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24-4core
     steps:
       - name: Checkout pending changes
         uses: protocolbuffers/protobuf-ci/checkout@v7
@@ -342,7 +342,7 @@ jobs:
   # This test should always be skipped on presubmit
   linux-cmake-examples:
     name: ${{ inputs.continuous-prefix }} Linux CMake Examples
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24-4core
     steps:
       - name: Checkout pending changes
         if: ${{ inputs.continuous-run }}
@@ -384,7 +384,7 @@ jobs:
             flags: -DCMAKE_CXX_STANDARD=20
 
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} Linux CMake GCC ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24-4core
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
