@@ -15,13 +15,6 @@
 // @@protoc_objc_autogen: Tests/GPBDictionaryTests+String.m:dictionary_tests
 // This block of code is generated, do not edit it directly.
 
-// To let the testing macros work, add some extra methods to simplify things.
-@interface GPBStringEnumDictionary (TestingTweak)
-- (instancetype)initWithEnums:(const int32_t[])values
-                      forKeys:(const NSString *[])keys
-                        count:(NSUInteger)count;
-@end
-
 static BOOL TestingEnum_IsValidValue(int32_t value) {
   switch (value) {
     case 700:
@@ -33,17 +26,6 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
       return NO;
   }
 }
-
-@implementation GPBStringEnumDictionary (TestingTweak)
-- (instancetype)initWithEnums:(const int32_t[])values
-                      forKeys:(const NSString *[])keys
-                        count:(NSUInteger)count {
-  return [self initWithValidationFunction:TestingEnum_IsValidValue
-                                rawValues:values
-                                  forKeys:keys
-                                    count:count];
-}
-@end
 
 #pragma mark - String -> UInt32
 
@@ -2606,9 +2588,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const NSString *kKeys[] = {@"foo", @"bar", @"baz"};
   const int32_t kValues[] = {700, 701, 702};
   GPBStringEnumDictionary *dict =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 3U);
   int32_t value;
@@ -2664,29 +2647,34 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int32_t kValues2[] = {700, 703, 702};
   const int32_t kValues3[] = {700, 701, 702, 703};
   GPBStringEnumDictionary *dict1 =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues1
-                                             forKeys:kKeys1
-                                               count:GPBARRAYSIZE(kValues1)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues1
+                                                          forKeys:kKeys1
+                                                            count:GPBARRAYSIZE(kValues1)];
   XCTAssertNotNil(dict1);
   GPBStringEnumDictionary *dict1prime =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues1
-                                             forKeys:kKeys1
-                                               count:GPBARRAYSIZE(kValues1)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues1
+                                                          forKeys:kKeys1
+                                                            count:GPBARRAYSIZE(kValues1)];
   XCTAssertNotNil(dict1prime);
   GPBStringEnumDictionary *dict2 =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues2
-                                             forKeys:kKeys1
-                                               count:GPBARRAYSIZE(kValues2)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues2
+                                                          forKeys:kKeys1
+                                                            count:GPBARRAYSIZE(kValues2)];
   XCTAssertNotNil(dict2);
   GPBStringEnumDictionary *dict3 =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues1
-                                             forKeys:kKeys2
-                                               count:GPBARRAYSIZE(kValues1)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues1
+                                                          forKeys:kKeys2
+                                                            count:GPBARRAYSIZE(kValues1)];
   XCTAssertNotNil(dict3);
   GPBStringEnumDictionary *dict4 =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues3
-                                             forKeys:kKeys1
-                                               count:GPBARRAYSIZE(kValues3)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues3
+                                                          forKeys:kKeys1
+                                                            count:GPBARRAYSIZE(kValues3)];
   XCTAssertNotNil(dict4);
 
   // 1/1Prime should be different objects, but equal.
@@ -2715,9 +2703,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const NSString *kKeys[] = {@"foo", @"bar", @"baz", @"mumble"};
   const int32_t kValues[] = {700, 701, 702, 703};
   GPBStringEnumDictionary *dict =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
   GPBStringEnumDictionary *dict2 = [dict copy];
@@ -2736,9 +2725,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const NSString *kKeys[] = {@"foo", @"bar", @"baz", @"mumble"};
   const int32_t kValues[] = {700, 701, 702, 703};
   GPBStringEnumDictionary *dict =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
   GPBStringEnumDictionary *dict2 = [[GPBStringEnumDictionary alloc] initWithDictionary:dict];
@@ -2762,9 +2752,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const NSString *kKeys[] = {@"bar", @"baz", @"mumble"};
   const int32_t kValues[] = {701, 702, 703};
   GPBStringEnumDictionary *dict2 =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict2);
   [dict addRawEntriesFromDictionary:dict2];
   XCTAssertEqual(dict.count, 4U);
@@ -2790,9 +2781,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const NSString *kKeys[] = {@"foo", @"bar", @"baz", @"mumble"};
   const int32_t kValues[] = {700, 701, 702, 703};
   GPBStringEnumDictionary *dict =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 4U);
 
@@ -2848,9 +2840,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const NSString *kKeys[] = {@"foo", @"bar", @"baz", @"mumble"};
   const int32_t kValues[] = {700, 701, 702, 703};
   GPBStringEnumDictionary *dict =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 4U);
   int32_t value;
@@ -2900,9 +2893,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const NSString *kKeys2[] = {@"bar", @"baz"};
   const int32_t kValues2[] = {702, 700};
   GPBStringEnumDictionary *dict2 =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues2
-                                             forKeys:kKeys2
-                                               count:GPBARRAYSIZE(kValues2)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues2
+                                                          forKeys:kKeys2
+                                                            count:GPBARRAYSIZE(kValues2)];
   XCTAssertNotNil(dict2);
   [dict addRawEntriesFromDictionary:dict2];
   XCTAssertEqual(dict.count, 4U);
@@ -3131,9 +3125,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const NSString *kKeys[] = {@"foo", @"baz", @"mumble"};
   const int32_t kValues[] = {700, 702, 803};  // Unknown
   GPBStringEnumDictionary *dict2 =
-      [[GPBStringEnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBStringEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict2);
   [dict addRawEntriesFromDictionary:dict2];
   XCTAssertEqual(dict.count, 4U);

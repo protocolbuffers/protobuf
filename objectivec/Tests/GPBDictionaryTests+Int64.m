@@ -15,13 +15,6 @@
 // @@protoc_objc_autogen: Tests/GPBDictionaryTests+Int64.m:dictionary_tests
 // This block of code is generated, do not edit it directly.
 
-// To let the testing macros work, add some extra methods to simplify things.
-@interface GPBInt64EnumDictionary (TestingTweak)
-- (instancetype)initWithEnums:(const int32_t[])values
-                      forKeys:(const int64_t[])keys
-                        count:(NSUInteger)count;
-@end
-
 static BOOL TestingEnum_IsValidValue(int32_t value) {
   switch (value) {
     case 700:
@@ -33,17 +26,6 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
       return NO;
   }
 }
-
-@implementation GPBInt64EnumDictionary (TestingTweak)
-- (instancetype)initWithEnums:(const int32_t[])values
-                      forKeys:(const int64_t[])keys
-                        count:(NSUInteger)count {
-  return [self initWithValidationFunction:TestingEnum_IsValidValue
-                                rawValues:values
-                                  forKeys:keys
-                                    count:count];
-}
-@end
 
 #pragma mark - Int64 -> UInt32
 
@@ -2605,9 +2587,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int64_t kKeys[] = {21LL, 22LL, 23LL};
   const int32_t kValues[] = {700, 701, 702};
   GPBInt64EnumDictionary *dict =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues
-                                            forKeys:kKeys
-                                              count:GPBARRAYSIZE(kValues)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues
+                                                         forKeys:kKeys
+                                                           count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 3U);
   int32_t value;
@@ -2663,29 +2646,34 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int32_t kValues2[] = {700, 703, 702};
   const int32_t kValues3[] = {700, 701, 702, 703};
   GPBInt64EnumDictionary *dict1 =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues1
-                                            forKeys:kKeys1
-                                              count:GPBARRAYSIZE(kValues1)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues1
+                                                         forKeys:kKeys1
+                                                           count:GPBARRAYSIZE(kValues1)];
   XCTAssertNotNil(dict1);
   GPBInt64EnumDictionary *dict1prime =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues1
-                                            forKeys:kKeys1
-                                              count:GPBARRAYSIZE(kValues1)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues1
+                                                         forKeys:kKeys1
+                                                           count:GPBARRAYSIZE(kValues1)];
   XCTAssertNotNil(dict1prime);
   GPBInt64EnumDictionary *dict2 =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues2
-                                            forKeys:kKeys1
-                                              count:GPBARRAYSIZE(kValues2)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues2
+                                                         forKeys:kKeys1
+                                                           count:GPBARRAYSIZE(kValues2)];
   XCTAssertNotNil(dict2);
   GPBInt64EnumDictionary *dict3 =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues1
-                                            forKeys:kKeys2
-                                              count:GPBARRAYSIZE(kValues1)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues1
+                                                         forKeys:kKeys2
+                                                           count:GPBARRAYSIZE(kValues1)];
   XCTAssertNotNil(dict3);
   GPBInt64EnumDictionary *dict4 =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues3
-                                            forKeys:kKeys1
-                                              count:GPBARRAYSIZE(kValues3)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues3
+                                                         forKeys:kKeys1
+                                                           count:GPBARRAYSIZE(kValues3)];
   XCTAssertNotNil(dict4);
 
   // 1/1Prime should be different objects, but equal.
@@ -2714,9 +2702,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int64_t kKeys[] = {21LL, 22LL, 23LL, 24LL};
   const int32_t kValues[] = {700, 701, 702, 703};
   GPBInt64EnumDictionary *dict =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues
-                                            forKeys:kKeys
-                                              count:GPBARRAYSIZE(kValues)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues
+                                                         forKeys:kKeys
+                                                           count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
   GPBInt64EnumDictionary *dict2 = [dict copy];
@@ -2735,9 +2724,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int64_t kKeys[] = {21LL, 22LL, 23LL, 24LL};
   const int32_t kValues[] = {700, 701, 702, 703};
   GPBInt64EnumDictionary *dict =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues
-                                            forKeys:kKeys
-                                              count:GPBARRAYSIZE(kValues)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues
+                                                         forKeys:kKeys
+                                                           count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
   GPBInt64EnumDictionary *dict2 = [[GPBInt64EnumDictionary alloc] initWithDictionary:dict];
@@ -2761,9 +2751,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int64_t kKeys[] = {22LL, 23LL, 24LL};
   const int32_t kValues[] = {701, 702, 703};
   GPBInt64EnumDictionary *dict2 =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues
-                                            forKeys:kKeys
-                                              count:GPBARRAYSIZE(kValues)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues
+                                                         forKeys:kKeys
+                                                           count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict2);
   [dict addRawEntriesFromDictionary:dict2];
   XCTAssertEqual(dict.count, 4U);
@@ -2789,9 +2780,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int64_t kKeys[] = {21LL, 22LL, 23LL, 24LL};
   const int32_t kValues[] = {700, 701, 702, 703};
   GPBInt64EnumDictionary *dict =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues
-                                            forKeys:kKeys
-                                              count:GPBARRAYSIZE(kValues)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues
+                                                         forKeys:kKeys
+                                                           count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 4U);
 
@@ -2847,9 +2839,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int64_t kKeys[] = {21LL, 22LL, 23LL, 24LL};
   const int32_t kValues[] = {700, 701, 702, 703};
   GPBInt64EnumDictionary *dict =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues
-                                            forKeys:kKeys
-                                              count:GPBARRAYSIZE(kValues)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues
+                                                         forKeys:kKeys
+                                                           count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 4U);
   int32_t value;
@@ -2899,9 +2892,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int64_t kKeys2[] = {22LL, 23LL};
   const int32_t kValues2[] = {702, 700};
   GPBInt64EnumDictionary *dict2 =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues2
-                                            forKeys:kKeys2
-                                              count:GPBARRAYSIZE(kValues2)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues2
+                                                         forKeys:kKeys2
+                                                           count:GPBARRAYSIZE(kValues2)];
   XCTAssertNotNil(dict2);
   [dict addRawEntriesFromDictionary:dict2];
   XCTAssertEqual(dict.count, 4U);
@@ -3130,9 +3124,10 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   const int64_t kKeys[] = {21LL, 23LL, 24LL};
   const int32_t kValues[] = {700, 702, 803};  // Unknown
   GPBInt64EnumDictionary *dict2 =
-      [[GPBInt64EnumDictionary alloc] initWithEnums:kValues
-                                            forKeys:kKeys
-                                              count:GPBARRAYSIZE(kValues)];
+      [[GPBInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                       rawValues:kValues
+                                                         forKeys:kKeys
+                                                           count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict2);
   [dict addRawEntriesFromDictionary:dict2];
   XCTAssertEqual(dict.count, 4U);
