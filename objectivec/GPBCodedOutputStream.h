@@ -147,7 +147,31 @@ __attribute__((objc_subclassing_restricted))
  **/
 - (void)writeRawPtr:(const void *)data offset:(size_t)offset length:(size_t)length;
 
-// @@protoc_objc_autogen: GPBCodedOutputStream.h:write_decls
+// @@protoc_objc_exemplar: GPBCodedOutputStream.h:write_packable_decls(Fixed64)
+/**
+ * Write a uint64_t for the given field number.
+ *
+ * @param fieldNumber The field number assigned to the value.
+ * @param value       The value to write out.
+ **/
+- (void)writeFixed64:(int32_t)fieldNumber value:(uint64_t)value;
+/**
+ * Write a packed array of uint64_t for the given field number.
+ *
+ * @param fieldNumber The field number assigned to the values.
+ * @param values      The values to write out.
+ * @param tag         The tag assigned to the values.
+ **/
+- (void)writeFixed64Array:(int32_t)fieldNumber values:(GPBUInt64Array *)values tag:(uint32_t)tag;
+/**
+ * Write a uint64_t without any tag.
+ *
+ * @param value The value to write out.
+ **/
+- (void)writeFixed64NoTag:(uint64_t)value;
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBCodedOutputStream.h:write_packable_decls
 // This block of code is generated, do not edit it directly.
 
 /**
@@ -281,28 +305,6 @@ __attribute__((objc_subclassing_restricted))
  * @param value The value to write out.
  **/
 - (void)writeUInt32NoTag:(uint32_t)value;
-
-/**
- * Write a uint64_t for the given field number.
- *
- * @param fieldNumber The field number assigned to the value.
- * @param value       The value to write out.
- **/
-- (void)writeFixed64:(int32_t)fieldNumber value:(uint64_t)value;
-/**
- * Write a packed array of uint64_t for the given field number.
- *
- * @param fieldNumber The field number assigned to the values.
- * @param values      The values to write out.
- * @param tag         The tag assigned to the values.
- **/
-- (void)writeFixed64Array:(int32_t)fieldNumber values:(GPBUInt64Array *)values tag:(uint32_t)tag;
-/**
- * Write a uint64_t without any tag.
- *
- * @param value The value to write out.
- **/
-- (void)writeFixed64NoTag:(uint64_t)value;
 
 /**
  * Write a uint32_t for the given field number.
@@ -457,7 +459,9 @@ __attribute__((objc_subclassing_restricted))
  * @param value The value to write out.
  **/
 - (void)writeEnumNoTag:(int32_t)value;
+// @@protoc_objc_autogen_end
 
+// @@protoc_objc_exemplar: GPBCodedOutputStream.h:write_object_decls(String)
 /**
  * Write a NSString for the given field number.
  *
@@ -478,6 +482,10 @@ __attribute__((objc_subclassing_restricted))
  * @param value The value to write out.
  **/
 - (void)writeStringNoTag:(NSString *)value;
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBCodedOutputStream.h:write_object_decls
+// This block of code is generated, do not edit it directly.
 
 /**
  * Write a GPBMessage for the given field number.
@@ -520,6 +528,7 @@ __attribute__((objc_subclassing_restricted))
  * @param value The value to write out.
  **/
 - (void)writeBytesNoTag:(NSData *)value;
+// @@protoc_objc_autogen_end
 
 /**
  * Write a GPBMessage for the given field number.
@@ -542,7 +551,6 @@ __attribute__((objc_subclassing_restricted))
  * @param value       The value to write out.
  **/
 - (void)writeGroupNoTag:(int32_t)fieldNumber value:(GPBMessage *)value;
-// @@protoc_objc_autogen_end
 
 /**
 Write a MessageSet extension field to the stream. For historical reasons,

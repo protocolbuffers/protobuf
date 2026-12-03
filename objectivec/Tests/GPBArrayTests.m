@@ -57,329 +57,7 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
 }
 @end
 
-// @@protoc_objc_autogen: Tests/GPBArrayTests.m:array_tests
-// This block of code is generated, do not edit it directly.
-
-#pragma mark - Int32
-
-@interface GPBInt32ArrayTests : XCTestCase
-@end
-
-@implementation GPBInt32ArrayTests
-
-- (void)testEmpty {
-  GPBInt32Array *array = [[GPBInt32Array alloc] init];
-  XCTAssertNotNil(array);
-  XCTAssertEqual(array.count, 0U);
-  XCTAssertThrowsSpecificNamed([array valueAtIndex:0], NSException, NSRangeException);
-  [array enumerateValuesWithBlock:^(__unused int32_t value, __unused NSUInteger idx,
-                                    __unused BOOL *stop) {
-    XCTFail(@"Shouldn't get here!");
-  }];
-  [array enumerateValuesWithOptions:NSEnumerationReverse
-                         usingBlock:^(__unused int32_t value, __unused NSUInteger idx,
-                                      __unused BOOL *stop) {
-                           XCTFail(@"Shouldn't get here!");
-                         }];
-  [array release];
-}
-
-- (void)testOne {
-  GPBInt32Array *array = [GPBInt32Array arrayWithValue:1];
-  XCTAssertNotNil(array);
-  XCTAssertEqual(array.count, 1U);
-  XCTAssertEqual([array valueAtIndex:0], 1);
-  XCTAssertThrowsSpecificNamed([array valueAtIndex:1], NSException, NSRangeException);
-  [array enumerateValuesWithBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
-    XCTAssertEqual(idx, 0U);
-    XCTAssertEqual(value, 1);
-    XCTAssertNotEqual(stop, NULL);
-  }];
-  [array enumerateValuesWithOptions:NSEnumerationReverse
-                         usingBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
-                           XCTAssertEqual(idx, 0U);
-                           XCTAssertEqual(value, 1);
-                           XCTAssertNotEqual(stop, NULL);
-                         }];
-}
-
-- (void)testBasics {
-  static const int32_t kValues[] = {1, 2, 3, 4};
-  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
-  XCTAssertNotNil(array);
-  XCTAssertEqual(array.count, 4U);
-  XCTAssertEqual([array valueAtIndex:0], 1);
-  XCTAssertEqual([array valueAtIndex:1], 2);
-  XCTAssertEqual([array valueAtIndex:2], 3);
-  XCTAssertEqual([array valueAtIndex:3], 4);
-  XCTAssertThrowsSpecificNamed([array valueAtIndex:4], NSException, NSRangeException);
-  __block NSUInteger idx2 = 0;
-  [array enumerateValuesWithBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
-    XCTAssertEqual(idx, idx2);
-    XCTAssertEqual(value, kValues[idx]);
-    XCTAssertNotEqual(stop, NULL);
-    ++idx2;
-  }];
-  idx2 = 0;
-  [array enumerateValuesWithOptions:NSEnumerationReverse
-                         usingBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
-                           XCTAssertEqual(idx, (3 - idx2));
-                           XCTAssertEqual(value, kValues[idx]);
-                           XCTAssertNotEqual(stop, NULL);
-                           ++idx2;
-                         }];
-  // Stopping the enumeration.
-  idx2 = 0;
-  [array enumerateValuesWithBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
-    XCTAssertEqual(idx, idx2);
-    XCTAssertEqual(value, kValues[idx]);
-    XCTAssertNotEqual(stop, NULL);
-    if (idx2 == 1) *stop = YES;
-    XCTAssertNotEqual(idx, 2U);
-    XCTAssertNotEqual(idx, 3U);
-    ++idx2;
-  }];
-  idx2 = 0;
-  [array enumerateValuesWithOptions:NSEnumerationReverse
-                         usingBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
-                           XCTAssertEqual(idx, (3 - idx2));
-                           XCTAssertEqual(value, kValues[idx]);
-                           XCTAssertNotEqual(stop, NULL);
-                           if (idx2 == 1) *stop = YES;
-                           XCTAssertNotEqual(idx, 1U);
-                           XCTAssertNotEqual(idx, 0U);
-                           ++idx2;
-                         }];
-  // Ensure description doesn't choke.
-  XCTAssertTrue(array.description.length > 10);
-  [array release];
-}
-
-- (void)testEquality {
-  const int32_t kValues1[] = {1, 2, 3};
-  const int32_t kValues2[] = {1, 4, 3};
-  const int32_t kValues3[] = {1, 2, 3, 4};
-  GPBInt32Array *array1 = [[GPBInt32Array alloc] initWithValues:kValues1
-                                                          count:GPBARRAYSIZE(kValues1)];
-  XCTAssertNotNil(array1);
-  GPBInt32Array *array1prime = [[GPBInt32Array alloc] initWithValues:kValues1
-                                                               count:GPBARRAYSIZE(kValues1)];
-  XCTAssertNotNil(array1prime);
-  GPBInt32Array *array2 = [[GPBInt32Array alloc] initWithValues:kValues2
-                                                          count:GPBARRAYSIZE(kValues2)];
-  XCTAssertNotNil(array2);
-  GPBInt32Array *array3 = [[GPBInt32Array alloc] initWithValues:kValues3
-                                                          count:GPBARRAYSIZE(kValues3)];
-  XCTAssertNotNil(array3);
-
-  // Identity
-  XCTAssertTrue([array1 isEqual:array1]);
-  // Wrong type doesn't blow up.
-  XCTAssertFalse([array1 isEqual:@"bogus"]);
-  // 1/1Prime should be different objects, but equal.
-  XCTAssertNotEqual(array1, array1prime);
-  XCTAssertEqualObjects(array1, array1prime);
-  // Equal, so they must have same hash.
-  XCTAssertEqual([array1 hash], [array1prime hash]);
-
-  // 1/2/3 shouldn't be equal.
-  XCTAssertNotEqualObjects(array1, array2);
-  XCTAssertNotEqualObjects(array1, array3);
-  XCTAssertNotEqualObjects(array2, array3);
-
-  [array1 release];
-  [array1prime release];
-  [array2 release];
-  [array3 release];
-}
-
-- (void)testCopy {
-  const int32_t kValues[] = {1, 2, 3, 4};
-  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
-  XCTAssertNotNil(array);
-
-  GPBInt32Array *array2 = [array copy];
-  XCTAssertNotNil(array2);
-
-  // Should be new object but equal.
-  XCTAssertNotEqual(array, array2);
-  XCTAssertEqualObjects(array, array2);
-  [array2 release];
-  [array release];
-}
-
-- (void)testArrayFromArray {
-  const int32_t kValues[] = {1, 2, 3, 4};
-  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
-  XCTAssertNotNil(array);
-
-  GPBInt32Array *array2 = [GPBInt32Array arrayWithValueArray:array];
-  XCTAssertNotNil(array2);
-
-  // Should be new pointer, but equal objects.
-  XCTAssertNotEqual(array, array2);
-  XCTAssertEqualObjects(array, array2);
-  [array release];
-}
-
-- (void)testAdds {
-  GPBInt32Array *array = [GPBInt32Array array];
-  XCTAssertNotNil(array);
-
-  XCTAssertEqual(array.count, 0U);
-  [array addValue:1];
-  XCTAssertEqual(array.count, 1U);
-
-  const int32_t kValues1[] = {2, 3};
-  [array addValues:kValues1 count:GPBARRAYSIZE(kValues1)];
-  XCTAssertEqual(array.count, 3U);
-
-  const int32_t kValues2[] = {4, 1};
-  GPBInt32Array *array2 = [[GPBInt32Array alloc] initWithValues:kValues2
-                                                          count:GPBARRAYSIZE(kValues2)];
-  XCTAssertNotNil(array2);
-  [array addValuesFromArray:array2];
-  XCTAssertEqual(array.count, 5U);
-
-  // Zero/nil inputs do nothing.
-  [array addValues:kValues1 count:0];
-  XCTAssertEqual(array.count, 5U);
-  [array addValues:NULL count:5];
-  XCTAssertEqual(array.count, 5U);
-
-  XCTAssertEqual([array valueAtIndex:0], 1);
-  XCTAssertEqual([array valueAtIndex:1], 2);
-  XCTAssertEqual([array valueAtIndex:2], 3);
-  XCTAssertEqual([array valueAtIndex:3], 4);
-  XCTAssertEqual([array valueAtIndex:4], 1);
-  [array2 release];
-}
-
-- (void)testInsert {
-  const int32_t kValues[] = {1, 2, 3};
-  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
-  XCTAssertNotNil(array);
-  XCTAssertEqual(array.count, 3U);
-
-  // First
-  [array insertValue:4 atIndex:0];
-  XCTAssertEqual(array.count, 4U);
-
-  // Middle
-  [array insertValue:4 atIndex:2];
-  XCTAssertEqual(array.count, 5U);
-
-  // End
-  [array insertValue:4 atIndex:5];
-  XCTAssertEqual(array.count, 6U);
-
-  // Too far.
-  XCTAssertThrowsSpecificNamed([array insertValue:4 atIndex:7], NSException, NSRangeException);
-
-  XCTAssertEqual([array valueAtIndex:0], 4);
-  XCTAssertEqual([array valueAtIndex:1], 1);
-  XCTAssertEqual([array valueAtIndex:2], 4);
-  XCTAssertEqual([array valueAtIndex:3], 2);
-  XCTAssertEqual([array valueAtIndex:4], 3);
-  XCTAssertEqual([array valueAtIndex:5], 4);
-  [array release];
-}
-
-- (void)testRemove {
-  const int32_t kValues[] = {4, 1, 2, 4, 3, 4};
-  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
-  XCTAssertNotNil(array);
-  XCTAssertEqual(array.count, 6U);
-
-  // First
-  [array removeValueAtIndex:0];
-  XCTAssertEqual(array.count, 5U);
-  XCTAssertEqual([array valueAtIndex:0], 1);
-
-  // Middle
-  [array removeValueAtIndex:2];
-  XCTAssertEqual(array.count, 4U);
-  XCTAssertEqual([array valueAtIndex:2], 3);
-
-  // End
-  [array removeValueAtIndex:3];
-  XCTAssertEqual(array.count, 3U);
-
-  XCTAssertEqual([array valueAtIndex:0], 1);
-  XCTAssertEqual([array valueAtIndex:1], 2);
-  XCTAssertEqual([array valueAtIndex:2], 3);
-
-  // Too far.
-  XCTAssertThrowsSpecificNamed([array removeValueAtIndex:3], NSException, NSRangeException);
-
-  [array removeAll];
-  XCTAssertEqual(array.count, 0U);
-  XCTAssertThrowsSpecificNamed([array removeValueAtIndex:0], NSException, NSRangeException);
-  [array release];
-}
-
-- (void)testInplaceMutation {
-  const int32_t kValues[] = {1, 1, 3, 3};
-  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
-  XCTAssertNotNil(array);
-
-  [array replaceValueAtIndex:1 withValue:2];
-  [array replaceValueAtIndex:3 withValue:4];
-  XCTAssertEqual(array.count, 4U);
-  XCTAssertEqual([array valueAtIndex:0], 1);
-  XCTAssertEqual([array valueAtIndex:1], 2);
-  XCTAssertEqual([array valueAtIndex:2], 3);
-  XCTAssertEqual([array valueAtIndex:3], 4);
-
-  XCTAssertThrowsSpecificNamed([array replaceValueAtIndex:4 withValue:4], NSException,
-                               NSRangeException);
-
-  [array exchangeValueAtIndex:1 withValueAtIndex:3];
-  XCTAssertEqual(array.count, 4U);
-  XCTAssertEqual([array valueAtIndex:0], 1);
-  XCTAssertEqual([array valueAtIndex:1], 4);
-  XCTAssertEqual([array valueAtIndex:2], 3);
-  XCTAssertEqual([array valueAtIndex:3], 2);
-
-  [array exchangeValueAtIndex:2 withValueAtIndex:0];
-  XCTAssertEqual(array.count, 4U);
-  XCTAssertEqual([array valueAtIndex:0], 3);
-  XCTAssertEqual([array valueAtIndex:1], 4);
-  XCTAssertEqual([array valueAtIndex:2], 1);
-  XCTAssertEqual([array valueAtIndex:3], 2);
-
-  XCTAssertThrowsSpecificNamed([array exchangeValueAtIndex:4 withValueAtIndex:1], NSException,
-                               NSRangeException);
-  XCTAssertThrowsSpecificNamed([array exchangeValueAtIndex:1 withValueAtIndex:4], NSException,
-                               NSRangeException);
-  [array release];
-}
-
-- (void)testInternalResizing {
-  const int32_t kValues[] = {1, 2, 3, 4};
-  GPBInt32Array *array = [GPBInt32Array arrayWithCapacity:GPBARRAYSIZE(kValues)];
-  XCTAssertNotNil(array);
-  [array addValues:kValues count:GPBARRAYSIZE(kValues)];
-
-  // Add/remove to trigger the intneral buffer to grow/shrink.
-  for (int i = 0; i < 100; ++i) {
-    [array addValues:kValues count:GPBARRAYSIZE(kValues)];
-  }
-  XCTAssertEqual(array.count, 404U);
-  for (int i = 0; i < 100; ++i) {
-    [array removeValueAtIndex:(i * 2)];
-  }
-  XCTAssertEqual(array.count, 304U);
-  for (int i = 0; i < 100; ++i) {
-    [array insertValue:4 atIndex:(i * 3)];
-  }
-  XCTAssertEqual(array.count, 404U);
-  [array removeAll];
-  XCTAssertEqual(array.count, 0U);
-}
-
-@end
-
+// @@protoc_objc_exemplar: Tests/GPBArrayTests.m:array_tests(UInt32)
 #pragma mark - UInt32
 
 @interface GPBUInt32ArrayTests : XCTestCase
@@ -698,6 +376,330 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
   XCTAssertEqual(array.count, 304U);
   for (int i = 0; i < 100; ++i) {
     [array insertValue:14U atIndex:(i * 3)];
+  }
+  XCTAssertEqual(array.count, 404U);
+  [array removeAll];
+  XCTAssertEqual(array.count, 0U);
+}
+
+@end
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: Tests/GPBArrayTests.m:array_tests
+// This block of code is generated, do not edit it directly.
+
+#pragma mark - Int32
+
+@interface GPBInt32ArrayTests : XCTestCase
+@end
+
+@implementation GPBInt32ArrayTests
+
+- (void)testEmpty {
+  GPBInt32Array *array = [[GPBInt32Array alloc] init];
+  XCTAssertNotNil(array);
+  XCTAssertEqual(array.count, 0U);
+  XCTAssertThrowsSpecificNamed([array valueAtIndex:0], NSException, NSRangeException);
+  [array enumerateValuesWithBlock:^(__unused int32_t value, __unused NSUInteger idx,
+                                    __unused BOOL *stop) {
+    XCTFail(@"Shouldn't get here!");
+  }];
+  [array enumerateValuesWithOptions:NSEnumerationReverse
+                         usingBlock:^(__unused int32_t value, __unused NSUInteger idx,
+                                      __unused BOOL *stop) {
+                           XCTFail(@"Shouldn't get here!");
+                         }];
+  [array release];
+}
+
+- (void)testOne {
+  GPBInt32Array *array = [GPBInt32Array arrayWithValue:1];
+  XCTAssertNotNil(array);
+  XCTAssertEqual(array.count, 1U);
+  XCTAssertEqual([array valueAtIndex:0], 1);
+  XCTAssertThrowsSpecificNamed([array valueAtIndex:1], NSException, NSRangeException);
+  [array enumerateValuesWithBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
+    XCTAssertEqual(idx, 0U);
+    XCTAssertEqual(value, 1);
+    XCTAssertNotEqual(stop, NULL);
+  }];
+  [array enumerateValuesWithOptions:NSEnumerationReverse
+                         usingBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
+                           XCTAssertEqual(idx, 0U);
+                           XCTAssertEqual(value, 1);
+                           XCTAssertNotEqual(stop, NULL);
+                         }];
+}
+
+- (void)testBasics {
+  static const int32_t kValues[] = {1, 2, 3, 4};
+  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(array);
+  XCTAssertEqual(array.count, 4U);
+  XCTAssertEqual([array valueAtIndex:0], 1);
+  XCTAssertEqual([array valueAtIndex:1], 2);
+  XCTAssertEqual([array valueAtIndex:2], 3);
+  XCTAssertEqual([array valueAtIndex:3], 4);
+  XCTAssertThrowsSpecificNamed([array valueAtIndex:4], NSException, NSRangeException);
+  __block NSUInteger idx2 = 0;
+  [array enumerateValuesWithBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
+    XCTAssertEqual(idx, idx2);
+    XCTAssertEqual(value, kValues[idx]);
+    XCTAssertNotEqual(stop, NULL);
+    ++idx2;
+  }];
+  idx2 = 0;
+  [array enumerateValuesWithOptions:NSEnumerationReverse
+                         usingBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
+                           XCTAssertEqual(idx, (3 - idx2));
+                           XCTAssertEqual(value, kValues[idx]);
+                           XCTAssertNotEqual(stop, NULL);
+                           ++idx2;
+                         }];
+  // Stopping the enumeration.
+  idx2 = 0;
+  [array enumerateValuesWithBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
+    XCTAssertEqual(idx, idx2);
+    XCTAssertEqual(value, kValues[idx]);
+    XCTAssertNotEqual(stop, NULL);
+    if (idx2 == 1) *stop = YES;
+    XCTAssertNotEqual(idx, 2U);
+    XCTAssertNotEqual(idx, 3U);
+    ++idx2;
+  }];
+  idx2 = 0;
+  [array enumerateValuesWithOptions:NSEnumerationReverse
+                         usingBlock:^(int32_t value, NSUInteger idx, BOOL *stop) {
+                           XCTAssertEqual(idx, (3 - idx2));
+                           XCTAssertEqual(value, kValues[idx]);
+                           XCTAssertNotEqual(stop, NULL);
+                           if (idx2 == 1) *stop = YES;
+                           XCTAssertNotEqual(idx, 1U);
+                           XCTAssertNotEqual(idx, 0U);
+                           ++idx2;
+                         }];
+  // Ensure description doesn't choke.
+  XCTAssertTrue(array.description.length > 10);
+  [array release];
+}
+
+- (void)testEquality {
+  const int32_t kValues1[] = {1, 2, 3};
+  const int32_t kValues2[] = {1, 4, 3};
+  const int32_t kValues3[] = {1, 2, 3, 4};
+  GPBInt32Array *array1 = [[GPBInt32Array alloc] initWithValues:kValues1
+                                                          count:GPBARRAYSIZE(kValues1)];
+  XCTAssertNotNil(array1);
+  GPBInt32Array *array1prime = [[GPBInt32Array alloc] initWithValues:kValues1
+                                                               count:GPBARRAYSIZE(kValues1)];
+  XCTAssertNotNil(array1prime);
+  GPBInt32Array *array2 = [[GPBInt32Array alloc] initWithValues:kValues2
+                                                          count:GPBARRAYSIZE(kValues2)];
+  XCTAssertNotNil(array2);
+  GPBInt32Array *array3 = [[GPBInt32Array alloc] initWithValues:kValues3
+                                                          count:GPBARRAYSIZE(kValues3)];
+  XCTAssertNotNil(array3);
+
+  // Identity
+  XCTAssertTrue([array1 isEqual:array1]);
+  // Wrong type doesn't blow up.
+  XCTAssertFalse([array1 isEqual:@"bogus"]);
+  // 1/1Prime should be different objects, but equal.
+  XCTAssertNotEqual(array1, array1prime);
+  XCTAssertEqualObjects(array1, array1prime);
+  // Equal, so they must have same hash.
+  XCTAssertEqual([array1 hash], [array1prime hash]);
+
+  // 1/2/3 shouldn't be equal.
+  XCTAssertNotEqualObjects(array1, array2);
+  XCTAssertNotEqualObjects(array1, array3);
+  XCTAssertNotEqualObjects(array2, array3);
+
+  [array1 release];
+  [array1prime release];
+  [array2 release];
+  [array3 release];
+}
+
+- (void)testCopy {
+  const int32_t kValues[] = {1, 2, 3, 4};
+  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(array);
+
+  GPBInt32Array *array2 = [array copy];
+  XCTAssertNotNil(array2);
+
+  // Should be new object but equal.
+  XCTAssertNotEqual(array, array2);
+  XCTAssertEqualObjects(array, array2);
+  [array2 release];
+  [array release];
+}
+
+- (void)testArrayFromArray {
+  const int32_t kValues[] = {1, 2, 3, 4};
+  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(array);
+
+  GPBInt32Array *array2 = [GPBInt32Array arrayWithValueArray:array];
+  XCTAssertNotNil(array2);
+
+  // Should be new pointer, but equal objects.
+  XCTAssertNotEqual(array, array2);
+  XCTAssertEqualObjects(array, array2);
+  [array release];
+}
+
+- (void)testAdds {
+  GPBInt32Array *array = [GPBInt32Array array];
+  XCTAssertNotNil(array);
+
+  XCTAssertEqual(array.count, 0U);
+  [array addValue:1];
+  XCTAssertEqual(array.count, 1U);
+
+  const int32_t kValues1[] = {2, 3};
+  [array addValues:kValues1 count:GPBARRAYSIZE(kValues1)];
+  XCTAssertEqual(array.count, 3U);
+
+  const int32_t kValues2[] = {4, 1};
+  GPBInt32Array *array2 = [[GPBInt32Array alloc] initWithValues:kValues2
+                                                          count:GPBARRAYSIZE(kValues2)];
+  XCTAssertNotNil(array2);
+  [array addValuesFromArray:array2];
+  XCTAssertEqual(array.count, 5U);
+
+  // Zero/nil inputs do nothing.
+  [array addValues:kValues1 count:0];
+  XCTAssertEqual(array.count, 5U);
+  [array addValues:NULL count:5];
+  XCTAssertEqual(array.count, 5U);
+
+  XCTAssertEqual([array valueAtIndex:0], 1);
+  XCTAssertEqual([array valueAtIndex:1], 2);
+  XCTAssertEqual([array valueAtIndex:2], 3);
+  XCTAssertEqual([array valueAtIndex:3], 4);
+  XCTAssertEqual([array valueAtIndex:4], 1);
+  [array2 release];
+}
+
+- (void)testInsert {
+  const int32_t kValues[] = {1, 2, 3};
+  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(array);
+  XCTAssertEqual(array.count, 3U);
+
+  // First
+  [array insertValue:4 atIndex:0];
+  XCTAssertEqual(array.count, 4U);
+
+  // Middle
+  [array insertValue:4 atIndex:2];
+  XCTAssertEqual(array.count, 5U);
+
+  // End
+  [array insertValue:4 atIndex:5];
+  XCTAssertEqual(array.count, 6U);
+
+  // Too far.
+  XCTAssertThrowsSpecificNamed([array insertValue:4 atIndex:7], NSException, NSRangeException);
+
+  XCTAssertEqual([array valueAtIndex:0], 4);
+  XCTAssertEqual([array valueAtIndex:1], 1);
+  XCTAssertEqual([array valueAtIndex:2], 4);
+  XCTAssertEqual([array valueAtIndex:3], 2);
+  XCTAssertEqual([array valueAtIndex:4], 3);
+  XCTAssertEqual([array valueAtIndex:5], 4);
+  [array release];
+}
+
+- (void)testRemove {
+  const int32_t kValues[] = {4, 1, 2, 4, 3, 4};
+  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(array);
+  XCTAssertEqual(array.count, 6U);
+
+  // First
+  [array removeValueAtIndex:0];
+  XCTAssertEqual(array.count, 5U);
+  XCTAssertEqual([array valueAtIndex:0], 1);
+
+  // Middle
+  [array removeValueAtIndex:2];
+  XCTAssertEqual(array.count, 4U);
+  XCTAssertEqual([array valueAtIndex:2], 3);
+
+  // End
+  [array removeValueAtIndex:3];
+  XCTAssertEqual(array.count, 3U);
+
+  XCTAssertEqual([array valueAtIndex:0], 1);
+  XCTAssertEqual([array valueAtIndex:1], 2);
+  XCTAssertEqual([array valueAtIndex:2], 3);
+
+  // Too far.
+  XCTAssertThrowsSpecificNamed([array removeValueAtIndex:3], NSException, NSRangeException);
+
+  [array removeAll];
+  XCTAssertEqual(array.count, 0U);
+  XCTAssertThrowsSpecificNamed([array removeValueAtIndex:0], NSException, NSRangeException);
+  [array release];
+}
+
+- (void)testInplaceMutation {
+  const int32_t kValues[] = {1, 1, 3, 3};
+  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kValues count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(array);
+
+  [array replaceValueAtIndex:1 withValue:2];
+  [array replaceValueAtIndex:3 withValue:4];
+  XCTAssertEqual(array.count, 4U);
+  XCTAssertEqual([array valueAtIndex:0], 1);
+  XCTAssertEqual([array valueAtIndex:1], 2);
+  XCTAssertEqual([array valueAtIndex:2], 3);
+  XCTAssertEqual([array valueAtIndex:3], 4);
+
+  XCTAssertThrowsSpecificNamed([array replaceValueAtIndex:4 withValue:4], NSException,
+                               NSRangeException);
+
+  [array exchangeValueAtIndex:1 withValueAtIndex:3];
+  XCTAssertEqual(array.count, 4U);
+  XCTAssertEqual([array valueAtIndex:0], 1);
+  XCTAssertEqual([array valueAtIndex:1], 4);
+  XCTAssertEqual([array valueAtIndex:2], 3);
+  XCTAssertEqual([array valueAtIndex:3], 2);
+
+  [array exchangeValueAtIndex:2 withValueAtIndex:0];
+  XCTAssertEqual(array.count, 4U);
+  XCTAssertEqual([array valueAtIndex:0], 3);
+  XCTAssertEqual([array valueAtIndex:1], 4);
+  XCTAssertEqual([array valueAtIndex:2], 1);
+  XCTAssertEqual([array valueAtIndex:3], 2);
+
+  XCTAssertThrowsSpecificNamed([array exchangeValueAtIndex:4 withValueAtIndex:1], NSException,
+                               NSRangeException);
+  XCTAssertThrowsSpecificNamed([array exchangeValueAtIndex:1 withValueAtIndex:4], NSException,
+                               NSRangeException);
+  [array release];
+}
+
+- (void)testInternalResizing {
+  const int32_t kValues[] = {1, 2, 3, 4};
+  GPBInt32Array *array = [GPBInt32Array arrayWithCapacity:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(array);
+  [array addValues:kValues count:GPBARRAYSIZE(kValues)];
+
+  // Add/remove to trigger the intneral buffer to grow/shrink.
+  for (int i = 0; i < 100; ++i) {
+    [array addValues:kValues count:GPBARRAYSIZE(kValues)];
+  }
+  XCTAssertEqual(array.count, 404U);
+  for (int i = 0; i < 100; ++i) {
+    [array removeValueAtIndex:(i * 2)];
+  }
+  XCTAssertEqual(array.count, 304U);
+  for (int i = 0; i < 100; ++i) {
+    [array insertValue:4 atIndex:(i * 3)];
   }
   XCTAssertEqual(array.count, 404U);
   [array removeAll];

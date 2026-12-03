@@ -1558,7 +1558,13 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
     }
     uint32_t fieldNumber = GPBFieldNumber(field);
     switch (GPBGetFieldDataType(field)) {
-        // @@protoc_objc_autogen: GPBMessage.m:write_single_field_cases
+        // @@protoc_objc_exemplar: GPBMessage.m:write_single_pod_cases(Fixed64)
+      case GPBDataTypeFixed64:
+        [output writeFixed64:fieldNumber value:GPBGetMessageUInt64Field(self, field)];
+        break;
+        // @@protoc_objc_exemplar_end
+
+        // @@protoc_objc_autogen: GPBMessage.m:write_single_pod_cases
         // This block of code is generated, do not edit it directly.
 
       case GPBDataTypeBool:
@@ -1575,10 +1581,6 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
 
       case GPBDataTypeFloat:
         [output writeFloat:fieldNumber value:GPBGetMessageFloatField(self, field)];
-        break;
-
-      case GPBDataTypeFixed64:
-        [output writeFixed64:fieldNumber value:GPBGetMessageUInt64Field(self, field)];
         break;
 
       case GPBDataTypeSFixed64:
@@ -1616,12 +1618,18 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
       case GPBDataTypeEnum:
         [output writeEnum:fieldNumber value:GPBGetMessageInt32Field(self, field)];
         break;
+        // @@protoc_objc_autogen_end
 
+        // @@protoc_objc_exemplar: GPBMessage.m:write_single_object_cases(Bytes)
       case GPBDataTypeBytes:
         // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
         // again.
         [output writeBytes:fieldNumber value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
         break;
+        // @@protoc_objc_exemplar_end
+
+        // @@protoc_objc_autogen: GPBMessage.m:write_single_object_cases
+        // This block of code is generated, do not edit it directly.
 
       case GPBDataTypeString:
         // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
@@ -1645,7 +1653,16 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
   } else if (fieldType == GPBFieldTypeRepeated) {
     uint32_t fieldNumber = GPBFieldNumber(field);
     switch (GPBGetFieldDataType(field)) {
-        // @@protoc_objc_autogen: GPBMessage.m:write_repeated_field_cases
+        // @@protoc_objc_exemplar: GPBMessage.m:write_repeated_pod_cases(Fixed64)
+      case GPBDataTypeFixed64: {
+        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
+        GPBUInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        [output writeFixed64Array:fieldNumber values:array tag:tag];
+        break;
+      }
+        // @@protoc_objc_exemplar_end
+
+        // @@protoc_objc_autogen: GPBMessage.m:write_repeated_pod_cases
         // This block of code is generated, do not edit it directly.
 
       case GPBDataTypeBool: {
@@ -1673,13 +1690,6 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
         GPBFloatArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeFloatArray:fieldNumber values:array tag:tag];
-        break;
-      }
-
-      case GPBDataTypeFixed64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [output writeFixed64Array:fieldNumber values:array tag:tag];
         break;
       }
 
@@ -1745,12 +1755,18 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
         [output writeEnumArray:fieldNumber values:array tag:tag];
         break;
       }
+        // @@protoc_objc_autogen_end
 
+        // @@protoc_objc_exemplar: GPBMessage.m:write_repeated_object_cases(Bytes)
       case GPBDataTypeBytes: {
         NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeBytesArray:fieldNumber values:array];
         break;
       }
+        // @@protoc_objc_exemplar_end
+
+        // @@protoc_objc_autogen: GPBMessage.m:write_repeated_object_cases
+        // This block of code is generated, do not edit it directly.
 
       case GPBDataTypeString: {
         NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
