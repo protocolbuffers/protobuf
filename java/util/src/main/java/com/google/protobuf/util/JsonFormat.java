@@ -22,6 +22,7 @@ import com.google.protobuf.Any;
 import com.google.protobuf.BoolValue;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
+import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.EnumDescriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
@@ -36,6 +37,7 @@ import com.google.protobuf.FloatValue;
 import com.google.protobuf.Int32Value;
 import com.google.protobuf.Int64Value;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.InvalidProtocolBufferException.RecursionLimitExceededException;
 import com.google.protobuf.ListValue;
 import com.google.protobuf.ListValueOrBuilder;
 import com.google.protobuf.Message;
@@ -463,8 +465,16 @@ public class JsonFormat {
           recursionLimit);
     }
 
-    // For testing only.
-    Printer usingRecursionLimit(int recursionLimit) {
+    /**
+     * Creates a new {@link Printer} configured with the given maximum recursion depth. The new
+     * Printer clones all other configurations from the current {@link Printer}.
+     *
+     * @throws IllegalArgumentException if {@code recursionLimit < 1}
+     */
+    public Printer usingRecursionLimit(int recursionLimit) {
+      if (recursionLimit < 1) {
+        throw new IllegalArgumentException("recursionLimit must be >= 1.");
+      }
       return new Printer(
           registry,
           oldRegistry,
@@ -483,7 +493,8 @@ public class JsonFormat {
      * Converts a protobuf message to the ProtoJSON format.
      *
      * @throws InvalidProtocolBufferException if the message contains Any types that can't be
-     *     resolved or exceeds the recursion limit
+     *     resolved
+     * @throws RecursionLimitExceededException if the message exceeds the recursion limit
      * @throws IOException if writing to the output fails
      */
     public void appendTo(MessageOrBuilder message, Appendable output) throws IOException {
@@ -508,6 +519,10 @@ public class JsonFormat {
     /**
      * Converts a protobuf message to the ProtoJSON format. Throws exceptions if there are unknown
      * Any types in the message or if the message exceeds the recursion limit.
+     *
+     * @throws InvalidProtocolBufferException if the message contains Any types that can't be
+     *     resolved
+     * @throws RecursionLimitExceededException if the message exceeds the recursion limit
      */
     public String print(MessageOrBuilder message) throws InvalidProtocolBufferException {
       try {
@@ -1100,13 +1115,19 @@ public class JsonFormat {
      * increments the current depth. Callers must decrement {@code currentDepth} in a {@code
      * finally} block once the nested value has been printed.
      */
-    private void enterNestedMessage() throws InvalidProtocolBufferException {
+    private void enterNestedMessage() throws RecursionLimitExceededException {
       if (currentDepth >= recursionLimit) {
-        throw new InvalidProtocolBufferException(
-            "Hit recursion limit while printing JSON: the message is nested more than "
-                + recursionLimit);
+        throw recursionLimitExceeded();
       }
       ++currentDepth;
+    }
+
+    private RecursionLimitExceededException recursionLimitExceeded() {
+      return new RecursionLimitExceededException(
+          "Hit recursion limit while printing JSON: the message is nested more than "
+              + recursionLimit
+              + " levels deep. Use JsonFormat.Printer.usingRecursionLimit() to raise the"
+              + " limit.");
     }
 
     /** Prints google.protobuf.Any */
@@ -1137,10 +1158,15 @@ public class JsonFormat {
       enterNestedMessage();
       try {
         ByteString content = (ByteString) message.getField(valueField);
+        // Unpack Any.value with the depth budget left, so nesting inside the payload counts
+        // against the printer's limit instead of the binary parser's default.
+        CodedInputStream input = content.newCodedInput();
+        input.setRecursionLimit(recursionLimit - currentDepth);
         Message contentMessage =
             DynamicMessage.getDefaultInstance(type)
                 .getParserForType()
-                .parseFrom(content, extensionRegistry);
+                .parseFrom(input, extensionRegistry);
+        input.checkLastTagWas(0);
         WellKnownTypePrinter printer = wellKnownTypePrinters.get(getTypeName(typeUrl));
         if (printer != null) {
           // If the type is one of the well-known types, we use a special
