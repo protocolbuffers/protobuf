@@ -2244,14 +2244,9 @@ void MessageGenerator::GenerateClassMethods(io::Printer* p) {
               }},
              {"class_data", [&] { GenerateClassData(p); }}},
             R"cc(
-#if defined(PROTOBUF_CUSTOM_VTABLE)
               $Msg$::$Msg$() : Super_(&$globals$.class_data) {}
               $Msg$::$Msg$($pb$::Arena* $nullable$ arena)
                   : Super_(arena, &$globals$.class_data) {}
-#else   // PROTOBUF_CUSTOM_VTABLE
-              $Msg$::$Msg$() : Super_() {}
-              $Msg$::$Msg$($pb$::Arena* $nullable$ arena) : Super_(arena) {}
-#endif  // PROTOBUF_CUSTOM_VTABLE
               $annotate_accessors$;
               $verify$;
               $class_data$;
@@ -2847,12 +2842,7 @@ void MessageGenerator::GenerateConstexprConstructor(io::Printer* p) {
       template <typename>
       constexpr $Msg$::$Msg$(::_pbi::ConstantInitialized,
                              const ::_pbi::ClassData* $nonnull$ class_data)
-          : Super_(
-#if defined(PROTOBUF_CUSTOM_VTABLE)
-                class_data
-#endif  // PROTOBUF_CUSTOM_VTABLE
-            ) {
-      }
+          : Super_(class_data) {}
     )cc");
     return;
   }
@@ -2876,13 +2866,8 @@ void MessageGenerator::GenerateConstexprConstructor(io::Printer* p) {
         template <typename>
         constexpr $Msg$::$Msg$(::_pbi::ConstantInitialized,
                                const ::_pbi::ClassData* $nonnull$ class_data)
-            : Super_(
-#if defined(PROTOBUF_CUSTOM_VTABLE)
-                  class_data
-#endif  // PROTOBUF_CUSTOM_VTABLE
-                  ),
-              _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {
-        }
+            : Super_(class_data),
+              _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
       )cc");
 }
 
@@ -3101,12 +3086,7 @@ void MessageGenerator::GenerateArenaEnabledCopyConstructor(io::Printer* p) {
                 $pb$::Arena* $nullable$ arena,
                 //~ force alignment
                 const $Msg$& from)
-#if defined(PROTOBUF_CUSTOM_VTABLE)
                 : Super_(arena, &$globals$.class_data) {
-
-#else   // PROTOBUF_CUSTOM_VTABLE
-                : Super_(arena) {
-#endif  // PROTOBUF_CUSTOM_VTABLE
               $Msg$& this_ [[maybe_unused]] = *this;
               _internal_metadata_.MergeFrom<$unknown_fields_type$>(
                   from._internal_metadata_);
@@ -3143,11 +3123,7 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
       },
       R"cc(
         $Msg$::$Msg$($pb$::Arena* $nullable$ arena)
-#if defined(PROTOBUF_CUSTOM_VTABLE)
             : Super_(arena, &$globals$.class_data) {
-#else   // PROTOBUF_CUSTOM_VTABLE
-            : Super_(arena) {
-#endif  // PROTOBUF_CUSTOM_VTABLE
           $ctor_body$;
           // @@protoc_insertion_point(arena_constructor:$full_name$)
         }
@@ -3172,12 +3148,7 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
       $Msg$::$Msg$(
           //~ Force alignment
           $pb$::Arena* $nullable$ arena, const $Msg$& from)
-#if defined(PROTOBUF_CUSTOM_VTABLE)
-          : Super_(arena, &$globals$.class_data),
-#else   // PROTOBUF_CUSTOM_VTABLE
-          : Super_(arena),
-#endif  // PROTOBUF_CUSTOM_VTABLE
-            _impl_(from._impl_) {
+          : Super_(arena, &$globals$.class_data), _impl_(from._impl_) {
         _internal_metadata_.MergeFrom<$unknown_fields_type$>(
             from._internal_metadata_);
       }
