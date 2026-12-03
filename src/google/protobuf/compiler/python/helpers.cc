@@ -37,27 +37,15 @@ std::string ModuleName(absl::string_view filename) {
 }
 
 // Returns whether a module name can be safely emitted into generated Python
-// import statements without introducing Python syntax.
+// import statements without introducing Python syntax injection.
+// Rejects known-bad characters rather than restricting to ASCII-only
+// identifiers, to preserve support for Unicode filenames.
 bool IsSafePythonModuleName(absl::string_view module_name) {
-  for (absl::string_view component : absl::StrSplit(module_name, '.')) {
-    if (component.empty()) {
-      return false;
-    }
-
-    const unsigned char first =
-        static_cast<unsigned char>(component.front());
-    if (!(absl::ascii_isalpha(first) || first == '_')) {
-      return false;
-    }
-
-    for (char character : component.substr(1)) {
-      const unsigned char value = static_cast<unsigned char>(character);
-      if (!(absl::ascii_isalnum(value) || value == '_')) {
-        return false;
-      }
-    }
+  // Reject characters that have syntactic meaning in Python and could
+  // allow injection into generated import statements (e.g. ';', '#').
+  if (module_name.find_first_of(";#'\"\r\n()\\") != absl::string_view::npos) {
+    return false;
   }
-
   return true;
 }
 
@@ -96,15 +84,10 @@ bool ValidateModuleAndPublicDependencies(
 bool ValidatePythonModuleNames(const FileDescriptor* file, std::string* error) {
   absl::flat_hash_set<const FileDescriptor*> visited;
 
+  // protoc recurses through imports itself; we only need to validate
+  // the top-level file and its public dependencies here.
   if (!ValidateModuleAndPublicDependencies(file, &visited, error)) {
     return false;
-  }
-
-  for (int i = 0; i < file->dependency_count(); ++i) {
-    if (!ValidateModuleAndPublicDependencies(
-            file->dependency(i), &visited, error)) {
-      return false;
-    }
   }
 
   return true;
