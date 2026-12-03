@@ -1289,7 +1289,7 @@ TEST_F(MicroStringTest, MemoryUsageComparison) {
         micro_str_used, arena_str_used);
   };
   for (size_t i = 1; i < input.size(); ++i) {
-    absl::string_view this_input(input.data(), i);
+    absl::string_view this_input = absl::string_view(input).substr(0, i);
     micro_str.Set(this_input, arena_message());
     arena_str.Set(this_input, arena_message());
 
