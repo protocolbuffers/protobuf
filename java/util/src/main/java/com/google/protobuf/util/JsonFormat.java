@@ -2251,12 +2251,12 @@ public class JsonFormat {
       } else if (json instanceof JsonObject) {
         FieldDescriptor field = type.findFieldByName("struct_value");
         Message.Builder structBuilder = builder.newBuilderForField(field);
-        merge(json, structBuilder);
+        mergeStruct(json, structBuilder);
         builder.setField(field, structBuilder.build());
       } else if (json instanceof JsonArray) {
         FieldDescriptor field = type.findFieldByName("list_value");
         Message.Builder listBuilder = builder.newBuilderForField(field);
-        merge(json, listBuilder);
+        mergeListValue(json, listBuilder);
         builder.setField(field, listBuilder.build());
       } else if (json instanceof JsonNull) {
         builder.setField(
