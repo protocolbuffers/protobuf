@@ -579,7 +579,8 @@ static int AssignItem(PyObject* pself, Py_ssize_t index_zd, PyObject* arg) {
                                          py_index.get());
   }
 
-  if (PySequence_Check(arg) && !(PyBytes_Check(arg) || PyUnicode_Check(arg))) {
+  if (PySequence_Check(arg) && !(PyBytes_Check(arg) || PyUnicode_Check(arg) ||
+                                 PyMemoryView_Check(arg))) {
     PyErr_SetString(PyExc_TypeError, "Value must be scalar");
     return -1;
   }
