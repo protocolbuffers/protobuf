@@ -712,7 +712,7 @@ public final class Descriptors {
         EnumDescriptor[] enums,
         FileDescriptorProto proto)
         throws DescriptorValidationException {
-      this.tables = new FileDescriptorTables(new FileDescriptor[0], true);
+      this.tables = FileDescriptorTables.EMPTY;
       this.proto = proto;
       this.dependencies = new FileDescriptor[0];
       this.publicDependencies = new FileDescriptor[0];
@@ -725,7 +725,7 @@ public final class Descriptors {
 
       placeholder = true;
 
-      tables.addPackage(packageName, this);
+      FileDescriptorTables.validatePackageName(packageName, this);
     }
 
     /** Create a placeholder FileDescriptor for a message Descriptor. */
@@ -3363,11 +3363,20 @@ public final class Descriptors {
       ALL_SYMBOLS
     }
 
+    static final FileDescriptorTables EMPTY = new FileDescriptorTables();
+
+    private FileDescriptorTables() {
+      this.dependencies = Collections.emptySet();
+      this.allowUnknownDependencies = false;
+      this.descriptorsByName = Collections.emptyMap();
+    }
+
     FileDescriptorTables(final FileDescriptor[] dependencies, boolean allowUnknownDependencies) {
       this.dependencies =
           Collections.newSetFromMap(
               new IdentityHashMap<FileDescriptor, Boolean>(dependencies.length));
       this.allowUnknownDependencies = allowUnknownDependencies;
+      this.descriptorsByName = new HashMap<>();
 
       for (Descriptors.FileDescriptor dependency : dependencies) {
         this.dependencies.add(dependency);
@@ -3407,7 +3416,7 @@ public final class Descriptors {
     private final Set<FileDescriptor> dependencies;
     private final boolean allowUnknownDependencies;
 
-    private final Map<String, GenericDescriptor> descriptorsByName = new HashMap<>();
+    private final Map<String, GenericDescriptor> descriptorsByName;
 
     /** Find a generic descriptor by fully-qualified name. */
     GenericDescriptor findSymbol(final String fullName) {
@@ -3550,9 +3559,6 @@ public final class Descriptors {
           } else {
             result = new Descriptor(fullname);
           }
-          // Add the placeholder file as a dependency so we can find the
-          // placeholder symbol when resolving other references.
-          this.dependencies.add(result.getFile());
           return result;
         } else {
           throw new DescriptorValidationException(relativeTo, '\"' + name + "\" is not defined.");
@@ -3650,6 +3656,12 @@ public final class Descriptors {
      */
     void addPackage(final String fullName, final FileDescriptor file)
         throws DescriptorValidationException {
+      validatePackageName(fullName, file);
+      addPackageInternal(fullName, file);
+    }
+
+    static void validatePackageName(final String fullName, final FileDescriptor file)
+        throws DescriptorValidationException {
       if (fullName.length() > MAX_PACKAGE_NAME_LENGTH) {
         throw new DescriptorValidationException(
             file,
@@ -3667,7 +3679,6 @@ public final class Descriptors {
                   + " periods).");
         }
       }
-      addPackageInternal(fullName, file);
     }
 
     private void addPackageInternal(final String fullName, final FileDescriptor file)

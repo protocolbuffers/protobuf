@@ -1098,6 +1098,78 @@ public class DescriptorsTest {
     }
 
     @Test
+    public void testPlaceholderDoesNotShadowRealDependency() throws Exception {
+      FileDescriptor barFile =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("bar.proto")
+                  .addMessageType(
+                      DescriptorProto.newBuilder()
+                          .setName("Bar")
+                          .addNestedType(DescriptorProto.newBuilder().setName("Qux")))
+                  .build(),
+              new FileDescriptor[0]);
+      FileDescriptorProto fooProto =
+          FileDescriptorProto.newBuilder()
+              .setName("foo.proto")
+              .setPackage("pkg")
+              .addDependency("bar.proto")
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Foo")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setTypeName(".pkg.Bar.Baz")
+                              .setName("baz")
+                              .setNumber(1))
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setTypeName("Bar.Qux")
+                              .setName("qux")
+                              .setNumber(2)))
+              .build();
+
+      FileDescriptor foo = FileDescriptor.buildFrom(fooProto, new FileDescriptor[] {barFile}, true);
+      Descriptor fooMsg = foo.findMessageTypeByName("Foo");
+      assertThat(fooMsg.findFieldByName("baz").getMessageType().isPlaceholder()).isTrue();
+      assertThat(fooMsg.findFieldByName("qux").getMessageType())
+          .isSameInstanceAs(barFile.findMessageTypeByName("Bar").findNestedTypeByName("Qux"));
+    }
+
+    @Test
+    public void testManyUnknownDependencies() throws Exception {
+      DescriptorProto.Builder msg = DescriptorProto.newBuilder().setName("Foo");
+      for (int i = 1; i <= 5000; i++) {
+        FieldDescriptorProto.Builder field =
+            FieldDescriptorProto.newBuilder()
+                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                .setTypeName(i % 2 == 0 ? "Missing" : "Missing" + i)
+                .setName("f" + i)
+                .setNumber(i);
+        if (i % 3 == 0) {
+          field.setType(FieldDescriptorProto.Type.TYPE_ENUM);
+        }
+        msg.addField(field);
+      }
+      FileDescriptorProto fooProto =
+          FileDescriptorProto.newBuilder()
+              .setName("foo.proto")
+              .setPackage(dottedPackage(64))
+              .addMessageType(msg)
+              .build();
+
+      FileDescriptor foo = FileDescriptor.buildFrom(fooProto, new FileDescriptor[0], true);
+      Descriptor fooMsg = foo.findMessageTypeByName("Foo");
+      assertThat(fooMsg.getFields()).hasSize(5000);
+      Descriptor msgPlaceholder = fooMsg.findFieldByName("f1").getMessageType();
+      assertThat(msgPlaceholder.isPlaceholder()).isTrue();
+      assertThat(msgPlaceholder.getFile().findMessageTypeByName("Missing1")).isNull();
+      assertThat(fooMsg.findFieldByName("f3").getEnumType().isPlaceholder()).isTrue();
+    }
+
+    @Test
     public void testHiddenDependency() throws Exception {
       FileDescriptorProto barProto =
           FileDescriptorProto.newBuilder()
