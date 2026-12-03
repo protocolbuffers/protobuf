@@ -496,13 +496,14 @@ where
     fn merge_from(&mut self, src: impl AsView<Proxied = Self::Proxied>) {
         // SAFETY: self and src are both valid `T`s.
         unsafe {
-            if !upb_Message_MergeFrom(
+            if upb_Message_MergeFrom(
                 self.get_ptr(Private).raw(),
                 src.as_view().get_ptr(Private).raw(),
                 <Self::Proxied as AssociatedMiniTable>::mini_table(),
-                generated_extension_registry().as_ptr(),
+                /* options= */ 0,
                 self.get_arena(Private).raw(),
-            ) {
+            ) != MergeStatus::Ok
+            {
                 merge_from_failed();
             }
         }

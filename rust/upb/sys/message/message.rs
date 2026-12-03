@@ -21,6 +21,18 @@ use sys::opaque_pointee::opaque_pointee;
 opaque_pointee!(upb_Message);
 pub type RawMessage = NonNull<upb_Message>;
 
+// LINT.IfChange(merge_status)
+#[repr(C)]
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+#[allow(unused)] // C struct values used in FFI.
+pub enum MergeStatus {
+    Ok = 0,
+    OutOfMemory = 1,
+    MaxDepthExceeded = 3,
+    SelfMerge = 10,
+}
+// LINT.ThenChange()
+
 unsafe extern "C" {
     /// # Safety
     /// - `mini_table` and `arena` must be valid to deref
@@ -209,16 +221,15 @@ unsafe extern "C" {
 
     /// # Safety
     /// - `dst`, `src`, `mini_table` and `arena` must be valid to deref
-    /// - `extreg` must be valid to deref or nullptr
     /// - `mini_table` must be the MiniTable associated with both `dst` and
     ///   `src`
     pub fn upb_Message_MergeFrom(
         dst: RawMessage,
         src: RawMessage,
         mini_table: RawMiniTable,
-        extreg: *const upb_ExtensionRegistry,
+        options: i32,
         arena: RawArena,
-    ) -> bool;
+    ) -> MergeStatus;
 
     /// # Safety
     /// - `m` and `f` must be valid to deref
