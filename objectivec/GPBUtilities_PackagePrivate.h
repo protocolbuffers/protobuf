@@ -179,15 +179,23 @@ GPB_INLINE BOOL GPBGetHasIvarField(GPBMessage *self, GPBFieldDescriptor *field) 
 
 #pragma clang diagnostic pop
 
+// @@protoc_objc_exemplar: GPBUtilities_PackagePrivate.h:ivar_set_decls(Bool)
+void GPBSetBoolIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, BOOL value);
+// @@protoc_objc_exemplar_end
+
 // @@protoc_objc_autogen: GPBUtilities_PackagePrivate.h:ivar_set_decls
 // This block of code is generated, do not edit it directly.
 
-void GPBSetBoolIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, BOOL value);
 void GPBSetInt32IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, int32_t value);
+
 void GPBSetUInt32IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, uint32_t value);
+
 void GPBSetInt64IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, int64_t value);
+
 void GPBSetUInt64IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, uint64_t value);
+
 void GPBSetFloatIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, float value);
+
 void GPBSetDoubleIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, double value);
 // @@protoc_objc_autogen_end
 

@@ -70,9 +70,7 @@ void GPBClearOneof(GPBMessage *self, GPBOneofDescriptor *oneof);
 
 // Single Fields
 
-// @@protoc_objc_autogen: GPBUtilities.h:accessors
-// This block of code is generated, do not edit it directly.
-
+// @@protoc_objc_exemplar: GPBUtilities.h:object_accessors(Bytes)
 /**
  * Gets the value of a bytes field.
  *
@@ -89,6 +87,10 @@ NSData *GPBGetMessageBytesField(GPBMessage *self, GPBFieldDescriptor *field);
  * @param value The to set in the field.
  **/
 void GPBSetMessageBytesField(GPBMessage *self, GPBFieldDescriptor *field, NSData *value);
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBUtilities.h:object_accessors
+// This block of code is generated, do not edit it directly.
 
 /**
  * Gets the value of a string field.
@@ -140,7 +142,9 @@ GPBMessage *GPBGetMessageGroupField(GPBMessage *self, GPBFieldDescriptor *field)
  * @param value The to set in the field.
  **/
 void GPBSetMessageGroupField(GPBMessage *self, GPBFieldDescriptor *field, GPBMessage *value);
+// @@protoc_objc_autogen_end
 
+// @@protoc_objc_exemplar: GPBUtilities.h:pod_accessors(Bool)
 /**
  * Gets the value of a bool field.
  *
@@ -157,6 +161,10 @@ BOOL GPBGetMessageBoolField(GPBMessage *self, GPBFieldDescriptor *field);
  * @param value The to set in the field.
  **/
 void GPBSetMessageBoolField(GPBMessage *self, GPBFieldDescriptor *field, BOOL value);
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBUtilities.h:pod_accessors
+// This block of code is generated, do not edit it directly.
 
 /**
  * Gets the value of an int32 field.

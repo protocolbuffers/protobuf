@@ -588,9 +588,7 @@ void GPBSetBoolIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field,
   GPBBecomeVisibleToAutocreator(self);
 }
 
-// @@protoc_objc_autogen: GPBUtilities.m:ivar_pod_accessors
-// This block of code is generated, do not edit it directly.
-
+// @@protoc_objc_exemplar: GPBUtilities.m:ivar_pod_accessors(Int32)
 int32_t GPBGetMessageInt32Field(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
@@ -642,6 +640,10 @@ void GPBSetInt32IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBUtilities.m:ivar_pod_accessors
+// This block of code is generated, do not edit it directly.
 
 uint32_t GPBGetMessageUInt32Field(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
@@ -908,9 +910,6 @@ void GPBSetDoubleIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *fiel
 
 // Aliases are function calls that are virtually the same.
 
-// @@protoc_objc_autogen: GPBUtilities.m:ivar_alias_accessors
-// This block of code is generated, do not edit it directly.
-
 // Only exists for public api, no core code should use this.
 NSString *GPBGetMessageStringField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
@@ -1002,7 +1001,6 @@ void GPBSetMessageGroupField(GPBMessage *self, GPBFieldDescriptor *field, GPBMes
 #endif
   GPBSetObjectIvarWithFieldPrivate(self, field, value);
 }
-// @@protoc_objc_autogen_end
 
 // GPBGetMessageRepeatedField is defined in GPBMessage.m
 
