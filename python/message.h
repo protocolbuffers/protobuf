@@ -34,6 +34,11 @@ bool PyUpb_Message_SetConcreteSubobj(PyObject* _self, const upb_FieldDef* f,
 PyObject* PyUpb_Message_Get(PyObject* pool, upb_Message* u_msg,
                             const upb_MessageDef* m, PyObject* arena);
 
+// Like PyUpb_Message_Get(), but takes the message class `cls` (borrowed)
+// instead of looking it up in the pool.
+PyObject* PyUpb_Message_GetWithClass(PyObject* cls, upb_Message* u_msg,
+                                     PyObject* arena);
+
 // Verifies that a Python object is a message.  Sets a TypeError exception and
 // returns false on failure.
 bool PyUpb_Message_Verify(PyObject* self);
@@ -54,6 +59,11 @@ PyUpb_ModuleState* PyUpb_Message_GetModuleState(PyObject* self);
 // `parent`.
 PyObject* PyUpb_MessageMeta_GetSubClass(PyObject* parent,
                                         const upb_FieldDef* f);
+
+// Returns a new reference to the Python class for sub-message field `f` of
+// message class `cls`. This is cached on `cls`, so it is cheap after the first
+// call for a given field.
+PyObject* PyUpb_MessageMeta_GetFieldClass(PyObject* cls, const upb_FieldDef* f);
 
 // Returns the `upb_MessageDef` for a given Message.
 const upb_MessageDef* PyUpb_Message_GetMsgdef(PyObject* self);
