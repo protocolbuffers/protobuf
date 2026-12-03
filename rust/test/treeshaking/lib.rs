@@ -7,7 +7,8 @@
 
 use treeshaking_rust_proto::UsedMessage;
 
-fn main() {
+/// Exercises `UsedMessage` to test protobuf Rust message-level treeshaking.
+pub fn treeshaking_run() {
     let mut msg = UsedMessage::new();
     msg.set_id(42);
     println!("Used ID: {}", msg.id());

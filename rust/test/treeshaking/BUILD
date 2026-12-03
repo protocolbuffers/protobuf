@@ -9,6 +9,17 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_applicable_licenses = ["//:license"])
 
+exports_files(
+    [
+        "lib.rs",
+        "main.rs",
+    ],
+    visibility = [
+        "//rust/test/treeshaking/base:__pkg__",
+        "//rust/test/treeshaking/test:__pkg__",
+    ],
+)
+
 config_setting(
     name = "android",
     constraint_values = ["@platforms//os:android"],
