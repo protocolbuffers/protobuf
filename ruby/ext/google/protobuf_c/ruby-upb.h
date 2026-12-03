@@ -19504,6 +19504,53 @@ UPB_NODISCARD UPB_API bool upb_Message_ShallowCopy(upb_Message* dst,
 
 #endif  // UPB_MESSAGE_COPY_H_
 
+#ifndef UPB_MESSAGE_INTERNAL_COPY_H_
+#define UPB_MESSAGE_INTERNAL_COPY_H_
+
+
+// Must be last.
+
+// Depth-limited deep clones that report why they failed, for use within this
+// library (currently by upb_Message_MergeFrom()). They may move to the public
+// API (copy.h) later.
+//
+// On success, they return the clone and set `*status` to kUpb_ErrorCode_Ok. On
+// failure, they return NULL and set `*status` to
+// kUpb_ErrorCode_MaxDepthExceeded or kUpb_ErrorCode_OutOfMemory. Any partial
+// allocations remain in `arena`.
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Like upb_Message_DeepCloneWithMaxDepth(): `msg` itself is at depth 0, and at
+// most `max_depth` levels of nested submessages may appear beneath it. A
+// negative `max_depth` fails with kUpb_ErrorCode_MaxDepthExceeded.
+UPB_NODISCARD upb_Message* UPB_PRIVATE(_upb_Message_DeepCloneWithStatus)(
+    const upb_Message* msg, const upb_MiniTable* m, upb_Arena* arena,
+    int max_depth, upb_ErrorCode* status);
+
+// Like upb_Array_DeepClone() and upb_Map_DeepClone(), but at most `max_depth`
+// levels of submessages may appear in the clone, where message elements (or
+// map values) are at depth 1. So a `max_depth` of 0 allows no message elements
+// at all, while any number of scalar elements. `max_depth` must not be
+// negative.
+UPB_NODISCARD upb_Array* UPB_PRIVATE(_upb_Array_DeepCloneWithStatus)(
+    const upb_Array* array, upb_CType value_type, const upb_MiniTable* sub,
+    upb_Arena* arena, int max_depth, upb_ErrorCode* status);
+
+UPB_NODISCARD upb_Map* UPB_PRIVATE(_upb_Map_DeepCloneWithStatus)(
+    const upb_Map* map, upb_CType key_type, upb_CType value_type,
+    const upb_MiniTable* map_entry_table, upb_Arena* arena, int max_depth,
+    upb_ErrorCode* status);
+
+#ifdef __cplusplus
+} /* extern "C" */
+#endif
+
+
+#endif  // UPB_MESSAGE_INTERNAL_COPY_H_
+
 #ifndef GOOGLE_UPB_UPB_MESSAGE_MERGE_H__
 #define GOOGLE_UPB_UPB_MESSAGE_MERGE_H__
 
@@ -19514,9 +19561,66 @@ UPB_NODISCARD UPB_API bool upb_Message_ShallowCopy(upb_Message* dst,
 extern "C" {
 #endif
 
-UPB_NODISCARD UPB_API bool upb_Message_MergeFrom(
-    upb_Message* dst, const upb_Message* src, const upb_MiniTable* mt,
-    const upb_ExtensionRegistry* extreg, upb_Arena* arena);
+enum {
+  /* If set, string/bytes fields, submessages (when absent in destination),
+   * repeated fields, maps, and unknown fields will alias source memory when
+   * possible instead of deep-copying into the destination arena.
+   *
+   * - Repeated fields (arrays) and maps: If absent in destination, the
+   *   container pointer directly aliases the source array/map. If already
+   *   present in destination, new elements/entries are appended/inserted into
+   *   a destination container allocated on `arena`, but string and submessage
+   *   elements/values alias their source data pointers.
+   * - Submessages: If absent in destination, the pointer aliases the source
+   *   submessage directly. If already present, submessages are recursively
+   *   merged.
+   * - Strings, bytes, and unknown fields: String views and unknown fields
+   *   alias the source memory buffer.
+   *
+   * IMPORTANT: If using this option, the caller is responsible for ensuring:
+   * 1. The source message and its submessages remain valid (i.e. not freed
+   *    or modified) for the lifetime of the destination message.
+   * 2. The destination message is not mutated unless the source message is
+   *    known to be safe to mutate.
+   */
+  kUpb_MergeOption_Alias = 1,
+};
+
+// LINT.IfChange
+typedef enum {
+  kUpb_MergeStatus_Ok = kUpb_ErrorCode_Ok,
+  kUpb_MergeStatus_OutOfMemory =
+      kUpb_ErrorCode_OutOfMemory,  // Arena alloc failed
+  kUpb_MergeStatus_MaxDepthExceeded = kUpb_ErrorCode_MaxDepthExceeded,
+
+  kUpb_MergeStatus_SelfMerge = 10,
+} upb_MergeStatus;
+// LINT.ThenChange(rust/upb/sys/message/message.rs:merge_status)
+
+// Merges the contents of the source message `src` into the destination
+// message `dst`.
+//
+// In detail:
+// - Normal fields and canonical extensions are merged according to the rules of
+// proto merging.
+// - Unknown fields and non-canonical extensions are copied directly to the
+// destination without being parsed or promoted as normal fields or canonical
+// extensions.
+//
+// Both `dst` and `src` must conform to the schema and layout defined by `mt`.
+// If the messages are defined by different (but compatible) minitables,
+// encode and then decode, or use `upb_Message_Convert()` to first convert the
+// source message to the destination minitable if applicable.
+//
+// Self-merge is not supported and will return `kUpb_MergeStatus_SelfMerge`.
+// This check guards against self-merging at any of the following levels:
+// - The root messages (`dst` and `src` pointing to the same message)
+// - Submessage fields recursively at any depth
+// - Repeated fields (arrays)
+// - Map fields
+UPB_NODISCARD UPB_API upb_MergeStatus
+upb_Message_MergeFrom(upb_Message* dst, const upb_Message* src,
+                      const upb_MiniTable* mt, int options, upb_Arena* arena);
 
 #ifdef __cplusplus
 } /* extern "C" */
