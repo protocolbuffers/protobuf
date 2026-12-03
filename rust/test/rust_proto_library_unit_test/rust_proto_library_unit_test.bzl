@@ -9,6 +9,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("//bazel:proto_library.bzl", "proto_library")
+load("//bazel/common:proto_info.bzl", "ProtoInfo")
 load("//rust:defs.bzl", "rust_cc_proto_library", "rust_upb_proto_library")
 load(
     "//rust/bazel:aspects.bzl",
@@ -526,6 +527,62 @@ def _test_crate_names():
         ],
     )
 
+def _empty_rule_impl(_ctx):
+    return []
+
+_empty_rule = rule(
+    implementation = _empty_rule_impl,
+)
+
+def _custom_proto_library_impl(ctx):
+    descriptor_set = ctx.actions.declare_file(ctx.label.name + "-descriptor-set.proto.bin")
+    ctx.actions.write(descriptor_set, "")
+    proto_file = ctx.actions.declare_file(ctx.label.name + ".proto")
+    ctx.actions.write(proto_file, 'syntax = "proto2";\n')
+    proto_deps = [dep[ProtoInfo] for dep in ctx.attr.deps if ProtoInfo in dep]
+    return [
+        ProtoInfo(
+            srcs = [proto_file],
+            deps = proto_deps,
+            descriptor_set = descriptor_set,
+            workspace_root = ctx.label.workspace_root,
+        ),
+    ]
+
+_custom_proto_library = rule(
+    implementation = _custom_proto_library_impl,
+    attrs = {
+        "deps": attr.label_list(),
+        "exports": attr.label_list(),
+    },
+    provides = [ProtoInfo],
+)
+
+def _non_proto_deps_test_impl(ctx):
+    # Analysis succeeding verifies that rust_cc_proto_library_aspect tolerates
+    # deps and exports without `ProtoInfo`, `RustProtoInfo`, or `CcInfo`.
+    env = analysistest.begin(ctx)
+    return analysistest.end(env)
+
+non_proto_deps_test = analysistest.make(_non_proto_deps_test_impl)
+
+def _test_non_proto_deps():
+    _empty_rule(name = "non_proto_target")
+
+    _custom_proto_library(
+        name = "custom_proto_with_non_proto_deps",
+        deps = [":non_proto_target"],
+        exports = [":non_proto_target"],
+    )
+    attach_cc_aspect(
+        name = "custom_proto_with_non_proto_deps_cc",
+        dep = ":custom_proto_with_non_proto_deps",
+    )
+    non_proto_deps_test(
+        name = "non_proto_deps_test",
+        target_under_test = ":custom_proto_with_non_proto_deps_cc",
+    )
+
 def rust_proto_library_unit_test(name):
     """Sets up rust_proto_library_unit_test test suite.
 
@@ -554,6 +611,7 @@ def rust_proto_library_unit_test(name):
     _test_cc_outputs()
     _test_upb_outputs()
     _test_crate_names()
+    _test_non_proto_deps()
 
     native.test_suite(
         name = name,
@@ -564,5 +622,6 @@ def rust_proto_library_unit_test(name):
             ":rust_cc_outputs_test",
             ":rust_upb_outputs_test",
             ":crate_names_tests",
+            ":non_proto_deps_test",
         ],
     )
