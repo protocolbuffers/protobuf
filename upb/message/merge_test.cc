@@ -369,22 +369,141 @@ TEST(GeneratedCode, MergeClonedSubmessagesRespectMaxDepth) {
 
 TEST(GeneratedCode, MergeCloneAndRecursiveMergeShareDepthLimit) {
   // Whether `dst` already has the submessages (so merge recurses into them) or
-  // not (so merge clones them from `src`), the depth limit must be the same.
+  // not (so merge clones them from `src`), the depth limit must be the same
+  // and match the default wire-format depth limit (100).
   upb_Arena* arena = upb_Arena_New();
   const upb_MiniTable* mt = &upb_0test__TestFreeze_msg_init;
-  bool found_limit = false;
   for (int depth = 90; depth <= 110; ++depth) {
     upb_test_TestFreeze* src = MakeFreezeChain(arena, depth);
     upb_test_TestFreeze* empty_dst = upb_test_TestFreeze_new(arena);
     upb_test_TestFreeze* full_dst = MakeFreezeChain(arena, depth);
+    upb_MergeStatus expected =
+        depth <= 100 ? kUpb_MergeStatus_Ok : kUpb_MergeStatus_MaxDepthExceeded;
     upb_MergeStatus clone_status = upb_Message_MergeFrom(
         UPB_UPCAST(empty_dst), UPB_UPCAST(src), mt, 0, arena);
     upb_MergeStatus merge_status = upb_Message_MergeFrom(
         UPB_UPCAST(full_dst), UPB_UPCAST(src), mt, 0, arena);
-    EXPECT_EQ(clone_status, merge_status) << "depth=" << depth;
-    if (clone_status == kUpb_MergeStatus_MaxDepthExceeded) found_limit = true;
+    EXPECT_EQ(clone_status, expected) << "depth=" << depth;
+    EXPECT_EQ(merge_status, expected) << "depth=" << depth;
   }
-  EXPECT_TRUE(found_limit);
+  upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, MergeMessageCustomMaxDepth) {
+  upb_Arena* arena = upb_Arena_New();
+  const upb_MiniTable* mt = &upb_0test__TestFreeze_msg_init;
+
+  // Smaller custom limit (both depth=1 edge case and depth=5) across both the
+  // clone path (empty dst) and recursive merge path (full dst).
+  for (uint16_t limit : {uint16_t{1}, uint16_t{5}}) {
+    int options = static_cast<int>(upb_MergeOptions_MaxDepth(limit));
+    EXPECT_EQ(upb_MergeOptions_GetMaxDepth(options), limit);
+
+    upb_test_TestFreeze* ok_src = MakeFreezeChain(arena, limit);
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(upb_test_TestFreeze_new(arena)),
+                                    UPB_UPCAST(ok_src), mt, options, arena),
+              kUpb_MergeStatus_Ok);
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(MakeFreezeChain(arena, limit)),
+                                    UPB_UPCAST(ok_src), mt, options, arena),
+              kUpb_MergeStatus_Ok);
+
+    upb_test_TestFreeze* deep_src = MakeFreezeChain(arena, limit + 1);
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(upb_test_TestFreeze_new(arena)),
+                                    UPB_UPCAST(deep_src), mt, options, arena),
+              kUpb_MergeStatus_MaxDepthExceeded);
+    EXPECT_EQ(
+        upb_Message_MergeFrom(UPB_UPCAST(MakeFreezeChain(arena, limit + 1)),
+                              UPB_UPCAST(deep_src), mt, options, arena),
+        kUpb_MergeStatus_MaxDepthExceeded);
+  }
+
+  // Higher custom limit (including UINT16_MAX) allows nesting past the default
+  // limit of 100.
+  upb_test_TestFreeze* deep_src = MakeFreezeChain(arena, 150);
+  EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(upb_test_TestFreeze_new(arena)),
+                                  UPB_UPCAST(deep_src), mt, 0, arena),
+            kUpb_MergeStatus_MaxDepthExceeded);
+  for (uint16_t limit : {uint16_t{200}, uint16_t{UINT16_MAX}}) {
+    int options = static_cast<int>(upb_MergeOptions_MaxDepth(limit));
+    EXPECT_EQ(upb_MergeOptions_GetMaxDepth(options), limit);
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(upb_test_TestFreeze_new(arena)),
+                                    UPB_UPCAST(deep_src), mt, options, arena),
+              kUpb_MergeStatus_Ok);
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(MakeFreezeChain(arena, 150)),
+                                    UPB_UPCAST(deep_src), mt, options, arena),
+              kUpb_MergeStatus_Ok);
+  }
+
+  // MaxDepth composes cleanly with kUpb_MergeOption_Alias.
+  int alias_options =
+      static_cast<int>(upb_MergeOptions_MaxDepth(5)) | kUpb_MergeOption_Alias;
+  EXPECT_EQ(upb_MergeOptions_GetMaxDepth(alias_options), 5);
+  EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(MakeFreezeChain(arena, 5)),
+                                  UPB_UPCAST(MakeFreezeChain(arena, 5)), mt,
+                                  alias_options, arena),
+            kUpb_MergeStatus_Ok);
+  EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(MakeFreezeChain(arena, 6)),
+                                  UPB_UPCAST(MakeFreezeChain(arena, 6)), mt,
+                                  alias_options, arena),
+            kUpb_MergeStatus_MaxDepthExceeded);
+
+  upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, MergeMessageNonCanonicalExtensionMaxDepth) {
+  upb_Arena* arena = upb_Arena_New();
+  const upb_MiniTable* mt = &upb_0test__TestFreeze_msg_init;
+
+  // At depth=1 with a limit of 1 (remaining depth 0), a non-canonical scalar
+  // extension is allowed, while a non-canonical submessage extension fails
+  // with MaxDepthExceeded (rather than silently falling back to default 100 or
+  // returning OutOfMemory).
+  {
+    upb_test_TestFreeze* src = upb_test_TestFreeze_new(arena);
+    upb_test_TestFreeze* child = upb_test_TestFreeze_new(arena);
+    upb_test_TestFreeze_set_msg(src, child);
+    int32_t scalar_ext = 42;
+    ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+        UPB_UPCAST(child), upb_test_TestExtensions_optional_int32_ext_ext,
+        &scalar_ext, arena));
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(MakeFreezeChain(arena, 1)),
+                                    UPB_UPCAST(src), mt,
+                                    upb_MergeOptions_MaxDepth(1), arena),
+              kUpb_MergeStatus_Ok);
+  }
+  {
+    upb_test_TestFreeze* src = upb_test_TestFreeze_new(arena);
+    upb_test_TestFreeze* child = upb_test_TestFreeze_new(arena);
+    upb_test_TestFreeze_set_msg(src, child);
+    upb_test_TestFreeze* ext_msg = upb_test_TestFreeze_new(arena);
+    ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+        UPB_UPCAST(child), upb_test_nest_ext, &ext_msg, arena));
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(MakeFreezeChain(arena, 1)),
+                                    UPB_UPCAST(src), mt,
+                                    upb_MergeOptions_MaxDepth(1), arena),
+              kUpb_MergeStatus_MaxDepthExceeded);
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(MakeFreezeChain(arena, 1)),
+                                    UPB_UPCAST(src), mt,
+                                    upb_MergeOptions_MaxDepth(2), arena),
+              kUpb_MergeStatus_Ok);
+  }
+
+  // Deep non-canonical submessage extension respects raised depth limits.
+  {
+    upb_test_TestFreeze* src = upb_test_TestFreeze_new(arena);
+    upb_test_TestFreeze* deep_ext = MakeFreezeChain(arena, 150);
+    ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+        UPB_UPCAST(src), upb_test_nest_ext, &deep_ext, arena));
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(upb_test_TestFreeze_new(arena)),
+                                    UPB_UPCAST(src), mt, 0, arena),
+              kUpb_MergeStatus_MaxDepthExceeded);
+    EXPECT_EQ(
+        upb_Message_MergeFrom(
+            UPB_UPCAST(upb_test_TestFreeze_new(arena)), UPB_UPCAST(src), mt,
+            static_cast<int>(upb_MergeOptions_MaxDepth(UINT16_MAX)), arena),
+        kUpb_MergeStatus_Ok);
+  }
+
   upb_Arena_Free(arena);
 }
 
