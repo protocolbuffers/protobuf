@@ -222,6 +222,16 @@ TEST(WireFormatTest, MaxFieldNumber) {
             FieldDescriptor::kMaxNumber);
 }
 
+TEST(WireFormatTest, TagSizeLargeFieldNumber) {
+  EXPECT_EQ(WireFormatLite::TagSize(1 << 28, WireFormatLite::TYPE_INT32), 5);
+  EXPECT_EQ(WireFormatLite::TagSize(FieldDescriptor::kMaxNumber,
+                                    WireFormatLite::TYPE_INT32),
+            5);
+  EXPECT_EQ(WireFormat::TagSize(FieldDescriptor::kMaxNumber,
+                                FieldDescriptor::TYPE_GROUP),
+            10);
+}
+
 TEST(WireFormatTest, CppTypeForWorksForAllSupportedTypes) {
   using WFL = WireFormatLite;
   EXPECT_EQ(WFL::CppTypeFor<int32_t>(), WFL::CPPTYPE_INT32);
