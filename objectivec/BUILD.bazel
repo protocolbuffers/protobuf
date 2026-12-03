@@ -5,7 +5,7 @@ load("//conformance:defs.bzl", "conformance_test")
 load("//upb/cmake:build_defs.bzl", "staleness_test")
 load(":defs.bzl", "objc_proto_camel_case_name")
 
-# The WKTs have to be checked in to support the CocoaPods and Xcode builds. This
+# The WKTs have to be checked in to support the Xcode builds. This
 # generule and test ensure the source are current.
 #
 # TODO: Improve the bazel build so it uses these generated headers so it is
