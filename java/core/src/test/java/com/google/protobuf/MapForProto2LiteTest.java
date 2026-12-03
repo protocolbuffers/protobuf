@@ -9,9 +9,12 @@ package com.google.protobuf;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.fail;
 
 import map_lite_test.MapForProto2TestProto.BizarroTestMap;
+import map_lite_test.MapForProto2TestProto.ReservedAsMapFieldWithEnumValue;
+import map_lite_test.MapForProto2TestProto.ReservedAsMapFieldWithEnumValue.SampleEnum;
 import map_lite_test.MapForProto2TestProto.TestMap;
 import map_lite_test.MapForProto2TestProto.TestMap.MessageValue;
 import map_lite_test.MapForProto2TestProto.TestMapOrBuilder;
@@ -312,7 +315,7 @@ public final class MapForProto2LiteTest {
     assertMapValuesSet(destination.build());
   }
 
-    @Test
+  @Test
   public void testPutChecksNullKey() throws Exception {
     TestMap.Builder builder = TestMap.newBuilder();
 
@@ -647,8 +650,8 @@ public final class MapForProto2LiteTest {
     TestMap.Builder builder = TestMap.newBuilder();
     assertMapCounts(0, builder);
     setMapValues(builder);
-    doTestGetOrDefault(builder);
-    doTestGetOrDefault(builder.build());
+    doTestGetOrThrow(builder);
+    doTestGetOrThrow(builder.build());
   }
 
   public void doTestGetOrThrow(TestMapOrBuilder testMapOrBuilder) {
@@ -844,4 +847,102 @@ public final class MapForProto2LiteTest {
     }
   }
 
+  @Test
+  public void testNullKeyChecksOnGetters() {
+    TestMap.Builder builder = TestMap.newBuilder().putStringToInt32Field("k", 1);
+    TestMap message = builder.build();
+    assertThrows(NullPointerException.class, () -> builder.containsStringToInt32Field(null));
+    assertThrows(NullPointerException.class, () -> message.containsStringToInt32Field(null));
+    assertThrows(
+        NullPointerException.class, () -> builder.getStringToInt32FieldOrDefault(null, -1));
+    assertThrows(
+        NullPointerException.class, () -> message.getStringToInt32FieldOrDefault(null, -1));
+    assertThrows(NullPointerException.class, () -> builder.getStringToInt32FieldOrThrow(null));
+    assertThrows(NullPointerException.class, () -> message.getStringToInt32FieldOrThrow(null));
+
+    ReservedAsMapFieldWithEnumValue.Builder enumMapBuilder =
+        ReservedAsMapFieldWithEnumValue.newBuilder().putIf("k", SampleEnum.B);
+    ReservedAsMapFieldWithEnumValue enumMapMessage = enumMapBuilder.build();
+    assertThrows(NullPointerException.class, () -> enumMapBuilder.containsIf(null));
+    assertThrows(NullPointerException.class, () -> enumMapMessage.containsIf(null));
+    assertThrows(NullPointerException.class, () -> enumMapBuilder.getIfOrDefault(null, null));
+    assertThrows(NullPointerException.class, () -> enumMapMessage.getIfOrDefault(null, null));
+    assertThrows(NullPointerException.class, () -> enumMapBuilder.getIfOrThrow(null));
+    assertThrows(NullPointerException.class, () -> enumMapMessage.getIfOrThrow(null));
+  }
+
+  @Test
+  public void testBuilderGetMapCopyOnWriteSnapshots() {
+    TestMap.Builder builder =
+        TestMap.newBuilder()
+            .putInt32ToInt32Field(1, 10)
+            .putInt32ToEnumField(1, TestMap.EnumValue.BAR);
+    TestMap built = builder.build();
+    Map<Integer, Integer> postBuildIntView = builder.getInt32ToInt32FieldMap();
+    Map<Integer, TestMap.EnumValue> postBuildEnumView = builder.getInt32ToEnumFieldMap();
+
+    builder.putInt32ToInt32Field(2, 20).putInt32ToEnumField(2, TestMap.EnumValue.BAZ);
+    assertThat(built.getInt32ToInt32FieldMap()).containsExactly(1, 10);
+    assertThat(built.getInt32ToEnumFieldMap()).containsExactly(1, TestMap.EnumValue.BAR);
+    assertThat(postBuildIntView).containsExactly(1, 10);
+    assertThat(postBuildEnumView).containsExactly(1, TestMap.EnumValue.BAR);
+    assertImmutable(postBuildIntView, 9, 90);
+    assertImmutable(postBuildEnumView, 9, TestMap.EnumValue.FOO);
+
+    TestMap.Builder cloned = builder.clone();
+    Map<Integer, Integer> postCloneIntView = builder.getInt32ToInt32FieldMap();
+    Map<Integer, TestMap.EnumValue> postCloneEnumView = builder.getInt32ToEnumFieldMap();
+    builder.putInt32ToInt32Field(3, 30).putInt32ToEnumField(3, TestMap.EnumValue.QUX);
+    assertThat(cloned.getInt32ToInt32FieldMap()).containsExactly(1, 10, 2, 20);
+    assertThat(postCloneIntView).containsExactly(1, 10, 2, 20);
+    assertThat(postCloneEnumView)
+        .containsExactly(1, TestMap.EnumValue.BAR, 2, TestMap.EnumValue.BAZ);
+  }
+
+  @Test
+  public void testEnumMapMutatorsValidationAndCopyOnWrite() {
+    TestMap.Builder builder =
+        TestMap.newBuilder()
+            .putInt32ToEnumField(1, TestMap.EnumValue.FOO)
+            .putInt32ToEnumField(2, TestMap.EnumValue.BAR);
+    assertThrows(NullPointerException.class, () -> builder.putInt32ToEnumField(3, null));
+
+    TestMap snapshot = builder.build();
+    builder.putInt32ToEnumField(1, TestMap.EnumValue.BAZ).removeInt32ToEnumField(2);
+    assertThat(snapshot.getInt32ToEnumFieldMap())
+        .containsExactly(1, TestMap.EnumValue.FOO, 2, TestMap.EnumValue.BAR);
+    assertThat(builder.getInt32ToEnumFieldMap()).containsExactly(1, TestMap.EnumValue.BAZ);
+
+    TestMap afterOverwrite = builder.build();
+    builder.clearInt32ToEnumField();
+    assertThat(afterOverwrite.getInt32ToEnumFieldMap()).containsExactly(1, TestMap.EnumValue.BAZ);
+    assertThat(builder.getInt32ToEnumFieldMap()).isEmpty();
+
+    ReservedAsMapFieldWithEnumValue.Builder stringKeyEnumBuilder =
+        ReservedAsMapFieldWithEnumValue.newBuilder().putIf("k", SampleEnum.B);
+    assertThrows(NullPointerException.class, () -> stringKeyEnumBuilder.putIf(null, SampleEnum.A));
+    assertThrows(NullPointerException.class, () -> stringKeyEnumBuilder.putIf("k", null));
+    assertThrows(NullPointerException.class, () -> stringKeyEnumBuilder.removeIf(null));
+    stringKeyEnumBuilder.removeIf("k");
+    assertThat(stringKeyEnumBuilder.getIfMap()).isEmpty();
+
+    // Verify putAll validation and copy-on-write isolation for closed-enum and non-enum maps.
+    TestMap.Builder putAllBuilder =
+        TestMap.newBuilder()
+            .putInt32ToEnumField(1, TestMap.EnumValue.FOO)
+            .putInt32ToInt32Field(1, 10);
+    assertThrows(NullPointerException.class, () -> putAllBuilder.putAllInt32ToEnumField(null));
+    assertThrows(NullPointerException.class, () -> putAllBuilder.putAllInt32ToInt32Field(null));
+    TestMap beforePutAll = putAllBuilder.build();
+    Map<Integer, TestMap.EnumValue> enumUpdates = new LinkedHashMap<>();
+    enumUpdates.put(2, TestMap.EnumValue.BAR);
+    Map<Integer, Integer> intUpdates = new LinkedHashMap<>();
+    intUpdates.put(2, 20);
+    putAllBuilder.putAllInt32ToEnumField(enumUpdates).putAllInt32ToInt32Field(intUpdates);
+    assertThat(beforePutAll.getInt32ToEnumFieldMap()).containsExactly(1, TestMap.EnumValue.FOO);
+    assertThat(beforePutAll.getInt32ToInt32FieldMap()).containsExactly(1, 10);
+    assertThat(putAllBuilder.getInt32ToEnumFieldMap())
+        .containsExactly(1, TestMap.EnumValue.FOO, 2, TestMap.EnumValue.BAR);
+    assertThat(putAllBuilder.getInt32ToInt32FieldMap()).containsExactly(1, 10, 2, 20);
+  }
 }

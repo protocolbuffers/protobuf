@@ -342,8 +342,9 @@ void ImmutableMapFieldLiteGenerator::GenerateMembers(
         "  $key_null_check$\n"
         "  java.util.Map<$boxed_key_type$, $boxed_value_type$> map =\n"
         "      internalGet$capitalized_name$();\n"
-        "  return map.containsKey(key)\n"
-        "         ? $name$ValueConverter.doForward(map.get(key))\n"
+        "  $boxed_value_type$ v = map.get(key);\n"
+        "  return v != null\n"
+        "         ? $name$ValueConverter.doForward(v)\n"
         "         : defaultValue;\n"
         "}\n");
     printer->Annotate("{", "}", descriptor_);
@@ -357,10 +358,11 @@ void ImmutableMapFieldLiteGenerator::GenerateMembers(
         "  $key_null_check$\n"
         "  java.util.Map<$boxed_key_type$, $boxed_value_type$> map =\n"
         "      internalGet$capitalized_name$();\n"
-        "  if (!map.containsKey(key)) {\n"
+        "  $boxed_value_type$ v = map.get(key);\n"
+        "  if (v == null) {\n"
         "    throw new java.lang.IllegalArgumentException();\n"
         "  }\n"
-        "  return $name$ValueConverter.doForward(map.get(key));\n"
+        "  return $name$ValueConverter.doForward(v);\n"
         "}\n");
     printer->Annotate("{", "}", descriptor_);
     if (SupportUnknownEnumValue(value)) {
@@ -399,7 +401,8 @@ void ImmutableMapFieldLiteGenerator::GenerateMembers(
           "  $key_null_check$\n"
           "  java.util.Map<$boxed_key_type$, $boxed_value_type$> map =\n"
           "      internalGet$capitalized_name$();\n"
-          "  return map.containsKey(key) ? map.get(key) : defaultValue;\n"
+          "  $boxed_value_type$ v = map.get(key);\n"
+          "  return v != null ? v : defaultValue;\n"
           "}\n");
       printer->Annotate("{", "}", descriptor_);
       WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -412,10 +415,11 @@ void ImmutableMapFieldLiteGenerator::GenerateMembers(
           "  $key_null_check$\n"
           "  java.util.Map<$boxed_key_type$, $boxed_value_type$> map =\n"
           "      internalGet$capitalized_name$();\n"
-          "  if (!map.containsKey(key)) {\n"
+          "  $boxed_value_type$ v = map.get(key);\n"
+          "  if (v == null) {\n"
           "    throw new java.lang.IllegalArgumentException();\n"
           "  }\n"
-          "  return map.get(key);\n"
+          "  return v;\n"
           "}\n");
       printer->Annotate("{", "}", descriptor_);
     }
@@ -476,7 +480,7 @@ void ImmutableMapFieldLiteGenerator::GenerateMembers(
     printer->Annotate("{", "}", descriptor_);
   }
 
-  // Generate private setters for the builder to proxy into.
+  // Generate private setter for enum putAll on the builder to proxy into.
   if (GetJavaType(value) == JAVATYPE_ENUM) {
     WriteFieldDocComment(printer, descriptor_, context_->options());
     printer->Print(
@@ -488,22 +492,6 @@ void ImmutableMapFieldLiteGenerator::GenerateMembers(
         "          internalGetMutable$capitalized_name$(),\n"
         "          $name$ValueConverter);\n"
         "}\n");
-    if (SupportUnknownEnumValue(value)) {
-      WriteFieldDocComment(printer, descriptor_, context_->options());
-      printer->Print(
-          variables_,
-          "private java.util.Map<$boxed_key_type$, $boxed_value_type$>\n"
-          "getMutable$capitalized_name$ValueMap() {\n"
-          "  return internalGetMutable$capitalized_name$();\n"
-          "}\n");
-    }
-  } else {
-    WriteFieldDocComment(printer, descriptor_, context_->options());
-    printer->Print(variables_,
-                   "private java.util.Map<$type_parameters$>\n"
-                   "getMutable$capitalized_name$Map() {\n"
-                   "  return internalGetMutable$capitalized_name$();\n"
-                   "}\n");
   }
 }
 
@@ -535,38 +523,37 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
                  "@java.lang.Override\n"
                  "$deprecation$\n"
                  "public int ${$get$capitalized_name$Count$}$() {\n"
-                 "  return instance.get$capitalized_name$Map().size();\n"
+                 "  return instance.get$capitalized_name$Count();\n"
                  "}\n");
   printer->Annotate("{", "}", descriptor_);
   WriteFieldDocComment(printer, descriptor_, context_->options());
-  printer->Print(
-      variables_,
-      "@java.lang.Override\n"
-      "$deprecation$\n"
-      "public boolean ${$contains$capitalized_name$$}$(\n"
-      "    $key_type$ key) {\n"
-      "  $key_null_check$\n"
-      "  return instance.get$capitalized_name$Map().containsKey(key);\n"
-      "}\n");
+  printer->Print(variables_,
+                 "@java.lang.Override\n"
+                 "$deprecation$\n"
+                 "public boolean ${$contains$capitalized_name$$}$(\n"
+                 "    $key_type$ key) {\n"
+                 "  return instance.contains$capitalized_name$(key);\n"
+                 "}\n");
   printer->Annotate("{", "}", descriptor_);
   printer->Print(variables_,
                  "$deprecation$\n"
                  "public Builder ${$clear$capitalized_name$$}$() {\n"
                  "  copyOnWrite();\n"
-                 "  instance.getMutable$capitalized_name$Map().clear();\n"
+                 "  instance.internalGetMutable$capitalized_name$().clear();\n"
                  "  return this;\n"
                  "}\n");
   printer->Annotate("{", "}", descriptor_, Semantic::kSet);
   WriteFieldDocComment(printer, descriptor_, context_->options());
-  printer->Print(variables_,
-                 "$deprecation$\n"
-                 "public Builder ${$remove$capitalized_name$$}$(\n"
-                 "    $key_type$ key) {\n"
-                 "  $key_null_check$\n"
-                 "  copyOnWrite();\n"
-                 "  instance.getMutable$capitalized_name$Map().remove(key);\n"
-                 "  return this;\n"
-                 "}\n");
+  printer->Print(
+      variables_,
+      "$deprecation$\n"
+      "public Builder ${$remove$capitalized_name$$}$(\n"
+      "    $key_type$ key) {\n"
+      "  $key_null_check$\n"
+      "  copyOnWrite();\n"
+      "  instance.internalGetMutable$capitalized_name$().remove(key);\n"
+      "  return this;\n"
+      "}\n");
   printer->Annotate("{", "}", descriptor_, Semantic::kSet);
   const FieldDescriptor* value = MapValueField(descriptor_);
   if (GetJavaType(value) == JAVATYPE_ENUM) {
@@ -589,8 +576,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
                    "$deprecation$\n"
                    "public java.util.Map<$boxed_key_type$, $value_enum_type$>\n"
                    "${$get$capitalized_name$Map$}$() {\n"
-                   "  return java.util.Collections.unmodifiableMap(\n"
-                   "      instance.get$capitalized_name$Map());\n"
+                   "  return instance.get$capitalized_name$Map();\n"
                    "}\n");
     printer->Annotate("{", "}", descriptor_);
     WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -602,12 +588,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
         "${$get$capitalized_name$OrDefault$}$(\n"
         "    $key_type$ key,\n"
         "    $value_enum_type_pass_through_nullness$ defaultValue) {\n"
-        "  $key_null_check$\n"
-        "  java.util.Map<$boxed_key_type$, $value_enum_type$> map =\n"
-        "      instance.get$capitalized_name$Map();\n"
-        "  return map.containsKey(key)\n"
-        "         ? map.get(key)\n"
-        "         : defaultValue;\n"
+        "  return instance.get$capitalized_name$OrDefault(key, defaultValue);\n"
         "}\n");
     printer->Annotate("{", "}", descriptor_);
     WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -617,27 +598,21 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
         "$deprecation$\n"
         "public $value_enum_type$ ${$get$capitalized_name$OrThrow$}$(\n"
         "    $key_type$ key) {\n"
-        "  $key_null_check$\n"
-        "  java.util.Map<$boxed_key_type$, $value_enum_type$> map =\n"
-        "      instance.get$capitalized_name$Map();\n"
-        "  if (!map.containsKey(key)) {\n"
-        "    throw new java.lang.IllegalArgumentException();\n"
-        "  }\n"
-        "  return map.get(key);\n"
+        "  return instance.get$capitalized_name$OrThrow(key);\n"
         "}\n");
     printer->Annotate("{", "}", descriptor_);
     WriteFieldDocComment(printer, descriptor_, context_->options());
-    printer->Print(
-        variables_,
-        "$deprecation$public Builder ${$put$capitalized_name$$}$(\n"
-        "    $key_type$ key,\n"
-        "    $value_enum_type$ value) {\n"
-        "  $key_null_check$\n"
-        "  $value_null_check$\n"
-        "  copyOnWrite();\n"
-        "  instance.getMutable$capitalized_name$Map().put(key, value);\n"
-        "  return this;\n"
-        "}\n");
+    printer->Print(variables_,
+                   "$deprecation$public Builder ${$put$capitalized_name$$}$(\n"
+                   "    $key_type$ key,\n"
+                   "    $value_enum_type$ value) {\n"
+                   "  $key_null_check$\n"
+                   "  $value_null_check$\n"
+                   "  copyOnWrite();\n"
+                   "  instance.internalGetMutable$capitalized_name$().put(\n"
+                   "      key, value.getNumber());\n"
+                   "  return this;\n"
+                   "}\n");
     printer->Annotate("{", "}", descriptor_);
     WriteFieldDocComment(printer, descriptor_, context_->options());
     printer->Print(
@@ -669,24 +644,20 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
           "$deprecation$\n"
           "public java.util.Map<$boxed_key_type$, $boxed_value_type$>\n"
           "${$get$capitalized_name$ValueMap$}$() {\n"
-          "  return java.util.Collections.unmodifiableMap(\n"
-          "      instance.get$capitalized_name$ValueMap());\n"
+          "  return instance.get$capitalized_name$ValueMap();\n"
           "}\n");
       printer->Annotate("{", "}", descriptor_);
       WriteFieldDocComment(printer, descriptor_, context_->options());
-      printer->Print(
-          variables_,
-          "@java.lang.Override\n"
-          "$deprecation$\n"
-          "public $value_type_pass_through_nullness$ "
-          "${$get$capitalized_name$ValueOrDefault$}$(\n"
-          "    $key_type$ key,\n"
-          "    $value_type_pass_through_nullness$ defaultValue) {\n"
-          "  $key_null_check$\n"
-          "  java.util.Map<$boxed_key_type$, $boxed_value_type$> map =\n"
-          "      instance.get$capitalized_name$ValueMap();\n"
-          "  return map.containsKey(key) ? map.get(key) : defaultValue;\n"
-          "}\n");
+      printer->Print(variables_,
+                     "@java.lang.Override\n"
+                     "$deprecation$\n"
+                     "public $value_type_pass_through_nullness$ "
+                     "${$get$capitalized_name$ValueOrDefault$}$(\n"
+                     "    $key_type$ key,\n"
+                     "    $value_type_pass_through_nullness$ defaultValue) {\n"
+                     "  return instance.get$capitalized_name$ValueOrDefault(\n"
+                     "      key, defaultValue);\n"
+                     "}\n");
       printer->Annotate("{", "}", descriptor_);
       WriteFieldDocComment(printer, descriptor_, context_->options());
       printer->Print(
@@ -695,13 +666,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
           "$deprecation$\n"
           "public $value_type$ ${$get$capitalized_name$ValueOrThrow$}$(\n"
           "    $key_type$ key) {\n"
-          "  $key_null_check$\n"
-          "  java.util.Map<$boxed_key_type$, $boxed_value_type$> map =\n"
-          "      instance.get$capitalized_name$ValueMap();\n"
-          "  if (!map.containsKey(key)) {\n"
-          "    throw new java.lang.IllegalArgumentException();\n"
-          "  }\n"
-          "  return map.get(key);\n"
+          "  return instance.get$capitalized_name$ValueOrThrow(key);\n"
           "}\n");
       printer->Annotate("{", "}", descriptor_);
       WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -712,7 +677,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
           "    $value_type$ value) {\n"
           "  $key_null_check$\n"
           "  copyOnWrite();\n"
-          "  instance.getMutable$capitalized_name$ValueMap().put(key, value);\n"
+          "  instance.internalGetMutable$capitalized_name$().put(key, value);\n"
           "  return this;\n"
           "}\n");
       printer->Annotate("{", "}", descriptor_);
@@ -722,7 +687,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
           "$deprecation$public Builder ${$putAll$capitalized_name$Value$}$(\n"
           "    java.util.Map<$boxed_key_type$, $boxed_value_type$> values) {\n"
           "  copyOnWrite();\n"
-          "  instance.getMutable$capitalized_name$ValueMap().putAll(values);\n"
+          "  instance.internalGetMutable$capitalized_name$().putAll(values);\n"
           "  return this;\n"
           "}\n");
       printer->Annotate("{", "}", descriptor_, Semantic::kSet);
@@ -747,8 +712,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
                    "$deprecation$"
                    "public java.util.Map<$type_parameters$> "
                    "${$get$capitalized_name$Map$}$() {\n"
-                   "  return java.util.Collections.unmodifiableMap(\n"
-                   "      instance.get$capitalized_name$Map());\n"
+                   "  return instance.get$capitalized_name$Map();\n"
                    "}\n");
     printer->Annotate("{", "}", descriptor_);
     WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -760,10 +724,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
         "${$get$capitalized_name$OrDefault$}$(\n"
         "    $key_type$ key,\n"
         "    $value_type_pass_through_nullness$ defaultValue) {\n"
-        "  $key_null_check$\n"
-        "  java.util.Map<$type_parameters$> map =\n"
-        "      instance.get$capitalized_name$Map();\n"
-        "  return map.containsKey(key) ? map.get(key) : defaultValue;\n"
+        "  return instance.get$capitalized_name$OrDefault(key, defaultValue);\n"
         "}\n");
     printer->Annotate("{", "}", descriptor_);
     WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -772,13 +733,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
                    "$deprecation$\n"
                    "public $value_type$ ${$get$capitalized_name$OrThrow$}$(\n"
                    "    $key_type$ key) {\n"
-                   "  $key_null_check$\n"
-                   "  java.util.Map<$type_parameters$> map =\n"
-                   "      instance.get$capitalized_name$Map();\n"
-                   "  if (!map.containsKey(key)) {\n"
-                   "    throw new java.lang.IllegalArgumentException();\n"
-                   "  }\n"
-                   "  return map.get(key);\n"
+                   "  return instance.get$capitalized_name$OrThrow(key);\n"
                    "}\n");
     printer->Annotate("{", "}", descriptor_);
     WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -791,7 +746,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
         "  $key_null_check$\n"
         "  $value_null_check$\n"
         "  copyOnWrite();\n"
-        "  instance.getMutable$capitalized_name$Map().put(key, value);\n"
+        "  instance.internalGetMutable$capitalized_name$().put(key, value);\n"
         "  return this;\n"
         "}\n");
     printer->Annotate("{", "}", descriptor_, Semantic::kSet);
@@ -802,7 +757,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
         "public Builder ${$putAll$capitalized_name$$}$(\n"
         "    java.util.Map<$type_parameters$> values) {\n"
         "  copyOnWrite();\n"
-        "  instance.getMutable$capitalized_name$Map().putAll(values);\n"
+        "  instance.internalGetMutable$capitalized_name$().putAll(values);\n"
         "  return this;\n"
         "}\n");
     printer->Annotate("{", "}", descriptor_, Semantic::kSet);
