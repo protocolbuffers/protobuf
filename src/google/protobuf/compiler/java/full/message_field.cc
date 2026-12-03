@@ -890,6 +890,11 @@ void ImmutableMessageOneofFieldGenerator::GenerateBuilderParseMethod(
       "    com.google.protobuf.ExtensionRegistryLite extensionRegistry)\n"
       "    throws java.io.IOException {\n");
   printer->Indent();
+  printer->Print(
+      variables_,
+      "if ($negated_has_oneof_case_message$ && $name$Builder_ != null) {\n"
+      "  $name$Builder_.clear();\n"
+      "}\n");
   if (GetType(descriptor_) == FieldDescriptor::TYPE_GROUP) {
     printer->Print(variables_,
                    "input.readGroup($number$,\n"
