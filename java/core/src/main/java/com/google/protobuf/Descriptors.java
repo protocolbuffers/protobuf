@@ -1397,6 +1397,7 @@ public final class Descriptors {
         field.crossLink();
       }
       validateNoDuplicateFieldNumbers();
+      validateMapEntry();
 
       for (final FieldDescriptor extension : extensions) {
         extension.crossLink();
@@ -1419,6 +1420,50 @@ public final class Descriptors {
                   + "\".");
         }
       }
+    }
+
+    /**
+     * Checks that a message with {@code map_entry = true} has the shape of a synthetic {@code
+     * map<KeyType, ValueType>} entry, which map APIs such as {@code equals()}, TextFormat, and
+     * JsonFormat rely on.
+     */
+    // Switch expressions were released in Java 14, and we support Java 8.
+    @SuppressWarnings("StatementSwitchToExpressionSwitch")
+    private void validateMapEntry() throws DescriptorValidationException {
+      if (!proto.getOptions().getMapEntry()) {
+        return;
+      }
+      if (proto.getOptions().getMessageSetWireFormat()
+          || extensions.length != 0
+          || proto.getExtensionRangeCount() != 0
+          || nestedTypes.length != 0
+          || enumTypes.length != 0
+          || oneofs.length != 0
+          || fields.length != 2
+          || !isValidMapEntryField(fields[0], 1, "key")
+          || !isValidMapEntryField(fields[1], 2, "value")
+          || fields[1].getType() == FieldDescriptor.Type.GROUP) {
+        throw new DescriptorValidationException(
+            this, "map_entry should not be set explicitly. Use map<KeyType, ValueType> instead.");
+      }
+      switch (fields[0].getType()) {
+        case ENUM:
+        case FLOAT:
+        case DOUBLE:
+        case MESSAGE:
+        case GROUP:
+        case BYTES:
+          throw new DescriptorValidationException(
+              this, "Key in map fields cannot be enum, float/double, bytes or message types.");
+        default:
+          break;
+      }
+    }
+
+    private static boolean isValidMapEntryField(FieldDescriptor field, int number, String name) {
+      return field.toProto().getLabel() == FieldDescriptorProto.Label.LABEL_OPTIONAL
+          && field.getNumber() == number
+          && field.getName().equals(name);
     }
 
     /** See {@link FileDescriptor#setProto}. */

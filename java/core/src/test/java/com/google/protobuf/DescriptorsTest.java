@@ -22,6 +22,7 @@ import com.google.protobuf.DescriptorProtos.FieldDescriptorProto;
 import com.google.protobuf.DescriptorProtos.FieldOptions;
 import com.google.protobuf.DescriptorProtos.FileDescriptorProto;
 import com.google.protobuf.DescriptorProtos.FileOptions;
+import com.google.protobuf.DescriptorProtos.MessageOptions;
 import com.google.protobuf.DescriptorProtos.MethodDescriptorProto;
 import com.google.protobuf.DescriptorProtos.OneofDescriptorProto;
 import com.google.protobuf.DescriptorProtos.ServiceDescriptorProto;
@@ -1816,6 +1817,410 @@ public class DescriptorsTest {
         sb.append(".a");
       }
       return sb.toString();
+    }
+  }
+
+  public static class MapEntryValidationTest {
+    private static final String INVALID_ENTRY_ERROR =
+        "map_entry should not be set explicitly. Use map<KeyType, ValueType> instead.";
+    private static final String INVALID_KEY_ERROR =
+        "Key in map fields cannot be enum, float/double, bytes or message types.";
+
+    @Test
+    public void testAcceptsValidEntry() throws Exception {
+      FileDescriptor file =
+          FileDescriptor.buildFrom(
+              fileWithMapEntry(
+                  DescriptorProto.newBuilder()
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("key")
+                              .setNumber(1)
+                              .setType(FieldDescriptorProto.Type.TYPE_STRING))
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("value")
+                              .setNumber(2)
+                              .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                              .setTypeName(".Baz"))),
+              new FileDescriptor[0]);
+
+      assertThat(file.findMessageTypeByName("Foo").findFieldByName("bar").isMapField()).isTrue();
+    }
+
+    @Test
+    public void testRejectsMissingValue() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsExtraField() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("extra")
+                      .setNumber(3)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsMisnamedKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("k")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsMisnumberedKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(3)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsValueBeforeKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsRepeatedKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsRequiredValue() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setLabel(FieldDescriptorProto.Label.LABEL_REQUIRED)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsGroupValue() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_GROUP)
+                      .setTypeName(".Foo")),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsNestedType() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addNestedType(DescriptorProto.newBuilder().setName("Nested")),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsNestedEnum() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addEnumType(
+                  EnumDescriptorProto.newBuilder()
+                      .setName("NestedEnum")
+                      .addValue(
+                          EnumValueDescriptorProto.newBuilder().setName("ZERO").setNumber(0))),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsNestedExtension() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addExtension(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("ext")
+                      .setNumber(100)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                      .setExtendee(".Foo")),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsOneof() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                      .setOneofIndex(0))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addOneofDecl(OneofDescriptorProto.newBuilder().setName("oneof")),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsExtensionRange() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addExtensionRange(ExtensionRange.newBuilder().setStart(10).setEnd(20)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsMessageSetWireFormat() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .setOptions(MessageOptions.newBuilder().setMessageSetWireFormat(true)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsFloatKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_FLOAT))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    @Test
+    public void testRejectsDoubleKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_DOUBLE))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    @Test
+    public void testRejectsBytesKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_BYTES))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    @Test
+    public void testRejectsMessageKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                      .setTypeName(".Foo"))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    @Test
+    public void testRejectsEnumKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                      .setTypeName(".Baz"))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    private static void assertRejected(DescriptorProto.Builder entry, String error) {
+      FileDescriptorProto fileProto = fileWithMapEntry(entry);
+      DescriptorValidationException exception =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]));
+      assertThat(exception).hasMessageThat().isEqualTo("Foo.BarEntry: " + error);
+    }
+
+    private static FileDescriptorProto fileWithMapEntry(DescriptorProto.Builder entry) {
+      entry.setName("BarEntry").getOptionsBuilder().setMapEntry(true);
+      return FileDescriptorProto.newBuilder()
+          .setName("map_entry.proto")
+          .addEnumType(
+              EnumDescriptorProto.newBuilder()
+                  .setName("Baz")
+                  .addValue(EnumValueDescriptorProto.newBuilder().setName("BAZ_ZERO").setNumber(0)))
+          .addMessageType(
+              DescriptorProto.newBuilder()
+                  .setName("Foo")
+                  .addField(
+                      FieldDescriptorProto.newBuilder()
+                          .setName("bar")
+                          .setNumber(1)
+                          .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
+                          .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                          .setTypeName(".Foo.BarEntry"))
+                  .addNestedType(entry))
+          .build();
     }
   }
 
