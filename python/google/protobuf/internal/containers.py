@@ -32,12 +32,14 @@ from typing import (
     Sequence,
     TypeVar,
     Union,
+    cast,
     overload,
 )
 
 _T = TypeVar('_T')
 _K = TypeVar('_K')
 _V = TypeVar('_V')
+_BytesLike = Union[bytes, memoryview]  # pylint: disable=g-bare-generic
 
 from google.protobuf.descriptor import FieldDescriptor
 from google.protobuf import message
@@ -368,6 +370,41 @@ class RepeatedScalarFieldContainer(BaseContainer[_T], MutableSequence[_T]):
     return np.array(self._values, dtype=dtype, copy=True)
 
 
+class RepeatedBytesFieldContainer(RepeatedScalarFieldContainer[bytes]):
+  """Type-only subclass for repeated bytes fields accepting memoryview."""
+
+  __slots__ = ()
+
+  def append(self, value: _BytesLike) -> None:
+    super().append(cast(Any, value))
+
+  def insert(self, key: int, value: _BytesLike) -> None:
+    super().insert(key, cast(Any, value))
+
+  def extend(self, elem_seq: Iterable[_BytesLike]) -> None:
+    super().extend(cast(Any, elem_seq))
+
+  def MergeFrom(
+      self,
+      other: Union[
+          'RepeatedScalarFieldContainer[bytes]',
+          Iterable[_BytesLike],
+      ],
+  ) -> None:
+    super().MergeFrom(cast(Any, other))
+
+  @overload
+  def __setitem__(self, key: int, value: _BytesLike) -> None:
+    ...
+
+  @overload
+  def __setitem__(self, key: slice, value: Iterable[_BytesLike]) -> None:
+    ...
+
+  def __setitem__(self, key, value) -> None:
+    super().__setitem__(key, value)
+
+
 # TODO: Constrain T to be a subtype of Message.
 class RepeatedCompositeFieldContainer(BaseContainer[_T], MutableSequence[_T]):
   """Simple, list-like container for holding repeated composite fields."""
@@ -641,6 +678,18 @@ class ScalarMap(MutableMapping[_K, _V]):
 
   def GetEntryClass(self) -> Any:
     return self._entry_descriptor._concrete_class
+
+
+class BytesScalarMap(ScalarMap[_K, bytes]):
+  """Type-only subclass for map fields with bytes values accepting memoryview."""
+
+  __slots__ = ()
+
+  def __setitem__(self, key: _K, value: _BytesLike) -> None:
+    super().__setitem__(key, cast(Any, value))
+
+  def setdefault(self, key: _K, value: Optional[_BytesLike] = None) -> bytes:
+    return super().setdefault(key, cast(Any, value))
 
 
 class MessageMap(MutableMapping[_K, _V]):
