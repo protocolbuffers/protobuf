@@ -8781,7 +8781,212 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 @end
 // @@protoc_objc_autogen_end
 
-// @@protoc_objc_autogen: GPBDictionary.m:bool_key_pod_impls
+// @@protoc_objc_exemplar: GPBDictionary.m:bool_key_multi_wire_pod_impls(UInt64)
+#pragma mark - Bool -> UInt64
+
+@implementation GPBBoolUInt64Dictionary {
+ @package
+  uint64_t _values[2];
+  BOOL _valueSet[2];
+}
+
+- (instancetype)init {
+  return [self initWithUInt64s:NULL forKeys:NULL count:0];
+}
+
+- (instancetype)initWithUInt64s:(const uint64_t[])values
+                        forKeys:(const BOOL[])keys
+                          count:(NSUInteger)count {
+  self = [super init];
+  if (self) {
+    for (NSUInteger i = 0; i < count; ++i) {
+      int idx = keys[i] ? 1 : 0;
+      _values[idx] = values[i];
+      _valueSet[idx] = YES;
+    }
+  }
+  return self;
+}
+
+- (instancetype)initWithDictionary:(GPBBoolUInt64Dictionary *)dictionary {
+  self = [self initWithUInt64s:NULL forKeys:NULL count:0];
+  if (self) {
+    if (dictionary) {
+      for (int i = 0; i < 2; ++i) {
+        if (dictionary->_valueSet[i]) {
+          _values[i] = dictionary->_values[i];
+          _valueSet[i] = YES;
+        }
+      }
+    }
+  }
+  return self;
+}
+
+- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
+  return [self initWithUInt64s:NULL forKeys:NULL count:0];
+}
+
+#if !defined(NS_BLOCK_ASSERTIONS)
+- (void)dealloc {
+  NSAssert(!_autocreator, @"%@: Autocreator must be cleared before release, autocreator: %@",
+           [self class], _autocreator);
+  [super dealloc];
+}
+#endif  // !defined(NS_BLOCK_ASSERTIONS)
+
+- (instancetype)copyWithZone:(NSZone *)zone {
+  return [[GPBBoolUInt64Dictionary allocWithZone:zone] initWithDictionary:self];
+}
+
+- (BOOL)isEqual:(id)other {
+  if (self == other) {
+    return YES;
+  }
+  if (![other isKindOfClass:[GPBBoolUInt64Dictionary class]]) {
+    return NO;
+  }
+  GPBBoolUInt64Dictionary *otherDictionary = other;
+  if ((_valueSet[0] != otherDictionary->_valueSet[0]) ||
+      (_valueSet[1] != otherDictionary->_valueSet[1])) {
+    return NO;
+  }
+  if ((_valueSet[0] && (_values[0] != otherDictionary->_values[0])) ||
+      (_valueSet[1] && (_values[1] != otherDictionary->_values[1]))) {
+    return NO;
+  }
+  return YES;
+}
+
+- (NSUInteger)hash {
+  return (_valueSet[0] ? 1 : 0) + (_valueSet[1] ? 1 : 0);
+}
+
+- (NSString *)description {
+  NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
+  if (_valueSet[0]) {
+    [result appendFormat:@"NO: %llu", _values[0]];
+  }
+  if (_valueSet[1]) {
+    [result appendFormat:@"YES: %llu", _values[1]];
+  }
+  [result appendString:@" }"];
+  return result;
+}
+
+- (NSUInteger)count {
+  return (_valueSet[0] ? 1 : 0) + (_valueSet[1] ? 1 : 0);
+}
+
+- (BOOL)getUInt64:(uint64_t *)value forKey:(BOOL)key {
+  int idx = (key ? 1 : 0);
+  if (_valueSet[idx]) {
+    if (value) {
+      *value = _values[idx];
+    }
+    return YES;
+  }
+  return NO;
+}
+
+- (void)setGPBGenericValue:(GPBGenericValue *)value forGPBGenericValueKey:(GPBGenericValue *)key {
+  int idx = (key->valueBool ? 1 : 0);
+  _values[idx] = value->valueUInt64;
+  _valueSet[idx] = YES;
+}
+
+- (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
+  if (_valueSet[0]) {
+    block(@"false", [NSString stringWithFormat:@"%llu", _values[0]]);
+  }
+  if (_valueSet[1]) {
+    block(@"true", [NSString stringWithFormat:@"%llu", _values[1]]);
+  }
+}
+
+- (void)enumerateKeysAndUInt64sUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, uint64_t value,
+                                                               BOOL *stop))block {
+  BOOL stop = NO;
+  if (_valueSet[0]) {
+    block(NO, _values[0], &stop);
+  }
+  if (!stop && _valueSet[1]) {
+    block(YES, _values[1], &stop);
+  }
+}
+
+- (size_t)computeSerializedSizeAsField:(GPBFieldDescriptor *)field {
+  GPBDataType valueDataType = GPBGetFieldDataType(field);
+  NSUInteger count = 0;
+  size_t result = 0;
+  for (int i = 0; i < 2; ++i) {
+    if (_valueSet[i]) {
+      ++count;
+      size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
+      msgSize += ComputeDictUInt64FieldSize(_values[i], kMapValueFieldNumber, valueDataType);
+      result += GPBComputeRawVarint32SizeForInteger(msgSize) + msgSize;
+    }
+  }
+  size_t tagSize = GPBComputeWireFormatTagSize(GPBFieldNumber(field), GPBDataTypeMessage);
+  result += tagSize * count;
+  return result;
+}
+
+- (void)writeToCodedOutputStream:(GPBCodedOutputStream *)outputStream
+                         asField:(GPBFieldDescriptor *)field {
+  GPBDataType valueDataType = GPBGetFieldDataType(field);
+  uint32_t tag = GPBWireFormatMakeTag(GPBFieldNumber(field), GPBWireFormatLengthDelimited);
+  for (int i = 0; i < 2; ++i) {
+    if (_valueSet[i]) {
+      // Write the tag.
+      [outputStream writeInt32NoTag:tag];
+      // Write the size of the message.
+      size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
+      msgSize += ComputeDictUInt64FieldSize(_values[i], kMapValueFieldNumber, valueDataType);
+      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      // Write the fields.
+      [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
+      WriteDictUInt64Field(outputStream, _values[i], kMapValueFieldNumber, valueDataType);
+    }
+  }
+}
+
+- (void)addEntriesFromDictionary:(GPBBoolUInt64Dictionary *)otherDictionary {
+  if (otherDictionary) {
+    for (int i = 0; i < 2; ++i) {
+      if (otherDictionary->_valueSet[i]) {
+        _valueSet[i] = YES;
+        _values[i] = otherDictionary->_values[i];
+      }
+    }
+    if (_autocreator) {
+      GPBAutocreatedDictionaryModified(_autocreator, self);
+    }
+  }
+}
+
+- (void)setUInt64:(uint64_t)value forKey:(BOOL)key {
+  int idx = (key ? 1 : 0);
+  _values[idx] = value;
+  _valueSet[idx] = YES;
+  if (_autocreator) {
+    GPBAutocreatedDictionaryModified(_autocreator, self);
+  }
+}
+
+- (void)removeUInt64ForKey:(BOOL)aKey {
+  _valueSet[aKey ? 1 : 0] = NO;
+}
+
+- (void)removeAll {
+  _valueSet[0] = NO;
+  _valueSet[1] = NO;
+}
+
+@end
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBDictionary.m:bool_key_multi_wire_pod_impls
 // This block of code is generated, do not edit it directly.
 
 #pragma mark - Bool -> UInt32
@@ -9190,209 +9395,6 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 @end
 
-#pragma mark - Bool -> UInt64
-
-@implementation GPBBoolUInt64Dictionary {
- @package
-  uint64_t _values[2];
-  BOOL _valueSet[2];
-}
-
-- (instancetype)init {
-  return [self initWithUInt64s:NULL forKeys:NULL count:0];
-}
-
-- (instancetype)initWithUInt64s:(const uint64_t[])values
-                        forKeys:(const BOOL[])keys
-                          count:(NSUInteger)count {
-  self = [super init];
-  if (self) {
-    for (NSUInteger i = 0; i < count; ++i) {
-      int idx = keys[i] ? 1 : 0;
-      _values[idx] = values[i];
-      _valueSet[idx] = YES;
-    }
-  }
-  return self;
-}
-
-- (instancetype)initWithDictionary:(GPBBoolUInt64Dictionary *)dictionary {
-  self = [self initWithUInt64s:NULL forKeys:NULL count:0];
-  if (self) {
-    if (dictionary) {
-      for (int i = 0; i < 2; ++i) {
-        if (dictionary->_valueSet[i]) {
-          _values[i] = dictionary->_values[i];
-          _valueSet[i] = YES;
-        }
-      }
-    }
-  }
-  return self;
-}
-
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt64s:NULL forKeys:NULL count:0];
-}
-
-#if !defined(NS_BLOCK_ASSERTIONS)
-- (void)dealloc {
-  NSAssert(!_autocreator, @"%@: Autocreator must be cleared before release, autocreator: %@",
-           [self class], _autocreator);
-  [super dealloc];
-}
-#endif  // !defined(NS_BLOCK_ASSERTIONS)
-
-- (instancetype)copyWithZone:(NSZone *)zone {
-  return [[GPBBoolUInt64Dictionary allocWithZone:zone] initWithDictionary:self];
-}
-
-- (BOOL)isEqual:(id)other {
-  if (self == other) {
-    return YES;
-  }
-  if (![other isKindOfClass:[GPBBoolUInt64Dictionary class]]) {
-    return NO;
-  }
-  GPBBoolUInt64Dictionary *otherDictionary = other;
-  if ((_valueSet[0] != otherDictionary->_valueSet[0]) ||
-      (_valueSet[1] != otherDictionary->_valueSet[1])) {
-    return NO;
-  }
-  if ((_valueSet[0] && (_values[0] != otherDictionary->_values[0])) ||
-      (_valueSet[1] && (_values[1] != otherDictionary->_values[1]))) {
-    return NO;
-  }
-  return YES;
-}
-
-- (NSUInteger)hash {
-  return (_valueSet[0] ? 1 : 0) + (_valueSet[1] ? 1 : 0);
-}
-
-- (NSString *)description {
-  NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
-  if (_valueSet[0]) {
-    [result appendFormat:@"NO: %llu", _values[0]];
-  }
-  if (_valueSet[1]) {
-    [result appendFormat:@"YES: %llu", _values[1]];
-  }
-  [result appendString:@" }"];
-  return result;
-}
-
-- (NSUInteger)count {
-  return (_valueSet[0] ? 1 : 0) + (_valueSet[1] ? 1 : 0);
-}
-
-- (BOOL)getUInt64:(uint64_t *)value forKey:(BOOL)key {
-  int idx = (key ? 1 : 0);
-  if (_valueSet[idx]) {
-    if (value) {
-      *value = _values[idx];
-    }
-    return YES;
-  }
-  return NO;
-}
-
-- (void)setGPBGenericValue:(GPBGenericValue *)value forGPBGenericValueKey:(GPBGenericValue *)key {
-  int idx = (key->valueBool ? 1 : 0);
-  _values[idx] = value->valueUInt64;
-  _valueSet[idx] = YES;
-}
-
-- (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
-  if (_valueSet[0]) {
-    block(@"false", [NSString stringWithFormat:@"%llu", _values[0]]);
-  }
-  if (_valueSet[1]) {
-    block(@"true", [NSString stringWithFormat:@"%llu", _values[1]]);
-  }
-}
-
-- (void)enumerateKeysAndUInt64sUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, uint64_t value,
-                                                               BOOL *stop))block {
-  BOOL stop = NO;
-  if (_valueSet[0]) {
-    block(NO, _values[0], &stop);
-  }
-  if (!stop && _valueSet[1]) {
-    block(YES, _values[1], &stop);
-  }
-}
-
-- (size_t)computeSerializedSizeAsField:(GPBFieldDescriptor *)field {
-  GPBDataType valueDataType = GPBGetFieldDataType(field);
-  NSUInteger count = 0;
-  size_t result = 0;
-  for (int i = 0; i < 2; ++i) {
-    if (_valueSet[i]) {
-      ++count;
-      size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
-      msgSize += ComputeDictUInt64FieldSize(_values[i], kMapValueFieldNumber, valueDataType);
-      result += GPBComputeRawVarint32SizeForInteger(msgSize) + msgSize;
-    }
-  }
-  size_t tagSize = GPBComputeWireFormatTagSize(GPBFieldNumber(field), GPBDataTypeMessage);
-  result += tagSize * count;
-  return result;
-}
-
-- (void)writeToCodedOutputStream:(GPBCodedOutputStream *)outputStream
-                         asField:(GPBFieldDescriptor *)field {
-  GPBDataType valueDataType = GPBGetFieldDataType(field);
-  uint32_t tag = GPBWireFormatMakeTag(GPBFieldNumber(field), GPBWireFormatLengthDelimited);
-  for (int i = 0; i < 2; ++i) {
-    if (_valueSet[i]) {
-      // Write the tag.
-      [outputStream writeInt32NoTag:tag];
-      // Write the size of the message.
-      size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
-      msgSize += ComputeDictUInt64FieldSize(_values[i], kMapValueFieldNumber, valueDataType);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
-      // Write the fields.
-      [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
-      WriteDictUInt64Field(outputStream, _values[i], kMapValueFieldNumber, valueDataType);
-    }
-  }
-}
-
-- (void)addEntriesFromDictionary:(GPBBoolUInt64Dictionary *)otherDictionary {
-  if (otherDictionary) {
-    for (int i = 0; i < 2; ++i) {
-      if (otherDictionary->_valueSet[i]) {
-        _valueSet[i] = YES;
-        _values[i] = otherDictionary->_values[i];
-      }
-    }
-    if (_autocreator) {
-      GPBAutocreatedDictionaryModified(_autocreator, self);
-    }
-  }
-}
-
-- (void)setUInt64:(uint64_t)value forKey:(BOOL)key {
-  int idx = (key ? 1 : 0);
-  _values[idx] = value;
-  _valueSet[idx] = YES;
-  if (_autocreator) {
-    GPBAutocreatedDictionaryModified(_autocreator, self);
-  }
-}
-
-- (void)removeUInt64ForKey:(BOOL)aKey {
-  _valueSet[aKey ? 1 : 0] = NO;
-}
-
-- (void)removeAll {
-  _valueSet[0] = NO;
-  _valueSet[1] = NO;
-}
-
-@end
-
 #pragma mark - Bool -> Int64
 
 @implementation GPBBoolInt64Dictionary {
@@ -9595,6 +9597,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 @end
+// @@protoc_objc_autogen_end
 
 #pragma mark - Bool -> Bool
 
@@ -9797,6 +9800,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 @end
 
+// @@protoc_objc_exemplar: GPBDictionary.m:bool_key_single_wire_pod_impls(Float)
 #pragma mark - Bool -> Float
 
 @implementation GPBBoolFloatDictionary {
@@ -9997,6 +10001,10 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 @end
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBDictionary.m:bool_key_single_wire_pod_impls
+// This block of code is generated, do not edit it directly.
 
 #pragma mark - Bool -> Double
 
