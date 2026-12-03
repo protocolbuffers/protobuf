@@ -134,7 +134,7 @@ def _compile_internal(
         plugin_output = None,
         additional_args = None,
         additional_tools = [],
-        additional_inputs = depset(),
+        additional_inputs = None,
         resource_set = None,
         experimental_exec_group = None,
         experimental_progress_message = None,
@@ -242,15 +242,17 @@ def _compile_internal(
         # `proto_library` targets that do not run descriptor-only compilation.
         internal = proto_info.internal_do_not_use
         source_code_info = internal.source_code_info
-        dependencies_descriptor_sets = depset(
-            direct = [source_code_info] if source_code_info else None,
-            transitive = [
-                proto_info.transitive_descriptor_sets,
-                internal.option_deps_descriptor_sets,
-            ],
-        )
-        if dependencies_descriptor_sets:
-            transitive_inputs.append(dependencies_descriptor_sets)
+        if source_code_info or internal.option_deps_descriptor_sets:
+            dependencies_descriptor_sets = depset(
+                direct = [source_code_info] if source_code_info else None,
+                transitive = [
+                    proto_info.transitive_descriptor_sets,
+                    internal.option_deps_descriptor_sets,
+                ],
+            )
+        else:
+            dependencies_descriptor_sets = proto_info.transitive_descriptor_sets
+        transitive_inputs.append(dependencies_descriptor_sets)
 
         args.add_joined(
             "--descriptor_set_in",
@@ -311,15 +313,54 @@ def _compile_from_transitive_sources(*args, **kwargs):
     _compile_internal(_COMPILE_TYPE.TRANSITIVE_SRCS, *args, **kwargs)
 
 def _compile_from_descriptors(*args, **kwargs):
-    """Creates proto compile action for 'compiling' files to language specific sources.
+    """Creates a proto compile action that invokes `protoc` from precomputed `FileDescriptorSet`s.
 
-    This version is for triggering plugins from already parsed FileDescriptorSets, typically via aspect.
+    Passes canonical proto import paths and precomputed `FileDescriptorSet`
+    inputs via `--descriptor_set_in` (from `proto_info.transitive_descriptor_sets`,
+    direct `option_deps` descriptor sets, and `source_code_info`) rather than
+    transitive `.proto` source files and `-I` include flags.
+
+    Callers must supply a `ProtoInfo` with valid precomputed descriptor sets
+    (for example, from `proto_library`). This function cannot be used to
+    generate a `descriptor_set` that is already attached to `proto_info`
+    (which would create a circular input/output action dependency), and
+    callers or plugins that read raw `.proto` files from disk must pass them
+    explicitly via `additional_inputs` (and `-I` flags via `additional_args`).
 
     Args:
       *args: See _compile_internal
       **kwargs: See _compile_internal
     """
     _compile_internal(_COMPILE_TYPE.DESCRIPTOR_ONLY, *args, **kwargs)
+
+def _add_import_path_flag(
+        args,
+        flag,
+        empty_flag,
+        files,
+        target_label = None,
+        flag_template = None):
+    """Appends a colon-joined import-path list flag and optional violation message template."""
+    if files == None:
+        return
+    if files:
+        # protoc always splits proto import-path flags on ':' on all platforms
+        # (unlike --descriptor_set_in, which takes host filesystem paths and
+        # uses host_path_separator).
+        args.add_joined(
+            flag,
+            files,
+            map_each = _get_import_path,
+            join_with = ":",
+        )
+    else:
+        args.add(empty_flag)
+
+    # Pass `target_label` with `format` instead of formatting the violation
+    # string in Starlark so string expansion is deferred to execution time,
+    # saving per-target string allocations on `proto_library` during analysis.
+    if flag_template:
+        args.add(target_label, format = flag_template)
 
 def _create_proto_descriptors(
         actions,
@@ -410,48 +451,28 @@ def _create_proto_descriptors(
             join_with = host_path_separator,
         )
 
-    if direct_dependencies != None:
-        if direct_dependencies:
-            args.add_joined(
-                "--direct_dependencies",
-                direct_dependencies,
-                map_each = _get_import_path,
-                join_with = ":",
-            )
-        else:
-            args.add("--direct_dependencies=")
-
-        # Pass `target_label` with `format` instead of formatting the violation
-        # string in Starlark so string expansion is deferred to execution time,
-        # saving per-target string allocations on `proto_library` during analysis.
-        if direct_dependencies_flag_template:
-            args.add(target_label, format = direct_dependencies_flag_template)
-
-    if option_dependencies != None:
-        if option_dependencies:
-            args.add_joined(
-                "--option_dependencies",
-                option_dependencies,
-                map_each = _get_import_path,
-                join_with = ":",
-            )
-        else:
-            args.add("--option_dependencies=")
-
-        # Deferred `target_label` formatting to save analysis-phase memory (see above).
-        if option_dependencies_flag_template:
-            args.add(target_label, format = option_dependencies_flag_template)
-
-    if allowed_public_imports != None:
-        if allowed_public_imports:
-            args.add_joined(
-                "--allowed_public_imports",
-                allowed_public_imports,
-                map_each = _get_import_path,
-                join_with = ":",
-            )
-        else:
-            args.add("--allowed_public_imports=")
+    _add_import_path_flag(
+        args,
+        "--direct_dependencies",
+        "--direct_dependencies=",
+        direct_dependencies,
+        target_label,
+        direct_dependencies_flag_template,
+    )
+    _add_import_path_flag(
+        args,
+        "--option_dependencies",
+        "--option_dependencies=",
+        option_dependencies,
+        target_label,
+        option_dependencies_flag_template,
+    )
+    _add_import_path_flag(
+        args,
+        "--allowed_public_imports",
+        "--allowed_public_imports=",
+        allowed_public_imports,
+    )
 
     transitive_inputs = []
     if dependencies_descriptor_sets:
@@ -484,5 +505,6 @@ proto_compile = struct(
     compile_from_transitive_sources = _compile_from_transitive_sources,
     compile_from_descriptors = _compile_from_descriptors,
     create_proto_descriptors = _create_proto_descriptors,
+    get_import_path = _get_import_path,
     output_directory = _output_directory,
 )
