@@ -223,8 +223,12 @@ def _compile_cc(
     """
     cc_info = cc_common.merge_cc_infos(direct_cc_infos = cc_infos)
 
+    # For external-repo targets, src.short_path starts with "../<repo>/", which
+    # fails Label.same_package_label(name) inside rules_cc.
+    name = src.short_path.removeprefix("../")
+
     (compilation_context, compilation_outputs) = cc_common.compile(
-        name = src.short_path,
+        name = name,
         actions = ctx.actions,
         feature_configuration = feature_configuration,
         cc_toolchain = cc_toolchain,
@@ -234,7 +238,7 @@ def _compile_cc(
     )
 
     (linking_context, _) = cc_common.create_linking_context_from_compilation_outputs(
-        name = src.short_path,
+        name = name,
         actions = ctx.actions,
         feature_configuration = feature_configuration,
         cc_toolchain = cc_toolchain,
