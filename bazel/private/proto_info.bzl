@@ -24,6 +24,7 @@ _ProtoInternalInfo = provider(
     fields = {
         "source_code_info": "(File|None) FileDescriptorSet containing only SourceCodeInfo and file paths for the direct sources.",
         "option_deps_descriptor_sets": "(depset[File]) Transitive regular descriptor sets for direct `option_deps`.",
+        "root_relative_proto_source_root": "(str) Like `proto_source_root`, but always root-relative without any `bin_dir` prefix even for `_virtual_imports`.",
     },
 )
 
@@ -125,13 +126,16 @@ def _create_proto_info(*, srcs, deps, descriptor_set, source_code_info = None, o
         transitive = [dep.transitive_descriptor_sets for dep in deps],
     )
 
+    if workspace_root.startswith("../"):
+        root_relative_proto_source_root = proto_path
+    else:
+        root_relative_proto_source_root = _empty_to_dot(_join(workspace_root, proto_path))
+
     if "_virtual_imports/" in proto_path:
         #TODO: remove bin_dir from proto_source_root (when users assuming it's there are migrated)
         proto_source_root = _empty_to_dot(_from_root(bin_dir, workspace_root, proto_path))
-    elif workspace_root.startswith("../"):
-        proto_source_root = proto_path
     else:
-        proto_source_root = _empty_to_dot(_join(workspace_root, proto_path))
+        proto_source_root = root_relative_proto_source_root
 
     transitive_extension_declarations = depset(
         direct = extension_declarations,
@@ -150,6 +154,7 @@ def _create_proto_info(*, srcs, deps, descriptor_set, source_code_info = None, o
         option_deps_descriptor_sets = depset(
             transitive = [dep.transitive_descriptor_sets for dep in option_deps],
         ),
+        root_relative_proto_source_root = root_relative_proto_source_root,
     )
 
     proto_info = dict(
@@ -217,6 +222,8 @@ ProtoInfo, _ = provider(
                  each direct `option_dep`, required for `protoc` to build its `DescriptorPool`. We
                  could theoretically try to prune `option_deps` in the future, but that would
                  require too much complexity to do now.
+               root_relative_proto_source_root: (str) Like `proto_source_root`, but always
+                 root-relative without any `bin_dir` prefix even for `_virtual_imports`.
             """,
     },
     init = _create_proto_info,
