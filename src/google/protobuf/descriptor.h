@@ -57,6 +57,7 @@
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor_lite.h"  // IWYU pragma: export
 #include "google/protobuf/extension_set.h"
+#include "google/protobuf/numeric.h"
 #include "google/protobuf/offset_ptr.h"
 #include "google/protobuf/port.h"
 
@@ -291,8 +292,8 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorNames {
     return get(get_size(6), get_size(7));
   }
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static constexpr size_t
-  AllocationSizeForSimpleNames(size_t full_name_size) {
+  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static UInteger
+  AllocationSizeForSimpleNames(UInteger full_name_size) {
     return full_name_size + 2 * sizeof(uint16_t);
   }
 
