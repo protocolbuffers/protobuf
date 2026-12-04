@@ -847,6 +847,43 @@ class NumpyBindingTest(parameterized.TestCase):
     field[1:-1] = arr
     self.assertEqual([1.5, 1.5, 2.5, 3.5, 3.5], field)
 
+  @parameterized.product(
+      message_module=[unittest_pb2, unittest_proto3_arena_pb2],
+  )
+  def test_assign_bool_numpy_array_to_repeated(self, message_module):
+    m = message_module.TestAllTypes()
+    arr = np.array([False, True, False, True], dtype=bool)
+    m.repeated_bool[:] = arr
+    self.assertEqual([False, True, False, True], m.repeated_bool)
+    m.repeated_bool[1:-1] = arr
+    self.assertEqual(
+        [False, False, True, False, True, True], m.repeated_bool
+    )
+    m.repeated_bool.extend(arr)
+    self.assertEqual(
+        [False, False, True, False, True, True, False, True, False, True],
+        m.repeated_bool,
+    )
+
+  @parameterized.named_parameters(
+      ('_proto2', unittest_pb2), ('_proto3', unittest_proto3_arena_pb2)
+  )
+  def test_assign_non_canonical_bool_buffer_to_repeated(self, message_module):
+    expected = message_module.TestAllTypes(
+        repeated_bool=[True, False, True, True]
+    )
+    arr = np.frombuffer(b'\x02\x00\x80\xff', dtype=bool)
+    m = message_module.TestAllTypes()
+    m.repeated_bool[:] = arr
+    self.assertEqual([True, False, True, True], m.repeated_bool)
+    self.assertEqual(m, expected)
+    self.assertEqual(m.SerializeToString(), expected.SerializeToString())
+
+    if api_implementation.Type() != 'python':
+      # b/433381257: Python implementation does not support bool assignment.
+      m.repeated_int32[:] = arr
+      self.assertEqual([1, 0, 1, 1], m.repeated_int32)
+
 
 if __name__ == '__main__':
   absltest.main()
