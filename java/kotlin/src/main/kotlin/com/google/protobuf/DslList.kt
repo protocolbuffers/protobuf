@@ -7,10 +7,6 @@
 
 package com.google.protobuf.kotlin
 
-private val UNINITIALIZED_SUPPLIER: () -> Nothing = {
-  throw IllegalStateException("Should not be called")
-}
-
 /**
  * A simple wrapper around a [List] with an extra generic parameter that can be used to disambiguate
  * extension methods.
@@ -20,22 +16,31 @@ private val UNINITIALIZED_SUPPLIER: () -> Nothing = {
  * class directly in any way.
  */
 @Suppress("unused") // the unused type parameter
-class DslList<E, P : DslProxy>
-@OnlyForUseByGeneratedProtoCode
-constructor(private val delegateSupplier: () -> List<E>) : List<E> {
-  @Suppress("UNCHECKED_CAST")
+class DslList<E, P : DslProxy> : List<E> {
+  private val delegateSupplier: (() -> List<E>)?
+  // null means uncomputed; an empty list is a valid memoized value.
+  @field:Suppress("AvoidNullableCollections") private var memoizedDelegate: List<E>?
+
   @OnlyForUseByGeneratedProtoCode
-  constructor(delegate: List<E>) : this(UNINITIALIZED_SUPPLIER as () -> List<E>) {
-    memoizedDelegate = delegate
+  constructor(delegate: List<E>) {
+    this.delegateSupplier = null
+    this.memoizedDelegate = delegate
   }
 
-  private var memoizedDelegate: List<E>? = null
+  @OnlyForUseByGeneratedProtoCode
+  constructor(delegateSupplier: () -> List<E>) {
+    this.delegateSupplier = delegateSupplier
+    this.memoizedDelegate = null
+  }
 
   private val delegate: List<E>
     get() {
       var result = memoizedDelegate
       if (result == null) {
-        result = delegateSupplier()
+        // Use `?.invoke()!!` rather than `!!.invoke()` so that a supplier violating its nullness
+        // contract (e.g., a Java Function0 returning null) throws NullPointerException before
+        // updating memoizedDelegate.
+        result = delegateSupplier?.invoke()!!
         memoizedDelegate = result
       }
       return result

@@ -10,37 +10,39 @@ package com.google.protobuf.kotlin
 import com.google.protobuf.ExtensionLite
 import com.google.protobuf.MessageLite
 
-private val UNINITIALIZED_SUPPLIER: () -> Nothing = {
-  throw IllegalStateException("Should not be called")
-}
-
 /**
  * Implementation for ExtensionList and ExtensionListLite. Like [DslList], represents an
  * unmodifiable view of a repeated proto field -- in this case, an extension field -- but supports
  * querying the extension.
  */
-class ExtensionList<E, M : MessageLite>
-@OnlyForUseByGeneratedProtoCode
-constructor(
-  val extension: ExtensionLite<M, List<E>>,
-  private val delegateSupplier: () -> List<E>,
-) : List<E> {
-  @Suppress("UNCHECKED_CAST")
+class ExtensionList<E, M : MessageLite> : List<E> {
+  val extension: ExtensionLite<M, List<E>>
+  private val delegateSupplier: (() -> List<E>)?
+  // null means uncomputed; an empty list is a valid memoized value.
+  @field:Suppress("AvoidNullableCollections") private var memoizedDelegate: List<E>?
+
   @OnlyForUseByGeneratedProtoCode
-  constructor(
-    extension: ExtensionLite<M, List<E>>,
-    delegate: List<E>,
-  ) : this(extension, UNINITIALIZED_SUPPLIER as () -> List<E>) {
-    memoizedDelegate = delegate
+  constructor(extension: ExtensionLite<M, List<E>>, delegate: List<E>) {
+    this.extension = extension
+    this.delegateSupplier = null
+    this.memoizedDelegate = delegate
   }
 
-  private var memoizedDelegate: List<E>? = null
+  @OnlyForUseByGeneratedProtoCode
+  constructor(extension: ExtensionLite<M, List<E>>, delegateSupplier: () -> List<E>) {
+    this.extension = extension
+    this.delegateSupplier = delegateSupplier
+    this.memoizedDelegate = null
+  }
 
   private val delegate: List<E>
     get() {
       var result = memoizedDelegate
       if (result == null) {
-        result = delegateSupplier()
+        // Use `?.invoke()!!` rather than `!!.invoke()` so that a supplier violating its nullness
+        // contract (e.g., a Java Function0 returning null) throws NullPointerException before
+        // updating memoizedDelegate.
+        result = delegateSupplier?.invoke()!!
         memoizedDelegate = result
       }
       return result
