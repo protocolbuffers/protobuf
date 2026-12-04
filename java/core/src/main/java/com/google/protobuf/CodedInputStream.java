@@ -18,6 +18,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -1494,12 +1495,15 @@ public abstract class CodedInputStream {
     }
 
     private int countPackedVarintsFast(int length) {
+      final byte[] buffer = this.buffer;
       final int end = pos + length;
       int i = pos;
       int numVarints = length;
       final int limit8 = end - 8;
       if (limit8 >= i) {
-        ByteBuffer byteBuffer = ByteBuffer.wrap(buffer);
+        // Counting MSB bits via Long.bitCount(word & 0x8080...) is endian-invariant, so native
+        // order avoids a byte swap per 8-byte load on little-endian architectures (x86-64, ARM64).
+        ByteBuffer byteBuffer = ByteBuffer.wrap(buffer).order(ByteOrder.nativeOrder());
         while (i <= limit8) {
           long word = byteBuffer.getLong(i);
           numVarints -= Long.bitCount(word & 0x8080808080808080L);
