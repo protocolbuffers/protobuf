@@ -16,15 +16,15 @@ namespace io {
 namespace zc_sink_internal {
 void ZeroCopyStreamByteSink::Append(const char* bytes, size_t len) {
   while (!failed_ && len > 0) {
-    if (buffer_size_ == 0) {
+    while (buffer_size_ == 0) {
       int size;
-      if (!stream_->Next(&buffer_, &size)) {
+      if (!stream_->Next(&buffer_, &size) || size < 0) {
         // There isn't a way for ByteSink to report errors.
         buffer_size_ = 0;
         failed_ = true;
         return;
       }
-      buffer_size_ = static_cast<unsigned int>(size);
+      buffer_size_ = static_cast<size_t>(size);
     }
 
     auto to_write = std::min(len, buffer_size_);
