@@ -29,7 +29,7 @@ bool upb_DecodeFast_SingleStringAlias(upb_Decoder* d, const char** ptr,
   bool validate_utf8 = type == kUpb_DecodeFast_String;
   upb_StringView* sv = dst;
   upb_StringView tmp;
-  int size;
+  uint32_t size;
 
   if (!upb_DecodeFast_DecodeSize(d, ptr, &size, next)) return false;
 
@@ -51,7 +51,7 @@ bool upb_DecodeFast_SingleStringCopy(upb_Decoder* d, const char** ptr,
                                      upb_DecodeFastNext* next, void* ctx) {
   bool validate_utf8 = type == kUpb_DecodeFast_String;
   upb_StringView* sv = dst;
-  int size;
+  uint32_t size;
 
   if (!upb_DecodeFast_DecodeSize(d, ptr, &size, next)) return false;
 
