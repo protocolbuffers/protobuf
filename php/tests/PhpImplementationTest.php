@@ -7,6 +7,8 @@ use Foo\TestEnum;
 use Foo\TestMessage;
 use Foo\TestMessage\Sub;
 use Foo\TestPackedMessage;
+use Google\Protobuf\Any;
+use Google\Protobuf\BytesValue;
 use Google\Protobuf\Internal\CodedInputStream;
 use Google\Protobuf\Internal\DescriptorPool;
 use Google\Protobuf\Internal\FileDescriptor;
@@ -595,6 +597,83 @@ class PhpImplementationTest extends TestBase
         $output = new CodedOutputStream(8);
         $output->writeLittleEndian64(47);
         $this->assertSame(hex2bin('2F00000000000000'), $output->getData());
+    }
+
+    public function testWriteRaw()
+    {
+        $output = new CodedOutputStream(0);
+        $this->assertTrue($output->writeRaw('ignored', 0));
+        $this->assertSame('', $output->getData());
+
+        $output = new CodedOutputStream(10);
+        $this->assertTrue($output->writeRaw("a\x00b", 3));
+        $this->assertTrue($output->writeRaw('ignored', 0));
+        $this->assertTrue($output->writeRaw('cdef', 2));
+        $this->assertSame("a\x00bcd\x00\x00\x00\x00\x00", $output->getData());
+        $this->assertTrue($output->writeRaw('g', 3));
+
+        $triggered = false;
+        $triggeredErrno = null;
+        $triggeredErrstr = null;
+        set_error_handler(function ($errno, $errstr) use (&$triggered, &$triggeredErrno, &$triggeredErrstr) {
+            $triggered = true;
+            $triggeredErrno = $errno;
+            $triggeredErrstr = $errstr;
+            return true;
+        });
+        try {
+            $this->assertFalse($output->writeRaw('xyz', 3));
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertTrue($triggered);
+        $this->assertSame(E_USER_NOTICE, $triggeredErrno);
+        $this->assertSame("Output stream doesn't have enough buffer.", $triggeredErrstr);
+        $this->assertSame("a\x00bcdg\x00\x00\x00\x00", $output->getData());
+
+        $this->assertTrue($output->writeRaw('hi', 2));
+        $this->assertSame("a\x00bcdg\x00\x00hi", $output->getData());
+    }
+
+    public function testWriteRawManyChunks()
+    {
+        $output = new CodedOutputStream(20000);
+        for ($i = 0; $i < 10000; $i++) {
+            if (!$output->writeRaw('ab', 2)) {
+                $this->fail('writeRaw() failed at chunk ' . $i);
+            }
+        }
+        $expected = str_repeat('ab', 10000);
+        $this->assertSame($expected, $output->getData());
+        $this->assertSame($expected, $output->getData());
+    }
+
+    public function testNestedAnyMergeFromJsonString()
+    {
+        // Ensure Any and BytesValue descriptors are registered in the pool.
+        new Any();
+        new BytesValue();
+
+        $payload = str_repeat('x', 65536);
+        $depth = 10;
+        $json = '{"@type":"type.googleapis.com/google.protobuf.BytesValue","value":"' .
+            base64_encode($payload) . '"}';
+        for ($i = 0; $i < $depth; $i++) {
+            $json = '{"@type":"type.googleapis.com/google.protobuf.Any","value":' .
+                $json . '}';
+        }
+
+        $any = new Any();
+        $any->mergeFromJsonString($json);
+
+        $current = $any;
+        for ($i = 0; $i < $depth; $i++) {
+            $current = $current->unpack();
+            $this->assertInstanceOf(Any::class, $current);
+        }
+        $unpacked = $current->unpack();
+        $this->assertInstanceOf(BytesValue::class, $unpacked);
+        $this->assertSame($payload, $unpacked->getValue());
     }
 
     public function testByteSize()
