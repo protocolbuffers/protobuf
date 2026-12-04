@@ -126,14 +126,21 @@ class PROTOBUF_EXPORT FieldMaskUtil {
                         FieldMask* out);
 
   // Subtracts mask2 from mask1 base of type T.
+  // Wildcard leaf expansion is limited to paths of at most 100 segments. If a
+  // path in mask2 requires expanding a covered field deeper than 100 segments,
+  // that field is left unchanged, remaining paths in mask2 continue to be
+  // processed, and Subtract returns false; otherwise it returns true.
+  // Callers using Subtract for denylisting or redaction with untrusted masks
+  // should check the return value rather than assuming all mask2 paths were
+  // removed.
   template <typename T>
-  static void Subtract(const FieldMask& mask1, const FieldMask& mask2,
+  static bool Subtract(const FieldMask& mask1, const FieldMask& mask2,
                        FieldMask* out) {
-    Subtract(T::descriptor(), mask1, mask2, out);
+    return Subtract(T::descriptor(), mask1, mask2, out);
   }
   // This flavor takes the protobuf type descriptor as an argument.
   // Useful when the type is not known at compile time.
-  static void Subtract(const Descriptor* descriptor, const FieldMask& mask1,
+  static bool Subtract(const Descriptor* descriptor, const FieldMask& mask1,
                        const FieldMask& mask2, FieldMask* out);
 
   // Returns true if path is covered by the given FieldMask. Note that path
