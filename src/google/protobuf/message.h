@@ -2033,6 +2033,11 @@ template <typename T>
 MutableRepeatedFieldRef<T> Reflection::GetMutableRepeatedFieldRef(
     Message* message, const FieldDescriptor* field) const {
   ABSL_DCHECK_EQ(message->GetReflection(), this);
+  // The field layout and has-bit belong to this reflection descriptor.  Do
+  // this check before SetHasBit: a foreign descriptor can otherwise turn the
+  // field offset into an out-of-bounds write (extensions do not take the
+  // SetHasBit path, but must obey the same ownership rule).
+  ABSL_CHECK_EQ(field->containing_type(), descriptor_);
   if (!field->is_extension()) {
     SetHasBit(message, field);
   }
