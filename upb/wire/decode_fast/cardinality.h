@@ -492,7 +492,7 @@ bool upb_DecodeFast_Unpacked(upb_Decoder* d, const char** ptr, upb_Message* msg,
 
 // Decoding for varint sizes of len > 2.
 UPB_FORCEINLINE bool _upb_DecodeFast_DecodeSizeSlow(const char** pp,
-                                                    int* size) {
+                                                    uint32_t* size) {
   const char* ptr = *pp;
   uint64_t val = (ptr[0] & 0x7f) | ((ptr[1] & 0x7f) << 7);
   for (int i = 2; i < 5; i++) {
@@ -509,25 +509,23 @@ UPB_FORCEINLINE bool _upb_DecodeFast_DecodeSizeSlow(const char** pp,
 }
 
 UPB_FORCEINLINE
-bool upb_DecodeFast_DecodeSize(upb_Decoder* d, const char** pp, int* size,
+bool upb_DecodeFast_DecodeSize(upb_Decoder* d, const char** pp, uint32_t* size,
                                upb_DecodeFastNext* next) {
   UPB_PRIVATE(upb_EpsCopyInputStream_ConsumeBytes)(EPS(d), 5);
   const char* ptr = *pp;
-  if ((ptr[0] & 0x80) == 0) {
+  if (UPB_LIKELY((ptr[0] & 0x80) == 0)) {
     *pp = ptr + 1;
     *size = (uint8_t)*ptr;
-    return true;
   } else if ((ptr[1] & 0x80) == 0) {
     *pp = ptr + 2;
     *size = ((uint8_t)ptr[1] << 7) | (ptr[0] & 0x7f);
-    return true;
+  } else if (UPB_UNLIKELY(!_upb_DecodeFast_DecodeSizeSlow(pp, size))) {
+    return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
   }
 
-  if (UPB_LIKELY(_upb_DecodeFast_DecodeSizeSlow(pp, size))) {
-    return true;
-  }
-
-  return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
+  // Sizes always fit in an int, so callers may also pass them as int.
+  UPB_ASSUME(*size <= INT32_MAX);
+  return true;
 }
 
 typedef struct {
@@ -556,7 +554,7 @@ bool upb_DecodeFast_Delimited(upb_Decoder* d, const char** ptr,
                               upb_EpsCopyInputStream_ParseDelimitedFunc* func,
                               upb_DecodeFastNext* ret, void* ctx) {
   const char* p = *ptr;
-  int size;
+  uint32_t size;
 
   if (!upb_DecodeFast_DecodeSize(d, &p, &size, ret)) return false;
 
