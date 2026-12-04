@@ -554,6 +554,7 @@ def ParseDict(
 
 
 _INT_OR_FLOAT = (int, float)
+_URLSAFE_TO_STANDARD_B64 = bytes.maketrans(b'-_', b'+/')
 _LIST_LIKE = (list, tuple)
 
 
@@ -1091,7 +1092,12 @@ def _ConvertScalarFieldValue(
           encoded = value
         # Add extra padding '='
         padded_value = encoded + b'=' * (4 - len(encoded) % 4)
-        return base64.urlsafe_b64decode(padded_value)
+        # Accept both the standard and the URL-safe alphabet. Map the URL-safe
+        # characters to the standard ones ourselves: urlsafe_b64decode() warns
+        # about '+' and '/' since Python 3.15 and will drop them later.
+        return base64.b64decode(
+            padded_value.translate(_URLSAFE_TO_STANDARD_B64)
+        )
       else:
         # Checking for unpaired surrogates appears to be unreliable,
         # depending on the specific Python version, so we check manually.
