@@ -1448,8 +1448,7 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Map
 
   template <typename P>
   struct SameAsElementReference
-      : std::is_same<std::remove_cv_t<std::remove_reference_t<reference>>,
-                     std::remove_cv_t<std::remove_reference_t<P>>> {};
+      : std::is_same<std::remove_cvref_t<reference>, std::remove_cvref_t<P>> {};
 
   template <class P>
   using RequiresInsertable =
