@@ -16,12 +16,14 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/map.h"
 #include "google/protobuf/map_field.h"
 #include "google/protobuf/message.h"
+#include "google/protobuf/pyext/free_threading/access_guard.h"
 #include "google/protobuf/pyext/message.h"
 #include "google/protobuf/pyext/message_factory.h"
 #include "google/protobuf/pyext/repeated_composite_container.h"
@@ -339,16 +341,38 @@ PyObject* MapReflectionFriend::MergeFrom(PyObject* _self, PyObject* arg) {
     PyErr_SetString(PyExc_AttributeError, "Map fields have incompatible types");
     return nullptr;
   }
+  bool ok = self->parent->WithRead(false, [&](const ReadAccess& r) {
+    if (CheckFrozen(self->parent, r, "Message is immutable.") < 0) {
+      return false;
+    }
+    if (self->parent->GetTree() == other_map->parent->GetTree()) {
+      // Externally owned root messages store Py_None as their parent sentinel.
+      for (const CMessage* curr = self->parent;
+           curr != nullptr &&
+           reinterpret_cast<const PyObject*>(curr) != Py_None;
+           curr = curr->parent) {
+        if (curr->parent == other_map->parent &&
+            curr->parent_field_descriptor ==
+                other_map->parent_field_descriptor) {
+          PyErr_SetString(PyExc_AssertionError,
+                          "Cannot merge a map into a submessage of itself.");
+          return false;
+        }
+      }
+    }
+    return true;
+  });
+  if (!ok) return nullptr;
   Message* message = self->GetMutableMessage();
   if (message == nullptr) return nullptr;
   const Message* other_message =
       other_map->parent->DeprecatedUnguardedMessage();
   const Reflection* reflection = message->GetReflection();
-  const Reflection* other_reflection = other_message->GetReflection();
   internal::MapFieldBase* field =
       reflection->MutableMapData(message, self->parent_field_descriptor);
-  const internal::MapFieldBase* other_field = other_reflection->GetMapData(
-      *other_message, other_map->parent_field_descriptor);
+  const internal::MapFieldBase* other_field =
+      other_message->GetReflection()->GetMapData(
+          *other_message, other_map->parent_field_descriptor);
   if (field == other_field) {
     // Self-merge is not supported (MapFieldBase::MergeFrom() would destroy
     // entries of the map that it is iterating over). Raise AssertionError, as
@@ -364,7 +388,7 @@ PyObject* MapReflectionFriend::MergeFrom(PyObject* _self, PyObject* arg) {
   if (CMessage::SubMessagesMap* subs = self->parent->child_submessages.TryGet();
       subs != nullptr && !subs->IsEmpty() &&
       self_entry->map_value()->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
-    auto other_entries = other_reflection->GetMap(
+    auto other_entries = other_message->GetReflection()->GetMap(
         *other_message, other_map->parent_field_descriptor);
     if (!other_entries.ok()) {
       PyErr_SetString(PyExc_SystemError,
@@ -377,11 +401,21 @@ PyObject* MapReflectionFriend::MergeFrom(PyObject* _self, PyObject* arg) {
       PyErr_SetString(PyExc_SystemError, entries.status().ToString().c_str());
       return nullptr;
     }
+    std::vector<Message*> to_detach;
     for (auto entry : *other_entries) {
       if (auto it = entries->find(entry.key()); it != entries->end()) {
-        self->parent->DetachSubMessage(it->value().MutableMessageValue());
+        to_detach.push_back(it->value().MutableMessageValue());
       }
     }
+    for (Message* sub : to_detach) {
+      self->parent->DetachSubMessage(sub);
+    }
+    // DetachSubMessage swaps the overwritten entry's Message* when it has a
+    // live wrapper, which may rebind other_map->parent (e.g. merging a child
+    // entry's map into its parent map).
+    other_message = other_map->parent->DeprecatedUnguardedMessage();
+    other_field = other_message->GetReflection()->GetMapData(
+        *other_message, other_map->parent_field_descriptor);
   }
   field->MergeFrom(message->GetArena(), *other_field);
   self->version++;

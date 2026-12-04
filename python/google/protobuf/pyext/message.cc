@@ -521,6 +521,20 @@ int CheckFrozen(CMessage* parent, const char* error_msg) {
   });
 }
 
+static bool HasAncestor(const CMessage* self, const CMessage* ancestor,
+                        const ReadAccess& /*access*/) {
+  if (self->GetTree() != ancestor->GetTree()) {
+    return false;
+  }
+  // Externally owned root messages store Py_None as their parent sentinel.
+  for (const CMessage* curr = self->parent;
+       curr != nullptr && reinterpret_cast<const PyObject*>(curr) != Py_None;
+       curr = curr->parent) {
+    if (curr == ancestor) return true;
+  }
+  return false;
+}
+
 // Format an error message for unexpected types.
 // Always return with an exception set.
 void FormatTypeError(PyObject* arg, const char* expected_types) {
@@ -2247,13 +2261,23 @@ PyObject* MergeFrom(CMessage* self, PyObject* arg) {
         std::string(other_message->GetDescriptor()->full_name()).c_str());
     return nullptr;
   }
-  if (other_message == self) {
-    // Self-merge is not supported (Message::MergeFrom() CHECK-fails). Raise
-    // AssertionError, like the pure-Python implementation.
-    PyErr_SetString(PyExc_AssertionError,
-                    "Cannot merge a message into itself.");
-    return nullptr;
-  }
+  bool ok = self->WithRead(false, [&](const ReadAccess& r) {
+    if (CheckFrozen(self, r, "Message is immutable.") < 0) return false;
+    if (other_message == self) {
+      // Self-merge is not supported (Message::MergeFrom() CHECK-fails). Raise
+      // AssertionError, like the pure-Python implementation.
+      PyErr_SetString(PyExc_AssertionError,
+                      "Cannot merge a message into itself.");
+      return false;
+    }
+    if (HasAncestor(self, other_message, r)) {
+      PyErr_SetString(PyExc_AssertionError,
+                      "Cannot merge a message into a submessage of itself.");
+      return false;
+    }
+    return true;
+  });
+  if (!ok) return nullptr;
   return CMessage::WithWriteRead(
       self, other_message, nullptr,
       [&](const WriteAccess& w, const ReadAccess& r) -> PyObject* {
@@ -2297,6 +2321,17 @@ static PyObject* CopyFrom(CMessage* self, PyObject* arg) {
         std::string(other_message->GetDescriptor()->full_name()).c_str());
     return nullptr;
   }
+
+  bool ok = self->WithRead(false, [&](const ReadAccess& r) {
+    if (CheckFrozen(self, r, "Message is immutable.") < 0) return false;
+    if (HasAncestor(self, other_message, r)) {
+      PyErr_SetString(PyExc_AssertionError,
+                      "Cannot copy a message into a submessage of itself.");
+      return false;
+    }
+    return true;
+  });
+  if (!ok) return nullptr;
 
   return CMessage::WithWriteRead(
       self, other_message, nullptr,

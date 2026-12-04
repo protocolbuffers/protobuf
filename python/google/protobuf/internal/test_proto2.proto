@@ -91,4 +91,14 @@ message OneofTreeTestMessage {
     OneofTreeTestMessage recursive_choice = 4;
   }
   optional OneofTreeTestMessage child = 5;
+  repeated OneofTreeTestMessage children = 6;
+  map<string, OneofTreeTestMessage> child_map = 7;
+  map<string, Leaf> leaf_map = 8;
+
+  extensions 100 to 199;
+}
+
+extend OneofTreeTestMessage {
+  optional OneofTreeTestMessage ext_child = 100;
+  repeated OneofTreeTestMessage ext_children = 101;
 }
