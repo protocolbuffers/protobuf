@@ -8,10 +8,16 @@
 #include "upb/json/encode.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
 
+#include "google/protobuf/duration.upb.h"
+#include "google/protobuf/duration.upbdefs.h"
 #include "google/protobuf/field_mask.upb.h"
 #include "google/protobuf/struct.upb.h"
+#include "google/protobuf/timestamp.upb.h"
+#include "google/protobuf/timestamp.upbdefs.h"
 #include <gtest/gtest.h>
 #include "google/protobuf/json/json_enumval_custom_string.upb.h"
 #include "google/protobuf/json/json_enumval_custom_string.upbdefs.h"
@@ -458,5 +464,104 @@ TEST(JsonTest, EncodeStructAndListValueMaxDepthExceeded) {
                              upb_JsonEncodeOptions_MaxDepth(2), nullptr, 0,
                              err_status.ptr()));
     EXPECT_FALSE(err_status.ok());
+  }
+}
+
+TEST(JsonTest, EncodeDurationValidBounds) {
+  struct Case {
+    int64_t seconds;
+    int32_t nanos;
+    const char* expected;
+  };
+  const Case cases[] = {
+      {0, 0, R"("0s")"},
+      {0, 999999999, R"("0.999999999s")"},
+      {0, -999999999, R"("-0.999999999s")"},
+      {315576000000, 999999999, R"("315576000000.999999999s")"},
+      {-315576000000, -999999999, R"("-315576000000.999999999s")"},
+  };
+  for (const auto& tc : cases) {
+    upb::Arena a;
+    google_protobuf_Duration* dur = google_protobuf_Duration_new(a.ptr());
+    google_protobuf_Duration_set_seconds(dur, tc.seconds);
+    google_protobuf_Duration_set_nanos(dur, tc.nanos);
+    EXPECT_EQ(tc.expected,
+              JsonEncodeGeneric(UPB_UPCAST(dur),
+                                google_protobuf_Duration_getmsgdef, 0));
+  }
+}
+
+TEST(JsonTest, EncodeDurationRejectsOutOfRangeNanos) {
+  struct Case {
+    int64_t seconds;
+    int32_t nanos;
+  };
+  const Case cases[] = {
+      {0, std::numeric_limits<int32_t>::min()},
+      {-1, std::numeric_limits<int32_t>::min()},
+      {0, -1000000000},
+      {0, 1000000000},
+      {0, std::numeric_limits<int32_t>::max()},
+  };
+  upb::DefPool defpool;
+  const upb_MessageDef* m = google_protobuf_Duration_getmsgdef(defpool.ptr());
+  ASSERT_NE(m, nullptr);
+
+  for (const auto& tc : cases) {
+    upb::Arena a;
+    upb::Status status;
+    google_protobuf_Duration* dur = google_protobuf_Duration_new(a.ptr());
+    google_protobuf_Duration_set_seconds(dur, tc.seconds);
+    google_protobuf_Duration_set_nanos(dur, tc.nanos);
+
+    char buf[64];
+    EXPECT_EQ(static_cast<size_t>(-1),
+              upb_JsonEncode(UPB_UPCAST(dur), m, defpool.ptr(), 0, buf,
+                             sizeof(buf), status.ptr()));
+    EXPECT_FALSE(status.ok());
+    EXPECT_NE(std::string(status.error_message()).find("bad duration"),
+              std::string::npos)
+        << status.error_message();
+  }
+}
+
+TEST(JsonTest, EncodeTimestampValidAndOutOfRangeNanos) {
+  {
+    upb::Arena a;
+    google_protobuf_Timestamp* ts = google_protobuf_Timestamp_new(a.ptr());
+    google_protobuf_Timestamp_set_seconds(ts, 0);
+    google_protobuf_Timestamp_set_nanos(ts, 0);
+    EXPECT_EQ(R"("1970-01-01T00:00:00Z")",
+              JsonEncodeGeneric(UPB_UPCAST(ts),
+                                google_protobuf_Timestamp_getmsgdef, 0));
+
+    google_protobuf_Timestamp_set_nanos(ts, 999999999);
+    EXPECT_EQ(R"("1970-01-01T00:00:00.999999999Z")",
+              JsonEncodeGeneric(UPB_UPCAST(ts),
+                                google_protobuf_Timestamp_getmsgdef, 0));
+  }
+
+  upb::DefPool defpool;
+  const upb_MessageDef* m = google_protobuf_Timestamp_getmsgdef(defpool.ptr());
+  ASSERT_NE(m, nullptr);
+
+  const int32_t bad_nanos[] = {
+      -1,
+      std::numeric_limits<int32_t>::min(),
+      1000000000,
+      std::numeric_limits<int32_t>::max(),
+  };
+  for (int32_t nanos : bad_nanos) {
+    upb::Arena a;
+    upb::Status status;
+    google_protobuf_Timestamp* ts = google_protobuf_Timestamp_new(a.ptr());
+    google_protobuf_Timestamp_set_seconds(ts, 0);
+    google_protobuf_Timestamp_set_nanos(ts, nanos);
+
+    char buf[64];
+    EXPECT_EQ(static_cast<size_t>(-1),
+              upb_JsonEncode(UPB_UPCAST(ts), m, defpool.ptr(), 0, buf,
+                             sizeof(buf), status.ptr()));
+    EXPECT_FALSE(status.ok());
   }
 }
