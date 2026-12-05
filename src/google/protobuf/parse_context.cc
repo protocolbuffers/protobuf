@@ -16,6 +16,10 @@
 #include <string>
 #include <utility>
 
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 #include "absl/base/optimization.h"
 #include "absl/base/prefetch.h"
 #include "absl/log/absl_check.h"
@@ -820,12 +824,69 @@ const char* EpsCopyInputStream::ReadMicroStringFallback(
   return ptr;
 }
 
+#if defined(__aarch64__) && defined(__ARM_NEON)
+namespace {
+
+// Returns the number of bytes in [p, end) with the high (continuation) bit set.
+//
+// AArch64 without FEAT_CSSC has no scalar popcount, so the generic loop in
+// CountVarintsAssumingLargeArray moves every 8-byte block from a general
+// register to SIMD and back. This counts in SIMD registers directly, using
+// four independent accumulators (64 bytes per iteration) so that the adds do
+// not form a single dependency chain. Each byte lane gains at most 1 per
+// iteration, so flushing at least every 255 iterations cannot overflow.
+int CountContinuationBytesNeon(const uint8_t* p, const uint8_t* end) {
+  int count = 0;
+  while (end - p >= 64) {
+    const int iters =
+        static_cast<int>(std::min<std::ptrdiff_t>((end - p) / 64, 255));
+    uint8x16_t acc0 = vdupq_n_u8(0);
+    uint8x16_t acc1 = vdupq_n_u8(0);
+    uint8x16_t acc2 = vdupq_n_u8(0);
+    uint8x16_t acc3 = vdupq_n_u8(0);
+    for (int i = 0; i < iters; ++i, p += 64) {
+      acc0 = vsraq_n_u8(acc0, vld1q_u8(p), 7);
+      acc1 = vsraq_n_u8(acc1, vld1q_u8(p + 16), 7);
+      acc2 = vsraq_n_u8(acc2, vld1q_u8(p + 32), 7);
+      acc3 = vsraq_n_u8(acc3, vld1q_u8(p + 48), 7);
+    }
+    // Each uint16 lane is at most 4 * 2 * 255 = 2040.
+    const uint16x8_t sum01 = vaddq_u16(vpaddlq_u8(acc0), vpaddlq_u8(acc1));
+    const uint16x8_t sum23 = vaddq_u16(vpaddlq_u8(acc2), vpaddlq_u8(acc3));
+    count += static_cast<int>(vaddlvq_u16(vaddq_u16(sum01, sum23)));
+  }
+  if (end - p >= 16) {
+    // At most 3 iterations, so each lane is at most 3.
+    uint8x16_t acc = vdupq_n_u8(0);
+    for (; end - p >= 16; p += 16) {
+      acc = vsraq_n_u8(acc, vld1q_u8(p), 7);
+    }
+    count += static_cast<int>(vaddlvq_u8(acc));
+  }
+  for (; p < end; ++p) {
+    count += *p >> 7;
+  }
+  return count;
+}
+
+}  // namespace
+#endif  // defined(__aarch64__) && defined(__ARM_NEON)
+
 int CountVarintsAssumingLargeArray(const char* ptr, const char* end) {
   // The number of varints is the number of bytes with the highest bit clear.
   // This is easier to compute as the total number of bytes, minus the number
   // of bytes with the highest bit set.
   int num_varints = end - ptr;
   ABSL_DCHECK_GE(num_varints, int{sizeof(uint64_t)});
+
+#if defined(__aarch64__) && defined(__ARM_NEON)
+  // Below 32 bytes the scalar loop is at most four blocks and is as fast.
+  if (num_varints >= 32) {
+    return num_varints - CountContinuationBytesNeon(
+                             reinterpret_cast<const uint8_t*>(ptr),
+                             reinterpret_cast<const uint8_t*>(end));
+  }
+#endif
 
   // Count in whole blocks, except for the last one.
   const char* const limit = end - sizeof(uint64_t);
