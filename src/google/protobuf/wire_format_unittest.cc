@@ -16,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -74,8 +75,9 @@ TEST(RepeatedVarint, Int32) {
 }
 
 TEST(RepeatedVarint, Int32Overflow) {
-#if defined(__aarch64__)
-  GTEST_SKIP() << "Skipping test on aarch64 (unvectorized loop times out)";
+#if defined(__aarch64__) && (!defined(__ARM_NEON) || !defined(__OPTIMIZE__))
+  GTEST_SKIP()
+      << "Skipping test on unoptimized or non-NEON aarch64 (loop times out)";
 #endif
   if (sizeof(size_t) < 8) {
     GTEST_SKIP() << "Skipping test on 32-bit platform";
@@ -197,6 +199,152 @@ TEST(RepeatedVarint, Enum) {
   }
 
   EXPECT_EQ(expected, WireFormatLite::EnumSize(v));
+}
+
+TEST(RepeatedVarint, BoundariesAndAccumulatorFlush) {
+  // Build deterministic value pools covering 0, all power-of-two varint width
+  // transitions (including 0xffffffff -> 0x100000000 for 64-bit narrowing),
+  // and signed/unsigned extrema.
+  std::vector<uint64_t> pool64 = {
+      0,
+      1,
+      0x7f,
+      0x80,
+      0x3fff,
+      0x4000,
+      0x1fffff,
+      0x200000,
+      0xfffffff,
+      0x10000000,
+      0x7fffffffULL,
+      0x80000000ULL,
+      0xffffffffULL,
+      0x100000000ULL,
+      (uint64_t{1} << 35) - 1,
+      uint64_t{1} << 35,
+      static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
+      static_cast<uint64_t>(std::numeric_limits<int64_t>::min()),
+      std::numeric_limits<uint64_t>::max(),
+  };
+  for (int b = 0; b < 64; ++b) {
+    pool64.push_back(uint64_t{1} << b);
+    pool64.push_back((uint64_t{1} << b) - 1);
+    pool64.push_back(~(uint64_t{1} << b) + 1);
+  }
+
+  auto check_type = [](const auto& values, auto scalar_size, auto repeated_size,
+                       auto packed_size) {
+    using Elem = typename std::decay_t<decltype(values)>::value_type;
+    RepeatedField<Elem> field;
+    size_t expected = 0;
+    for (size_t i = 0; i < values.size(); ++i) {
+      expected += scalar_size(values[i]);
+      field.Add(values[i]);
+    }
+    ASSERT_EQ(repeated_size(field), expected) << "n=" << values.size();
+    internal::CachedSize cached;
+    const size_t packed = packed_size(field, /*tag_size=*/2, cached);
+    if (values.empty()) {
+      ASSERT_EQ(packed, 0u);
+      ASSERT_EQ(cached.Get(), 0);
+    } else {
+      ASSERT_EQ(static_cast<size_t>(cached.Get()), expected);
+      ASSERT_EQ(packed,
+                2 + expected +
+                    WireFormatLite::Int32Size(static_cast<int32_t>(expected)));
+    }
+  };
+
+  // Exercise SOO and scalar paths (0..7), 4/8/16/32-element SIMD thresholds
+  // and tails (0..80), and the 2048 * 16 = 32768-element NEON uint16
+  // accumulator flush boundaries (including worst-case all-max-size inputs).
+  std::vector<int> counts;
+  for (int n = 0; n <= 80; ++n) counts.push_back(n);
+  for (int n : {511, 512, 513, 32767, 32768, 32769, 65535, 65536, 65551}) {
+    counts.push_back(n);
+  }
+
+  for (int n : counts) {
+    // 1. Mixed boundary values across all 7 varint field types.
+    if (n <= 513 || n == 32769) {
+      std::vector<int32_t> vi32(n);
+      std::vector<uint32_t> vu32(n);
+      std::vector<int> venum(n);
+      std::vector<int64_t> vi64(n);
+      std::vector<uint64_t> vu64(n);
+      for (int i = 0; i < n; ++i) {
+        const uint64_t u = pool64[(static_cast<size_t>(i) * 7 + n) %
+                                  pool64.size()];
+        vi32[i] = static_cast<int32_t>(u);
+        vu32[i] = static_cast<uint32_t>(u);
+        venum[i] = static_cast<int>(static_cast<int32_t>(u));
+        vi64[i] = static_cast<int64_t>(u);
+        vu64[i] = u;
+      }
+      check_type(
+          vi32,
+          [](int32_t x) { return WireFormatLite::Int32Size(x); },
+          [](const auto& f) { return WireFormatLite::Int32Size(f); },
+          WireFormatLite::Int32SizeWithPackedTagSize);
+      check_type(
+          vu32,
+          [](uint32_t x) { return WireFormatLite::UInt32Size(x); },
+          [](const auto& f) { return WireFormatLite::UInt32Size(f); },
+          WireFormatLite::UInt32SizeWithPackedTagSize);
+      check_type(
+          vi32,
+          [](int32_t x) { return WireFormatLite::SInt32Size(x); },
+          [](const auto& f) { return WireFormatLite::SInt32Size(f); },
+          WireFormatLite::SInt32SizeWithPackedTagSize);
+      check_type(
+          venum,
+          [](int x) { return WireFormatLite::EnumSize(x); },
+          [](const auto& f) { return WireFormatLite::EnumSize(f); },
+          WireFormatLite::EnumSizeWithPackedTagSize);
+      check_type(
+          vi64,
+          [](int64_t x) { return WireFormatLite::Int64Size(x); },
+          [](const auto& f) { return WireFormatLite::Int64Size(f); },
+          WireFormatLite::Int64SizeWithPackedTagSize);
+      check_type(
+          vu64,
+          [](uint64_t x) { return WireFormatLite::UInt64Size(x); },
+          [](const auto& f) { return WireFormatLite::UInt64Size(f); },
+          WireFormatLite::UInt64SizeWithPackedTagSize);
+      check_type(
+          vi64,
+          [](int64_t x) { return WireFormatLite::SInt64Size(x); },
+          [](const auto& f) { return WireFormatLite::SInt64Size(f); },
+          WireFormatLite::SInt64SizeWithPackedTagSize);
+    }
+
+    // 2. Worst-case max-byte inputs across outer SIMD accumulator flushes.
+    if (n >= 32767) {
+      RepeatedField<int32_t> neg32;
+      neg32.resize(n, -1);
+      EXPECT_EQ(WireFormatLite::Int32Size(neg32), static_cast<size_t>(n) * 10);
+
+      RepeatedField<uint32_t> max_u32;
+      max_u32.resize(n, std::numeric_limits<uint32_t>::max());
+      EXPECT_EQ(WireFormatLite::UInt32Size(max_u32),
+                static_cast<size_t>(n) * 5);
+
+      RepeatedField<int32_t> max_s32;
+      max_s32.resize(n, std::numeric_limits<int32_t>::min());
+      EXPECT_EQ(WireFormatLite::SInt32Size(max_s32),
+                static_cast<size_t>(n) * 5);
+
+      RepeatedField<uint64_t> max_u64;
+      max_u64.resize(n, std::numeric_limits<uint64_t>::max());
+      EXPECT_EQ(WireFormatLite::UInt64Size(max_u64),
+                static_cast<size_t>(n) * 10);
+
+      RepeatedField<int64_t> max_s64;
+      max_s64.resize(n, std::numeric_limits<int64_t>::min());
+      EXPECT_EQ(WireFormatLite::SInt64Size(max_s64),
+                static_cast<size_t>(n) * 10);
+    }
+  }
 }
 
 TEST(WireFormatTest, EnumsInSync) {
