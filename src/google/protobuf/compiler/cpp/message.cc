@@ -2619,7 +2619,7 @@ void MessageGenerator::GenerateImplMemberInit(io::Printer* p,
           }
           break;
         case InitType::kArenaCopy:
-          if (!generator.has_trivial_value()) {
+          if (!generator.has_trivial_value() && !generator.is_lazy()) {
             separator();
             generator.GenerateMemberCopyConstructor(p);
           }
@@ -2955,6 +2955,20 @@ void MessageGenerator::GenerateCopyInitFields(io::Printer* p) const {
       const auto* field = *it;
       const auto& gen = field_generators_.get(field);
       auto v = p->WithVars(FieldVars(field, options_));
+
+      if (gen.is_lazy()) {
+        emit_pending_copy_fields(it);
+        ABSL_CHECK(!gen.should_split());
+        ABSL_CHECK(field_layout_.HasHasbits());
+        load_has_bits(field);
+        p->Emit({{"has_msg", [&] { has_message(field); }}},
+                R"cc(
+                  if ($has_msg$) {
+                    $field_$.CopyInit(arena, $from_field$, from);
+                  }
+                )cc");
+        continue;
+      }
 
       // Non trivial field values are copy constructed
       if (!gen.has_trivial_value() || gen.should_split()) {
