@@ -12,7 +12,6 @@ package google.protobuf;
 import "google/protobuf/any.proto";
 import "google/protobuf/source_context.proto";
 
-option cc_enable_arenas = true;
 option java_package = "com.google.protobuf";
 option java_outer_classname = "TypeProto";
 option java_multiple_files = true;
@@ -29,16 +28,22 @@ option go_package = "google.golang.org/protobuf/types/known/typepb";
 message Type {
   // The fully qualified message name.
   string name = 1;
+
   // The list of fields.
   repeated Field fields = 2;
+
   // The list of types appearing in `oneof` definitions in this type.
   repeated string oneofs = 3;
+
   // The protocol buffer options.
   repeated Option options = 4;
+
   // The source context.
   SourceContext source_context = 5;
+
   // The source syntax.
   Syntax syntax = 6;
+
   // The source edition string, only valid when syntax is SYNTAX_EDITIONS.
   string edition = 7;
 }
@@ -54,40 +59,58 @@ message Field {
   enum Kind {
     // Field type unknown.
     TYPE_UNKNOWN = 0;
+
     // Field type double.
     TYPE_DOUBLE = 1;
+
     // Field type float.
     TYPE_FLOAT = 2;
+
     // Field type int64.
     TYPE_INT64 = 3;
+
     // Field type uint64.
     TYPE_UINT64 = 4;
+
     // Field type int32.
     TYPE_INT32 = 5;
+
     // Field type fixed64.
     TYPE_FIXED64 = 6;
+
     // Field type fixed32.
     TYPE_FIXED32 = 7;
+
     // Field type bool.
     TYPE_BOOL = 8;
+
     // Field type string.
     TYPE_STRING = 9;
+
     // Field type group. Proto2 syntax only, and deprecated.
     TYPE_GROUP = 10;
+
     // Field type message.
     TYPE_MESSAGE = 11;
+
     // Field type bytes.
     TYPE_BYTES = 12;
+
     // Field type uint32.
     TYPE_UINT32 = 13;
+
     // Field type enum.
     TYPE_ENUM = 14;
+
     // Field type sfixed32.
     TYPE_SFIXED32 = 15;
+
     // Field type sfixed64.
     TYPE_SFIXED64 = 16;
+
     // Field type sint32.
     TYPE_SINT32 = 17;
+
     // Field type sint64.
     TYPE_SINT64 = 18;
   }
@@ -96,34 +119,46 @@ message Field {
   enum Cardinality {
     // For fields with unknown cardinality.
     CARDINALITY_UNKNOWN = 0;
+
     // For optional fields.
     CARDINALITY_OPTIONAL = 1;
+
     // For required fields. Proto2 syntax only.
     CARDINALITY_REQUIRED = 2;
+
     // For repeated fields.
     CARDINALITY_REPEATED = 3;
   }
 
   // The field type.
   Kind kind = 1;
+
   // The field cardinality.
   Cardinality cardinality = 2;
+
   // The field number.
   int32 number = 3;
+
   // The field name.
   string name = 4;
+
   // The field type URL, without the scheme, for message or enumeration
   // types. Example: `"type.googleapis.com/google.protobuf.Timestamp"`.
   string type_url = 6;
+
   // The index of the field type in `Type.oneofs`, for message or enumeration
   // types. The first type has index 1; zero means the type is not in the list.
   int32 oneof_index = 7;
+
   // Whether to use alternative packed wire representation.
   bool packed = 8;
+
   // The protocol buffer options.
   repeated Option options = 9;
+
   // The field JSON name.
   string json_name = 10;
+
   // The string value of the default value of this field. Proto2 syntax only.
   string default_value = 11;
 }
@@ -137,14 +172,19 @@ message Field {
 message Enum {
   // Enum type name.
   string name = 1;
+
   // Enum value definitions.
   repeated EnumValue enumvalue = 2;
+
   // Protocol buffer options.
   repeated Option options = 3;
+
   // The source context.
   SourceContext source_context = 4;
+
   // The source syntax.
   Syntax syntax = 5;
+
   // The source edition string, only valid when syntax is SYNTAX_EDITIONS.
   string edition = 6;
 }
@@ -158,8 +198,10 @@ message Enum {
 message EnumValue {
   // Enum value name.
   string name = 1;
+
   // Enum value number.
   int32 number = 2;
+
   // Protocol buffer options.
   repeated Option options = 3;
 }
@@ -176,6 +218,7 @@ message Option {
   // For custom options, it should be the fully-qualified name. For example,
   // `"google.api.http"`.
   string name = 1;
+
   // The option's value packed in an Any message. If the value is a primitive,
   // the corresponding wrapper type defined in google/protobuf/wrappers.proto
   // should be used. If the value is an enum, it should be stored as an int32
@@ -187,8 +230,10 @@ message Option {
 enum Syntax {
   // Syntax `proto2`.
   SYNTAX_PROTO2 = 0;
+
   // Syntax `proto3`.
   SYNTAX_PROTO3 = 1;
+
   // Syntax `editions`.
   SYNTAX_EDITIONS = 2;
 }
