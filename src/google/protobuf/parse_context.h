@@ -1535,16 +1535,20 @@ const char* EpsCopyInputStream::ReadPackedFixed(const MessageLite& parent,
   }
   while (size > nbytes) {
     int num = nbytes / sizeof(T);
-    int old_entries = out->size();
-    out->ReserveWithArena(arena, internal::CheckedAdd(old_entries, num));
     int block_size = num * sizeof(T);
-    auto dst = out->AddNAlreadyReserved(num);
+    // Leave any partial element for the next buffer and avoid a zero-byte
+    // copy into an empty field that has no allocated storage.
+    if (num > 0) {
+      int old_entries = out->size();
+      out->ReserveWithArena(arena, internal::CheckedAdd(old_entries, num));
+      auto dst = out->AddNAlreadyReserved(num);
 #ifdef ABSL_IS_LITTLE_ENDIAN
-    std::memcpy(dst, ptr, block_size);
+      std::memcpy(dst, ptr, block_size);
 #else
-    for (int i = 0; i < num; i++)
-      dst[i] = UnalignedLoad<T>(ptr + i * sizeof(T));
+      for (int i = 0; i < num; i++)
+        dst[i] = UnalignedLoad<T>(ptr + i * sizeof(T));
 #endif
+    }
     size -= block_size;
     if (limit_ <= kSlopBytes) return nullptr;
     ptr = Next();
