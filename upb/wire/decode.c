@@ -91,9 +91,13 @@ enum {
 
 static bool _upb_Decoder_Reserve(upb_Decoder* d, upb_Array* arr, size_t elem) {
   const size_t size = UPB_PRIVATE(_upb_Array_GetSize)(arr);
-  bool need_realloc = UPB_PRIVATE(_upb_Array_GetCapacity)(arr) - size < elem;
+  size_t new_size;
+  if (UPB_UNLIKELY(upb_AddOverflow(size, elem, &new_size))) {
+    upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
+  }
+  bool need_realloc = UPB_PRIVATE(_upb_Array_GetCapacity)(arr) < new_size;
   if (need_realloc &&
-      !UPB_PRIVATE(_upb_Array_Realloc)(arr, size + elem, &d->arena)) {
+      !UPB_PRIVATE(_upb_Array_Realloc)(arr, new_size, &d->arena)) {
     upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
   }
   return need_realloc;
