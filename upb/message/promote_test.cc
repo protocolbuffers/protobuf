@@ -29,10 +29,13 @@
 #include "upb/mem/arena.hpp"
 #include "upb/message/accessors.h"
 #include "upb/message/array.h"
-#include "upb/message/copy.h"
+#include "upb/message/convert.h"
+#include "upb/message/internal/accessors.h"
+#include "upb/message/internal/extension.h"
 #include "upb/message/internal/message.h"
 #include "upb/message/map.h"
 #include "upb/message/message.h"
+#include "upb/message/unknown_fields.h"
 #include "upb/mini_descriptor/decode.h"
 #include "upb/mini_descriptor/internal/encode.hpp"
 #include "upb/mini_descriptor/internal/modifiers.h"
@@ -44,7 +47,9 @@
 #include "upb/test/test.upb.h"
 #include "upb/test/test.upb_minitable.h"
 #include "upb/wire/decode.h"
-#include "upb/wire/encode.h"
+
+// Must be last.
+#include "upb/port/def.inc"
 
 namespace {
 
@@ -79,6 +84,7 @@ TEST(GeneratedCode, FindUnknown) {
       upb_test_EmptyMessageWithExtensions_parse(serialized, serialized_size,
                                                 arena);
 
+  UPB_IGNORE_DEPRECATION_START
   upb_FindUnknownRet result = upb_Message_FindUnknown(
       UPB_UPCAST(base_msg),
       upb_MiniTableExtension_Number(upb_test_ModelExtension1_model_ext_ext), 0);
@@ -87,6 +93,7 @@ TEST(GeneratedCode, FindUnknown) {
   result = upb_Message_FindUnknown(
       UPB_UPCAST(base_msg),
       upb_MiniTableExtension_Number(upb_test_ModelExtension2_model_ext_ext), 0);
+  UPB_IGNORE_DEPRECATION_STOP
   EXPECT_EQ(kUpb_FindUnknown_NotPresent, result.status);
 
   upb_Arena_Free(arena);
@@ -131,12 +138,34 @@ TEST(GeneratedCode, PromoteFromMultiple) {
   upb_StringView field = upb_test_ModelExtension1_str(parsed_ex);
   EXPECT_EQ(absl::string_view(field.data, field.size), "Everyone");
 
+  UPB_IGNORE_DEPRECATION_START
   upb_FindUnknownRet found = upb_Message_FindUnknown(
       UPB_UPCAST(parsed),
       upb_MiniTableExtension_Number(upb_test_ModelExtension1_model_ext_ext), 0);
+  UPB_IGNORE_DEPRECATION_STOP
   EXPECT_EQ(kUpb_FindUnknown_NotPresent, found.status);
 
   upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, DoesNotPromoteExtensionWithWrongWireType) {
+  upb::Arena arena;
+  const char serialized[] = {
+      static_cast<char>(0xd8), 0x60, 0x02, 0x08, 0x2a,
+  };
+  upb_test_EmptyMessageWithExtensions* msg =
+      upb_test_EmptyMessageWithExtensions_parse(serialized, sizeof(serialized),
+                                                arena.ptr());
+  ASSERT_NE(msg, nullptr);
+
+  upb_MessageValue value;
+  upb_GetExtension_Status status = upb_Message_GetOrPromoteExtension(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext, 0, arena.ptr(),
+      &value);
+
+  EXPECT_EQ(kUpb_GetExtension_NotPresent, status);
+  EXPECT_EQ(0, upb_Message_ExtensionCount(UPB_UPCAST(msg)));
+  EXPECT_EQ(sizeof(serialized), GetUnknownLength(UPB_UPCAST(msg)));
 }
 
 TEST(GeneratedCode, Extensions) {
@@ -369,7 +398,9 @@ TEST(GeneratedCode, PromoteUnknownMessageOld) {
   int32_t val = upb_Message_GetInt32(
       msg, upb_MiniTable_FindFieldByNumber(mini_table, 4), 0);
   EXPECT_EQ(val, 11);
+  UPB_IGNORE_DEPRECATION_START
   upb_FindUnknownRet unknown = upb_Message_FindUnknown(msg, 5, 0);
+  UPB_IGNORE_DEPRECATION_STOP
   EXPECT_EQ(unknown.status, kUpb_FindUnknown_Ok);
   // Update mini table and promote unknown to a message.
   EXPECT_TRUE(upb_MiniTable_SetSubMessage(
@@ -418,7 +449,9 @@ TEST(GeneratedCode, PromoteUnknownRepeatedMessageOld) {
   EXPECT_EQ(val, 123);
 
   // Check that we have repeated field data in an unknown.
+  UPB_IGNORE_DEPRECATION_START
   upb_FindUnknownRet unknown = upb_Message_FindUnknown(msg, 6, 0);
+  UPB_IGNORE_DEPRECATION_STOP
   EXPECT_EQ(unknown.status, kUpb_FindUnknown_Ok);
 
   // Update mini table and promote unknown to a message.
@@ -478,7 +511,9 @@ TEST(GeneratedCode, PromoteUnknownToMapOld) {
   EXPECT_EQ(val, 123);
 
   // Check that we have map data in an unknown.
+  UPB_IGNORE_DEPRECATION_START
   upb_FindUnknownRet unknown = upb_Message_FindUnknown(msg, 3, 0);
+  UPB_IGNORE_DEPRECATION_STOP
   EXPECT_EQ(unknown.status, kUpb_FindUnknown_Ok);
 
   // Update mini table and promote unknown to a message.
@@ -505,4 +540,434 @@ TEST(GeneratedCode, PromoteUnknownToMapOld) {
   upb_Arena_Free(arena);
 }
 
+TEST(GeneratedCode, PromoteNonCanonicalExtension) {
+  upb::Arena arena;
+
+  // 1. Build custom different mini-table
+  upb::MtDataEncoder e;
+  e.StartMessage(0);
+  e.PutField(kUpb_FieldType_String, 25, 0);
+
+  upb_Status status;
+  upb_Status_Clear(&status);
+  upb_MiniTable* custom_sub_table = upb_MiniTable_Build(
+      e.data().data(), e.data().size(), arena.ptr(), &status);
+  ASSERT_TRUE(status.ok);
+
+  upb::MtDataEncoder ext_encoder;
+  ext_encoder.EncodeExtension(kUpb_FieldType_Message, 1547, 0);
+  upb_MiniTableExtension* custom_ext = upb_MiniTableExtension_BuildMessage(
+      ext_encoder.data().data(), ext_encoder.data().size(),
+      &upb_0test__ModelWithExtensions_msg_init, custom_sub_table, arena.ptr(),
+      &status);
+  ASSERT_TRUE(status.ok);
+  ASSERT_NE(custom_ext, nullptr);
+
+  // 2. Create base message msg to hold our non-canonical extension
+  upb_test_ModelWithExtensions* msg =
+      upb_test_ModelWithExtensions_new(arena.ptr());
+
+  // 3. Create submsg parsed under custom_sub_table ("World")
+  upb_Message* extension1 = _upb_Message_New(custom_sub_table, arena.ptr());
+  upb_MessageValue val_str;
+  val_str.str_val = upb_StringView_FromString("World");
+  const upb_MiniTableField* custom_f =
+      upb_MiniTable_GetFieldByIndex(custom_sub_table, 0);
+  EXPECT_TRUE(upb_Message_SetString(extension1, custom_f, val_str.str_val,
+                                    arena.ptr()));
+
+  // 4. Attach custom parsed submessage "World" to msg as a non-canonical
+  // extension under the different custom mini-table layout.
+  EXPECT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), custom_ext, &extension1, arena.ptr()));
+
+  // 5. Promote the extension using standard compiled mini-table ModelExtension1
+  upb_MessageValue val;
+  upb_GetExtension_Status promote_status = upb_Message_GetOrPromoteExtension(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext,
+      kUpb_DecodeOption_AliasString, arena.ptr(), &val);
+
+  ASSERT_EQ(kUpb_GetExtension_Ok, promote_status);
+
+  // 6. Verify that the engine correctly converted the shape and promoted the
+  // value!
+  upb_test_ModelExtension1* ext_msg = (upb_test_ModelExtension1*)val.msg_val;
+  upb_StringView field = upb_test_ModelExtension1_str(ext_msg);
+  EXPECT_EQ(absl::string_view(field.data, field.size), "World");
+
+  EXPECT_EQ(1, upb_Message_ExtensionCount(UPB_UPCAST(msg)));
+
+  // 7. Verify that upb_Message_NextExtensionField works and iterates over the
+  // promoted extension!
+  uintptr_t ext_iter = kUpb_Message_ExtensionBegin;
+  const upb_MiniTableField* ext_out = nullptr;
+  upb_MessageValue val_out;
+  EXPECT_TRUE(upb_Message_NextExtensionField(UPB_UPCAST(msg), &ext_out,
+                                             &val_out, &ext_iter));
+  EXPECT_EQ(
+      upb_MiniTableField_Number(ext_out),
+      upb_MiniTableExtension_Number(upb_test_ModelExtension1_model_ext_ext));
+
+  upb_test_ModelExtension1* ext_msg_iter =
+      (upb_test_ModelExtension1*)val_out.msg_val;
+  upb_StringView field_iter = upb_test_ModelExtension1_str(ext_msg_iter);
+  EXPECT_EQ(absl::string_view(field_iter.data, field_iter.size), "World");
+
+  EXPECT_FALSE(upb_Message_NextExtensionField(UPB_UPCAST(msg), &ext_out,
+                                              &val_out, &ext_iter));
+
+  // 8. Verify that the promoted non-canonical extension is indeed no longer
+  // present in unknowns
+  UPB_IGNORE_DEPRECATION_START
+  upb_FindUnknownRet found = upb_Message_FindUnknown(UPB_UPCAST(msg), 1547, 0);
+  UPB_IGNORE_DEPRECATION_STOP
+  EXPECT_EQ(kUpb_FindUnknown_NotPresent, found.status);
+}
+
+TEST(GeneratedCode, PromoteNonCanonicalExtensionWithSameMinitable) {
+  upb::Arena arena;
+  upb_test_ModelWithExtensions* msg =
+      upb_test_ModelWithExtensions_new(arena.ptr());
+  upb_test_ModelExtension1* extension1 =
+      upb_test_ModelExtension1_new(arena.ptr());
+  upb_test_ModelExtension1_set_str(extension1,
+                                   upb_StringView_FromString("World"));
+
+  EXPECT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext,
+      (upb_Message**)&extension1, arena.ptr()));
+
+  upb_MessageValue val;
+  upb_GetExtension_Status promote_status = upb_Message_GetOrPromoteExtension(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext,
+      kUpb_DecodeOption_AliasString, arena.ptr(), &val);
+
+  EXPECT_EQ(kUpb_GetExtension_Ok, promote_status);
+  upb_test_ModelExtension1* ext_msg = (upb_test_ModelExtension1*)val.msg_val;
+  upb_StringView field = upb_test_ModelExtension1_str(ext_msg);
+  EXPECT_EQ(absl::string_view(field.data, field.size), "World");
+  EXPECT_EQ(1, upb_Message_ExtensionCount(UPB_UPCAST(msg)));
+  uintptr_t ext_iter = kUpb_Message_ExtensionBegin;
+  const upb_MiniTableField* ext_out = nullptr;
+  upb_MessageValue val_out;
+  EXPECT_TRUE(upb_Message_NextExtensionField(UPB_UPCAST(msg), &ext_out,
+                                             &val_out, &ext_iter));
+  EXPECT_FALSE(upb_Message_NextExtensionField(UPB_UPCAST(msg), &ext_out,
+                                              &val_out, &ext_iter));
+  UPB_IGNORE_DEPRECATION_START
+  upb_FindUnknownRet found = upb_Message_FindUnknown(UPB_UPCAST(msg), 1547, 0);
+  UPB_IGNORE_DEPRECATION_STOP
+  EXPECT_EQ(kUpb_FindUnknown_NotPresent, found.status);
+}
+
+TEST(GeneratedCode, PromoteNonCanonicalExtensionWithDifferentMinitable) {
+  upb::Arena arena;
+
+  // 1. Build custom different mini-table for the non-canonical extension ("ext"
+  // layout) It has an int32 field at tag 1.
+  upb_Status status;
+  upb_Status_Clear(&status);
+  upb::MtDataEncoder e_ext;
+  e_ext.StartMessage(0);
+  e_ext.PutField(kUpb_FieldType_Int32, 1, 0);
+
+  upb_MiniTable* custom_sub_table_ext = upb_MiniTable_Build(
+      e_ext.data().data(), e_ext.data().size(), arena.ptr(), &status);
+  ASSERT_TRUE(status.ok);
+
+  // 2. Build target mini-table for the base field ("base" layout, matching
+  // field tag 1 int32)
+  upb::MtDataEncoder e_base;
+  e_base.StartMessage(0);
+  e_base.PutField(kUpb_FieldType_Int32, 1, 0);
+
+  upb_MiniTable* custom_sub_table_base = upb_MiniTable_Build(
+      e_base.data().data(), e_base.data().size(), arena.ptr(), &status);
+  ASSERT_TRUE(status.ok);
+
+  upb::MtDataEncoder ext_encoder;
+  ext_encoder.EncodeExtension(kUpb_FieldType_Message, 1547, 0);
+
+  // 3. Create target extension descriptor pointing to custom_sub_table_base
+  upb_MiniTableExtension* target_ext = upb_MiniTableExtension_BuildMessage(
+      ext_encoder.data().data(), ext_encoder.data().size(),
+      &upb_0test__ModelWithExtensions_msg_init, custom_sub_table_base,
+      arena.ptr(), &status);
+  ASSERT_TRUE(status.ok);
+  ASSERT_NE(target_ext, nullptr);
+
+  // 4. Create a custom extension descriptor matching field number 1547 and
+  // pointing to custom_sub_table_ext
+  upb_MiniTableExtension* custom_ext = upb_MiniTableExtension_BuildMessage(
+      ext_encoder.data().data(), ext_encoder.data().size(),
+      &upb_0test__ModelWithExtensions_msg_init, custom_sub_table_ext,
+      arena.ptr(), &status);
+  ASSERT_TRUE(status.ok);
+  ASSERT_NE(custom_ext, nullptr);
+
+  // 5. Create base msg
+  upb_test_ModelWithExtensions* msg =
+      upb_test_ModelWithExtensions_new(arena.ptr());
+
+  // 6. Populate the submsg parsed under custom_sub_table_ext with value 42 at
+  // tag 1
+  upb_Message* extension1 = _upb_Message_New(custom_sub_table_ext, arena.ptr());
+  const upb_MiniTableField* custom_f =
+      upb_MiniTable_GetFieldByIndex(custom_sub_table_ext, 0);
+  EXPECT_TRUE(upb_Message_SetInt32(extension1, custom_f, 42, arena.ptr()));
+
+  // 7. Attach it as a non-canonical extension to msg using field 1547
+  EXPECT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), custom_ext, &extension1, arena.ptr()));
+
+  // 8. Run extension promotion using targeting target_ext layout
+  upb_MessageValue val;
+  upb_GetExtension_Status promote_status = upb_Message_GetOrPromoteExtension(
+      UPB_UPCAST(msg), target_ext, kUpb_DecodeOption_AliasString, arena.ptr(),
+      &val);
+
+  EXPECT_EQ(promote_status, kUpb_GetExtension_Ok);
+
+  // 9. Retrieve and verify that it successfully converted and promoted the
+  // actual value
+  upb_Message* promoted_message = (upb_Message*)val.msg_val;
+  ASSERT_NE(promoted_message, nullptr);
+
+  const upb_MiniTableField* base_f =
+      upb_MiniTable_GetFieldByIndex(custom_sub_table_base, 0);
+  int32_t promoted_value = upb_Message_GetInt32(promoted_message, base_f, 0);
+  EXPECT_EQ(promoted_value, 42);
+
+  EXPECT_EQ(1, upb_Message_ExtensionCount(UPB_UPCAST(msg)));
+
+  // 10. Verify that upb_Message_NextExtensionField successfully works and
+  // returns true!
+  uintptr_t ext_iter = kUpb_Message_ExtensionBegin;
+  const upb_MiniTableField* ext_out = nullptr;
+  upb_MessageValue val_out;
+  EXPECT_TRUE(upb_Message_NextExtensionField(UPB_UPCAST(msg), &ext_out,
+                                             &val_out, &ext_iter));
+  EXPECT_EQ(upb_MiniTableField_Number(ext_out), 1547);
+
+  upb_Message* ext_msg_iter = (upb_Message*)val_out.msg_val;
+  int32_t promoted_value_iter = upb_Message_GetInt32(ext_msg_iter, base_f, 0);
+  EXPECT_EQ(promoted_value_iter, 42);
+
+  EXPECT_FALSE(upb_Message_NextExtensionField(UPB_UPCAST(msg), &ext_out,
+                                              &val_out, &ext_iter));
+
+  // 11. Verify that the promoted non-canonical extension is indeed no longer
+  // present in unknowns
+  UPB_IGNORE_DEPRECATION_START
+  upb_FindUnknownRet found = upb_Message_FindUnknown(UPB_UPCAST(msg), 1547, 0);
+  UPB_IGNORE_DEPRECATION_STOP
+  EXPECT_EQ(kUpb_FindUnknown_NotPresent, found.status);
+}
+
+void AttachRepeatedMessageAuxField(upb_Message* dst, uint32_t field_number,
+                                   const upb_MiniTable* sub_mt,
+                                   upb_Message* elem, upb_Arena* arena) {
+  upb_Status status;
+  upb_Status_Clear(&status);
+
+  upb::MtDataEncoder extendee_encoder;
+  extendee_encoder.StartMessage(kUpb_MessageModifier_IsExtendable);
+  upb_MiniTable* extendee_mt =
+      upb_MiniTable_Build(extendee_encoder.data().data(),
+                          extendee_encoder.data().size(), arena, &status);
+  ASSERT_TRUE(status.ok);
+  ASSERT_NE(extendee_mt, nullptr);
+
+  upb::MtDataEncoder ext_encoder;
+  ext_encoder.EncodeExtension(kUpb_FieldType_Message, field_number,
+                              kUpb_FieldModifier_IsRepeated);
+  upb_MiniTableExtension* repeated_ext = upb_MiniTableExtension_BuildMessage(
+      ext_encoder.data().data(), ext_encoder.data().size(), extendee_mt, sub_mt,
+      arena, &status);
+  ASSERT_TRUE(status.ok);
+  ASSERT_NE(repeated_ext, nullptr);
+
+  upb_Array* arr = upb_Array_New(arena, kUpb_CType_Message);
+  upb_MessageValue elem_val;
+  elem_val.msg_val = elem;
+  ASSERT_TRUE(upb_Array_Append(arr, elem_val, arena));
+
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      dst, repeated_ext, &arr, arena));
+}
+
+TEST(GeneratedCode, RejectsRepeatedMessageAuxFieldOnGetOrPromoteExtension) {
+  upb::Arena arena;
+  upb_Status status;
+  upb_Status_Clear(&status);
+
+  // Build a repeated message extension sharing field number 1547 with
+  // upb_test_ModelExtension1_model_ext_ext.
+  upb::MtDataEncoder ext_encoder;
+  ext_encoder.EncodeExtension(kUpb_FieldType_Message, 1547,
+                              kUpb_FieldModifier_IsRepeated);
+  upb_MiniTableExtension* repeated_ext = upb_MiniTableExtension_BuildMessage(
+      ext_encoder.data().data(), ext_encoder.data().size(),
+      &upb_0test__ModelWithExtensions_msg_init,
+      &upb_0test__ModelExtension1_msg_init, arena.ptr(), &status);
+  ASSERT_TRUE(status.ok);
+  ASSERT_NE(repeated_ext, nullptr);
+
+  upb_test_ModelWithExtensions* src =
+      upb_test_ModelWithExtensions_new(arena.ptr());
+  upb_test_ModelExtension1* elem = upb_test_ModelExtension1_new(arena.ptr());
+  upb_test_ModelExtension1_set_str(elem, upb_StringView_FromString("World"));
+
+  upb_Array* arr = upb_Array_New(arena.ptr(), kUpb_CType_Message);
+  ASSERT_TRUE(upb_Array_Resize(arr, 1, arena.ptr()));
+  upb_MessageValue elem_val;
+  elem_val.msg_val = UPB_UPCAST(elem);
+  upb_Array_Set(arr, 0, elem_val);
+
+  upb_MessageValue ext_val;
+  ext_val.array_val = arr;
+  ASSERT_TRUE(upb_Message_SetExtension(UPB_UPCAST(src), repeated_ext, &ext_val,
+                                       arena.ptr()));
+
+  // Convert into EmptyMessageWithExtensions without registering repeated_ext so
+  // it is preserved as a repeated kUpb_MessageUnknownType_AuxField entry.
+  const upb_Message* converted = upb_Message_Convert(
+      UPB_UPCAST(src), &upb_0test__ModelWithExtensions_msg_init,
+      &upb_0test__EmptyMessageWithExtensions_msg_init, /*extreg=*/nullptr, 0, 0,
+      arena.ptr());
+  ASSERT_NE(converted, nullptr);
+
+  upb_FindUnknownRet2 found = upb_Message_FindUnknown2(converted, 1547, 0);
+  ASSERT_EQ(found.status, kUpb_FindUnknown_Ok);
+  ASSERT_EQ(found.unknown.type, kUpb_MessageUnknownType_AuxField);
+
+  upb_MessageValue promoted;
+  upb_GetExtension_Status promote_status = upb_Message_GetOrPromoteExtension(
+      const_cast<upb_Message*>(converted),
+      upb_test_ModelExtension1_model_ext_ext, 0, arena.ptr(), &promoted);
+  EXPECT_EQ(promote_status, kUpb_GetExtension_ParseError);
+  EXPECT_EQ(upb_Message_ExtensionCount(converted), 0);
+}
+
+TEST(GeneratedCode, RejectsRepeatedMessageAuxFieldOnPromoteUnknownToMessage) {
+  upb::Arena arena;
+  upb_MiniTable* dst_mt = CreateMiniTableWithEmptySubTablesOld(arena.ptr());
+  upb_MiniTableField* dst_field =
+      const_cast<upb_MiniTableField*>(upb_MiniTable_GetFieldByIndex(dst_mt, 1));
+  ASSERT_TRUE(upb_MiniTable_SetSubMessage(
+      dst_mt, dst_field, &upb_0test__ModelWithExtensions_msg_init));
+
+  upb_Message* dst = _upb_Message_New(dst_mt, arena.ptr());
+  upb_test_ModelWithExtensions* item =
+      upb_test_ModelWithExtensions_new(arena.ptr());
+  upb_test_ModelWithExtensions_set_random_int32(item, 42);
+  AttachRepeatedMessageAuxField(dst, 5,
+                                &upb_0test__ModelWithExtensions_msg_init,
+                                UPB_UPCAST(item), arena.ptr());
+
+  upb_UnknownToMessageRet promote_result =
+      upb_MiniTable_PromoteUnknownToMessage(
+          dst, dst_mt, dst_field, &upb_0test__ModelWithExtensions_msg_init, 0,
+          arena.ptr());
+  EXPECT_EQ(promote_result.status, kUpb_UnknownToMessage_ParseError);
+  EXPECT_EQ(promote_result.message, nullptr);
+  EXPECT_EQ(upb_Message_GetMessage(dst, dst_field), nullptr);
+}
+
+TEST(GeneratedCode,
+     RejectsRepeatedMessageAuxFieldOnPromoteUnknownToMessageArray) {
+  upb::Arena arena;
+  upb_MiniTable* dst_mt = CreateMiniTableWithEmptySubTablesOld(arena.ptr());
+  upb_MiniTableField* dst_field =
+      const_cast<upb_MiniTableField*>(upb_MiniTable_GetFieldByIndex(dst_mt, 2));
+  ASSERT_TRUE(upb_MiniTable_SetSubMessage(
+      dst_mt, dst_field, &upb_0test__ModelWithExtensions_msg_init));
+
+  upb_Message* dst = _upb_Message_New(dst_mt, arena.ptr());
+  upb_test_ModelWithExtensions* item =
+      upb_test_ModelWithExtensions_new(arena.ptr());
+  upb_test_ModelWithExtensions_set_random_int32(item, 42);
+  AttachRepeatedMessageAuxField(dst, 6,
+                                &upb_0test__ModelWithExtensions_msg_init,
+                                UPB_UPCAST(item), arena.ptr());
+
+  upb_UnknownToMessage_Status promote_result =
+      upb_MiniTable_PromoteUnknownToMessageArray(
+          dst, dst_field, &upb_0test__ModelWithExtensions_msg_init, 0,
+          arena.ptr());
+  EXPECT_EQ(promote_result, kUpb_UnknownToMessage_ParseError);
+}
+
+TEST(GeneratedCode, RejectsRepeatedMessageAuxFieldOnPromoteUnknownToMap) {
+  upb::Arena arena;
+  upb_MiniTable* dst_mt =
+      CreateMiniTableWithEmptySubTablesForMapsOld(arena.ptr());
+  upb_MiniTable* map_entry_mt = CreateMapEntryMiniTableOld(arena.ptr());
+  upb_MiniTableField* dst_field =
+      const_cast<upb_MiniTableField*>(upb_MiniTable_GetFieldByIndex(dst_mt, 1));
+  ASSERT_TRUE(upb_MiniTable_SetSubMessage(dst_mt, dst_field, map_entry_mt));
+
+  upb_Message* dst = _upb_Message_New(dst_mt, arena.ptr());
+  upb_test_ModelWithExtensions* item =
+      upb_test_ModelWithExtensions_new(arena.ptr());
+  AttachRepeatedMessageAuxField(dst, 3,
+                                &upb_0test__ModelWithExtensions_msg_init,
+                                UPB_UPCAST(item), arena.ptr());
+
+  upb_UnknownToMessage_Status promote_result =
+      upb_MiniTable_PromoteUnknownToMap(dst, dst_mt, dst_field, 0, arena.ptr());
+  EXPECT_EQ(promote_result, kUpb_UnknownToMessage_ParseError);
+}
+
+TEST(GeneratedCode, RejectsNullMessageAuxFieldOnGetOrPromoteExtension) {
+  upb::Arena arena;
+  upb_test_ModelWithExtensions* msg =
+      upb_test_ModelWithExtensions_new(arena.ptr());
+
+  upb_Message* null_sub = nullptr;
+  ASSERT_TRUE(UPB_PRIVATE(_upb_Message_SetNonCanonicalExtension)(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext, &null_sub,
+      arena.ptr()));
+
+  upb_MessageValue val;
+  upb_GetExtension_Status promote_status = upb_Message_GetOrPromoteExtension(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext, 0, arena.ptr(),
+      &val);
+  EXPECT_EQ(promote_status, kUpb_GetExtension_ParseError);
+  EXPECT_EQ(upb_Message_ExtensionCount(UPB_UPCAST(msg)), 0);
+}
+
+TEST(GeneratedCode, RejectsUnlinkedMessageAuxFieldOnGetOrPromoteExtension) {
+  upb::Arena arena;
+  upb_Status status;
+  upb_Status_Clear(&status);
+
+  upb::MtDataEncoder e;
+  e.StartMessage(0);
+  e.PutField(kUpb_FieldType_Message, 1547, 0);
+  upb_MiniTable* unlinked_mt = upb_MiniTable_Build(
+      e.data().data(), e.data().size(), arena.ptr(), &status);
+  ASSERT_TRUE(status.ok);
+  const upb_MiniTableField* unlinked_field =
+      upb_MiniTable_GetFieldByIndex(unlinked_mt, 0);
+  ASSERT_EQ(upb_MiniTable_SubMessage(unlinked_field), nullptr);
+  const upb_MiniTableField* aux_field =
+      upb_MiniTableField_ConvertToAuxField(unlinked_field, arena.ptr());
+  ASSERT_NE(aux_field, nullptr);
+
+  upb_test_ModelWithExtensions* msg =
+      upb_test_ModelWithExtensions_new(arena.ptr());
+  upb_test_ModelExtension1* sub = upb_test_ModelExtension1_new(arena.ptr());
+  upb_AuxField* aux = UPB_PRIVATE(_upb_Message_CreateUnknownField)(
+      UPB_UPCAST(msg), aux_field, arena.ptr());
+  ASSERT_NE(aux, nullptr);
+  upb_Extension_SetMessage(aux, UPB_UPCAST(sub));
+
+  upb_MessageValue val;
+  upb_GetExtension_Status promote_status = upb_Message_GetOrPromoteExtension(
+      UPB_UPCAST(msg), upb_test_ModelExtension1_model_ext_ext, 0, arena.ptr(),
+      &val);
+  EXPECT_EQ(promote_status, kUpb_GetExtension_ParseError);
+  EXPECT_EQ(upb_Message_ExtensionCount(UPB_UPCAST(msg)), 0);
+}
 }  // namespace

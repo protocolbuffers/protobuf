@@ -19,6 +19,7 @@
 
 #include "google/protobuf/dynamic_message.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -26,6 +27,7 @@
 #include <vector>
 
 #include "google/protobuf/descriptor.pb.h"
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include "absl/log/absl_check.h"
 #include "absl/strings/match.h"
@@ -34,10 +36,15 @@
 #include "google/protobuf/cpp_features.pb.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/edition_unittest.pb.h"
+#include "google/protobuf/generated_message_tctable_decl.h"
 #include "google/protobuf/generated_message_tctable_gen.h"
 #include "google/protobuf/generated_message_tctable_impl.h"
+#include "google/protobuf/has_bits.h"
+#include "google/protobuf/message_lite.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/test_textproto.h"
 #include "google/protobuf/test_util.h"
+#include "google/protobuf/text_format.h"
 #include "google/protobuf/unittest.pb.h"
 #include "google/protobuf/unittest_import.pb.h"
 #include "google/protobuf/unittest_import_public.pb.h"
@@ -49,6 +56,13 @@
 namespace google {
 namespace protobuf {
 namespace {
+
+const internal::TcParseTableBase* GetTcParseTable(const Message& msg) {
+  struct Robber : MessageLite {
+    using MessageLite::GetTcParseTable;
+  };
+  return (msg.*&Robber::GetTcParseTable)();
+}
 
 void AddUnittestDescriptors(
     DescriptorPool& pool, std::vector<const FileDescriptor*>* files = nullptr) {
@@ -118,7 +132,7 @@ TEST(DynamicMessageTest,
 
   Reflection::ScratchSpace scratch;
   absl::string_view default_value = ref->GetStringView(*msg, field, scratch);
-  ref->SetString(msg.get(), field, std::string("foo"));
+  ref->SetString(msg.get(), field, "foo");
   EXPECT_EQ("foo", ref->GetStringView(*msg, field, scratch));
   msg->Clear();
   EXPECT_EQ(default_value, ref->GetStringView(*msg, field, scratch));
@@ -167,12 +181,7 @@ std::unique_ptr<OverflowTestCase> GenerateOverflowTestCase(int num_oneofs) {
   ABSL_CHECK(file);
   auto* desc = file->message_type(0);
   test_case->prototype = test_case->factory.GetPrototype(desc);
-
-  struct Robber : MessageLite {
-    using MessageLite::GetTcParseTable;
-  };
-
-  test_case->table = (test_case->prototype->*&Robber::GetTcParseTable)();
+  test_case->table = GetTcParseTable(*test_case->prototype);
 
   // Verify that we have the fields.
   {
@@ -205,11 +214,6 @@ std::unique_ptr<OverflowTestCase> FindOverflowTestCase() {
     ABSL_CHECK_NE(mid, low) << "Bad initial bounds.";
     ABSL_CHECK_NE(mid, hi) << "Bad initial bounds.";
     auto test_case = GenerateOverflowTestCase(mid);
-    ABSL_LOG(INFO) << "FindOverflowTestCase: low=" << low << " mid=" << mid
-                   << " hi=" << hi << " first_offset="
-                   << test_case->table->field_entries()[0].offset
-                   << " second_offset="
-                   << test_case->table->field_entries()[1].offset;
     if (test_case->table->field_entries()[0].offset >=
         std::numeric_limits<uint16_t>::max()) {
       // Too much padding.
@@ -429,11 +433,13 @@ TEST_P(DynamicMessageTest, Oneof) {
                     *message, descriptor->FindFieldByName("foo_string_piece")));
   EXPECT_EQ("", reflection->GetString(
                     *message, descriptor->FindFieldByName("foo_bytes")));
+  PROTOBUF_IGNORE_DEPRECATION_START
   EXPECT_EQ(
       use_editions_proto() ? +edition_unittest::TestOneof2::UNKNOWN
                            : +unittest::TestOneof2::FOO,
       reflection->GetEnum(*message, descriptor->FindFieldByName("foo_enum"))
           ->number());
+  PROTOBUF_IGNORE_DEPRECATION_STOP
   const Descriptor* nested_descriptor;
   const Message* nested_prototype;
   nested_descriptor = oneof_descriptor_->FindNestedTypeByName("NestedMessage");
@@ -462,10 +468,12 @@ TEST_P(DynamicMessageTest, Oneof) {
                 *message, descriptor->FindFieldByName("bar_string_piece")));
   EXPECT_EQ("BYTES", reflection->GetString(
                          *message, descriptor->FindFieldByName("bar_bytes")));
+  PROTOBUF_IGNORE_DEPRECATION_START
   EXPECT_EQ(
       unittest::TestOneof2::BAR,
       reflection->GetEnum(*message, descriptor->FindFieldByName("bar_enum"))
           ->number());
+  PROTOBUF_IGNORE_DEPRECATION_STOP
 
   // Check set functions.
   TestUtil::ReflectionTester reflection_tester(oneof_descriptor_);
@@ -550,6 +558,56 @@ TEST_P(DynamicMessageTest, Proto3) {
 INSTANTIATE_TEST_SUITE_P(UseArena, DynamicMessageTest,
                          ::testing::Combine(::testing::Bool(),
                                             ::testing::Bool()));
+
+TEST(DynamicMessageMapSorterTest, StringKeysSortedOrder) {
+  DescriptorPool pool;
+  AddUnittestDescriptors(pool);
+  DynamicMessageFactory factory(&pool);
+
+  for (absl::string_view type_name :
+       {"proto2_unittest.TestHugeFieldNumbers",
+        "edition_unittest.TestHugeFieldNumbers"}) {
+    const Descriptor* desc = pool.FindMessageTypeByName(type_name);
+    ASSERT_NE(desc, nullptr) << type_name;
+    const FieldDescriptor* map_field =
+        desc->FindFieldByName("string_string_map");
+    ASSERT_NE(map_field, nullptr);
+    const FieldDescriptor* key_field = map_field->message_type()->field(0);
+    const FieldDescriptor* val_field = map_field->message_type()->field(1);
+
+    std::unique_ptr<Message> msg(factory.GetPrototype(desc)->New());
+    const Reflection* refl = msg->GetReflection();
+
+    const std::string long_prefix(40, 'x');
+    const std::vector<std::string> unsorted_keys = {
+        long_prefix + "_zzz",
+        "short_b",
+        std::string("nul\0b", 5),
+        "",
+        long_prefix + "_aaa",
+        std::string("nul\0a", 5),
+        "short_a",
+    };
+    for (size_t i = 0; i < unsorted_keys.size(); ++i) {
+      Message* entry = refl->AddMessage(msg.get(), map_field);
+      const Reflection* entry_refl = entry->GetReflection();
+      entry_refl->SetString(entry, key_field, unsorted_keys[i]);
+      entry_refl->SetString(entry, val_field, absl::StrCat("v", i));
+    }
+
+    std::vector<const Message*> sorted = DynamicMapSorter::Sort(
+        *msg, static_cast<int>(unsorted_keys.size()), refl, map_field);
+    ASSERT_EQ(sorted.size(), unsorted_keys.size());
+
+    std::vector<std::string> expected = unsorted_keys;
+    std::sort(expected.begin(), expected.end());
+    for (size_t i = 0; i < sorted.size(); ++i) {
+      EXPECT_EQ(sorted[i]->GetReflection()->GetString(*sorted[i], key_field),
+                expected[i])
+          << type_name << " index " << i;
+    }
+  }
+}
 
 
 }  // namespace

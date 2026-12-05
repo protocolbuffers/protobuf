@@ -103,16 +103,6 @@ bool CppGenerator::GenerateImpl(const FileDescriptor* file,
 
   std::string basename = StripProto(file->name());
 
-  auto generate_reserved_static_reflection_header = [&basename,
-                                                     &generator_context]() {
-    auto output = absl::WrapUnique(generator_context->Open(
-        absl::StrCat(basename, ".proto.static_reflection.h")));
-    io::Printer(output.get()).Emit(R"cc(
-      // Reserved for future use.
-    )cc");
-  };
-  // Suppress maybe unused warning.
-  (void)generate_reserved_static_reflection_header;
 
   if (MaybeBootstrap(file_options, generator_context, file_options.bootstrap,
                      &basename)) {
@@ -406,6 +396,8 @@ bool CppGenerator::GenerateAll(const std::vector<const FileDescriptor*>& files,
       common_file_options.strip_nonfunctional_codegen = true;
     } else if (key == "experimental_cpp_micro_string") {
       common_file_options.experimental_use_micro_string = true;
+    } else if (key == "allow_legacy_generic_services") {
+      common_file_options.allow_legacy_generic_services = true;
     } else {
       *error = absl::StrCat("Unknown generator option: ", key);
       return false;

@@ -1,17 +1,18 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 """A rule to textually replace {{VERSION}} with the Rust release version in files."""
 
-load("//:protobuf_version.bzl", "PROTOBUF_RUST_VERSION")
-
-# Temporarily append a -release suffix to non-RC versions until we consider the
-# release stable. Since "release" lexicographically comes after "rc", Cargo
-# will understand that 4.31.0-release is newer than all 4.31.0-rc.N releases.
-PROTOBUF_RUST_VERSION_SUFFIX = "-release" if PROTOBUF_RUST_VERSION.find("-rc") == -1 else ""
+load("//:protobuf_version.bzl", "PROTOBUF_LEGACY_RUST_VERSION", "PROTOBUF_RUST_VERSION")
 
 def substitute_rust_release_version(src, out, name = None):
-    version = PROTOBUF_RUST_VERSION + PROTOBUF_RUST_VERSION_SUFFIX
     native.genrule(
         name = name or ("gen_%s" % out),
         srcs = [src],
         outs = [out],
-        cmd = "cat $(SRCS) | sed -e 's/{{VERSION}}/{0}/g' > $(OUTS)".format(version),
+        cmd = "cat $(SRCS) | sed -e 's/{{PROTOBUF_RUST_VERSION}}/{0}/g' -e 's/{{PROTOBUF_LEGACY_VERSION}}/{1}/g' > $(OUTS)".format(PROTOBUF_RUST_VERSION, PROTOBUF_LEGACY_RUST_VERSION),
     )

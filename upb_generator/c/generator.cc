@@ -313,6 +313,72 @@ std::string GetFieldRep(const DefPoolPair& pools, upb::FieldDefPtr field) {
 }
 
 void GenerateExtensionInHeader(Context& c, upb::FieldDefPtr ext) {
+  if (c.options().bootstrap_stage == 0) {
+    c.Emit(
+        {
+            {"ident_base", ExtensionIdentBase(ext)},
+            {"name", ext.name()},
+            {"ctype", MessageType(ext.containing_type())},
+        },
+        R"cc(
+          // In stage0 bootstrapping, extensions are not present.
+          UPB_INLINE bool $ident_base$_has_$name$(const struct $ctype$* msg) {
+            (void)msg;
+            return false;
+          }
+
+          UPB_INLINE void $ident_base$_clear_$name$(struct $ctype$* msg) { (void)msg; }
+        )cc");
+
+    if (ext.IsSequence()) {
+      // Repeated extensions are accessed via generic upb_Array and
+      // upb_Message_GetExtension APIs.
+    } else {
+      c.Emit(
+          {
+              {"ctype_const", CTypeConst(ext)},
+              {"ident_base", ExtensionIdentBase(ext)},
+              {"name", ext.name()},
+              {"ctype", MessageType(ext.containing_type())},
+              {"default", FieldDefault(ext)},
+          },
+          R"cc(
+            UPB_INLINE $ctype_const$
+            $ident_base$_$name$(const struct $ctype$* msg) {
+              (void)msg;
+              return $default$;
+            }
+
+            UPB_INLINE void $ident_base$_set_$name$(struct $ctype$* msg,
+                                                    $ctype_const$ val,
+                                                    upb_Arena* arena) {
+              (void)msg;
+              (void)val;
+              (void)arena;
+            }
+          )cc");
+
+      if (ext.IsSubMessage()) {
+        c.Emit(
+            {
+                {"sub_ctype", MessageType(ext.message_type())},
+                {"ident_base", ExtensionIdentBase(ext)},
+                {"name", ext.name()},
+                {"ctype", MessageType(ext.containing_type())},
+            },
+            R"cc(
+              UPB_INLINE struct $sub_ctype$* $ident_base$_mutable_$name$(
+                  struct $ctype$* msg, upb_Arena* arena) {
+                (void)msg;
+                (void)arena;
+                return NULL;
+              }
+            )cc");
+      }
+    }
+    return;
+  }
+
   c.Emit(
       {
           {"ident_base", ExtensionIdentBase(ext)},
@@ -331,7 +397,8 @@ void GenerateExtensionInHeader(Context& c, upb::FieldDefPtr ext) {
       )cc");
 
   if (ext.IsSequence()) {
-    // TODO: We need generated accessors for repeated extensions.
+    // Repeated extensions are accessed via generic upb_Array and
+    // upb_Message_GetExtension APIs.
   } else {
     c.Emit(
         {
@@ -352,7 +419,9 @@ void GenerateExtensionInHeader(Context& c, upb::FieldDefPtr ext) {
                            &ext->UPB_PRIVATE(field)) == $rep$);
             $ctype_const$ default_val = $default$;
             $ctype_const$ ret;
-            _upb_Message_GetExtensionField((upb_Message*)msg, ext, &default_val, &ret);
+            _upb_Message_GetExtensionField((upb_Message*)msg,
+                                           &ext->UPB_PRIVATE(field),
+                                           &default_val, &ret);
             return ret;
           }
 
@@ -431,14 +500,22 @@ void GenerateMessageFunctionsInHeader(Context& c, upb::MessageDefPtr message) {
         UPB_INLINE char* $msg_type$_serialize(const $msg_type$* msg,
                                               upb_Arena* arena, size_t* len) {
           char* ptr;
-          (void)upb_Encode(UPB_UPCAST(msg), $mini_table$, 0, arena, &ptr, len);
+          upb_EncodeStatus status =
+              upb_Encode(UPB_UPCAST(msg), $mini_table$, 0, arena, &ptr, len);
+          if (status != kUpb_EncodeStatus_Ok) {
+            return NULL;
+          }
           return ptr;
         }
         UPB_INLINE char* $msg_type$_serialize_ex(const $msg_type$* msg,
                                                  int options, upb_Arena* arena,
                                                  size_t* len) {
           char* ptr;
-          (void)upb_Encode(UPB_UPCAST(msg), $mini_table$, options, arena, &ptr, len);
+          upb_EncodeStatus status = upb_Encode(UPB_UPCAST(msg), $mini_table$,
+                                               options, arena, &ptr, len);
+          if (status != kUpb_EncodeStatus_Ok) {
+            return NULL;
+          }
           return ptr;
         }
       )cc");
@@ -621,7 +698,7 @@ void GenerateRepeatedGetters(Context& c, upb::FieldDefPtr field,
           const upb_MiniTableField field = $field_init$;
           const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
           if (arr) {
-            if (size) *size = arr->UPB_PRIVATE(size);
+            if (size) *size = upb_Array_Size(arr);
             return ($ctype_const$ const*)upb_Array_DataPtr(arr);
           } else {
             if (size) *size = 0;
@@ -640,7 +717,7 @@ void GenerateRepeatedGetters(Context& c, upb::FieldDefPtr field,
           const upb_MiniTableField field = $field_init$;
           const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
           if (size) {
-            *size = arr ? arr->UPB_PRIVATE(size) : 0;
+            *size = arr ? upb_Array_Size(arr) : 0;
           }
           return arr;
         }
@@ -651,7 +728,7 @@ void GenerateRepeatedGetters(Context& c, upb::FieldDefPtr field,
           upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                                &field, arena);
           if (size) {
-            *size = arr ? arr->UPB_PRIVATE(size) : 0;
+            *size = arr ? upb_Array_Size(arr) : 0;
           }
           return arr;
         }
@@ -719,6 +796,7 @@ void GenerateMapSetters(Context& c, upb::FieldDefPtr field,
           const upb_MiniTableField field = $field_init$;
           upb_Map* map = _upb_Message_GetOrCreateMutableMap(
               UPB_UPCAST(msg), &field, $key_size$, $val_size$, a);
+          if (!map) return false;
           return _upb_Map_Insert(map, &key, $key_size$, &val, $val_size$, a) !=
                  kUpb_MapInsertStatus_OutOfMemory;
         }
@@ -748,7 +826,7 @@ void GenerateRepeatedSetters(Context& c, upb::FieldDefPtr field,
           upb_MiniTableField field = $field_init$;
           upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
           if (arr) {
-            if (size) *size = arr->UPB_PRIVATE(size);
+            if (size) *size = upb_Array_Size(arr);
             return ($ctype$*)upb_Array_MutableDataPtr(arr);
           } else {
             if (size) *size = 0;
@@ -780,17 +858,17 @@ void GenerateRepeatedSetters(Context& c, upb::FieldDefPtr field,
           UPB_INLINE struct $sub_ctype$* $msg_name$_add_$name$(
               $msg_name$* msg, upb_Arena* arena) {
             upb_MiniTableField field = $field_init$;
+            struct $sub_ctype$* sub =
+                (struct $sub_ctype$*)_upb_Message_New($sub_mini_table$, arena);
+            if (!sub) return NULL;
             upb_Array* arr = upb_Message_GetOrCreateMutableArray(
                 UPB_UPCAST(msg), &field, arena);
             if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                            arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                            arr, upb_Array_Size(arr) + 1, arena)) {
               return NULL;
             }
-            struct $sub_ctype$* sub =
-                (struct $sub_ctype$*)_upb_Message_New($sub_mini_table$, arena);
-            if (!arr || !sub) return NULL;
             UPB_PRIVATE(_upb_Array_Set)
-            (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+            (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
             return sub;
           }
         )cc");
@@ -807,11 +885,11 @@ void GenerateRepeatedSetters(Context& c, upb::FieldDefPtr field,
             upb_Array* arr = upb_Message_GetOrCreateMutableArray(
                 UPB_UPCAST(msg), &field, arena);
             if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                            arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                            arr, upb_Array_Size(arr) + 1, arena)) {
               return false;
             }
             UPB_PRIVATE(_upb_Array_Set)
-            (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+            (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
             return true;
           }
         )cc");
@@ -1170,29 +1248,33 @@ void WriteResolveCalls(Context& c, upb::MessageDefPtr msg) {
     upb::FieldDefPtr field = msg.field(i);
     if (!field.message_type() && !field.enum_subdef()) continue;
     if (field.message_type()) {
-      c.Emit(
-          {{"number", absl::StrCat(field.number())},
-           {"msg_mini_table",
-            MessageMiniTableRef(field.message_type(), c.options())}},
-          R"cc(
-            upb_MiniTable_SetSubMessage(
-                mini_table,
-                (upb_MiniTableField*)upb_MiniTable_FindFieldByNumber(mini_table,
-                                                                     $number$),
-                $msg_mini_table$);
-          )cc");
+      c.Emit({{"number", absl::StrCat(field.number())},
+              {"msg_mini_table",
+               MessageMiniTableRef(field.message_type(), c.options())}},
+             R"cc(
+               if (!upb_MiniTable_SetSubMessage(
+                       mini_table,
+                       (upb_MiniTableField*)upb_MiniTable_FindFieldByNumber(
+                           mini_table, $number$),
+                       $msg_mini_table$)) {
+                 fprintf(stderr, "Failed to link submessage for $name$\n");
+                 abort();
+               }
+             )cc");
     } else if (field.enum_subdef() && field.enum_subdef().is_closed()) {
-      c.Emit(
-          {{"number", absl::StrCat(field.number())},
-           {"enum_mini_table",
-            EnumMiniTableRef(field.enum_subdef(), c.options())}},
-          R"cc(
-            upb_MiniTable_SetSubEnum(
-                mini_table,
-                (upb_MiniTableField*)upb_MiniTable_FindFieldByNumber(mini_table,
-                                                                     $number$),
-                $enum_mini_table$);
-          )cc");
+      c.Emit({{"number", absl::StrCat(field.number())},
+              {"enum_mini_table",
+               EnumMiniTableRef(field.enum_subdef(), c.options())}},
+             R"cc(
+               if (!upb_MiniTable_SetSubEnum(
+                       mini_table,
+                       (upb_MiniTableField*)upb_MiniTable_FindFieldByNumber(
+                           mini_table, $number$),
+                       $enum_mini_table$)) {
+                 fprintf(stderr, "Failed to link enum for $name$\n");
+                 abort();
+               }
+             )cc");
     }
   }
 }
@@ -1202,7 +1284,7 @@ void WriteMessageMiniDescriptorInitializer(Context& c, upb::MessageDefPtr msg) {
           {"mini_descriptor", msg.MiniDescriptorEncode()},
           {"resolve_calls", [&] { WriteResolveCalls(c, msg); }}},
          R"cc(
-           const upb_MiniTable* $name$() {
+           const upb_MiniTable* $name$(void) {
              static upb_MiniTable* mini_table = NULL;
              static const char* mini_descriptor = "$mini_descriptor$";
              if (mini_table) return mini_table;
@@ -1225,7 +1307,7 @@ void WriteEnumMiniDescriptorInitializer(Context& c, upb::EnumDefPtr enum_def) {
   c.Emit({{"name", MiniTableEnumVarName(enum_def.full_name())},
           {"mini_descriptor", enum_def.MiniDescriptorEncode()}},
          R"cc(
-           const upb_MiniTableEnum* $name$() {
+           const upb_MiniTableEnum* $name$(void) {
              static const upb_MiniTableEnum* mini_table = NULL;
              static const char* mini_descriptor = "$mini_descriptor$";
              if (mini_table) return mini_table;
@@ -1258,7 +1340,7 @@ void WriteMiniDescriptorSource(Context& c, upb::FileDefPtr file) {
 
   c.Emit(
       R"cc(
-        static upb_Arena* upb_BootstrapArena() {
+        static upb_Arena* upb_BootstrapArena(void) {
           static upb_Arena* arena = NULL;
           if (!arena) arena = upb_Arena_New();
           return arena;
@@ -1357,7 +1439,7 @@ class CGenerator : public google::protobuf::compiler::CodeGenerator {
     return google::protobuf::Edition::EDITION_PROTO2;
   }
   google::protobuf::Edition GetMaximumEdition() const override {
-    return google::protobuf::Edition::EDITION_2024;
+    return google::protobuf::Edition::EDITION_2026;
   }
 };
 

@@ -1,3 +1,10 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("//bazel:proto_descriptor_set.bzl", "proto_descriptor_set")
@@ -5,7 +12,6 @@ load("//bazel:proto_library.bzl", "proto_library")
 load(":bazel_proto_library_tests.bzl", "bazel_proto_library_test_suite")
 load(":cc_proto_library_tests.bzl", "cc_proto_library_test_suite")
 load(":cc_toolchain_tests.bzl", "cc_toolchain_test_suite")
-load(":java_proto_library_tests.bzl", "java_proto_library_test_suite")
 load(":proto_bzl_test_suite_tests.bzl", "proto_bzl_test_suite_tests")
 load(":proto_common_check_collocated_tests.bzl", "proto_common_check_collocated_test_suite")
 load(":proto_common_compile_tests.bzl", "proto_common_compile_test_suite")
@@ -26,8 +32,6 @@ bazel_proto_library_test_suite(name = "bazel_proto_library_test_suite")
 
 cc_toolchain_test_suite(name = "cc_toolchain_test_suite")
 
-java_proto_library_test_suite(name = "java_proto_library_test_suite")
-
 cc_proto_library_test_suite(name = "cc_proto_library_tests")
 
 proto_bzl_test_suite_tests(name = "proto_bzl_test_suite")
@@ -37,6 +41,7 @@ bzl_library(
     srcs = ["proto_bzl_test_suite.bzl"],
     visibility = ["//visibility:private"],
     deps = [
+        "@proto_bazel_features//:features",
         "@rules_testing//lib:analysis_test_bzl",
         "@rules_testing//lib:util_bzl",
     ],

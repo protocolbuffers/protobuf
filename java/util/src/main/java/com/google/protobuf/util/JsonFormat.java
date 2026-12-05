@@ -22,6 +22,7 @@ import com.google.protobuf.Any;
 import com.google.protobuf.BoolValue;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
+import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.EnumDescriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
@@ -36,6 +37,7 @@ import com.google.protobuf.FloatValue;
 import com.google.protobuf.Int32Value;
 import com.google.protobuf.Int64Value;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.InvalidProtocolBufferException.RecursionLimitExceededException;
 import com.google.protobuf.ListValue;
 import com.google.protobuf.ListValueOrBuilder;
 import com.google.protobuf.Message;
@@ -55,11 +57,13 @@ import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.text.ParseException;
+import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -90,7 +94,8 @@ public class JsonFormat {
         /* omittingInsignificantWhitespace */ false,
         /* printingEnumsAsInts */ false,
         /* sortingMapKeys */ false,
-        /* printingFullyQualifiedExtensionNames */ printingFullyQualifiedExtensionNamesDefaultValue);
+        /* printingFullyQualifiedExtensionNames */ printingFullyQualifiedExtensionNamesDefaultValue,
+        Printer.DEFAULT_RECURSION_LIMIT);
   }
 
   private enum ShouldPrintDefaults {
@@ -115,6 +120,10 @@ public class JsonFormat {
     private final boolean printingEnumsAsInts;
     private final boolean sortingMapKeys;
     private final boolean printingFullyQualifiedExtensionNames;
+    private final int recursionLimit;
+
+    // The default printing recursion limit is aligned with the parser and proto binary parser.
+    private static final int DEFAULT_RECURSION_LIMIT = 100;
 
     private Printer(
         com.google.protobuf.TypeRegistry registry,
@@ -126,7 +135,8 @@ public class JsonFormat {
         boolean omittingInsignificantWhitespace,
         boolean printingEnumsAsInts,
         boolean sortingMapKeys,
-        boolean printingFullyQualifiedExtensionNames) {
+        boolean printingFullyQualifiedExtensionNames,
+        int recursionLimit) {
       this.registry = registry;
       this.oldRegistry = oldRegistry;
       this.extensionRegistry = extensionRegistry;
@@ -137,6 +147,7 @@ public class JsonFormat {
       this.printingEnumsAsInts = printingEnumsAsInts;
       this.sortingMapKeys = sortingMapKeys;
       this.printingFullyQualifiedExtensionNames = printingFullyQualifiedExtensionNames;
+      this.recursionLimit = recursionLimit;
     }
 
     /**
@@ -160,7 +171,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           sortingMapKeys,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -184,7 +196,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           sortingMapKeys,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -205,7 +218,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           sortingMapKeys,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -236,7 +250,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           sortingMapKeys,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -267,7 +282,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           sortingMapKeys,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -290,7 +306,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           sortingMapKeys,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -309,7 +326,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           true,
           sortingMapKeys,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     private void checkUnsetPrintingEnumsAsInts() {
@@ -334,7 +352,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           sortingMapKeys,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -363,7 +382,8 @@ public class JsonFormat {
           true,
           printingEnumsAsInts,
           sortingMapKeys,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -388,7 +408,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           true,
-          printingFullyQualifiedExtensionNames);
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -412,7 +433,8 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           sortingMapKeys,
-          true);
+          true,
+          recursionLimit);
     }
 
     /**
@@ -439,7 +461,32 @@ public class JsonFormat {
           omittingInsignificantWhitespace,
           printingEnumsAsInts,
           sortingMapKeys,
-          false);
+          false,
+          recursionLimit);
+    }
+
+    /**
+     * Creates a new {@link Printer} configured with the given maximum recursion depth. The new
+     * Printer clones all other configurations from the current {@link Printer}.
+     *
+     * @throws IllegalArgumentException if {@code recursionLimit < 1}
+     */
+    public Printer usingRecursionLimit(int recursionLimit) {
+      if (recursionLimit < 1) {
+        throw new IllegalArgumentException("recursionLimit must be >= 1.");
+      }
+      return new Printer(
+          registry,
+          oldRegistry,
+          extensionRegistry,
+          shouldPrintDefaults,
+          includingDefaultValueFields,
+          preservingProtoFieldNames,
+          omittingInsignificantWhitespace,
+          printingEnumsAsInts,
+          sortingMapKeys,
+          printingFullyQualifiedExtensionNames,
+          recursionLimit);
     }
 
     /**
@@ -447,6 +494,7 @@ public class JsonFormat {
      *
      * @throws InvalidProtocolBufferException if the message contains Any types that can't be
      *     resolved
+     * @throws RecursionLimitExceededException if the message exceeds the recursion limit
      * @throws IOException if writing to the output fails
      */
     public void appendTo(MessageOrBuilder message, Appendable output) throws IOException {
@@ -463,13 +511,18 @@ public class JsonFormat {
               omittingInsignificantWhitespace,
               printingEnumsAsInts,
               sortingMapKeys,
-              printingFullyQualifiedExtensionNames)
+              printingFullyQualifiedExtensionNames,
+              recursionLimit)
           .print(message);
     }
 
     /**
      * Converts a protobuf message to the ProtoJSON format. Throws exceptions if there are unknown
-     * Any types in the message.
+     * Any types in the message or if the message exceeds the recursion limit.
+     *
+     * @throws InvalidProtocolBufferException if the message contains Any types that can't be
+     *     resolved
+     * @throws RecursionLimitExceededException if the message exceeds the recursion limit
      */
     public String print(MessageOrBuilder message) throws InvalidProtocolBufferException {
       try {
@@ -723,11 +776,35 @@ public class JsonFormat {
         if (!files.add(file.getFullName())) {
           return;
         }
-        for (FileDescriptor dependency : file.getDependencies()) {
-          addFile(dependency);
+        // Walk the dependencies depth-first with an explicit stack rather than recursion, so that a
+        // long chain of imports can't overflow the call stack. Each file's types are added after
+        // those of its dependencies.
+        ArrayDeque<FileFrame> stack = new ArrayDeque<>();
+        stack.push(new FileFrame(file));
+        while (!stack.isEmpty()) {
+          FileFrame frame = stack.peek();
+          if (frame.dependencies.hasNext()) {
+            FileDescriptor dependency = frame.dependencies.next();
+            if (files.add(dependency.getFullName())) {
+              stack.push(new FileFrame(dependency));
+            }
+          } else {
+            stack.pop();
+            for (Descriptor message : frame.file.getMessageTypes()) {
+              addMessage(message);
+            }
+          }
         }
-        for (Descriptor message : file.getMessageTypes()) {
-          addMessage(message);
+      }
+
+      /** A file whose dependencies are being walked by {@link #addFile}. */
+      private static final class FileFrame {
+        final FileDescriptor file;
+        final Iterator<FileDescriptor> dependencies;
+
+        FileFrame(FileDescriptor file) {
+          this.file = file;
+          this.dependencies = file.getDependencies().iterator();
         }
       }
 
@@ -761,6 +838,8 @@ public class JsonFormat {
 
     void print(final CharSequence text) throws IOException;
 
+    void printSubsequence(final CharSequence text, int start, int end) throws IOException;
+
     void println() throws IOException;
 
     void println(final CharSequence text) throws IOException;
@@ -786,6 +865,11 @@ public class JsonFormat {
     @Override
     public void print(final CharSequence text) throws IOException {
       output.append(text);
+    }
+
+    @Override
+    public void printSubsequence(final CharSequence text, int start, int end) throws IOException {
+      output.append(text, start, end);
     }
 
     @Override
@@ -843,6 +927,18 @@ public class JsonFormat {
     }
 
     @Override
+    public void printSubsequence(final CharSequence text, int start, int end) throws IOException {
+      if (start == end) {
+        return;
+      }
+      if (atStartOfLine) {
+        atStartOfLine = false;
+        output.append(indent);
+      }
+      output.append(text, start, end);
+    }
+
+    @Override
     public void println() throws IOException {
       output.append('\n');
       atStartOfLine = true;
@@ -870,6 +966,8 @@ public class JsonFormat {
     // We use Gson to help handle string escapes.
     private final Gson gson;
     private final CharSequence blankOrSpace;
+    private final int recursionLimit;
+    private int currentDepth;
 
     private static class GsonHolder {
       private static final Gson DEFAULT_GSON = new GsonBuilder().create();
@@ -886,7 +984,8 @@ public class JsonFormat {
         boolean omittingInsignificantWhitespace,
         boolean printingEnumsAsInts,
         boolean sortingMapKeys,
-        boolean printingFullyQualifiedExtensionNames) {
+        boolean printingFullyQualifiedExtensionNames,
+        int recursionLimit) {
       this.registry = registry;
       this.oldRegistry = oldRegistry;
       this.extensionRegistry = extensionRegistry;
@@ -897,6 +996,8 @@ public class JsonFormat {
       this.sortingMapKeys = sortingMapKeys;
       this.printingFullyQualifiedExtensionNames = printingFullyQualifiedExtensionNames;
       this.gson = GsonHolder.DEFAULT_GSON;
+      this.recursionLimit = recursionLimit;
+      this.currentDepth = 0;
       // json format related properties, determined by printerType
       if (omittingInsignificantWhitespace) {
         this.generator = new CompactTextGenerator(jsonOutput);
@@ -1009,6 +1110,26 @@ public class JsonFormat {
       return printers;
     }
 
+    /**
+     * Checks that descending one more nesting level stays within the recursion limit, then
+     * increments the current depth. Callers must decrement {@code currentDepth} in a {@code
+     * finally} block once the nested value has been printed.
+     */
+    private void enterNestedMessage() throws RecursionLimitExceededException {
+      if (currentDepth >= recursionLimit) {
+        throw recursionLimitExceeded();
+      }
+      ++currentDepth;
+    }
+
+    private RecursionLimitExceededException recursionLimitExceeded() {
+      return new RecursionLimitExceededException(
+          "Hit recursion limit while printing JSON: the message is nested more than "
+              + recursionLimit
+              + " levels deep. Use JsonFormat.Printer.usingRecursionLimit() to raise the"
+              + " limit.");
+    }
+
     /** Prints google.protobuf.Any */
     private void printAny(MessageOrBuilder message) throws IOException {
       if (message.getDefaultInstanceForType().equals(message)) {
@@ -1034,26 +1155,36 @@ public class JsonFormat {
           throw new InvalidProtocolBufferException("Cannot find type for url: " + typeUrl);
         }
       }
-      ByteString content = (ByteString) message.getField(valueField);
-      Message contentMessage =
-          DynamicMessage.getDefaultInstance(type)
-              .getParserForType()
-              .parseFrom(content, extensionRegistry);
-      WellKnownTypePrinter printer = wellKnownTypePrinters.get(getTypeName(typeUrl));
-      if (printer != null) {
-        // If the type is one of the well-known types, we use a special
-        // formatting.
-        generator.println("{");
-        generator.indent();
-        generator.println("\"@type\":" + blankOrSpace + gson.toJson(typeUrl) + ",");
-        generator.print("\"value\":" + blankOrSpace);
-        printer.print(this, contentMessage);
-        generator.println();
-        generator.outdent();
-        generator.print("}");
-      } else {
-        // Print the content message instead (with a "@type" field added).
-        print(contentMessage, typeUrl);
+      enterNestedMessage();
+      try {
+        ByteString content = (ByteString) message.getField(valueField);
+        // Unpack Any.value with the depth budget left, so nesting inside the payload counts
+        // against the printer's limit instead of the binary parser's default.
+        CodedInputStream input = content.newCodedInput();
+        input.setRecursionLimit(recursionLimit - currentDepth);
+        Message contentMessage =
+            DynamicMessage.getDefaultInstance(type)
+                .getParserForType()
+                .parseFrom(input, extensionRegistry);
+        input.checkLastTagWas(0);
+        WellKnownTypePrinter printer = wellKnownTypePrinters.get(getTypeName(typeUrl));
+        if (printer != null) {
+          // If the type is one of the well-known types, we use a special
+          // formatting.
+          generator.println("{");
+          generator.indent();
+          generator.println("\"@type\":" + blankOrSpace + gson.toJson(typeUrl) + ",");
+          generator.print("\"value\":" + blankOrSpace);
+          printer.print(this, contentMessage);
+          generator.println();
+          generator.outdent();
+          generator.print("}");
+        } else {
+          // Print the content message instead (with a "@type" field added).
+          print(contentMessage, typeUrl);
+        }
+      } finally {
+        --currentDepth;
       }
     }
 
@@ -1117,14 +1248,19 @@ public class JsonFormat {
       }
       boolean printedElement = false;
       for (Map.Entry<String, Value> entry : entries) {
-        if (printedElement) {
-          generator.println(",");
-        } else {
-          printedElement = true;
+        enterNestedMessage();
+        try {
+          if (printedElement) {
+            generator.println(",");
+          } else {
+            printedElement = true;
+          }
+          printStringEscapedAndQuoted(entry.getKey());
+          generator.print(":" + blankOrSpace);
+          printValueConcrete(entry.getValue());
+        } finally {
+          --currentDepth;
         }
-        printStringEscapedAndQuoted(entry.getKey());
-        generator.print(":" + blankOrSpace);
-        printValueConcrete(entry.getValue());
       }
       if (printedElement) {
         generator.println();
@@ -1213,7 +1349,14 @@ public class JsonFormat {
                     + "infinity or nan, because they would be parsed as a string.");
           }
         }
-        printSingleFieldValue(field, entry.getValue());
+        if (field.getType() == FieldDescriptor.Type.MESSAGE) {
+          // Struct and ListValue nested inside Value are transparent in JSON; recurse directly
+          // without double-counting depth so reflective printing matches concrete printing and
+          // ParserImpl.mergeValueReflectively.
+          print((Message) entry.getValue());
+        } else {
+          printSingleFieldValue(field, entry.getValue());
+        }
       }
     }
 
@@ -1231,12 +1374,17 @@ public class JsonFormat {
       generator.print("[");
       boolean printedElement = false;
       for (Value value : message.getValuesList()) {
-        if (printedElement) {
-          generator.print("," + blankOrSpace);
-        } else {
-          printedElement = true;
+        enterNestedMessage();
+        try {
+          if (printedElement) {
+            generator.print("," + blankOrSpace);
+          } else {
+            printedElement = true;
+          }
+          printValueConcrete(value);
+        } finally {
+          --currentDepth;
         }
-        printValueConcrete(value);
       }
       generator.print("]");
     }
@@ -1325,12 +1473,23 @@ public class JsonFormat {
 
     private void printField(FieldDescriptor field, Object value) throws IOException {
       if (field.isExtension() && printingFullyQualifiedExtensionNames) {
-        generator.print("\"[" + field.getFullName() + "]\":" + blankOrSpace);
-      } else if (preservingProtoFieldNames) {
-        generator.print("\"" + field.getName() + "\":" + blankOrSpace);
+        generator.print("\"[");
+        printStringEscaped(field.getFullName());
+        generator.print("]\"");
       } else {
-        generator.print("\"" + field.getJsonName() + "\":" + blankOrSpace);
+        if (field.isExtension()) {
+          logger.warning(
+              "Extension "
+                  + field.getFullName()
+                  + " is being printed with its short name, which cannot be parsed back. "
+                  + "In a future breaking change, JsonFormat will default to printing fully"
+                  + " qualified extension names.");
+        }
+        printStringEscapedAndQuoted(
+            preservingProtoFieldNames ? field.getName() : field.getJsonName());
       }
+      generator.print(":");
+      generator.print(blankOrSpace);
       if (field.isMapField()) {
         printMapFieldValue(field, value);
       } else if (field.isRepeated()) {
@@ -1527,14 +1686,22 @@ public class JsonFormat {
             if (printingEnumsAsInts || ((EnumValueDescriptor) value).getIndex() == -1) {
               generator.print(String.valueOf(((EnumValueDescriptor) value).getNumber()));
             } else {
-              generator.print("\"" + ((EnumValueDescriptor) value).getName() + "\"");
+              EnumValueDescriptor enumValue = (EnumValueDescriptor) value;
+              JsonEnumValueOptions ext =
+                  enumValue.getOptions().getExtension(JsonEnumvalueOptionsProto.json);
+              printStringEscapedAndQuoted(ext.hasString() ? ext.getString() : enumValue.getName());
             }
           }
           break;
 
         case MESSAGE:
         case GROUP:
-          print((Message) value);
+          enterNestedMessage();
+          try {
+            print((Message) value);
+          } finally {
+            --currentDepth;
+          }
           break;
       }
     }
@@ -1592,6 +1759,12 @@ public class JsonFormat {
      */
     private void printStringEscapedAndQuoted(final CharSequence value) throws IOException {
       generator.print("\"");
+      printStringEscaped(value);
+      generator.print("\"");
+    }
+
+    /** Prints a string value, escaping any illegal or dangerous characters for JSON safety. */
+    private void printStringEscaped(final CharSequence value) throws IOException {
       int len = value.length();
       int last = 0;
       for (int i = 0; i < len; i++) {
@@ -1603,14 +1776,13 @@ public class JsonFormat {
           continue;
         }
         if (last < i) {
-          generator.print(value.subSequence(last, i));
+          generator.printSubsequence(value, last, i);
         }
         generator.print(replacement);
         last = i + 1;
       }
 
-      generator.print(value.subSequence(last, len));
-      generator.print("\"");
+      generator.printSubsequence(value, last, len);
     }
   }
 
@@ -1630,6 +1802,8 @@ public class JsonFormat {
     private final int recursionLimit;
     private final boolean legacyLenient;
     private int currentDepth;
+    private final Map<EnumDescriptor, AlternativeEnumJsonNames> enumJsonNamesCache =
+        new HashMap<>();
 
     ParserImpl(
         com.google.protobuf.TypeRegistry registry,
@@ -2077,12 +2251,12 @@ public class JsonFormat {
       } else if (json instanceof JsonObject) {
         FieldDescriptor field = type.findFieldByName("struct_value");
         Message.Builder structBuilder = builder.newBuilderForField(field);
-        merge(json, structBuilder);
+        mergeStruct(json, structBuilder);
         builder.setField(field, structBuilder.build());
       } else if (json instanceof JsonArray) {
         FieldDescriptor field = type.findFieldByName("list_value");
         Message.Builder listBuilder = builder.newBuilderForField(field);
-        merge(json, listBuilder);
+        mergeListValue(json, listBuilder);
         builder.setField(field, listBuilder.build());
       } else if (json instanceof JsonNull) {
         builder.setField(
@@ -2294,6 +2468,15 @@ public class JsonFormat {
 
     private long parseUint64(JsonElement json) throws InvalidProtocolBufferException {
       try {
+        return Long.parseUnsignedLong(json.getAsString());
+      } catch (RuntimeException e) {
+        // Fall through.
+      }
+
+      // JSON doesn't distinguish between integer values and floating point values so "1" and
+      // "1.000" are treated as equal in JSON. For this reason we accept floating point values for
+      // integer fields as well as long as it actually is an integer (i.e., round(value) == value).
+      try {
         BigDecimal value = parseBigDecimal(json.getAsString());
         if (value.signum() < 0 || value.compareTo(MAX_UINT64) > 0) {
           throw new InvalidProtocolBufferException("Out of range uint64 value: " + json);
@@ -2400,31 +2583,56 @@ public class JsonFormat {
     @Nullable
     private EnumValueDescriptor parseEnum(EnumDescriptor enumDescriptor, JsonElement json)
         throws InvalidProtocolBufferException {
-      String value = json.getAsString();
-      EnumValueDescriptor result = enumDescriptor.findValueByName(value);
-      if (result == null) {
-        // Try to interpret the value as a number.
-        try {
-          int numericValue = parseInt32(json);
-          if (enumDescriptor.isClosed()) {
-            result = enumDescriptor.findValueByNumber(numericValue);
-          } else {
-            result = enumDescriptor.findValueByNumberCreatingIfUnknown(numericValue);
-          }
-        } catch (InvalidProtocolBufferException e) {
-          // Fall through. This exception is about invalid int32 value we get from parseInt32() but
-          // that's not the exception we want the user to see. Since result == null, we will throw
-          // an exception later.
-        }
+      // Calling json.getAsString() works for both JsonPrimitive and single-element JsonArray (e.g.,
+      // ["FOO"] or [2]), throwing UnsupportedOperationException/IllegalStateException for other
+      // structures.
+      final String name;
+      try {
+        name = json.getAsString();
+      } catch (UnsupportedOperationException | IllegalStateException e) {
+        // UnsupportedOperationException is thrown by Gson when getAsString() is called on a
+        // JsonObject (e.g., "{}") or JsonNull (e.g., "null"). IllegalStateException is thrown when
+        // getAsString() is called on a JsonArray whose length is not exactly 1 (e.g., "[]" or
+        // '["FOO", "BAR"]').
+        throw new InvalidProtocolBufferException(
+            "Invalid enum value: " + json + " for enum type: " + enumDescriptor.getFullName(), e);
+      }
 
-        // todo(elharo): if we are ignoring unknown fields, shouldn't we still
-        // throw InvalidProtocolBufferException for a non-numeric value here?
-        if (result == null && !ignoringUnknownFields) {
-          throw new InvalidProtocolBufferException(
-              "Invalid enum value: " + value + " for enum type: " + enumDescriptor.getFullName());
+      EnumValueDescriptor result = enumDescriptor.findValueByName(name);
+      if (result != null) {
+        return result;
+      }
+
+      // Custom JSON string lookup is restricted strictly to string primitives, explicitly
+      // rejecting single-element arrays of custom names (e.g., ["custom_enum_name"]).
+      if (json.isJsonPrimitive() && json.getAsJsonPrimitive().isString()) {
+        AlternativeEnumJsonNames enumJsonNames =
+            enumJsonNamesCache.computeIfAbsent(enumDescriptor, AlternativeEnumJsonNames::new);
+        result = enumJsonNames.map.get(name);
+        if (result != null) {
+          return result;
         }
       }
-      return result;
+      try {
+        int numericValue = parseInt32(json);
+        result =
+            enumDescriptor.isClosed()
+                ? enumDescriptor.findValueByNumber(numericValue)
+                : enumDescriptor.findValueByNumberCreatingIfUnknown(numericValue);
+        if (result != null) {
+          return result;
+        }
+      } catch (InvalidProtocolBufferException e) {
+        // Fall through when json is not a valid int32 value (e.g., when json is a string like
+        // "XXX" or boolean true).
+      }
+      // todo(elharo): if we are ignoring unknown fields, shouldn't we still
+      // throw InvalidProtocolBufferException for a non-numeric value here?
+      if (!ignoringUnknownFields) {
+        throw new InvalidProtocolBufferException(
+            "Invalid enum value: " + json + " for enum type: " + enumDescriptor.getFullName());
+      }
+      return null;
     }
 
     @SuppressWarnings("AvoidValueSetter")
@@ -2503,6 +2711,21 @@ public class JsonFormat {
 
         default:
           throw new InvalidProtocolBufferException("Invalid field type: " + field.getType());
+      }
+    }
+
+    private static final class AlternativeEnumJsonNames {
+      final Map<String, EnumValueDescriptor> map;
+
+      AlternativeEnumJsonNames(EnumDescriptor enumDescriptor) {
+        Map<String, EnumValueDescriptor> m = new HashMap<>();
+        for (EnumValueDescriptor ev : enumDescriptor.getValues()) {
+          JsonEnumValueOptions ext = ev.getOptions().getExtension(JsonEnumvalueOptionsProto.json);
+          if (ext.hasString()) {
+            m.put(ext.getString(), ev);
+          }
+        }
+        this.map = Collections.unmodifiableMap(m);
       }
     }
   }

@@ -43,6 +43,9 @@ class DebugInfoTest extends TestBase
 
     public function testVarDumpOutput()
     {
+        if (extension_loaded('xdebug')) {
+            $this->markTestSkipped('please disable the xdebug extension to run this test');
+        }
         $m = new DoubleValue();
         $m->setValue(1.5);
         var_dump($m);
@@ -345,6 +348,20 @@ EOL;
                 'optionalInt64' => '2',
             ]
         ], $m->__debugInfo());
+    }
+
+    public function testNestedAnyRecursionLimit()
+    {
+        $cur = (new Int32Value())->setValue(1);
+        for ($i = 0; $i < 101; $i++) {
+            $outer = new Any();
+            $outer->pack($cur);
+            $cur = $outer;
+        }
+
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('Max depth exceeded');
+        $cur->__debugInfo();
     }
 
     public function testEnum()

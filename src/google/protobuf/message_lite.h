@@ -22,6 +22,7 @@
 #ifndef GOOGLE_PROTOBUF_MESSAGE_LITE_H__
 #define GOOGLE_PROTOBUF_MESSAGE_LITE_H__
 
+#include <algorithm>
 #include <atomic>
 #include <climits>
 #include <cstddef>
@@ -33,17 +34,25 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "absl/base/attributes.h"
 #include "absl/base/macros.h"
 #include "absl/log/absl_check.h"
+#include "absl/numeric/bits.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/io/coded_stream.h"
+#include "google/protobuf/memory_align.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/metadata_lite.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/raw_ptr.h"
+#include "google/protobuf/serial_arena.h"
+#include "google/protobuf/type_id.h"
 
 
 // clang-format off
@@ -56,9 +65,6 @@
 
 namespace google {
 namespace protobuf {
-
-template <typename T>
-class RepeatedPtrField;
 
 class FastReflectionMessageMutator;
 class FastReflectionStringSetter;
@@ -82,77 +88,19 @@ class MessageTableTester;
 }  // namespace cpp
 }  // namespace compiler
 
+// Type trait to check if a type T is a concrete proto message.
+template <typename T>
+struct is_concrete_proto_message
+    : std::integral_constant<bool, std::is_base_of_v<MessageLite, T> &&
+                                       !std::is_same_v<T, MessageLite> &&
+                                       !std::is_same_v<T, Message>> {};
+template <typename T>
+inline constexpr bool is_concrete_proto_message_v =
+    is_concrete_proto_message<T>::value;
+
 namespace internal {
 
-// TODO: Remove this once we have a better way to do this.
-PROTOBUF_EXPORT void GenericSwap(MessageLite* lhs, MessageLite* rhs);
-PROTOBUF_EXPORT void GenericSwap(Message* lhs, Message* rhs);
-
 struct PrivateAccess;
-
-class MessageCreator {
- public:
-  using Func = void* (*)(const void*, void*, Arena*);
-
-  // Use -1/0/1 to be able to use <0, ==0, >0
-  enum Tag : int8_t {
-    kFunc = -1,
-    kZeroInit = 0,
-    kMemcpy = 1,
-  };
-
-  constexpr MessageCreator()
-      : allocation_size_(), tag_(), alignment_(), func_(nullptr) {}
-
-  static constexpr MessageCreator ZeroInit(uint32_t allocation_size,
-                                           uint8_t alignment) {
-    MessageCreator out;
-    out.allocation_size_ = allocation_size;
-    out.tag_ = kZeroInit;
-    out.alignment_ = alignment;
-    return out;
-  }
-  static constexpr MessageCreator CopyInit(uint32_t allocation_size,
-                                           uint8_t alignment) {
-    MessageCreator out;
-    out.allocation_size_ = allocation_size;
-    out.tag_ = kMemcpy;
-    out.alignment_ = alignment;
-    return out;
-  }
-  constexpr MessageCreator(Func func, uint32_t allocation_size,
-                           uint8_t alignment)
-      : allocation_size_(allocation_size),
-        tag_(kFunc),
-        alignment_(alignment),
-        func_(func) {}
-
-  // Template for testing.
-  template <typename MessageLite>
-  MessageLite* PlacementNew(const MessageLite* prototype_for_func,
-                            const MessageLite* prototype_for_copy, void* mem,
-                            Arena* arena) const;
-
-  void* AllocateMessage(Arena* arena) const {
-    if (arena != nullptr) {
-      return arena->AllocateAligned(allocation_size_);
-    } else {
-      return Allocate(allocation_size_);
-    }
-  }
-
-  Tag tag() const { return tag_; }
-
-  uint32_t allocation_size() const { return allocation_size_; }
-
-  uint8_t alignment() const { return alignment_; }
-
- private:
-  uint32_t allocation_size_;
-  Tag tag_;
-  uint8_t alignment_;
-  Func func_;
-};
 
 // Allow easy change to regular int on platforms where the atomic might have a
 // perf impact.
@@ -222,36 +170,10 @@ class PROTOBUF_EXPORT CachedSize {
 #endif
 };
 
-auto GetClassData(const MessageLite& msg);
-
-template <typename T>
-struct FallbackMessageTraits {
-  static const void* default_instance() { return &T::default_instance(); }
-  static constexpr const auto* class_data() {
-    return GetClassData(T::default_instance());
-  }
-  // We can't make a constexpr pointer to the default, so use a function pointer
-  // instead.
-  static constexpr auto StrongPointer() { return &T::default_instance; }
-};
-
 template <const uint32_t* kValidationData>
 struct EnumTraitsT {
   static constexpr const uint32_t* validation_data() { return kValidationData; }
 };
-
-// Traits for messages and enums.
-// We use a class scope variable template, which can be specialized with a
-// different type in a non-defining declaration.
-// We need non-defining declarations because we might have duplicates of the
-// same trait specification on each dependent coming from different .proto.h
-// files.
-struct MessageTraitsImpl {
-  template <typename T>
-  static FallbackMessageTraits<T> value;
-};
-template <typename T>
-using MessageTraits = decltype(MessageTraitsImpl::value<T>);
 
 struct EnumTraitsImpl {
   struct Undefined;
@@ -260,7 +182,7 @@ struct EnumTraitsImpl {
   // The `enable_if` is there to workaround some compilers/tools that complain
   // on the declaration even with no instantiations.
   template <typename T>
-  static std::enable_if_t<sizeof(T) != 0, Undefined> value;
+  static std::enable_if_t<std::is_void_v<T>, Undefined> value;
 };
 template <typename T>
 using EnumTraits = decltype(EnumTraitsImpl::value<T>);
@@ -293,7 +215,6 @@ class RepeatedPtrFieldBase;
 class TcParser;
 struct TcParseTableBase;
 class WireFormatLite;
-class WeakFieldMap;
 class RustMapHelper;
 
 // We compute sizes as size_t but cache them as int.  This function converts a
@@ -331,329 +252,20 @@ PROTOBUF_EXPORT inline const std::string& GetEmptyStringAlreadyInited() {
   return fixed_address_empty_string.get();
 }
 
-struct ClassDataFull;
-
-// Note: The order of arguments in the functions is chosen so that it has
-// the same ABI as the member function that calls them. Eg the `this`
-// pointer becomes the first argument in the free function.
-//
-// Future work:
-// We could save more data by omitting any optional pointer that would
-// otherwise be null. We can have some metadata in ClassData telling us if we
-// have them and their offset.
-
-struct PROTOBUF_EXPORT ClassData {
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-  const MessageLite* prototype;
-  const internal::TcParseTableBase* tc_table;
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-  bool (*is_initialized)(const MessageLite&);
-  void (*merge_to_from)(MessageLite& to, const MessageLite& from_msg);
-  internal::MessageCreator message_creator;
-#if defined(PROTOBUF_CUSTOM_VTABLE)
-  void (*destroy_message)(MessageLite& msg);
-  void (MessageLite::*clear)();
-  size_t (*byte_size_long)(const MessageLite&);
-  uint8_t* (*serialize)(const MessageLite& msg, uint8_t* ptr,
-                        io::EpsCopyOutputStream* stream);
-#endif  // PROTOBUF_CUSTOM_VTABLE
-
-  // Offset of the CachedSize member.
-  uint32_t cached_size_offset;
-  // LITE objects (ie !descriptor_methods) collocate their name as a
-  // char[] just beyond the ClassData.
-  bool is_lite;
-  bool is_dynamic = false;
-
-  // In normal mode we have the small constructor to avoid the cost in
-  // codegen.
-#if !defined(PROTOBUF_CUSTOM_VTABLE)
-  constexpr ClassData(const MessageLite* prototype,
-                      const internal::TcParseTableBase* tc_table,
-                      bool (*is_initialized)(const MessageLite&),
-                      void (*merge_to_from)(MessageLite& to,
-                                            const MessageLite& from_msg),
-                      internal::MessageCreator message_creator,
-                      uint32_t cached_size_offset, bool is_lite)
-      :
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-        prototype(prototype),
-        tc_table(tc_table),
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-        is_initialized(is_initialized),
-        merge_to_from(merge_to_from),
-        message_creator(message_creator),
-        cached_size_offset(cached_size_offset),
-        is_lite(is_lite) {
-  }
-#endif  // !PROTOBUF_CUSTOM_VTABLE
-
-  // But we always provide the full constructor even in normal mode to make
-  // helper code simpler.
-  constexpr ClassData(
-      const MessageLite* prototype, const internal::TcParseTableBase* tc_table,
-      bool (*is_initialized)(const MessageLite&),
-      void (*merge_to_from)(MessageLite& to, const MessageLite& from_msg),
-      internal::MessageCreator message_creator,
-      [[maybe_unused]] void (*destroy_message)(MessageLite& msg),  //
-      [[maybe_unused]] void (MessageLite::*clear)(),
-      [[maybe_unused]] size_t (*byte_size_long)(const MessageLite&),
-      [[maybe_unused]] uint8_t* (*serialize)(const MessageLite& msg,
-                                             uint8_t* ptr,
-                                             io::EpsCopyOutputStream* stream),
-      uint32_t cached_size_offset, bool is_lite)
-      :
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-        prototype(prototype),
-        tc_table(tc_table),
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-        is_initialized(is_initialized),
-        merge_to_from(merge_to_from),
-        message_creator(message_creator),
-#if defined(PROTOBUF_CUSTOM_VTABLE)
-        destroy_message(destroy_message),
-        clear(clear),
-        byte_size_long(byte_size_long),
-        serialize(serialize),
-#endif  // PROTOBUF_CUSTOM_VTABLE
-        cached_size_offset(cached_size_offset),
-        is_lite(is_lite) {
-  }
-
-  const ClassDataFull& full() const;
-
-  const TcParseTableBase* GetTcParseTable() const;
-
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-  const MessageLite* default_instance() const { return prototype; }
-#else
-  const MessageLite* default_instance() const;
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-
-  PROTOBUF_ALWAYS_INLINE MessageLite* New(Arena* arena) const {
-    // Allocate the memory first, to reduce the number of spills.
-    // This way we only spill `this` and `arena`.
-    void* mem = message_creator.AllocateMessage(arena);
-    const MessageLite* def = default_instance();
-    return message_creator.PlacementNew(def, def, mem, arena);
-  }
-
-  MessageLite* PlacementNew(void* mem, Arena* arena) const {
-    const MessageLite* def = default_instance();
-    return message_creator.PlacementNew(def, def, mem, arena);
-  }
-
-  uint32_t allocation_size() const { return message_creator.allocation_size(); }
-
-  uint8_t alignment() const { return message_creator.alignment(); }
-};
-
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-struct ClassDataLite : ClassData {
-  constexpr ClassDataLite(ClassData base, const char* type_name)
-      : ClassData(base), type_name_ptr(type_name) {}
-
-  const char* type_name() const { return type_name_ptr; }
-  const char* type_name_ptr;
-
-  constexpr const ClassData* base() const { return this; }
-};
-#else
-using ClassDataLite = ClassDataFull;
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-
-// We use a secondary vtable for descriptor based methods. This way ClassData
-// does not grow with the number of descriptor methods. This avoids extra
-// costs in MessageLite.
-struct PROTOBUF_EXPORT DescriptorMethods {
-  absl::string_view (*get_type_name)(const ClassData* data);
-  std::string (*initialization_error_string)(const MessageLite&);
-  const internal::TcParseTableBase* (*get_tc_table)(const ClassData*);
-  size_t (*space_used_long)(const MessageLite&);
-  std::string (*debug_string)(const MessageLite&);
-  void (*verify_lazy_field_consistency)(const LazyField&);
-};
-
-// ClassData* can and should be placed on read-only section to maximize sharing.
-// However, ClassDataFull has mutable fields for lazy initialization of
-// reflection related data. To keep the lazy initialization and to move the
-// ClassDataFull to the read-only section we use a secondary table. Extra
-// indirection should be tolerable considering that reflection isn't performance
-// critical.
-struct PROTOBUF_EXPORT ReflectionData {
-  constexpr ReflectionData(const DescriptorMethods* descriptor_methods,
-                           const internal::DescriptorTable* descriptor_table,
-                           void (*get_metadata_tracker)())
-      : reflection(nullptr),
-        descriptor(nullptr),
-        descriptor_table(descriptor_table),
-        descriptor_methods(descriptor_methods),
-        get_metadata_tracker(get_metadata_tracker) {}
-
-  // Accesses are protected by the once_flag in `descriptor_table`. When the
-  // table is null these are populated from the beginning and need to
-  // protection.
-  const Reflection* reflection;
-  const Descriptor* descriptor;
-
-  // Codegen types will provide a DescriptorTable to do lazy
-  // registration/initialization of the reflection objects.
-  // Other types, like DynamicMessage, keep the table as null but eagerly
-  // populate `reflection`/`descriptor` fields.
-  const internal::DescriptorTable* descriptor_table;
-  const DescriptorMethods* descriptor_methods;
-  // When an access tracker is installed, this function notifies the tracker
-  // that GetMetadata was called.
-  void (*get_metadata_tracker)();
-};
-
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-struct PROTOBUF_EXPORT ClassDataFull : ClassData {
-  constexpr ClassDataFull(ClassData base,
-                          const DescriptorMethods* descriptor_methods,
-                          const internal::DescriptorTable* descriptor_table,
-                          void (*get_metadata_tracker)())
-      : ClassData(base),
-        reflection_ptr(nullptr),
-        descriptor_ptr(nullptr),
-        descriptor_table_ptr(descriptor_table),
-        descriptor_methods_ptr(descriptor_methods),
-        get_metadata_tracker_func(get_metadata_tracker) {}
-
-  constexpr const ClassData* base() const { return this; }
-
-  // Accessors for reflection related data.
-  const Reflection* reflection() const { return reflection_ptr; }
-  const Descriptor* descriptor() const { return descriptor_ptr; }
-
-  void set_reflection(const Reflection* reflection) const {
-    reflection_ptr = reflection;
-  }
-  void set_descriptor(const Descriptor* descriptor) const {
-    descriptor_ptr = descriptor;
-  }
-
-  const internal::DescriptorTable* descriptor_table() const {
-    return descriptor_table_ptr;
-  }
-  const DescriptorMethods* descriptor_methods() const {
-    return descriptor_methods_ptr;
-  }
-  bool has_get_metadata_tracker() const {
-    return get_metadata_tracker_func != nullptr;
-  }
-  void get_metadata_tracker() const { get_metadata_tracker_func(); }
-
-  // Accesses are protected by the once_flag in `descriptor_table`. When the
-  // table is null these are populated from the beginning and need to
-  // protection.
-  mutable const Reflection* reflection_ptr;
-  mutable const Descriptor* descriptor_ptr;
-
-  // Codegen types will provide a DescriptorTable to do lazy
-  // registration/initialization of the reflection objects.
-  // Other types, like DynamicMessage, keep the table as null but eagerly
-  // populate `reflection`/`descriptor` fields.
-  const internal::DescriptorTable* descriptor_table_ptr;
-  const DescriptorMethods* descriptor_methods_ptr;
-  // When an access tracker is installed, this function notifies the tracker
-  // that GetMetadata was called.
-  void (*get_metadata_tracker_func)();
-};
-#else
-// TODO b/474609573 - Rename this type to reflect that is's unified to
-// ClassDataLite as well.
-struct PROTOBUF_EXPORT ClassDataFull : ClassData {
-  constexpr ClassDataFull(ClassData base, ReflectionData* reflection_data)
-      : ClassData(base), aux_data{.reflection_data = reflection_data} {
-    ABSL_DCHECK(!is_lite);
-  }
-
-  constexpr ClassDataFull(ClassData base, const char* type_name)
-      : ClassData(base), aux_data{.type_name = type_name} {
-    ABSL_DCHECK(is_lite);
-  }
-
-  constexpr const ClassData* base() const { return this; }
-
-  // Accessors for reflection related data (ClassDataFull only).
-  const Reflection* reflection() const { return reflection_data()->reflection; }
-  const Descriptor* descriptor() const { return reflection_data()->descriptor; }
-
-  void set_reflection(const Reflection* reflection) const {
-    reflection_data()->reflection = reflection;
-  }
-  void set_descriptor(const Descriptor* descriptor) const {
-    reflection_data()->descriptor = descriptor;
-  }
-
-  const internal::DescriptorTable* descriptor_table() const {
-    return reflection_data()->descriptor_table;
-  }
-  const DescriptorMethods* descriptor_methods() const {
-    return reflection_data()->descriptor_methods;
-  }
-  bool has_get_metadata_tracker() const {
-    return reflection_data()->get_metadata_tracker != nullptr;
-  }
-  void get_metadata_tracker() const {
-    reflection_data()->get_metadata_tracker();
-  }
-
-  ReflectionData* reflection_data() const {
-    ABSL_DCHECK(!is_lite);
-    return aux_data.reflection_data;
-  }
-
-  // Accessors for type name (ClassDataLite only).
-  const char* type_name() const {
-    ABSL_DCHECK(is_lite);
-    return aux_data.type_name;
-  }
-
-  union ReflectionDataOrTypeName {
-    ReflectionData* reflection_data;
-    const char* type_name;
-  } aux_data;
-};
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-
-inline const ClassDataFull& ClassData::full() const {
-  ABSL_DCHECK(!is_lite);
-  return *static_cast<const ClassDataFull*>(this);
-}
-
-#ifndef PROTOBUF_MESSAGE_GLOBALS
+// TODO: Remove unnecessary members, or move into ClassData.
 struct MessageGlobalsBase {
-  template <typename T = MessageLite>
-  static const T* ToDefaultInstance(const void* globals) {
-    return reinterpret_cast<const T*>(globals);
-  }
+  static const size_t kMessageGlobalsAlignment;
 
-  static const MessageGlobalsBase* FromDefaultInstance(
-      const void* default_instance) {
-    return reinterpret_cast<const MessageGlobalsBase*>(default_instance);
-  }
-};
-
-template <const auto* kDefault, const auto* kClassData>
-struct GeneratedMessageTraitsT {
-  static constexpr const void* default_instance() { return kDefault; }
-  static constexpr const auto* class_data() { return kClassData->base(); }
-  static constexpr auto StrongPointer() { return default_instance(); }
-};
-#else
-struct MessageGlobalsBase {
   template <size_t R, size_t KnownAlignment = 0>
   static constexpr size_t RoundUpTo(size_t n) {
     static_assert(absl::has_single_bit(R), "Must be power of two");
     if constexpr (KnownAlignment != 0) {
-      assert(n % KnownAlignment == 0);
+      ABSL_DCHECK(MemoryAlign{KnownAlignment}.IsAligned(n));
     }
     if constexpr (KnownAlignment >= R) {
       return n;
     } else {
-      return (n + (R - 1)) & ~(R - 1);
+      return MemoryAlign{R}.Ceil(n);
     }
   }
 
@@ -673,35 +285,44 @@ struct MessageGlobalsBase {
   }
 
   static constexpr const ClassData* GetClassData(const void* globals) {
-    return static_cast<const MessageGlobalsBase*>(globals)->class_data.base();
+    return &(static_cast<const MessageGlobalsBase*>(globals)->class_data);
   }
-  constexpr const ClassData* GetClassData() const { return class_data.base(); }
+  constexpr const ClassData* GetClassData() const { return &class_data; }
 
-  explicit constexpr MessageGlobalsBase(ClassDataFull class_data)
+  static const MessageGlobalsBase* FromClassData(const void* class_data) {
+    return reinterpret_cast<const MessageGlobalsBase*>(class_data);
+  }
+
+  explicit constexpr MessageGlobalsBase(ClassData class_data)
       : class_data(class_data) {}
 
+  size_t OffsetToParseTable() const {
+    return OffsetToDefault() +
+           RoundUpTo<8, alignof(void*)>(class_data.allocation_size());
+  }
   static const TcParseTableBase* ToParseTableBase(const void* g) {
     const auto* globals = static_cast<const MessageGlobalsBase*>(g);
     ABSL_DCHECK_NE(globals, nullptr);
     ABSL_DCHECK(!globals->class_data.is_dynamic);
     return reinterpret_cast<const TcParseTableBase*>(
-        ToDefaultInstance<char>(g) +
-        RoundUpTo<8, alignof(void*)>(globals->class_data.allocation_size()));
+        reinterpret_cast<const char*>(globals) + globals->OffsetToParseTable());
   }
 
-  // It also aliases to ClassDataLite.
-  ClassDataFull class_data;
+  // Defined in generated_message_tctable_decl.h
+  size_t SizeOfSelf() const;
+
+  ClassData class_data;
 };
+
+inline constexpr const size_t MessageGlobalsBase::kMessageGlobalsAlignment =
+    std::max(alignof(MessageGlobalsBase),
+             static_cast<size_t>(kMaxMessageAlignment));
 
 template <const auto* kGlobals>
 struct GeneratedMessageTraitsT {
-  static const void* default_instance() {
-    return MessageGlobalsBase::ToDefaultInstance(kGlobals);
-  }
   static const auto* class_data() {
     return MessageGlobalsBase::GetClassData(kGlobals);
   }
-  static constexpr const auto* globals() { return kGlobals; }
   static constexpr auto StrongPointer() { return kGlobals; }
 };
 
@@ -710,22 +331,12 @@ inline const MessageLite* ClassData::default_instance() const {
   return MessageGlobalsBase::ToDefaultInstance(this);
 }
 
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-
 inline const TcParseTableBase* ClassData::GetTcParseTable() const {
-#ifdef PROTOBUF_MESSAGE_GLOBALS
   if (ABSL_PREDICT_FALSE(is_dynamic)) {
-#else
-  if (ABSL_PREDICT_FALSE(tc_table == nullptr)) {
-#endif
     ABSL_DCHECK(!is_lite);
-    return full().descriptor_methods()->get_tc_table(this);
+    return descriptor_methods()->get_tc_table(this);
   }
-#ifdef PROTOBUF_MESSAGE_GLOBALS
   return MessageGlobalsBase::ToParseTableBase(this);
-#else
-  return tc_table;
-#endif
 }
 
 }  // namespace internal
@@ -760,7 +371,9 @@ class PROTOBUF_EXPORT MessageLite {
  public:
   MessageLite(const MessageLite&) = delete;
   MessageLite& operator=(const MessageLite&) = delete;
+#if !defined(PROTOBUF_PROTECTED_MESSAGE_BASE_DESTRUCTOR)
   PROTOBUF_VIRTUAL ~MessageLite() = default;
+#endif  // !PROTOBUF_PROTECTED_MESSAGE_BASE_DESTRUCTOR
 
   // Basic Operations ------------------------------------------------
 
@@ -769,7 +382,7 @@ class PROTOBUF_EXPORT MessageLite {
 
   // Construct a new instance of the same type.  Ownership is passed to the
   // caller.
-  [[nodiscard]] MessageLite* New() const { return New(nullptr); }
+  [[nodiscard]] MessageLite* New() const { return New(/*arena=*/nullptr); }
 
   // Construct a new instance on the arena. Ownership is passed to the caller
   // if arena is a nullptr.
@@ -780,14 +393,18 @@ class PROTOBUF_EXPORT MessageLite {
   // internal memory). This method is used in proto's implementation for
   // swapping, moving and setting allocated, for deciding whether the ownership
   // of this message or its internal memory could be changed.
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  [[nodiscard]] Arena* GetArena() const { return _arena_; }
+#else
   [[nodiscard]] Arena* GetArena() const { return _internal_metadata_.arena(); }
+#endif
 
   // Clear all fields of the message and set them to their default values.
   // Clear() assumes that any memory allocated to hold parts of the message
   // will likely be needed again, so the memory used may not be freed.
   // To ensure that all memory used by a Message is freed, you must delete it.
 #if defined(PROTOBUF_CUSTOM_VTABLE)
-  void Clear() { (this->*_class_data_->clear)(); }
+  void Clear() { this->class_data()->clear(*this); }
 #else
   virtual void Clear() = 0;
 #endif  // PROTOBUF_CUSTOM_VTABLE
@@ -830,6 +447,11 @@ class PROTOBUF_EXPORT MessageLite {
   // Methods for parsing in protocol buffer format.  Most of these are
   // just simple wrappers around MergeFromCodedStream().  Clear() will be
   // called before merging the input.
+  //
+  // If parsing fails (returns false), the message is left in an arbitrary
+  // but valid state. The guarantees are similar to those of a moved-from
+  // state: the message is safe to destroy or Clear(), but its contents are
+  // otherwise unspecified.
 
   // Fill the message with a protocol buffer parsed from the given input
   // stream. Returns false on a read error or if the input is in the wrong
@@ -1086,7 +708,7 @@ class PROTOBUF_EXPORT MessageLite {
   // proto.
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD size_t ByteSizeLong() const {
-    return _class_data_->byte_size_long(*this);
+    return class_data()->byte_size_long(*this);
   }
 #else
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD virtual size_t ByteSizeLong() const = 0;
@@ -1143,9 +765,57 @@ class PROTOBUF_EXPORT MessageLite {
       const char* ptr, internal::ParseContext* ctx);
 
  protected:
+#if defined(PROTOBUF_PROTECTED_MESSAGE_BASE_DESTRUCTOR)
+  ~MessageLite() = default;
+#endif  // PROTOBUF_PROTECTED_MESSAGE_BASE_DESTRUCTOR
+
   // Message implementations require access to internally visible API.
   static constexpr internal::InternalVisibility internal_visibility() {
     return internal::InternalVisibility{};
+  }
+
+  // Split helpers
+  template <typename Msg, typename T, typename Split>
+  static PROTOBUF_ALWAYS_INLINE decltype(auto) GetSplitField(
+      const Msg& self, T Split::* address) {
+    const auto& split = *self._impl_._split_;
+    if constexpr (internal::kIsRawPtr<T>) {
+      return *(split.*address);
+    } else if constexpr (std::is_pointer_v<T>) {
+      using SubT = std::remove_pointer_t<T>;
+      return static_cast<const SubT*>(split.*address);
+    } else {
+      return std::as_const(split.*address);
+    }
+  }
+
+  template <typename Msg, typename T, typename Split>
+  static PROTOBUF_ALWAYS_INLINE auto* TryMutableSplitField(Msg& self,
+                                                           T Split::* address) {
+    auto* split = self._impl_._split_;
+    if constexpr (internal::kIsRawPtr<T>) {
+      auto& raw = split->*address;
+      return raw.IsDefault() ? nullptr : &*raw;
+    } else {
+      return self.IsSplitMessageDefault() ? nullptr : &(split->*address);
+    }
+  }
+
+  template <typename Msg, typename T, typename Split>
+  static PROTOBUF_ALWAYS_INLINE auto& MutableSplitField(Msg& self,
+                                                        T Split::* address) {
+    ABSL_DCHECK_NE(&self, &self.default_instance());
+    self.PrepareSplitMessageForWrite();
+    auto* split = self._impl_._split_;
+    if constexpr (internal::kIsRawPtr<T>) {
+      auto& raw = split->*address;
+      if (raw.IsDefault()) {
+        raw.Set(Arena::Create<typename T::value_type>(self.GetArena()));
+      }
+      return *raw;
+    } else {
+      return split->*address;
+    }
   }
 
   template <typename T>
@@ -1160,23 +830,12 @@ class PROTOBUF_EXPORT MessageLite {
   template <typename T>
   static constexpr internal::MessageCreator GetNewImpl() {
     if constexpr (internal::EnableCustomNewFor<T>()) {
-      return T::InternalNewImpl_();
+      return T::_Internal::NewImpl();
     } else {
-      return internal::MessageCreator(&T::PlacementNew_, sizeof(T), alignof(T));
+      return internal::MessageCreator(&T::_Internal::PlacementNew, sizeof(T),
+                                      alignof(T));
     }
   }
-
-#if defined(PROTOBUF_CUSTOM_VTABLE)
-  template <typename T>
-  static constexpr auto GetClearImpl() {
-    return static_cast<void (MessageLite::*)()>(&T::Clear);
-  }
-#else   // PROTOBUF_CUSTOM_VTABLE
-  // When custom vtables are off we avoid instantiating the functions because we
-  // will not use them anyway. Less work for the compiler.
-  template <typename T>
-  using GetClearImpl = std::nullptr_t;
-#endif  // PROTOBUF_CUSTOM_VTABLE
 
   template <typename T>
   PROTOBUF_ALWAYS_INLINE static T* CopyConstruct(Arena* arena, const T& from) {
@@ -1192,8 +851,6 @@ class PROTOBUF_EXPORT MessageLite {
         CopyConstruct(arena, reinterpret_cast<const MessageLite&>(from)));
   }
 
-
-
   const internal::TcParseTableBase* GetTcParseTable() const {
     auto* data = GetClassData();
     ABSL_DCHECK(data != nullptr);
@@ -1202,12 +859,34 @@ class PROTOBUF_EXPORT MessageLite {
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   explicit constexpr MessageLite(const internal::ClassData* data)
-      : _class_data_(data) {}
+      :
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+        _internal_metadata_(data),
+        _arena_(nullptr)
+#else
+        _class_data_(data)
+#endif
+  {
+    // We want to evaluate the aligned-ness of `data` at compile time, which
+    // requires the use of `__builtin_is_aligned`. When message globals are
+    // constructed, the address of `data` has not been synthesized yet, but the
+    // compiler is able to deduce it from the alignment of the forward-declared
+    // message globals value itself.
+    internal::DebugAssertPtrIsAligned(data, internal::kClassDataAlignment);
+  }
   explicit MessageLite(Arena* arena, const internal::ClassData* data)
-      : _internal_metadata_(arena), _class_data_(data) {}
+      :
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+        _internal_metadata_(data),
+        _arena_(arena)
+#else
+        _internal_metadata_(arena),
+        _class_data_(data)
+#endif
+  {
+    internal::DebugAssertPtrIsAligned(data, internal::kClassDataAlignment);
+  }
 #else   // PROTOBUF_CUSTOM_VTABLE
-  constexpr MessageLite() {}
-  explicit MessageLite(Arena* arena) : _internal_metadata_(arena) {}
   explicit constexpr MessageLite(const internal::ClassData*) {}
   explicit MessageLite(Arena* arena, const internal::ClassData*)
       : _internal_metadata_(arena) {}
@@ -1220,20 +899,53 @@ class PROTOBUF_EXPORT MessageLite {
   //
   // This is a work in progress. There are still some types (eg MapEntry) that
   // return a default table instead of a unique one.
-#if defined(PROTOBUF_CUSTOM_VTABLE)
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  const internal::ClassData* class_data() const {
+    return _internal_metadata_.class_data();
+  }
+  const internal::ClassData* GetClassData() const {
+    auto* data = _internal_metadata_.class_data();
+    ::absl::PrefetchToLocalCache(data);
+    return data;
+  }
+  const internal::ClassDataPrefix* class_data_prefix() const {
+    return _internal_metadata_.class_data_prefix();
+  }
+  const internal::ClassDataPrefix* GetClassDataPrefix() const {
+    auto* data = _internal_metadata_.class_data_prefix();
+    ::absl::PrefetchToLocalCache(data);
+    return data;
+  }
+#elif defined(PROTOBUF_CUSTOM_VTABLE)
+  const internal::ClassData* class_data() const { return _class_data_; }
   const internal::ClassData* GetClassData() const {
     ::absl::PrefetchToLocalCache(_class_data_);
-    return _class_data_;
+    return class_data();
+  }
+  const internal::ClassDataPrefix* class_data_prefix() const {
+    return class_data();
+  }
+  const internal::ClassDataPrefix* GetClassDataPrefix() const {
+    return GetClassData();
   }
 #else   // PROTOBUF_CUSTOM_VTABLE
   virtual const internal::ClassData* GetClassData() const = 0;
+  const internal::ClassDataPrefix* class_data_prefix() const {
+    return GetClassData();
+  }
+  const internal::ClassDataPrefix* GetClassDataPrefix() const {
+    return GetClassData();
+  }
 #endif  // PROTOBUF_CUSTOM_VTABLE
 
-  // NOLINTNEXTLINE(google3-readability-class-member-naming)
+  // NOLINTBEGIN(google3-readability-class-member-naming)
   internal::InternalMetadata _internal_metadata_;
-#if defined(PROTOBUF_CUSTOM_VTABLE)
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  Arena* _arena_;
+#elif defined(PROTOBUF_CUSTOM_VTABLE)
   const internal::ClassData* _class_data_;
 #endif  // PROTOBUF_CUSTOM_VTABLE
+  // NOLINTEND(google3-readability-class-member-naming)
 
   // Return the cached size object as described by
   // ClassData::cached_size_offset.
@@ -1301,7 +1013,7 @@ class PROTOBUF_EXPORT MessageLite {
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD uint8_t* _InternalSerialize(
       uint8_t* ptr, io::EpsCopyOutputStream* stream) const {
-    return _class_data_->serialize(*this, ptr, stream);
+    return class_data()->serialize(*this, ptr, stream);
   }
 #else   // PROTOBUF_CUSTOM_VTABLE
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD virtual uint8_t* _InternalSerialize(
@@ -1322,6 +1034,8 @@ class PROTOBUF_EXPORT MessageLite {
 #endif
 
  private:
+  friend internal::ClassData;
+  friend internal::InternalMetadata;
   friend class internal::MessageCreator;
   friend class FastReflectionMessageMutator;
   friend class AssignDescriptorsHelper;
@@ -1337,22 +1051,19 @@ class PROTOBUF_EXPORT MessageLite {
   template <typename T, size_t kFieldOffset>
   friend struct internal::InternalMetadataOffsetHelper;
   friend class internal::LazyField;
+  friend internal::RepeatedPtrFieldBase;
   friend class internal::SwapFieldHelper;
   friend class internal::TcParser;
   friend struct internal::PrivateAccess;
   friend struct internal::TcParseTableBase;
   friend class internal::UntypedMapBase;
-  friend class internal::WeakFieldMap;
   friend class internal::WireFormatLite;
   friend class internal::RustMapHelper;
-
-
   template <typename Type>
   friend class Arena::InternalHelper;
 
-  friend auto internal::GetClassData(const MessageLite& msg);
-  friend void internal::GenericSwap(MessageLite* lhs, MessageLite* rhs);
-  friend void internal::GenericSwap(Message* lhs, Message* rhs);
+  template <typename MessageT>
+  friend const internal::ClassData* internal::GetClassData(const MessageT& msg);
 
   static bool CheckFieldPresence(const internal::ParseContext& ctx,
                                  const MessageLite& msg,
@@ -1377,82 +1088,7 @@ class PROTOBUF_EXPORT MessageLite {
   }
 };
 
-// A `std::type_info` equivalent for protobuf message types.
-// This class is preferred over using `typeid` for a few reasons:
-//  - It works with RTTI disabled.
-//  - It works for `DynamicMessage` types.
-//  - It works in custom vtable mode.
-//
-// Usage:
-//  - Instead of `typeid(Type)` use `TypeId::Get<Type>()`
-//  - Instead of `typeid(expr)` use `TypeId::Get(expr)`
-//
-// Supports all relationals including <=>, and supports hashing via
-// `absl::Hash`.
-class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED TypeId {
- public:
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static TypeId Get(
-      const MessageLite& msg) {
-    return TypeId(msg.GetClassData());
-  }
-
-  template <typename T>
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static TypeId Get() {
-    return TypeId(internal::MessageTraits<T>::class_data());
-  }
-
-  // Name of the message type.
-  // Equivalent to `.GetTypeName()` on the message.
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD absl::string_view name() const;
-
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD friend constexpr bool operator==(
-      TypeId a, TypeId b) {
-    return a.data_ == b.data_;
-  }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD friend constexpr bool operator!=(
-      TypeId a, TypeId b) {
-    return !(a == b);
-  }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD friend constexpr bool operator<(
-      TypeId a, TypeId b) {
-    return a.data_ < b.data_;
-  }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD friend constexpr bool operator>(
-      TypeId a, TypeId b) {
-    return a.data_ > b.data_;
-  }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD friend constexpr bool operator<=(
-      TypeId a, TypeId b) {
-    return a.data_ <= b.data_;
-  }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD friend constexpr bool operator>=(
-      TypeId a, TypeId b) {
-    return a.data_ >= b.data_;
-  }
-
-#if defined(__cpp_impl_three_way_comparison) && \
-    __cpp_impl_three_way_comparison >= 201907L
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD friend constexpr auto operator<=>(
-      TypeId a, TypeId b) {
-    return a.data_ <=> b.data_;
-  }
-#endif
-
-  template <typename H>
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD friend H AbslHashValue(H state,
-                                                             TypeId id) {
-    return H::combine(std::move(state), id.data_);
-  }
-
- private:
-  constexpr explicit TypeId(const internal::ClassData* data) : data_(data) {}
-
-  const internal::ClassData* data_;
-};
-
 namespace internal {
-
-inline auto GetClassData(const MessageLite& msg) { return msg.GetClassData(); }
 
 template <bool alias>
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool MergeFromImpl(
@@ -1557,6 +1193,29 @@ T* OnShutdownDelete(T* p) {
   return p;
 }
 
+PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::New(Arena* arena) const {
+  // Allocate the memory first, to reduce the number of spills.
+  // This way we only spill `this` and `arena`.
+  void* mem = message_creator.AllocateMessage(arena);
+  const MessageLite* def = default_instance();
+  return message_creator.PlacementNew(def, def, mem, arena);
+}
+
+PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::New(SerialArena* arena) const {
+  // Allocate the memory first, to reduce the number of spills.
+  // This way we only spill `this` and `parent_arena`.
+  Arena* parent_arena = ParentArena(arena);
+  void* mem = message_creator.AllocateMessage(arena);
+  const MessageLite* def = default_instance();
+  return message_creator.PlacementNew(def, def, mem, parent_arena);
+}
+
+PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::PlacementNew(
+    void* mem, Arena* arena) const {
+  const MessageLite* def = default_instance();
+  return message_creator.PlacementNew(def, def, mem, arena);
+}
+
 template <typename MessageLite>
 PROTOBUF_ALWAYS_INLINE MessageLite* MessageCreator::PlacementNew(
     const MessageLite* prototype_for_func,
@@ -1623,9 +1282,28 @@ PROTOBUF_ALWAYS_INLINE MessageLite* MessageCreator::PlacementNew(
   // avoid the double-write. It's easier than trying to avoid the overlap.
   memcpy(dst, static_cast<const void*>(prototype_for_copy),
          sizeof(MessageLite));
-  memcpy(dst + PROTOBUF_FIELD_OFFSET(MessageLite, _internal_metadata_), &arena,
-         sizeof(arena));
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  static constexpr size_t kArenaOffset =
+      PROTOBUF_FIELD_OFFSET(MessageLite, _arena_);
+#else
+  static constexpr size_t kArenaOffset =
+      PROTOBUF_FIELD_OFFSET(MessageLite, _internal_metadata_);
+#endif
+  memcpy(dst + kArenaOffset, &arena, sizeof(arena));
   return Launder(reinterpret_cast<MessageLite*>(mem));
+}
+
+// Returns either a string literal "Message" / "MessageLite", or a pointer to a
+// default message instance which we can call `GetTypeName()` on.
+template <typename T>
+auto GetTypeNameResolver() {
+  if constexpr (std::is_same_v<T, MessageLite>) {
+    return "MessageLite";
+  } else if constexpr (std::is_same_v<T, Message>) {
+    return "Message";
+  } else {
+    return &T::default_instance();
+  }
 }
 
 }  // namespace internal
@@ -1654,15 +1332,22 @@ std::string Utf8Format(const MessageLite& message_lite);
 template <typename T>
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const T* DynamicCastMessage(
     const MessageLite* from) {
-  static_assert(std::is_base_of<MessageLite, T>::value, "");
+  static_assert(std::is_base_of_v<MessageLite, T>, "");
 
-  // We might avoid the call to T::GetClassData() altogether if T were to
-  // expose the class data pointer.
-  if (from == nullptr || TypeId::Get<T>() != TypeId::Get(*from)) {
-    return nullptr;
+  if constexpr (std::is_same_v<T, MessageLite>) {
+    return from;
+  } else if constexpr (std::is_same_v<T, Message>) {
+    if (from == nullptr || internal::GetClassData(*from)->is_lite) {
+      return nullptr;
+    }
+    // We have to reinterpret_cast here in case `Message` is incomplete.
+    return reinterpret_cast<const Message*>(from);
+  } else {
+    if (from == nullptr || TypeId::Get<T>() != TypeId::Get(*from)) {
+      return nullptr;
+    }
+    return static_cast<const T*>(from);
   }
-
-  return static_cast<const T*>(from);
 }
 
 template <typename T>
@@ -1672,8 +1357,26 @@ PROTOBUF_FUTURE_ADD_EARLY_NODISCARD T* DynamicCastMessage(MessageLite* from) {
 }
 
 namespace internal {
-[[noreturn]] PROTOBUF_EXPORT void FailDynamicCast(const MessageLite& from,
-                                                  const MessageLite& to);
+
+inline bool HasArena(const MessageLite& message) {
+  return message.GetArena() != nullptr;
+}
+
+inline Arena* GetArena(const MessageLite& message) {
+  return message.GetArena();
+}
+
+inline MessageLite* NewMessage(const MessageLite& prototype,
+                               internal::SerialArena* arena) {
+  return GetClassData(prototype)->New(arena);
+}
+
+// Takes either a `const char*` string literal as the `To` type name, or a
+// pointer to a message prototype that we can call `GetTypeName()` on. This is
+// done to minimize code bloat in the caller, since dynamic casts are inlined.
+[[noreturn]] PROTOBUF_EXPORT void FailDynamicCast(
+    const MessageLite& from,
+    std::variant<const char*, const MessageLite*> to_type_name);
 }  // namespace internal
 
 template <typename T>
@@ -1688,7 +1391,7 @@ PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const T& DynamicCastMessage(
 #endif
     // Move the logging into an out-of-line function to reduce bloat in the
     // caller.
-    internal::FailDynamicCast(from, T::default_instance());
+    internal::FailDynamicCast(from, internal::GetTypeNameResolver<T>());
   }
   return *destination_message;
 }
@@ -1702,10 +1405,15 @@ PROTOBUF_FUTURE_ADD_EARLY_NODISCARD T& DynamicCastMessage(MessageLite& from) {
 template <typename T>
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const T* DownCastMessage(
     const MessageLite* from) {
-  internal::StrongReferenceToType<T>();
-  ABSL_DCHECK(DynamicCastMessage<T>(from) == from)
-      << "Cannot downcast " << from->GetTypeName() << " to "
-      << T::default_instance().GetTypeName();
+  if constexpr (!std::is_same_v<T, MessageLite> &&
+                !std::is_same_v<T, Message>) {
+    internal::StrongReferenceToType<T>();
+  }
+  if constexpr (internal::PerformDebugChecks()) {
+    if (DynamicCastMessage<T>(from) != from) {
+      internal::FailDynamicCast(*from, internal::GetTypeNameResolver<T>());
+    }
+  }
   return static_cast<const T*>(from);
 }
 
@@ -1724,17 +1432,6 @@ PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const T& DownCastMessage(
 template <typename T>
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD T& DownCastMessage(MessageLite& from) {
   return *DownCastMessage<T>(&from);
-}
-
-template <>
-PROTOBUF_FUTURE_ADD_EARLY_NODISCARD inline const MessageLite*
-DynamicCastMessage(const MessageLite* from) {
-  return from;
-}
-template <>
-PROTOBUF_FUTURE_ADD_EARLY_NODISCARD inline const MessageLite* DownCastMessage(
-    const MessageLite* from) {
-  return from;
 }
 
 // Deprecated names for the cast functions.
@@ -1816,6 +1513,23 @@ PROTOBUF_FUTURE_ADD_EARLY_NODISCARD std::shared_ptr<const T> DynamicCastMessage(
   } else {
     return nullptr;
   }
+}
+
+// Overloads for `std::shared_ptr` to substitute `down_pointer_cast`
+template <typename T>
+PROTOBUF_FUTURE_ADD_EARLY_NODISCARD std::shared_ptr<T> DownCastMessage(
+    std::shared_ptr<MessageLite> ptr) {
+  auto* res = DownCastMessage<T>(ptr.get());
+  // Use aliasing constructor to keep the same control block.
+  return std::shared_ptr<T>(std::move(ptr), res);
+}
+
+template <typename T>
+PROTOBUF_FUTURE_ADD_EARLY_NODISCARD std::shared_ptr<const T> DownCastMessage(
+    std::shared_ptr<const MessageLite> ptr) {
+  auto* res = DownCastMessage<T>(ptr.get());
+  // Use aliasing constructor to keep the same control block.
+  return std::shared_ptr<const T>(std::move(ptr), res);
 }
 
 }  // namespace protobuf

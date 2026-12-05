@@ -28,23 +28,25 @@
 #include <variant>
 #include <vector>
 
-#include "absl/log/absl_log.h"
-
 #include "google/protobuf/stubs/common.h"
 #include "absl/base/casts.h"
 #include "absl/base/prefetch.h"
-#include "absl/container/btree_map.h"
+#include "absl/functional/function_ref.h"
 #include "absl/log/absl_check.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/generated_enum_util.h"
+#include "google/protobuf/generated_message_tctable_decl.h"
 #include "google/protobuf/internal_visibility.h"
-#include "google/protobuf/port.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/parse_context.h"
+#include "google/protobuf/port.h"
 #include "google/protobuf/repeated_field.h"
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/wire_format_lite.h"
+
 
 // clang-format off
 #include "google/protobuf/port_def.inc"  // Must be last
@@ -74,7 +76,6 @@ class FieldSkipper;     // wire_format_lite.h
 class ReflectionVisit;  // message_reflection_util.h
 class WireFormat;
 struct DynamicExtensionInfoHelper;
-void InitializeLazyExtensionSet();
 }  // namespace internal
 }  // namespace protobuf
 }  // namespace google
@@ -117,6 +118,8 @@ enum class LazyAnnotation : int8_t {
 };
 
 // Information about a registered extension.
+// TODO: Change ExtensionInfo to hold a ClassData instead of a
+// prototype.
 struct ExtensionInfo {
   constexpr ExtensionInfo()
       : is_packed(false), is_utf8(false), enum_validity_check() {}
@@ -154,37 +157,15 @@ struct ExtensionInfo {
   LazyAnnotation is_lazy = LazyAnnotation::kUndefined;
 
   struct EnumValidityCheck {
-    // TODO: Fully remove the function pointer approach.
-    EnumValidityFuncWithArg* func;
-    const void* arg;
-
+    const uint32_t* enum_data;
     bool IsValid(int value) const {
-      return func != nullptr ? func(arg, value)
-                             : internal::ValidateEnum(
-                                   value, static_cast<const uint32_t*>(arg));
+      return internal::ValidateEnum(value, enum_data);
     }
   };
 
   struct MessageInfo {
-#ifdef PROTOBUF_MESSAGE_GLOBALS
-    const internal::MessageGlobalsBase* globals = nullptr;
-#else
-    const MessageLite* prototype = nullptr;
-#endif
-    // The TcParse table used for this object. Never null. (except in platforms
-    // that don't constant initialize default instances)
-    const internal::TcParseTableBase* tc_table = nullptr;
-
-    // Create from prototype
-    const MessageLite* GetPrototype() const {
-#ifdef PROTOBUF_MESSAGE_GLOBALS
-      return internal::MessageGlobalsBase::ToDefaultInstance(globals);
-#else
-      return prototype;
-#endif
-    }
-
-    const internal::TcParseTableBase* GetTcTable() const { return tc_table; }
+    // Never null.
+    const internal::ClassData* class_data;
   };
 
   union {
@@ -231,8 +212,8 @@ class PROTOBUF_EXPORT DescriptorPoolExtensionFinder {
  public:
   DescriptorPoolExtensionFinder(const DescriptorPool* pool,
                                 MessageFactory* factory,
-                                const Descriptor* extendee)
-      : pool_(pool), factory_(factory), containing_type_(extendee) {}
+                                const Message* extendee)
+      : pool_(pool), factory_(factory), extendee_(extendee) {}
 
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool Find(int number,
                                                 ExtensionInfo* output);
@@ -240,11 +221,8 @@ class PROTOBUF_EXPORT DescriptorPoolExtensionFinder {
  private:
   const DescriptorPool* pool_;
   MessageFactory* factory_;
-  const Descriptor* containing_type_;
+  const Message* extendee_;
 };
-
-// Turn on direct LazyField access.
-#define PROTOBUF_INTERNAL_DIRECT_LAZY_FIELD_IN_EXTENSION_SET
 
 // This is an internal helper class intended for use within the protocol buffer
 // library and generated classes.  Clients should not use it directly.  Instead,
@@ -270,17 +248,17 @@ class PROTOBUF_EXPORT ExtensionSet {
   // to look up extensions for parsed field numbers.  Note that dynamic parsing
   // does not use ParseField(); only protocol-compiler-generated parsing
   // methods do.
-  static void RegisterExtension(const MessageLite* extendee, int number,
+  static void RegisterExtension(const ClassData* extendee, int number,
                                 FieldType type, bool is_repeated,
                                 bool is_packed, bool is_utf8 = false);
-  static void RegisterEnumExtension(const MessageLite* extendee, int number,
+  static void RegisterEnumExtension(const ClassData* extendee, int number,
                                     FieldType type, bool is_repeated,
                                     bool is_packed,
                                     const uint32_t* validation_data);
-  static void RegisterMessageExtension(const MessageLite* extendee, int number,
+  static void RegisterMessageExtension(const ClassData* extendee, int number,
                                        FieldType type, bool is_repeated,
                                        bool is_packed,
-                                       const MessageLite* prototype,
+                                       const ClassData* inner_data,
                                        LazyEagerVerifyFnType verify_func,
                                        LazyAnnotation is_lazy);
 
@@ -362,20 +340,20 @@ class PROTOBUF_EXPORT ExtensionSet {
   }
 
   template <typename T, typename U>
-  void Set(Arena* arena, int number, FieldType type, U&& value,
+  void Set(const MessageLite& parent, int number, FieldType type, U&& value,
            const FieldDescriptor* descriptor) {
     if constexpr (Extension::kUsesPointer<T>) {
-      Extension& extension = FindOrCreate(arena, number, type, false, false,
+      Extension& extension = FindOrCreate(parent, number, type, false, false,
                                           descriptor, CreateImpl<T>);
       *extension.Mutable<T>() = std::forward<U>(value);
     } else {
-      FindOrCreate(arena, number, type, false, false, descriptor, nullptr)
+      FindOrCreate(parent, number, type, false, false, descriptor, nullptr)
           .Mutable<T>() = std::forward<U>(value);
     }
   }
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const MessageLite& GetMessage(
-      Arena* arena, int number, const MessageLite& default_value) const;
+  [[nodiscard]] const MessageLite& GetMessageByClassData(
+      const MessageLite& parent, int number, const ClassData* class_data) const;
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const MessageLite& GetMessage(
       Arena* arena, int number, const Descriptor* message_type,
       MessageFactory* factory) const;
@@ -384,24 +362,29 @@ class PROTOBUF_EXPORT ExtensionSet {
   // the extension lives in the same pool as the descriptor for the containing
   // type.
 #define desc const FieldDescriptor* descriptor  // avoid line wrapping
-  std::string* MutableString(Arena* arena, int number, FieldType type, desc);
-  MessageLite* MutableMessage(Arena* arena, int number, FieldType type,
-                              const MessageLite& prototype, desc);
+  std::string* MutableString(const MessageLite& parent, int number,
+                             FieldType type, desc);
+
+  MessageLite* MutableMessageByClassData(const MessageLite& parent, int number,
+                                         FieldType type,
+                                         const ClassData* class_data, desc);
   MessageLite* MutableMessage(Arena* arena, const FieldDescriptor* descriptor,
                               MessageFactory* factory);
   // Adds the given message to the ExtensionSet, taking ownership of the
   // message object. Existing message with the same number will be deleted.
   // If "message" is nullptr, this is equivalent to "ClearExtension(number)".
-  void SetAllocatedMessage(Arena* arena, int number, FieldType type,
-                           const FieldDescriptor* descriptor,
+  void SetAllocatedMessage(const MessageLite& parent, int number,
+                           FieldType type, const FieldDescriptor* descriptor,
                            MessageLite* message);
-  void UnsafeArenaSetAllocatedMessage(Arena* arena, int number, FieldType type,
+  void UnsafeArenaSetAllocatedMessage(const MessageLite& parent, int number,
+                                      FieldType type,
                                       const FieldDescriptor* descriptor,
                                       MessageLite* message);
-  [[nodiscard]] MessageLite* ReleaseMessage(Arena* arena, int number,
-                                            const MessageLite& prototype);
-  MessageLite* UnsafeArenaReleaseMessage(Arena* arena, int number,
-                                         const MessageLite& prototype);
+  [[nodiscard]] MessageLite* ReleaseMessage(const MessageLite& parent,
+                                            int number,
+                                            const ClassData* class_data);
+  MessageLite* UnsafeArenaReleaseMessage(const MessageLite& parent, int number,
+                                         const ClassData* class_data);
 
   [[nodiscard]] MessageLite* ReleaseMessage(Arena* arena,
                                             const FieldDescriptor* descriptor,
@@ -422,7 +405,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   // instantiating one if none exists. Similar to above, user should not use
   // this directly; it underlies MutableRepeatedExtension().
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD void* MutableRawRepeatedField(
-      Arena* arena, int number, FieldType field_type, bool packed,
+      const MessageLite& parent, int number, FieldType field_type, bool packed,
       const FieldDescriptor* desc);
 
   // This is an overload of MutableRawRepeatedField to maintain compatibility
@@ -447,21 +430,21 @@ class PROTOBUF_EXPORT ExtensionSet {
   }
 
   template <typename T>
-  auto& Add(Arena* arena, int number, FieldType type,
+  auto& Add(const MessageLite& parent, int number, FieldType type,
             const FieldDescriptor* descriptor) {
     static_assert(std::is_class_v<T>);
-    Extension& ext = FindOrCreate(arena, number, type, true, false, descriptor,
+    Extension& ext = FindOrCreate(parent, number, type, true, false, descriptor,
                                   &CreateImpl<RepFor<T>>);
     return *ext.Mutable<RepFor<T>>()->Add();
   }
 
   template <typename T>
-  void Add(Arena* arena, int number, FieldType type, bool packed, T value,
-           const FieldDescriptor* descriptor) {
+  void Add(const MessageLite& parent, int number, FieldType type, bool packed,
+           T value, const FieldDescriptor* descriptor) {
     static_assert(std::is_arithmetic_v<T>,
                   "Only arithmetic types take `packed`");
-    Extension& ext = FindOrCreate(arena, number, type, true, packed, descriptor,
-                                  &CreateImpl<RepFor<T>>);
+    Extension& ext = FindOrCreate(parent, number, type, true, packed,
+                                  descriptor, &CreateImpl<RepFor<T>>);
     ext.Mutable<RepFor<T>>()->Add(value);
   }
 
@@ -473,9 +456,10 @@ class PROTOBUF_EXPORT ExtensionSet {
       int number, int index);
 
 #define desc const FieldDescriptor* descriptor  // avoid line wrapping
-  std::string* AddString(Arena* arena, int number, FieldType type, desc);
-  MessageLite* AddMessage(Arena* arena, int number, FieldType type,
-                          const MessageLite& prototype, desc);
+  std::string* AddString(const MessageLite& parent, int number, FieldType type,
+                         desc);
+  MessageLite* AddMessage(const MessageLite& parent, int number, FieldType type,
+                          const ClassData* class_data, desc);
   MessageLite* AddMessage(Arena* arena, const FieldDescriptor* descriptor,
                           MessageFactory* factory);
   void AddAllocatedMessage(Arena* arena, const FieldDescriptor* descriptor,
@@ -506,19 +490,20 @@ class PROTOBUF_EXPORT ExtensionSet {
                      ExtensionSet* other, Arena* other_arena, int number);
   void UnsafeShallowSwapExtension(Arena* arena, ExtensionSet* other,
                                   int number);
-  bool IsInitialized(Arena* arena, const MessageLite* extendee) const;
+  bool IsInitialized(const MessageLite& parent,
+                     const MessageLite* extendee) const;
 
   // Lite parser
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const char* ParseField(
-      uint64_t tag, const char* ptr, const MessageLite* extendee,
-      internal::InternalMetadata* metadata, internal::ParseContext* ctx);
+      MessageLite& parent, uint64_t tag, const char* ptr,
+      const MessageLite* extendee, internal::ParseContext* ctx);
   // Full parser
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const char* ParseField(
-      uint64_t tag, const char* ptr, const Message* extendee,
-      internal::InternalMetadata* metadata, internal::ParseContext* ctx);
+      MessageLite& parent, uint64_t tag, const char* ptr,
+      const Message* extendee, internal::ParseContext* ctx);
   template <typename Msg>
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const char* ParseMessageSet(
-      const char* ptr, const Msg* extendee, InternalMetadata* metadata,
+      MessageLite& parent, const char* ptr, const Msg* extendee,
       internal::ParseContext* ctx) {
     while (!ctx->Done(&ptr)) {
       uint32_t tag;
@@ -526,7 +511,7 @@ class PROTOBUF_EXPORT ExtensionSet {
       GOOGLE_PROTOBUF_PARSER_ASSERT(ptr);
       if (tag == WireFormatLite::kMessageSetItemStartTag) {
         ptr = ctx->ParseGroupInlined(ptr, tag, [&](const char* ptr) {
-          return ParseMessageSetItem(ptr, extendee, metadata, ctx);
+          return ParseMessageSetItem(parent, ptr, extendee, ctx);
         });
         GOOGLE_PROTOBUF_PARSER_ASSERT(ptr);
       } else {
@@ -534,7 +519,7 @@ class PROTOBUF_EXPORT ExtensionSet {
           ctx->SetLastTag(tag);
           return ptr;
         }
-        ptr = ParseField(tag, ptr, extendee, metadata, ctx);
+        ptr = ParseField(parent, tag, ptr, extendee, ctx);
         GOOGLE_PROTOBUF_PARSER_ASSERT(ptr);
       }
     }
@@ -561,7 +546,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD uint8_t* _InternalSerialize(
       const MessageLite* extendee, int start_field_number, int end_field_number,
       uint8_t* target, io::EpsCopyOutputStream* stream) const {
-    if (flat_size_ == 0) {
+    if (flat_size() == 0) {
       assert(!is_large());
       return target;
     }
@@ -573,7 +558,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD uint8_t* _InternalSerializeAll(
       const MessageLite* extendee, uint8_t* target,
       io::EpsCopyOutputStream* stream) const {
-    if (flat_size_ == 0) {
+    if (flat_size() == 0) {
       assert(!is_large());
       return target;
     }
@@ -632,19 +617,6 @@ class PROTOBUF_EXPORT ExtensionSet {
   bool MoveExtension(Arena* arena, int dst_number, ExtensionSet& src,
                      int src_number);
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool IsLazy(int number) const {
-    const Extension* extension = FindOrNull(number);
-    return extension != nullptr && extension->is_lazy;
-  }
-
-  // Returns a pointer to the LazyField for the given extension number, or
-  // nullptr if the extension is not lazy.
-  // If the extension does not exist, it is created as a lazy extension.
-  // This function returns nullptr if lazy parsing is not supported, if the
-  // extension exists but is not lazy, or if the extension is not a message
-  // type.
-  LazyField* TryGetLazyField(Arena* arena, int number, FieldType type);
-
  private:
   template <typename Type>
   friend class PrimitiveTypeTraits;
@@ -663,7 +635,6 @@ class PROTOBUF_EXPORT ExtensionSet {
   friend struct google::protobuf::internal::DynamicExtensionInfoHelper;
   friend class google::protobuf::internal::WireFormat;
 
-  friend void internal::InitializeLazyExtensionSet();
   friend PROTOBUF_EXPORT bool internal::IsDescendant(const Message& root,
                                                      const Message& message);
   friend class google::protobuf::internal::FindExtensionTest;
@@ -677,7 +648,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   static bool FieldTypeIsPointer(FieldType type);
 
   size_t GetMessageByteSizeLong(int number) const;
-  uint8_t* InternalSerializeMessage(int number, const MessageLite* prototype,
+  uint8_t* InternalSerializeMessage(int number, const ClassData* class_data,
                                     uint8_t* target,
                                     io::EpsCopyOutputStream* stream) const;
 
@@ -697,7 +668,6 @@ class PROTOBUF_EXPORT ExtensionSet {
                                        int start_field_number,
                                        int end_field_number, uint8_t* target,
                                        io::EpsCopyOutputStream* stream) const;
-  // Interface of a lazily parsed singular message extension.
 
   // We can't directly use std::atomic for Extension::cached_size because
   // Extension needs to be trivially copyable.
@@ -732,7 +702,7 @@ class PROTOBUF_EXPORT ExtensionSet {
     bool IsSet() const { return is_repeated ? GetSize() > 0 : !is_cleared; }
     size_t SpaceUsedExcludingSelfLong() const;
     bool IsInitialized(const ExtensionSet* ext_set, const MessageLite* extendee,
-                       int number, Arena* arena) const;
+                       int number, const MessageLite& parent) const;
     const void* PrefetchPtr() const {
       ABSL_DCHECK_EQ(is_pointer, is_repeated || FieldTypeIsPointer(type));
       // We don't want to prefetch invalid/null pointers so if there isn't a
@@ -872,12 +842,39 @@ class PROTOBUF_EXPORT ExtensionSet {
   // the number of elements is small enough that linear search is faster than
   // binary search.
 
-  struct KeyValue {
+  struct FlatItem {
     int first;
+    // flat_capacity and flat_size are only valid in the first element (index 0)
+    // of flat map array.
+    uint16_t flat_capacity;
+    uint16_t flat_size;
     Extension second;
   };
 
-  using LargeMap = absl::btree_map<int, Extension>;
+  static void SetFlatCapacityAndSize(FlatItem& item, uint16_t flat_capacity,
+                                     uint16_t flat_size) {
+    item.flat_capacity = flat_capacity;
+    item.flat_size = flat_size;
+  }
+
+
+  // Constant to represent an empty ExtensionSet.
+  static const FlatItem kEmptyKeyValue;
+
+  struct LargeRepBase {
+    uint32_t size = 0;
+    uint16_t flat_capacity = ~uint16_t{};
+    uint16_t flat_size = ~uint16_t{};
+  };
+
+  struct LargeRep;
+
+  static_assert(offsetof(FlatItem, flat_capacity) ==
+                    offsetof(LargeRepBase, flat_capacity),
+                "KeyValue and LargeRepBase layout mismatch");
+  static_assert(offsetof(FlatItem, flat_size) ==
+                    offsetof(LargeRepBase, flat_size),
+                "KeyValue and LargeRepBase layout mismatch");
 
   // Wrapper API that switches between flat-map and LargeMap.
 
@@ -896,6 +893,15 @@ class PROTOBUF_EXPORT ExtensionSet {
   // Same as insert for the large map.
   std::pair<Extension*, bool> InternalInsertIntoLargeMap(int key);
 
+  void ForEachLargeMap(absl::FunctionRef<void(int, Extension&)> func,
+                       absl::FunctionRef<void(const void*)> prefetch_func);
+  void ForEachLargeMapConst(
+      absl::FunctionRef<void(int, const Extension&)> func,
+      absl::FunctionRef<void(const void*)> prefetch_func) const;
+  void ForEachNoPrefetchLargeMap(absl::FunctionRef<void(int, Extension&)> func);
+  void ForEachNoPrefetchLargeMapConst(
+      absl::FunctionRef<void(int, const Extension&)> func) const;
+
   // Grows the flat_capacity_.
   // If flat_capacity_ > kMaximumFlatCapacity, converts to LargeMap.
   void GrowCapacity(Arena* arena, size_t minimum_new_capacity);
@@ -908,7 +914,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   void InternalReserveSmallCapacityFromEmpty(Arena* arena,
                                              size_t minimum_new_capacity);
 
-  bool is_large() const { return static_cast<int16_t>(flat_size_) < 0; }
+  bool is_large() const { return static_cast<int16_t>(flat_size()) < 0; }
 
   // Removes a key from the ExtensionSet.
   void Erase(int key);
@@ -916,7 +922,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   // Returns the number of elements in the ExtensionSet, including cleared
   // extensions.
   size_t Size() const {
-    return ABSL_PREDICT_FALSE(is_large()) ? map_.large->size() : flat_size_;
+    return ABSL_PREDICT_FALSE(is_large()) ? map_.large->size : flat_size();
   }
 
   // For use as `PrefetchFunctor`s in `ForEach`.
@@ -960,8 +966,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   template <typename KeyValueFunctor, typename PrefetchFunctor>
   void ForEach(KeyValueFunctor func, PrefetchFunctor prefetch_func) {
     if (ABSL_PREDICT_FALSE(is_large())) {
-      ForEachPrefetchImpl(map_.large->begin(), map_.large->end(),
-                          std::move(func), std::move(prefetch_func));
+      ForEachLargeMap(std::move(func), std::move(prefetch_func));
       return;
     }
     ForEachPrefetchImpl(flat_begin(), flat_end(), std::move(func),
@@ -971,8 +976,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   template <typename KeyValueFunctor, typename PrefetchFunctor>
   void ForEach(KeyValueFunctor func, PrefetchFunctor prefetch_func) const {
     if (ABSL_PREDICT_FALSE(is_large())) {
-      ForEachPrefetchImpl(map_.large->begin(), map_.large->end(),
-                          std::move(func), std::move(prefetch_func));
+      ForEachLargeMapConst(std::move(func), std::move(prefetch_func));
       return;
     }
     ForEachPrefetchImpl(flat_begin(), flat_end(), std::move(func),
@@ -987,25 +991,11 @@ class PROTOBUF_EXPORT ExtensionSet {
     for (Iterator it = begin; it != end; ++it) func(it->first, it->second);
   }
 
-  // Loops through [begin, end), and returns true as soon as some element
-  // satisfies predicate. Returns false if no element satisfies predicate.
-  template <typename Iterator, typename KeyValueFunctor>
-  static bool AnyOfNoPrefetch(Iterator begin, Iterator end,
-                              KeyValueFunctor predicate) {
-    for (Iterator it = begin; it != end; ++it) {
-      if (predicate(it->first, it->second)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   // Applies a functor to the <int, Extension&> pairs in sorted order.
   template <typename KeyValueFunctor>
   void ForEachNoPrefetch(KeyValueFunctor func) {
     if (ABSL_PREDICT_FALSE(is_large())) {
-      ForEachNoPrefetch(map_.large->begin(), map_.large->end(),
-                        std::move(func));
+      ForEachNoPrefetchLargeMap(std::move(func));
       return;
     }
     ForEachNoPrefetch(flat_begin(), flat_end(), std::move(func));
@@ -1015,29 +1005,14 @@ class PROTOBUF_EXPORT ExtensionSet {
   template <typename KeyValueFunctor>
   void ForEachNoPrefetch(KeyValueFunctor func) const {
     if (ABSL_PREDICT_FALSE(is_large())) {
-      ForEachNoPrefetch(map_.large->begin(), map_.large->end(),
-                        std::move(func));
+      ForEachNoPrefetchLargeMapConst(std::move(func));
       return;
     }
     ForEachNoPrefetch(flat_begin(), flat_end(), std::move(func));
   }
 
-  // Loops through all <int, Extension&> pairs in sorted order, and returns true
-  // as soon as some element satisfies `predicate`. Returns false if no element
-  // satisfies predicate.
-  template <typename KeyValueFunctor>
-  bool AnyOfNoPrefetch(KeyValueFunctor predicate) const {
-    if (ABSL_PREDICT_FALSE(is_large())) {
-      return AnyOfNoPrefetch(map_.large->begin(), map_.large->end(),
-                             std::move(predicate));
-    }
-    return AnyOfNoPrefetch(flat_begin(), flat_end(), std::move(predicate));
-  }
-
   // Returns true if nothing is allocated in the ExtensionSet.
-  bool IsCompletelyEmpty() const {
-    return flat_size_ == 0 && flat_capacity_ == 0;
-  }
+  bool IsCompletelyEmpty() const { return flat_capacity() == 0; }
 
   // Reduces the flat_capacity_ to the smallest power of 2 >= flat_size_.
   void InternalReduceSmallCapacity(Arena* arena);
@@ -1113,17 +1088,10 @@ class PROTOBUF_EXPORT ExtensionSet {
     return expected_wire_type == wire_type;
   }
 
-  // Find the prototype for a LazyMessage from the extension registry. Returns
-  // null if the extension is not found.
-  static const MessageLite* GetPrototypeForLazyMessage(
+  // Returns the ClassData for a LazyMessage from the extension registry.
+  // Returns null if the extension is not found.
+  static const ClassData* GetClassDataForLazyMessage(
       const MessageLite* extendee, int number);
-
-  // Returns true if extension is present and lazy.
-  bool HasLazy(int number) const;
-
-  // Returns true if the lazy extension has unparsed data. Requires
-  // HasLazy(number) to be true.
-  bool LazyHasUnparsed(int number) const;
 
   // Gets the extension with the given number, creating it if it does not
   // already exist.  Returns true if the extension did not already exist.
@@ -1137,7 +1105,7 @@ class PROTOBUF_EXPORT ExtensionSet {
 
   // If the extension exists, return it. Otherwise, create it first.
   // If `pointer_creator` is not null, it is called on creation.
-  Extension& FindOrCreate(Arena* arena, int number, FieldType type,
+  Extension& FindOrCreate(const MessageLite& parent, int number, FieldType type,
                           bool repeated, bool packed,
                           const FieldDescriptor* descriptor,
                           Extension& (*pointer_creator)(Extension& ext,
@@ -1163,35 +1131,34 @@ class PROTOBUF_EXPORT ExtensionSet {
                             const internal::ParseContext* ctx,
                             ExtensionInfo* extension, bool* was_packed_on_wire);
   // Used for MessageSet only
-  const char* ParseFieldMaybeLazily(uint64_t tag, const char* ptr,
+  const char* ParseFieldMaybeLazily(MessageLite& parent, uint64_t tag,
+                                    const char* ptr,
                                     const MessageLite* extendee,
-                                    internal::InternalMetadata* metadata,
                                     internal::ParseContext* ctx) {
     // Lite MessageSet doesn't implement lazy.
-    return ParseField(tag, ptr, extendee, metadata, ctx);
+    return ParseField(parent, tag, ptr, extendee, ctx);
   }
-  const char* ParseFieldMaybeLazily(uint64_t tag, const char* ptr,
-                                    const Message* extendee,
-                                    internal::InternalMetadata* metadata,
+  const char* ParseFieldMaybeLazily(MessageLite& parent, uint64_t tag,
+                                    const char* ptr, const Message* extendee,
                                     internal::ParseContext* ctx);
-  const char* ParseMessageSetItem(const char* ptr, const MessageLite* extendee,
-                                  internal::InternalMetadata* metadata,
+  const char* ParseMessageSetItem(MessageLite& parent, const char* ptr,
+                                  const MessageLite* extendee,
                                   internal::ParseContext* ctx);
-  const char* ParseMessageSetItem(const char* ptr, const Message* extendee,
-                                  internal::InternalMetadata* metadata,
+  const char* ParseMessageSetItem(MessageLite& parent, const char* ptr,
+                                  const Message* extendee,
                                   internal::ParseContext* ctx);
 
   // Implemented in extension_set_inl.h to keep code out of the header file.
   template <typename T>
-  const char* ParseFieldWithExtensionInfo(int number, bool was_packed_on_wire,
+  const char* ParseFieldWithExtensionInfo(MessageLite& parent, int number,
+                                          bool was_packed_on_wire,
                                           const ExtensionInfo& info,
-                                          internal::InternalMetadata* metadata,
                                           const char* ptr,
                                           internal::ParseContext* ctx);
 
   template <typename Msg, typename T>
-  const char* ParseMessageSetItemTmpl(const char* ptr, const Msg* extendee,
-                                      internal::InternalMetadata* metadata,
+  const char* ParseMessageSetItemTmpl(MessageLite& parent, const char* ptr,
+                                      const Msg* extendee,
                                       internal::ParseContext* ctx);
 
   // Hack:  RepeatedPtrFieldBase declares ExtensionSet as a friend.  This
@@ -1204,39 +1171,59 @@ class PROTOBUF_EXPORT ExtensionSet {
   static inline size_t RepeatedMessage_SpaceUsedExcludingSelfLong(
       RepeatedPtrFieldBase* field);
 
-  KeyValue* flat_begin() {
+  FlatItem* flat_begin() {
     assert(!is_large());
     return map_.flat;
   }
-  const KeyValue* flat_begin() const {
+  const FlatItem* flat_begin() const {
     assert(!is_large());
     return map_.flat;
   }
-  KeyValue* flat_end() {
+  FlatItem* flat_end() {
     assert(!is_large());
-    return map_.flat + flat_size_;
+    return map_.flat + flat_size();
   }
-  const KeyValue* flat_end() const {
+  const FlatItem* flat_end() const {
     assert(!is_large());
-    return map_.flat + flat_size_;
+    return map_.flat + flat_size();
   }
+  LargeRep* large_rep();
+  const LargeRep* large_rep() const;
+  static size_t LargeRepSize();
 
-  static KeyValue* AllocateFlatMap(Arena* arena,
+  static FlatItem* AllocateFlatMap(Arena* arena,
                                    uint16_t powerof2_flat_capacity);
-  static void DeleteFlatMap(const KeyValue* flat, uint16_t flat_capacity);
+  static void DeleteFlatMap(const FlatItem* flat, uint16_t flat_capacity);
+
+  uint16_t flat_capacity() const {
+    ABSL_DCHECK(map_.flat != nullptr);
+    return map_.flat->flat_capacity;
+  }
+  uint16_t flat_size() const {
+    ABSL_DCHECK(map_.flat != nullptr);
+    return map_.flat->flat_size;
+  }
+  void set_flat_capacity_and_size(uint16_t capacity, uint16_t size) {
+    ABSL_DCHECK(map_.flat != &kEmptyKeyValue);
+    SetFlatCapacityAndSize(*map_.flat, capacity, size);
+  }
+  void set_flat_size(uint16_t size) {
+    ABSL_DCHECK(map_.flat != &kEmptyKeyValue);
+    map_.flat->flat_size = size;
+  }
 
   // Manual memory-management:
-  // map_.flat is an allocated array of flat_capacity_ elements.
-  // [map_.flat, map_.flat + flat_size_) is the currently-in-use prefix.
-  uint16_t flat_capacity_ = 0;
-  uint16_t flat_size_ = 0;  // negative int16_t(flat_size_) indicates is_large()
+  // map_.flat is either pointer to kEmptyKeyValue or an allocated array of
+  // flat_capacity elements. [map_.flat, map_.flat + flat_size) is the
+  // currently-in-use prefix.
+  // flat_capacity and flat_size are stored in the first element of the array.
   union AllocatedData {
-    KeyValue* flat;
+    FlatItem* flat;
 
-    // If flat_capacity_ > kMaximumFlatCapacity, switch to LargeMap,
+    // If flat_capacity > kMaximumFlatCapacity, switch to LargeMap,
     // which guarantees O(n lg n) CPU but larger constant factors.
-    LargeMap* large;
-  } map_ = {nullptr};
+    LargeRepBase* large;
+  } map_ = {const_cast<FlatItem*>(&kEmptyKeyValue)};
 };
 
 // ===================================================================
@@ -1310,18 +1297,19 @@ class PrimitiveTypeTraits {
   typedef PrimitiveTypeTraits<Type> Singular;
   static constexpr bool kLifetimeBound = false;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline ConstType Get(
-      int number, const ExtensionSet& set, ConstType default_value) {
+  [[nodiscard]] static ConstType Get(int number, const ExtensionSet& set,
+                                     ConstType default_value) {
     return set.Get<Type>(number, default_value);
   }
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const ConstType* GetPtr(
-      int number, const ExtensionSet& set, const ConstType& default_value) {
+  [[nodiscard]] static const ConstType* GetPtr(int number,
+                                               const ExtensionSet& set,
+                                               const ConstType& default_value) {
     return &set.Get<Type>(number, default_value);
   }
-  static inline void Set(Arena* arena, int number, FieldType field_type,
-                         ConstType value, ExtensionSet* set) {
-    set->Set<Type>(arena, number, field_type, value, nullptr);
+  static void Set(const MessageLite& parent, int number, FieldType field_type,
+                  ConstType value, ExtensionSet* set) {
+    set->Set<Type>(parent, number, field_type, value, nullptr);
   }
 };
 
@@ -1337,34 +1325,31 @@ class RepeatedPrimitiveTypeTraits {
 
   typedef RepeatedField<Type> RepeatedFieldType;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline Type Get(
-      int number, const ExtensionSet& set, int index) {
+  [[nodiscard]] static Type Get(int number, const ExtensionSet& set,
+                                int index) {
     return set.GetRepeated<Type>(number, index);
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const Type* GetPtr(
-      int number, const ExtensionSet& set, int index) {
+  [[nodiscard]] static const Type* GetPtr(int number, const ExtensionSet& set,
+                                          int index) {
     return &set.GetRepeated<Type>(number, index);
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const RepeatedField<
-      ConstType>*
-  GetRepeatedPtr(int number, const ExtensionSet& set);
-  static inline void Set(int number, int index, Type value, ExtensionSet* set) {
+  [[nodiscard]] static const RepeatedField<ConstType>* GetRepeatedPtr(
+      int number, const ExtensionSet& set);
+  static void Set(int number, int index, Type value, ExtensionSet* set) {
     set->SetRepeated<Type>(number, index, value);
   }
-  static inline void Add(Arena* arena, int number, FieldType field_type,
-                         bool is_packed, Type value, ExtensionSet* set) {
-    set->Add<Type>(arena, number, field_type, is_packed, value, nullptr);
+  static void Add(const MessageLite& parent, int number, FieldType field_type,
+                  bool is_packed, Type value, ExtensionSet* set) {
+    set->Add<Type>(parent, number, field_type, is_packed, value, nullptr);
   }
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const RepeatedField<
-      ConstType>&
-  GetRepeated(int number, const ExtensionSet& set);
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline RepeatedField<Type>*
-  MutableRepeated(Arena* arena, int number, FieldType field_type,
-                  bool is_packed, ExtensionSet* set);
+  [[nodiscard]] static const RepeatedField<ConstType>& GetRepeated(
+      int number, const ExtensionSet& set);
+  [[nodiscard]] static RepeatedField<Type>* MutableRepeated(
+      const MessageLite& parent, int number, FieldType field_type,
+      bool is_packed, ExtensionSet* set);
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static const RepeatedFieldType*
-  GetDefaultRepeatedField();
+  [[nodiscard]] static const RepeatedFieldType* GetDefaultRepeatedField();
 };
 
 class PROTOBUF_EXPORT RepeatedPrimitiveDefaults {
@@ -1404,10 +1389,10 @@ class PROTOBUF_EXPORT RepeatedPrimitiveDefaults {
   template <>                                                                  \
   inline RepeatedField<TYPE>*                                                  \
   RepeatedPrimitiveTypeTraits<TYPE>::MutableRepeated(                          \
-      Arena* arena, int number, FieldType field_type, bool is_packed,          \
-      ExtensionSet* set) {                                                     \
+      const MessageLite& parent, int number, FieldType field_type,             \
+      bool is_packed, ExtensionSet* set) {                                     \
     return reinterpret_cast<RepeatedField<TYPE>*>(                             \
-        set->MutableRawRepeatedField(arena, number, field_type, is_packed,     \
+        set->MutableRawRepeatedField(parent, number, field_type, is_packed,    \
                                      nullptr));                                \
   }
 
@@ -1434,23 +1419,24 @@ class PROTOBUF_EXPORT StringTypeTraits {
   typedef StringTypeTraits Singular;
   static constexpr bool kLifetimeBound = true;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const std::string& Get(
-      Arena* arena, int number, const ExtensionSet& set,
-      ConstType default_value) {
+  [[nodiscard]] static const std::string& Get(const MessageLite& parent,
+                                              int number,
+                                              const ExtensionSet& set,
+                                              ConstType default_value) {
     return set.Get<std::string>(number, default_value);
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const std::string* GetPtr(
-      int number, const ExtensionSet& set, ConstType default_value) {
-    // Note that we can pass `nullptr` arena since the arena argument is unused.
-    return &Get(/*arena=*/nullptr, number, set, default_value);
+  [[nodiscard]] static const std::string* GetPtr(int number,
+                                                 const ExtensionSet& set,
+                                                 ConstType default_value) {
+    return &set.Get<std::string>(number, default_value);
   }
-  static inline void Set(Arena* arena, int number, FieldType field_type,
-                         const std::string& value, ExtensionSet* set) {
-    set->Set<std::string>(arena, number, field_type, value, nullptr);
+  static void Set(const MessageLite& parent, int number, FieldType field_type,
+                  const std::string& value, ExtensionSet* set) {
+    set->Set<std::string>(parent, number, field_type, value, nullptr);
   }
-  static inline std::string* Mutable(Arena* arena, int number,
-                                     FieldType field_type, ExtensionSet* set) {
-    return set->MutableString(arena, number, field_type, nullptr);
+  static std::string* Mutable(const MessageLite& parent, int number,
+                              FieldType field_type, ExtensionSet* set) {
+    return set->MutableString(parent, number, field_type, nullptr);
   }
 };
 
@@ -1465,50 +1451,49 @@ class PROTOBUF_EXPORT RepeatedStringTypeTraits {
 
   typedef RepeatedPtrField<std::string> RepeatedFieldType;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const std::string& Get(
-      int number, const ExtensionSet& set, int index) {
+  [[nodiscard]] static const std::string& Get(int number,
+                                              const ExtensionSet& set,
+                                              int index) {
     return set.GetRepeated<std::string>(number, index);
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const std::string* GetPtr(
-      int number, const ExtensionSet& set, int index) {
+  [[nodiscard]] static const std::string* GetPtr(int number,
+                                                 const ExtensionSet& set,
+                                                 int index) {
     return &Get(number, set, index);
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const RepeatedPtrField<
-      std::string>*
-  GetRepeatedPtr(int number, const ExtensionSet& set) {
+  [[nodiscard]] static const RepeatedPtrField<std::string>* GetRepeatedPtr(
+      int number, const ExtensionSet& set) {
     return &GetRepeated(number, set);
   }
-  static inline void Set(int number, int index, const std::string& value,
-                         ExtensionSet* set) {
+  static void Set(int number, int index, const std::string& value,
+                  ExtensionSet* set) {
     set->SetRepeated<std::string>(number, index, value);
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline std::string* Mutable(
-      int number, int index, ExtensionSet* set) {
+  [[nodiscard]] static std::string* Mutable(int number, int index,
+                                            ExtensionSet* set) {
     return set->MutableRepeatedString(number, index);
   }
-  static inline void Add(Arena* arena, int number, FieldType field_type,
-                         bool /*is_packed*/, const std::string& value,
-                         ExtensionSet* set) {
-    set->Add<std::string>(arena, number, field_type, nullptr) = value;
+  static void Add(const MessageLite& parent, int number, FieldType field_type,
+                  bool /*is_packed*/, const std::string& value,
+                  ExtensionSet* set) {
+    set->Add<std::string>(parent, number, field_type, nullptr) = value;
   }
-  static inline std::string* Add(Arena* arena, int number, FieldType field_type,
-                                 ExtensionSet* set) {
-    return &set->Add<std::string>(arena, number, field_type, nullptr);
+  static std::string* Add(const MessageLite& parent, int number,
+                          FieldType field_type, ExtensionSet* set) {
+    return &set->Add<std::string>(parent, number, field_type, nullptr);
   }
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const RepeatedPtrField<
-      std::string>&
-  GetRepeated(int number, const ExtensionSet& set) {
+  [[nodiscard]] static const RepeatedPtrField<std::string>& GetRepeated(
+      int number, const ExtensionSet& set) {
     return *reinterpret_cast<const RepeatedPtrField<std::string>*>(
         set.GetRawRepeatedField(number, GetDefaultRepeatedField()));
   }
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline RepeatedPtrField<
-      std::string>*
-  MutableRepeated(Arena* arena, int number, FieldType field_type,
-                  bool is_packed, ExtensionSet* set) {
+  [[nodiscard]] static RepeatedPtrField<std::string>* MutableRepeated(
+      const MessageLite& parent, int number, FieldType field_type,
+      bool is_packed, ExtensionSet* set) {
     return reinterpret_cast<RepeatedPtrField<std::string>*>(
-        set->MutableRawRepeatedField(arena, number, field_type, is_packed,
+        set->MutableRawRepeatedField(parent, number, field_type, is_packed,
                                      nullptr));
   }
 
@@ -1534,19 +1519,20 @@ class EnumTypeTraits {
   typedef EnumTypeTraits<Type> Singular;
   static constexpr bool kLifetimeBound = false;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline ConstType Get(
-      int number, const ExtensionSet& set, ConstType default_value) {
+  [[nodiscard]] static ConstType Get(int number, const ExtensionSet& set,
+                                     ConstType default_value) {
     return static_cast<Type>(set.Get<int>(number, default_value));
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const ConstType* GetPtr(
-      int number, const ExtensionSet& set, const ConstType& default_value) {
+  [[nodiscard]] static const ConstType* GetPtr(int number,
+                                               const ExtensionSet& set,
+                                               const ConstType& default_value) {
     return reinterpret_cast<const Type*>(&set.Get<int>(number, default_value));
   }
-  static inline void Set(Arena* arena, int number, FieldType field_type,
-                         ConstType value, ExtensionSet* set) {
+  static void Set(const MessageLite& parent, int number, FieldType field_type,
+                  ConstType value, ExtensionSet* set) {
     ABSL_DCHECK(
         internal::ValidateEnum(value, EnumTraits<Type>::validation_data()));
-    set->Set<int>(arena, number, field_type, value, nullptr);
+    set->Set<int>(parent, number, field_type, value, nullptr);
   }
 };
 
@@ -1562,28 +1548,28 @@ class RepeatedEnumTypeTraits {
 
   typedef RepeatedField<Type> RepeatedFieldType;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline ConstType Get(
-      int number, const ExtensionSet& set, int index) {
+  [[nodiscard]] static ConstType Get(int number, const ExtensionSet& set,
+                                     int index) {
     return static_cast<Type>(set.GetRepeated<int>(number, index));
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const ConstType* GetPtr(
-      int number, const ExtensionSet& set, int index) {
+  [[nodiscard]] static const ConstType* GetPtr(int number,
+                                               const ExtensionSet& set,
+                                               int index) {
     return reinterpret_cast<const Type*>(&set.GetRepeated<int>(number, index));
   }
-  static inline void Set(int number, int index, ConstType value,
-                         ExtensionSet* set) {
+  static void Set(int number, int index, ConstType value, ExtensionSet* set) {
     ABSL_DCHECK(
         internal::ValidateEnum(value, EnumTraits<Type>::validation_data()));
     set->SetRepeated<int>(number, index, value);
   }
-  static inline void Add(Arena* arena, int number, FieldType field_type,
-                         bool is_packed, ConstType value, ExtensionSet* set) {
+  static void Add(const MessageLite& parent, int number, FieldType field_type,
+                  bool is_packed, ConstType value, ExtensionSet* set) {
     ABSL_DCHECK(
         internal::ValidateEnum(value, EnumTraits<Type>::validation_data()));
-    set->Add<int>(arena, number, field_type, is_packed, value, nullptr);
+    set->Add<int>(parent, number, field_type, is_packed, value, nullptr);
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const RepeatedField<Type>&
-  GetRepeated(int number, const ExtensionSet& set) {
+  [[nodiscard]] static const RepeatedField<Type>& GetRepeated(
+      int number, const ExtensionSet& set) {
     // Hack: the `Extension` struct stores a RepeatedField<int> for enums.
     // RepeatedField<int> cannot implicitly convert to RepeatedField<EnumType>
     // so we need to do some casting magic. See message.h for similar
@@ -1591,19 +1577,18 @@ class RepeatedEnumTypeTraits {
     return *reinterpret_cast<const RepeatedField<Type>*>(
         set.GetRawRepeatedField(number, GetDefaultRepeatedField()));
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const RepeatedField<Type>*
-  GetRepeatedPtr(int number, const ExtensionSet& set) {
+  [[nodiscard]] static const RepeatedField<Type>* GetRepeatedPtr(
+      int number, const ExtensionSet& set) {
     return &GetRepeated(number, set);
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline RepeatedField<Type>*
-  MutableRepeated(Arena* arena, int number, FieldType field_type,
-                  bool is_packed, ExtensionSet* set) {
+  [[nodiscard]] static RepeatedField<Type>* MutableRepeated(
+      const MessageLite& parent, int number, FieldType field_type,
+      bool is_packed, ExtensionSet* set) {
     return reinterpret_cast<RepeatedField<Type>*>(set->MutableRawRepeatedField(
-        arena, number, field_type, is_packed, nullptr));
+        parent, number, field_type, is_packed, nullptr));
   }
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static const RepeatedFieldType*
-  GetDefaultRepeatedField() {
+  [[nodiscard]] static const RepeatedFieldType* GetDefaultRepeatedField() {
     // Hack: as noted above, repeated enum fields are internally stored as a
     // RepeatedField<int>. We need to be able to instantiate global static
     // objects to return as default (empty) repeated fields on non-existent
@@ -1633,46 +1618,49 @@ class MessageTypeTraits {
   typedef MessageTypeTraits<Type> Singular;
   static constexpr bool kLifetimeBound = true;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline ConstType Get(
-      Arena* arena, int number, const ExtensionSet& set,
-      ConstType default_value) {
-    return static_cast<const Type&>(
-        set.GetMessage(arena, number, default_value));
+  static constexpr const internal::ClassData* class_data() {
+    return internal::MessageTraits<Type>::class_data();
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline std::nullptr_t GetPtr(
-      int /* number */, const ExtensionSet& /* set */,
-      ConstType /* default_value */) {
+  [[nodiscard]] static ConstType Get(const MessageLite& parent, int number,
+                                     const ExtensionSet& set,
+                                     ConstType /* default_value */) {
+    return static_cast<const Type&>(
+        set.GetMessageByClassData(parent, number, class_data()));
+  }
+  [[nodiscard]] static std::nullptr_t GetPtr(int /* number */,
+                                             const ExtensionSet& /* set */,
+                                             ConstType /* default_value */) {
     // Cannot be implemented because of forward declared messages?
     return nullptr;
   }
-  static inline MutableType Mutable(Arena* arena, int number,
-                                    FieldType field_type, ExtensionSet* set) {
-    return static_cast<Type*>(set->MutableMessage(
-        arena, number, field_type, Type::default_instance(), nullptr));
+  static MutableType Mutable(const MessageLite& parent, int number,
+                             FieldType field_type, ExtensionSet* set) {
+    return static_cast<Type*>(set->MutableMessageByClassData(
+        parent, number, field_type, class_data(), nullptr));
   }
-  static inline void SetAllocated(Arena* arena, int number,
-                                  FieldType field_type, MutableType message,
-                                  ExtensionSet* set) {
-    set->SetAllocatedMessage(arena, number, field_type, nullptr, message);
+  static void SetAllocated(const MessageLite& parent, int number,
+                           FieldType field_type, MutableType message,
+                           ExtensionSet* set) {
+    set->SetAllocatedMessage(parent, number, field_type, nullptr, message);
   }
-  static inline void UnsafeArenaSetAllocated(Arena* arena, int number,
-                                             FieldType field_type,
-                                             MutableType message,
-                                             ExtensionSet* set) {
-    set->UnsafeArenaSetAllocatedMessage(arena, number, field_type, nullptr,
+  static void UnsafeArenaSetAllocated(const MessageLite& parent, int number,
+                                      FieldType field_type, MutableType message,
+                                      ExtensionSet* set) {
+    set->UnsafeArenaSetAllocatedMessage(parent, number, field_type, nullptr,
                                         message);
   }
-  [[nodiscard]] static inline MutableType Release(Arena* arena, int number,
-                                                  FieldType /* field_type */,
-                                                  ExtensionSet* set) {
+  [[nodiscard]] static MutableType Release(const MessageLite& parent,
+                                           int number,
+                                           FieldType /* field_type */,
+                                           ExtensionSet* set) {
     return static_cast<Type*>(
-        set->ReleaseMessage(arena, number, Type::default_instance()));
+        set->ReleaseMessage(parent, number, class_data()));
   }
-  static inline MutableType UnsafeArenaRelease(Arena* arena, int number,
-                                               FieldType /* field_type */,
-                                               ExtensionSet* set) {
-    return static_cast<Type*>(set->UnsafeArenaReleaseMessage(
-        arena, number, Type::default_instance()));
+  static MutableType UnsafeArenaRelease(const MessageLite& parent, int number,
+                                        FieldType /* field_type */,
+                                        ExtensionSet* set) {
+    return static_cast<Type*>(
+        set->UnsafeArenaReleaseMessage(parent, number, class_data()));
   }
 };
 
@@ -1697,32 +1685,33 @@ class RepeatedMessageTypeTraits {
 
   typedef RepeatedPtrField<Type> RepeatedFieldType;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline ConstType Get(
-      int number, const ExtensionSet& set, int index) {
+  [[nodiscard]] static ConstType Get(int number, const ExtensionSet& set,
+                                     int index) {
     return static_cast<const Type&>(set.GetRepeatedMessage(number, index));
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline std::nullptr_t GetPtr(
-      int /* number */, const ExtensionSet& /* set */, int /* index */) {
+  [[nodiscard]] static std::nullptr_t GetPtr(int /* number */,
+                                             const ExtensionSet& /* set */,
+                                             int /* index */) {
     // Cannot be implemented because of forward declared messages?
     return nullptr;
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline std::nullptr_t
-  GetRepeatedPtr(int /* number */, const ExtensionSet& /* set */) {
+  [[nodiscard]] static std::nullptr_t GetRepeatedPtr(
+      int /* number */, const ExtensionSet& /* set */) {
     // Cannot be implemented because of forward declared messages?
     return nullptr;
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline MutableType Mutable(
-      int number, int index, ExtensionSet* set) {
+  [[nodiscard]] static MutableType Mutable(int number, int index,
+                                           ExtensionSet* set) {
     return static_cast<Type*>(set->MutableRepeatedMessage(number, index));
   }
-  static inline MutableType Add(Arena* arena, int number, FieldType field_type,
-                                ExtensionSet* set) {
-    return static_cast<Type*>(set->AddMessage(
-        arena, number, field_type, Type::default_instance(), nullptr));
+  static MutableType Add(const MessageLite& parent, int number,
+                         FieldType field_type, ExtensionSet* set) {
+    return static_cast<Type*>(set->AddMessage(parent, number, field_type,
+                                              MessageTraits<Type>::class_data(),
+                                              nullptr));
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline const RepeatedPtrField<
-      Type>&
-  GetRepeated(int number, const ExtensionSet& set) {
+  [[nodiscard]] static const RepeatedPtrField<Type>& GetRepeated(
+      int number, const ExtensionSet& set) {
     // See notes above in RepeatedEnumTypeTraits::GetRepeated(): same
     // casting hack applies here, because a RepeatedPtrField<MessageLite>
     // cannot naturally become a RepeatedPtrType<Type> even though Type is
@@ -1731,11 +1720,11 @@ class RepeatedMessageTypeTraits {
     return *reinterpret_cast<const RepeatedPtrField<Type>*>(
         set.GetRawRepeatedField(number, GetDefaultRepeatedField()));
   }
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static inline RepeatedPtrField<Type>*
-  MutableRepeated(Arena* arena, int number, FieldType field_type,
-                  bool is_packed, ExtensionSet* set) {
+  [[nodiscard]] static RepeatedPtrField<Type>* MutableRepeated(
+      const MessageLite& parent, int number, FieldType field_type,
+      bool is_packed, ExtensionSet* set) {
     return reinterpret_cast<RepeatedPtrField<Type>*>(
-        set->MutableRawRepeatedField(arena, number, field_type, is_packed,
+        set->MutableRawRepeatedField(parent, number, field_type, is_packed,
                                      nullptr));
   }
 
@@ -1796,19 +1785,6 @@ class ExtensionIdentifier {
   const int number_;
   typename TypeTraits::InitType default_value_;
 };
-
-template <typename ExtendeeType, typename TypeTraitsType,
-          internal::FieldType field_type, bool is_packed>
-auto TryGetLazyMessageFromExtensionSet(
-    Arena* arena,
-    const google::protobuf::internal::ExtensionIdentifier<
-        ExtendeeType, TypeTraitsType, field_type, is_packed>& extension,
-    ExtensionSet& set) {
-  static_assert(std::is_base_of_v<
-                MessageLite,
-                std::decay_t<typename TypeTraitsType::Singular::ConstType>>);
-  return set.TryGetLazyField(arena, extension.number(), field_type);
-}
 
 // -------------------------------------------------------------------
 // Generated accessors

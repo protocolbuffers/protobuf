@@ -21,8 +21,10 @@
 #include <vector>
 
 #include "absl/base/macros.h"
+#include "absl/base/thread_annotations.h"
 #include "absl/container/btree_map.h"
 #include "absl/strings/string_view.h"
+#include "absl/synchronization/mutex.h"
 #include "google/protobuf/descriptor.h"
 
 // Must be included last.
@@ -38,6 +40,7 @@ namespace protobuf {
 // Defined in this file.
 class DescriptorDatabase;
 class SimpleDescriptorDatabase;
+class SimpleThreadSafeDescriptorDatabase;
 class EncodedDescriptorDatabase;
 class DescriptorPoolDatabase;
 class MergedDescriptorDatabase;
@@ -57,7 +60,7 @@ class PROTOBUF_EXPORT DescriptorDatabase {
   using StringViewArg ABSL_DEPRECATE_AND_INLINE() = absl::string_view;
 
  public:
-  inline DescriptorDatabase() {}
+  inline DescriptorDatabase() = default;
   DescriptorDatabase(const DescriptorDatabase&) = delete;
   DescriptorDatabase& operator=(const DescriptorDatabase&) = delete;
   virtual ~DescriptorDatabase();
@@ -281,6 +284,71 @@ class PROTOBUF_EXPORT SimpleDescriptorDatabase : public DescriptorDatabase {
                  FileDescriptorProto* PROTOBUF_NONNULL output);
 };
 
+// A thread-safe DescriptorDatabase into which you can insert files manually.
+// See SimpleDescriptorDatabase for details.
+class PROTOBUF_EXPORT SimpleThreadSafeDescriptorDatabase
+    : public DescriptorDatabase {
+ public:
+  SimpleThreadSafeDescriptorDatabase() = default;
+  SimpleThreadSafeDescriptorDatabase(
+      const SimpleThreadSafeDescriptorDatabase&) = delete;
+  SimpleThreadSafeDescriptorDatabase& operator=(
+      const SimpleThreadSafeDescriptorDatabase&) = delete;
+  ~SimpleThreadSafeDescriptorDatabase() override = default;
+
+  bool Add(const FileDescriptorProto& file) {
+    absl::MutexLock lock(mutex_);
+    return database_.Add(file);
+  }
+
+  bool AddAndOwn(const FileDescriptorProto* PROTOBUF_NONNULL file) {
+    absl::MutexLock lock(mutex_);
+    return database_.AddAndOwn(file);
+  }
+
+  bool AddUnowned(const FileDescriptorProto* PROTOBUF_NONNULL file) {
+    absl::MutexLock lock(mutex_);
+    return database_.AddUnowned(file);
+  }
+
+  // implements DescriptorDatabase -----------------------------------
+  [[nodiscard]] bool FindFileByName(absl::string_view filename,
+                                    FileDescriptorProto* PROTOBUF_NONNULL
+                                        output) override {
+    absl::MutexLock lock(mutex_);
+    return database_.FindFileByName(filename, output);
+  }
+  [[nodiscard]] bool FindFileContainingSymbol(
+      absl::string_view symbol_name,
+      FileDescriptorProto* PROTOBUF_NONNULL output) override {
+    absl::MutexLock lock(mutex_);
+    return database_.FindFileContainingSymbol(symbol_name, output);
+  }
+  [[nodiscard]] bool FindFileContainingExtension(
+      absl::string_view containing_type, int field_number,
+      FileDescriptorProto* PROTOBUF_NONNULL output) override {
+    absl::MutexLock lock(mutex_);
+    return database_.FindFileContainingExtension(containing_type, field_number,
+                                                 output);
+  }
+  [[nodiscard]] bool FindAllExtensionNumbers(absl::string_view extendee_type,
+                                             std::vector<int>* PROTOBUF_NONNULL
+                                                 output) override {
+    absl::MutexLock lock(mutex_);
+    return database_.FindAllExtensionNumbers(extendee_type, output);
+  }
+
+  [[nodiscard]] bool FindAllFileNames(
+      std::vector<std::string>* PROTOBUF_NONNULL output) override {
+    absl::MutexLock lock(mutex_);
+    return database_.FindAllFileNames(output);
+  }
+
+ private:
+  absl::Mutex mutex_;
+  SimpleDescriptorDatabase database_ ABSL_GUARDED_BY(mutex_);
+};
+
 // Very similar to SimpleDescriptorDatabase, but stores all the descriptors
 // as raw bytes and generally tries to use as little memory as possible.
 //
@@ -414,6 +482,28 @@ class PROTOBUF_EXPORT MergedDescriptorDatabase : public DescriptorDatabase {
  private:
   std::vector<DescriptorDatabase*> sources_;
 };
+
+namespace internal {
+
+// Scoped RAII class to suppress error reporting from descriptor databases
+// (e.g. during speculative searches in TryFindFileInFallbackDatabase).
+class PROTOBUF_EXPORT ScopedFallbackDatabaseErrorSuppressor {
+ public:
+  ScopedFallbackDatabaseErrorSuppressor();
+  ~ScopedFallbackDatabaseErrorSuppressor();
+
+  ScopedFallbackDatabaseErrorSuppressor(
+      const ScopedFallbackDatabaseErrorSuppressor&) = delete;
+  ScopedFallbackDatabaseErrorSuppressor& operator=(
+      const ScopedFallbackDatabaseErrorSuppressor&) = delete;
+
+  static bool IsSuppressed();
+
+ private:
+  bool previous_value_;
+};
+
+}  // namespace internal
 
 }  // namespace protobuf
 }  // namespace google

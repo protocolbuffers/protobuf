@@ -1,11 +1,13 @@
 # Protocol Buffers - Google's data interchange format
 # Copyright 2023 Google LLC.  All rights reserved.
+#
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
 # https://developers.google.com/open-source/licenses/bsd
 
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 load("//bazel:proto_library.bzl", "proto_library")
 load(
     "//rust:defs.bzl",
@@ -128,6 +130,24 @@ rust_upb_proto_library(
 )
 
 proto_library(
+    name = "lite_enums_proto",
+    testonly = True,
+    srcs = ["lite_enums.proto"],
+)
+
+rust_cc_proto_library(
+    name = "lite_enums_cpp_rust_proto",
+    testonly = True,
+    deps = [":lite_enums_proto"],
+)
+
+rust_upb_proto_library(
+    name = "lite_enums_upb_rust_proto",
+    testonly = True,
+    deps = [":lite_enums_proto"],
+)
+
+proto_library(
     name = "extensions_proto",
     testonly = True,
     srcs = ["extensions.proto"],
@@ -148,7 +168,10 @@ rust_upb_proto_library(
 proto_library(
     name = "extensions_separate_file_proto",
     testonly = True,
-    srcs = ["extensions_separate_file.proto"],
+    srcs = [
+        "extensions_separate_file.proto",
+        "extensions_separate_file2.proto",
+    ],
     deps = [":extensions_proto"],
 )
 
@@ -531,6 +554,7 @@ rust_library(
     name = "same_name_direct_deps_rust_consumer",
     testonly = True,
     srcs = ["same_name_direct_deps_consumer.rs"],
+    edition = "2024",
     deps = [":same_name_direct_deps_rust_proto"],
 )
 
@@ -554,6 +578,7 @@ rust_library(
     name = "same_name_exported_deps_rust_consumer",
     testonly = True,
     srcs = ["same_name_exported_deps_consumer.rs"],
+    edition = "2024",
     deps = [":same_name_exported_deps_rust_proto"],
 )
 
@@ -577,6 +602,7 @@ rust_library(
     name = "same_name_double_alias_exported_deps_rust_consumer",
     testonly = True,
     srcs = ["same_name_double_alias_exported_deps_consumer.rs"],
+    edition = "2024",
     deps = [":same_name_double_alias_exported_deps_rust_proto"],
 )
 
@@ -586,4 +612,21 @@ rust_cc_proto_library(
     # Ensure this library builds even when layering check is disabled.
     features = ["-layering_check"],
     deps = [":unittest_proto"],
+)
+
+cargo_build_script(
+    name = "rust_version_test_build_script",
+    testonly = True,
+    srcs = ["rust_version_test_build.rs"],
+    edition = "2024",
+)
+
+rust_test(
+    name = "rust_version_test",
+    srcs = ["rust_version_test.rs"],
+    edition = "2024",
+    deps = [
+        ":rust_version_test_build_script",
+        "@crate_index//:googletest",
+    ],
 )

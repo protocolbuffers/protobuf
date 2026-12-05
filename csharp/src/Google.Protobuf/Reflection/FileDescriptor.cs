@@ -14,6 +14,7 @@
 using Google.Protobuf.Collections;
 using Google.Protobuf.WellKnownTypes;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -68,7 +69,7 @@ namespace Google.Protobuf.Reflection
 
         private readonly Lazy<Dictionary<IDescriptor, DescriptorDeclaration>> declarations;
 
-        private static readonly Dictionary<string, List<Extension>> allDependedExtensionsCache = new();
+        private static readonly ConcurrentDictionary<string, List<Extension>> allDependedExtensionsCache = new();
         private static bool extensionCachingEnabled = true;
 
         /// <summary>
@@ -77,6 +78,19 @@ namespace Google.Protobuf.Reflection
         public static void DisableExtensionCaching()
         {
             extensionCachingEnabled = false;
+        }
+
+        /// <summary>
+        /// Gets or sets whether descriptor pool package limit checks (maximum length and period count)
+        /// are disabled. Defaults to <c>false</c>. Enable only when loading existing descriptors that
+        /// exceed the default limits. Disabling these limit checks may expose the process to
+        /// denial-of-service risks, and this setting should not be enabled if untrusted descriptors
+        /// are in use.
+        /// </summary>
+        public static bool UnsafeDisableLimitChecks
+        {
+            get => DescriptorPool.UnsafeDisableLimitChecks;
+            set => DescriptorPool.UnsafeDisableLimitChecks = value;
         }
 
 #if WITH_BENCHMARKING

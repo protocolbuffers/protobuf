@@ -17,7 +17,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/optional.h"
 #include "absl/types/span.h"
-#include "google/protobuf/compiler/cpp/helpers.h"
 #include "google/protobuf/compiler/cpp/options.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/generated_message_tctable_gen.h"
@@ -76,12 +75,6 @@ class ParseFunctionGenerator {
   // Emit alias parse table type.
   void GenerateAliasParseTableType(io::Printer* printer);
 
-  // Emits class-level data member declarations to `printer`:
-  void GenerateDataDecls(io::Printer* printer);
-
-  // Emits out-of-class data member definitions to `printer`:
-  void GenerateDataDefinitions(io::Printer* printer);
-
   // Emits the helper function definition to `printer`:
   void GenerateParseTableHelperDefinition(io::Printer* printer);
 
@@ -94,7 +87,7 @@ class ParseFunctionGenerator {
   void GenerateTailCallTable(io::Printer* printer);
   void GenerateFastFieldEntries(io::Printer* printer);
   void GenerateFieldEntries(io::Printer* p);
-  void GenerateFieldNames(Formatter& format);
+  void GenerateFieldNames(io::Printer* p);
 
   const Descriptor* descriptor_;
   const Options& options_;

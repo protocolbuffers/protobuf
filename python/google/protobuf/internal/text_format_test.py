@@ -639,6 +639,62 @@ class TextFormatMessageToStringTests(TextFormatBase):
         ),
     )
 
+  def testPrintUnknownFieldsDeeplyNestedLengthDelimited(self, message_module):
+    def MakeNested(depth):
+      data = b'\x08\x01'  # field 1: varint 1
+      for _ in range(depth):
+        length = len(data)
+        varint = bytearray()
+        while length >= 0x80:
+          varint.append((length & 0x7F) | 0x80)
+          length >>= 7
+        varint.append(length)
+        data = b'\x0a' + bytes(varint) + data
+      return data
+
+    limit = text_format._UNKNOWN_FIELD_RECURSION_LIMIT
+
+    msg_at_limit = message_module.TestEmptyMessage()
+    msg_at_limit.ParseFromString(MakeNested(limit))
+    result_at_limit = text_format.MessageToString(
+        msg_at_limit, print_unknown_fields=True
+    )
+    self.assertEqual(result_at_limit.count('{'), limit)
+    self.assertIn('1: 1', result_at_limit)
+    self.assertNotIn('"', result_at_limit)
+
+    for depth in (limit + 1, 1200):
+      empty_message = message_module.TestEmptyMessage()
+      empty_message.ParseFromString(MakeNested(depth))
+      result = text_format.MessageToString(
+          empty_message, print_unknown_fields=True
+      )
+      self.assertEqual(result.count('{'), limit)
+      self.assertNotIn('1: 1', result)
+      self.assertIn('1: "', result)
+
+  def testPrintUnknownGroupsConsumeRecursionBudget(self, message_module):
+    limit = text_format._UNKNOWN_FIELD_RECURSION_LIMIT
+    inner = b'\x0a\x02\x08\x01'  # field 1: length-delimited { field 1: 1 }
+
+    within_limit = message_module.TestEmptyMessage()
+    within_limit.ParseFromString(
+        b'\x0b' * (limit - 1) + inner + b'\x0c' * (limit - 1)
+    )
+    result_within = text_format.MessageToString(
+        within_limit, print_unknown_fields=True
+    )
+    self.assertIn('1: 1', result_within)
+    self.assertNotIn('"', result_within)
+
+    at_limit = message_module.TestEmptyMessage()
+    at_limit.ParseFromString(b'\x0b' * limit + inner + b'\x0c' * limit)
+    result_at_limit = text_format.MessageToString(
+        at_limit, print_unknown_fields=True
+    )
+    self.assertNotIn('1: 1', result_at_limit)
+    self.assertIn(r'1: "\010\001"', result_at_limit)
+
   def testBytestDoubleQuotes(self, message_module):
     msg = message_module.TestAllTypes(optional_bytes=b'"')
     self.assertEqual(str(msg), 'optional_bytes: "\\""\n')
@@ -797,18 +853,90 @@ class TextFormatParserTests(TextFormatBase):
         max_recursion_depth=4,
     )
 
-  def testParseDefaultBehaviorRemainsUnbounded(self, message_module):
-    del message_module
-    message = descriptor_pb2.DescriptorProto()
-    text = 'nested_type {' * 110 + '}' * 110
+  def testParseUnknownFieldRecursionDepthLimit(self, message_module):
+    deep_unknown = 'unknown { a { b {} } }'
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 3',
+        text_format.Parse,
+        deep_unknown,
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=3,
+    )
+    text_format.Parse(
+        deep_unknown,
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=4,
+    )
+    text_format.Parse(
+        'a {} b {} c {}',
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=2,
+    )
 
-    try:
-      text_format.Parse(text, message)
-    except Exception as exc:  # noqa: BLE001
-      self.fail(
-          'expected default parsing to remain unbounded, '
-          f'got {type(exc).__name__}: {exc}'
-      )
+    deep_repeated_unknown = 'unknown: [{ a: [{ b: [{}] }] }]'
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 3',
+        text_format.Parse,
+        deep_repeated_unknown,
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=3,
+    )
+    text_format.Parse(
+        deep_repeated_unknown,
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=4,
+    )
+
+  def testParseDefaultRecursionDepthLimit(self, message_module):
+    max_ok_text = 'child {' * 99 + '}' * 99
+    too_deep_text = 'child {' * 100 + '}' * 100
+
+    text_format.Parse(max_ok_text, message_module.NestedTestAllTypes())
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 100',
+        text_format.Parse,
+        too_deep_text,
+        message_module.NestedTestAllTypes(),
+    )
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 100',
+        text_format.Merge,
+        too_deep_text,
+        message_module.NestedTestAllTypes(),
+    )
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 100',
+        text_format.ParseLines,
+        [too_deep_text],
+        message_module.NestedTestAllTypes(),
+    )
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 100',
+        text_format.MergeLines,
+        [too_deep_text],
+        message_module.NestedTestAllTypes(),
+    )
+    text_format.Parse(
+        too_deep_text,
+        message_module.NestedTestAllTypes(),
+        max_recursion_depth=None,
+    )
+    text_format.Parse(
+        too_deep_text,
+        message_module.NestedTestAllTypes(),
+        max_recursion_depth=101,
+    )
 
   def testParseAllFields(self, message_module):
     message = message_module.TestAllTypes()
@@ -2108,6 +2236,24 @@ class Proto2Tests(TextFormatBase):
         message,
     )
 
+  def testParseUnknownExtensionRecursionDepthLimit(self):
+    deep_unknown_ext = '[unknown.ext] { a { b {} } }'
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 3',
+        text_format.Parse,
+        deep_unknown_ext,
+        unittest_pb2.TestAllExtensions(),
+        allow_unknown_extension=True,
+        max_recursion_depth=3,
+    )
+    text_format.Parse(
+        deep_unknown_ext,
+        unittest_pb2.TestAllExtensions(),
+        allow_unknown_extension=True,
+        max_recursion_depth=4,
+    )
+
   def testParseGroupNotClosed(self):
     message = unittest_pb2.TestAllTypes()
     text = 'RepeatedGroup: <'
@@ -2396,53 +2542,57 @@ class Proto3Tests(parameterized.TestCase):
     message.any_value.Unpack(packed_message)
     self.assertEqual('string', packed_message.data)
 
-  @parameterized.parameters(
-      {
-          'any_name': '[domain.com/proto2_unittest.OneString]',
-          'type_url': 'domain.com/proto2_unittest.OneString',
-      },
-      # Multiple slashes in prefix
-      {
-          'any_name': '[domain.com/path/proto2_unittest.OneString]',
-          'type_url': 'domain.com/path/proto2_unittest.OneString',
-      },
-      {
-          'any_name': '[domain.com///path//proto2_unittest.OneString]',
-          'type_url': 'domain.com///path//proto2_unittest.OneString',
-      },
-      # Special characters in prefix
-      {
-          'any_name': '[domain.com/-.~_!$&()*+,;=/proto2_unittest.OneString]',
-          'type_url': 'domain.com/-.~_!$&()*+,;=/proto2_unittest.OneString',
-      },
-      # Percent escapes in prefix
-      {
-          'any_name': (
+  @parameterized.named_parameters(
+      dict(
+          testcase_name='_basic',
+          any_name='[domain.com/proto2_unittest.OneString]',
+          type_url='domain.com/proto2_unittest.OneString',
+      ),
+      dict(
+          testcase_name='_path_in_prefix',
+          any_name='[domain.com/path/proto2_unittest.OneString]',
+          type_url='domain.com/path/proto2_unittest.OneString',
+      ),
+      dict(
+          testcase_name='_consecutive_slashes_in_prefix',
+          any_name='[domain.com///path//proto2_unittest.OneString]',
+          type_url='domain.com///path//proto2_unittest.OneString',
+      ),
+      dict(
+          testcase_name='_special_characters_in_prefix',
+          any_name='[domain.com/-.~_!$&()*+,;=/proto2_unittest.OneString]',
+          type_url='domain.com/-.~_!$&()*+,;=/proto2_unittest.OneString',
+      ),
+      dict(
+          testcase_name='_percent_escapes_in_prefix',
+          any_name=(
               '[percent.escapes/%0a%1B%2c%3D%4e%F5%A6%b7%C8%f9/proto2_unittest.OneString]'
           ),
-          'type_url': (
+          type_url=(
               'percent.escapes/%0a%1B%2c%3D%4e%F5%A6%b7%C8%f9/proto2_unittest.OneString'
           ),
-      },
-      # Whitespace and comments (should be ignored between [])
-      {
-          'any_name': '[ domain . com / proto2_ unittest. One String ]',
-          'type_url': 'domain.com/proto2_unittest.OneString',
-      },
-      {
-          'any_name': (
+      ),
+      dict(
+          testcase_name='_spaces',
+          any_name='[ domain . com / proto2_ unittest. One String ]',
+          type_url='domain.com/proto2_unittest.OneString',
+      ),
+      dict(
+          testcase_name='_all_whitespace_characters',
+          any_name=(
               '[ \t\n\r\f\v domain.com/pr \t\n\r\f\v oto2_unittest.OneString'
               ' \t\n\r\f\v ]'
           ),
-          'type_url': 'domain.com/proto2_unittest.OneString',
-      },
-      {
-          'any_name': (
+          type_url='domain.com/proto2_unittest.OneString',
+      ),
+      dict(
+          testcase_name='_comments',
+          any_name=(
               '[ # comment\n domain.com/pr # comment\n oto2_unittest.One String'
               ' # comment\n ]'
           ),
-          'type_url': 'domain.com/proto2_unittest.OneString',
-      },
+          type_url='domain.com/proto2_unittest.OneString',
+      ),
   )
   def testMergeExpandedAnyTypeUrls(self, *, any_name, type_url):
     message = any_test_pb2.TestAny()
@@ -2451,142 +2601,154 @@ class Proto3Tests(parameterized.TestCase):
     text_format.Merge(text, message)
     self.assertEqual(type_url, message.any_value.type_url)
 
-  @parameterized.parameters(
+  @parameterized.named_parameters(
       # General error cases
-      {
-          'any_name': '[',
-          'error_msg': '2:4 : \' [ {\': Expected "]"',
-      },
-      {
-          'any_name': '[]',
-          'error_msg': '2:5 : \' [] {\': Type URL does not contain "/"',
-      },
-      {
-          'any_name': '[.type]',
-          'error_msg': '2:10 : \' [.type] {\': Type URL does not contain "/"',
-      },
+      dict(
+          testcase_name='_unclosed_bracket',
+          any_name='[',
+          error_msg='2:4 : \' [ {\': Expected "]"',
+      ),
+      dict(
+          testcase_name='_empty_brackets',
+          any_name='[]',
+          error_msg='2:5 : \' [] {\': Type URL does not contain "/"',
+      ),
+      dict(
+          testcase_name='_no_slash',
+          any_name='[.type]',
+          error_msg='2:10 : \' [.type] {\': Type URL does not contain "/"',
+      ),
       # Prefix error cases
-      {
-          'any_name': '[/]',
-          'error_msg': "2:6 : ' [/] {': Type URL prefix is empty.",
-      },
-      {
-          'any_name': '[/proto2_unittest.OneString]',
-          'error_msg': (
+      dict(
+          testcase_name='_empty_prefix_slash_only',
+          any_name='[/]',
+          error_msg="2:6 : ' [/] {': Type URL prefix is empty.",
+      ),
+      dict(
+          testcase_name='_empty_prefix',
+          any_name='[/proto2_unittest.OneString]',
+          error_msg=(
               "2:31 : ' [/proto2_unittest.OneString] {': "
               'Type URL prefix is empty'
           ),
-      },
-      {
-          'any_name': '[/domain.com/proto2_unittest.OneString]',
-          'error_msg': (
+      ),
+      dict(
+          testcase_name='_prefix_starts_with_slash',
+          any_name='[/domain.com/proto2_unittest.OneString]',
+          error_msg=(
               "2:42 : ' [/domain.com/proto2_unittest.OneString] {': "
               'Type URL prefix starts with "/"'
           ),
-      },
+      ),
       # Special characters in prefix
-      {
-          'any_name': '[domain.com/?/proto2_unittest.OneString]',
-          'error_msg': (
+      dict(
+          testcase_name='_question_mark_in_prefix',
+          any_name='[domain.com/?/proto2_unittest.OneString]',
+          error_msg=(
               "2:14 : ' [domain.com/?/proto2_unittest.OneString] {':"
               ' Expected "]"'
           ),
-      },
-      {
-          'any_name': '[domain.com/:/proto2_unittest.OneString]',
-          'error_msg': (
+      ),
+      dict(
+          testcase_name='_colon_in_prefix',
+          any_name='[domain.com/:/proto2_unittest.OneString]',
+          error_msg=(
               "2:14 : ' [domain.com/:/proto2_unittest.OneString] {':"
               ' Expected "]"'
           ),
-      },
-      {
-          'any_name': '[domain.com/@/proto2_unittest.OneString]',
-          'error_msg': (
+      ),
+      dict(
+          testcase_name='_at_sign_in_prefix',
+          any_name='[domain.com/@/proto2_unittest.OneString]',
+          error_msg=(
               "2:14 : ' [domain.com/@/proto2_unittest.OneString] {': "
               'Expected "]".'
           ),
-      },
-      {
-          'any_name': '[domain.com/@/proto2_unittest.OneString]',
-          'error_msg': (
-              "2:14 : ' [domain.com/@/proto2_unittest.OneString] {':"
-              ' Expected "]"'
-          ),
-      },
+      ),
       # Percent escapes in prefix
-      {
-          'any_name': '[percent.escapes/%/proto2_unittest.OneString]',
-          'error_msg': (
+      dict(
+          testcase_name='_percent_escape_no_digits',
+          any_name='[percent.escapes/%/proto2_unittest.OneString]',
+          error_msg=(
               "2:48 : ' [percent.escapes/%/proto2_unittest.OneString] {':"
               ' Invalid percent escape, got "%".'
           ),
-      },
-      {
-          'any_name': '[percent.escapes/%G/proto2_unittest.OneString]',
-          'error_msg': (
+      ),
+      dict(
+          testcase_name='_percent_escape_one_invalid_digit',
+          any_name='[percent.escapes/%G/proto2_unittest.OneString]',
+          error_msg=(
               "2:49 : ' [percent.escapes/%G/proto2_unittest.OneString] {':"
               ' Invalid percent escape, got "%G".'
           ),
-      },
-      {
-          'any_name': '[percent.escapes/%aG/proto2_unittest.OneString]',
-          'error_msg': (
+      ),
+      dict(
+          testcase_name='_percent_escape_second_digit_invalid',
+          any_name='[percent.escapes/%aG/proto2_unittest.OneString]',
+          error_msg=(
               "2:50 : ' [percent.escapes/%aG/proto2_unittest.OneString] {':"
               ' Invalid percent escape, got "%aG".'
           ),
-      },
+      ),
       # Invalid type names
-      {
-          'any_name': '[domain.com/]',
-          'error_msg': (
-              '2:16 : \' [domain.com/] {\': Expected type name, got "".'
-          ),
-      },
-      {
-          'any_name': '[domain.com/.]',
-          'error_msg': (
+      dict(
+          testcase_name='_empty_type_name',
+          any_name='[domain.com/]',
+          error_msg='2:16 : \' [domain.com/] {\': Expected type name, got "".',
+      ),
+      dict(
+          testcase_name='_type_name_dot_only',
+          any_name='[domain.com/.]',
+          error_msg=(
               '2:17 : \' [domain.com/.] {\': Expected type name, got ".".'
           ),
-      },
-      {
-          'any_name': '[domain.com/.OneString]',
-          'error_msg': (
+      ),
+      dict(
+          testcase_name='_type_name_starts_with_dot',
+          any_name='[domain.com/.OneString]',
+          error_msg=(
               "2:26 : ' [domain.com/.OneString] {': "
               'Expected type name, got ".OneString".'
           ),
-      },
-      {
-          'any_name': '[domain.com/proto2_unittest.]',
-          'error_msg': (
+      ),
+      dict(
+          testcase_name='_type_name_ends_with_dot',
+          any_name='[domain.com/proto2_unittest.]',
+          error_msg=(
               "2:32 : ' [domain.com/proto2_unittest.] {': "
               'Expected type name, got "proto2_unittest.".'
           ),
-      },
-      {
-          'any_name': '[domain.com/5type]',
-          'error_msg': (
+      ),
+      dict(
+          testcase_name='_type_name_starts_with_digit',
+          any_name='[domain.com/5type]',
+          error_msg=(
               "2:21 : ' [domain.com/5type] {': "
               'Expected type name, got "5type".'
           ),
-      },
-      {
-          'any_name': '[domain.com/!]',
-          'error_msg': (
+      ),
+      dict(
+          testcase_name='_type_name_invalid_char_exclamation',
+          any_name='[domain.com/!]',
+          error_msg=(
               '2:17 : \' [domain.com/!] {\': Expected type name, got "!".'
           ),
-      },
-      {
-          'any_name': '[domain.com/my_?_type]',
-          'error_msg': '2:17 : \' [domain.com/my_?_type] {\': Expected "]".',
-      },
-      {
-          'any_name': '[domain.com/my.:type]',
-          'error_msg': '2:17 : \' [domain.com/my.:type] {\': Expected "]".',
-      },
-      {
-          'any_name': '[domain.com/my.type@]',
-          'error_msg': '2:21 : \' [domain.com/my.type@] {\': Expected "]".',
-      },
+      ),
+      dict(
+          testcase_name='_type_name_invalid_char_question_mark',
+          any_name='[domain.com/my_?_type]',
+          error_msg='2:17 : \' [domain.com/my_?_type] {\': Expected "]".',
+      ),
+      dict(
+          testcase_name='_type_name_invalid_char_colon',
+          any_name='[domain.com/my.:type]',
+          error_msg='2:17 : \' [domain.com/my.:type] {\': Expected "]".',
+      ),
+      dict(
+          testcase_name='_type_name_invalid_char_at_sign',
+          any_name='[domain.com/my.type@]',
+          error_msg='2:21 : \' [domain.com/my.type@] {\': Expected "]".',
+      ),
   )
   def testMergeFailsOnInvalidExpandedAnyTypeUrls(self, *, any_name, error_msg):
     message = any_test_pb2.TestAny()

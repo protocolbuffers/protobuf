@@ -7,15 +7,18 @@
 
 """Unittest for thread safe"""
 
+import sys
 import threading
 import time
 import timeit
 import unittest
 
+from google.protobuf import descriptor_database
 from google.protobuf import descriptor_pb2
 from google.protobuf import descriptor_pool
 from google.protobuf import message_factory
 from google.protobuf.internal import api_implementation
+from google.protobuf.internal import test_proto2_pb2
 from google.protobuf.internal import testing_refleaks
 
 from google.protobuf import unittest_pb2
@@ -30,6 +33,63 @@ class ThreadSafeTest(unittest.TestCase):
 
   def setUp(self):
     self.success = 0
+
+  def RunConcurrently(self, targets):
+    """Runs each target on its own thread and re-raises the first exception.
+
+    Uses plain threads joined before returning, rather than
+    concurrent.futures.ThreadPoolExecutor, so that every object created by the
+    workers is released before the refleak checker counts references.
+
+    Args:
+      targets: Callables to run, one per thread.
+    """
+    errors = []
+
+    def Run(target):
+      try:
+        target()
+      except Exception as e:  # pylint: disable=broad-except
+        errors.append(e)
+
+    threads = [threading.Thread(target=Run, args=(t,)) for t in targets]
+    for thread in threads:
+      thread.start()
+    for thread in threads:
+      thread.join()
+    if errors:
+      raise errors[0]
+
+  def testConcurrentMessageObjectIdentity(self):
+    msg = unittest_pb2.TestAllTypes()
+    sub_objs = [None, None]
+
+    def GetSub(idx):
+      sub_objs[idx] = msg.optional_nested_message
+
+    t1 = threading.Thread(target=GetSub, args=(0,))
+    t2 = threading.Thread(target=GetSub, args=(1,))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    self.assertIs(sub_objs[0], sub_objs[1])
+
+  def testConcurrentDescriptorObjectIdentity(self):
+    desc_objs = [None, None]
+
+    def GetDesc(idx):
+      desc_objs[idx] = unittest_pb2.TestAllTypes.DESCRIPTOR
+
+    t1 = threading.Thread(target=GetDesc, args=(0,))
+    t2 = threading.Thread(target=GetDesc, args=(1,))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    self.assertIs(desc_objs[0], desc_objs[1])
 
   def testFieldDecodersDataRace(self):
     msg = unittest_pb2.TestAllTypes(optional_int32=1)
@@ -63,10 +123,6 @@ class ThreadSafeTest(unittest.TestCase):
     self.assertEqual(count * 2, self.success)
 
   # This caused a Dealloc()/Dealloc() race.
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testGetType(self):
 
     def GetType():
@@ -91,10 +147,6 @@ class ThreadSafeTest(unittest.TestCase):
       thread.join()
 
   # This caused a race between constructing and using the type.
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testInitType(self):
 
     def InitType():
@@ -118,10 +170,6 @@ class ThreadSafeTest(unittest.TestCase):
     for thread in threads:
       thread.join()
 
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testConcurrentSubMessageAccess(self):
     msg = unittest_proto3_pb2.TestAllTypes(
         optional_nested_message=unittest_proto3_pb2.TestAllTypes.NestedMessage(
@@ -142,10 +190,6 @@ class ThreadSafeTest(unittest.TestCase):
     for thread in threads:
       thread.join()
 
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testConcurrentRepeatedMessageAccess(self):
     variable = unittest_proto3_pb2.TestAllTypes()
 
@@ -162,10 +206,6 @@ class ThreadSafeTest(unittest.TestCase):
     for thread in threads:
       thread.join()
 
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testConcurrentRepeatedPrimitiveAccess(self):
     variable = unittest_proto3_pb2.TestAllTypes()
     variable.repeated_float.append(1.0)
@@ -183,10 +223,6 @@ class ThreadSafeTest(unittest.TestCase):
     for thread in threads:
       thread.join()
 
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testConcurrentSingularFieldAccess(self):
     variable = unittest_proto3_pb2.TestAllTypes()
 
@@ -204,10 +240,6 @@ class ThreadSafeTest(unittest.TestCase):
     for thread in threads:
       thread.join()
 
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testConcurrentRepeatedMessageAccess2(self):
     msg = unittest_proto3_pb2.TestAllTypes(
         repeated_nested_message=[
@@ -228,6 +260,129 @@ class ThreadSafeTest(unittest.TestCase):
 
     for thread in threads:
       thread.join()
+
+  def testConcurrentMergeFromAndContainerDealloc(self):
+    msg = test_proto2_pb2.TestProto2()
+    other = test_proto2_pb2.TestProto2(optional_int32=1)
+    lock = threading.Lock()
+
+    def MergeLoop():
+      for _ in range(1000):
+        with lock:
+          msg.MergeFrom(other)
+
+    def AccessAndDropLoop():
+      for _ in range(1000):
+        with lock:
+          containers = (
+              msg.repeated_int32,
+              msg.repeated_nested_message,
+          )
+        del containers
+
+    threads = [threading.Thread(target=MergeLoop)]
+    for _ in range(4):
+      threads.append(threading.Thread(target=AccessAndDropLoop))
+    for thread in threads:
+      thread.start()
+    for thread in threads:
+      thread.join()
+
+  def testConcurrentExtensionWrapperIdentityAndRetirement(self):
+    msg = unittest_pb2.TestAllExtensions()
+    msg.Extensions[unittest_pb2.optional_int32_extension] = 42
+    barrier = threading.Barrier(8)
+    # Only upb caches the Extensions wrapper; cpp and pure Python return a new
+    # one on every access.
+    expect_same = api_implementation.Type() == 'upb'
+
+    def Worker():
+      barrier.wait()
+      for _ in range(500):
+        ext1 = msg.Extensions
+        ext2 = msg.Extensions
+        same = ext1 is ext2
+        val = ext1[unittest_pb2.optional_int32_extension]
+        del ext1, ext2
+        if expect_same:
+          self.assertTrue(same)
+        self.assertEqual(val, 42)
+
+    self.RunConcurrently([Worker] * 8)
+
+  def testExtensionWrapperOwnsMessage(self):
+    msg = unittest_pb2.TestAllExtensions()
+    msg.Extensions[unittest_pb2.optional_int32_extension] = 99
+    ext = msg.Extensions
+    del msg
+    self.assertEqual(ext[unittest_pb2.optional_int32_extension], 99)
+
+  def testStubMetadataDuringReification(self):
+    source = unittest_pb2.TestAllTypes()
+    source.optional_nested_message.bb = 7
+
+    def RunOnce():
+      parent = unittest_pb2.TestAllTypes()
+      stub = parent.optional_nested_message
+      barrier = threading.Barrier(4)
+
+      def Mutator():
+        barrier.wait()
+        parent.MergeFrom(source)
+
+      def Inspector():
+        barrier.wait()
+        for _ in range(200):
+          self.assertFalse(hasattr(stub, 'Extensions'))
+          self.assertFalse(hasattr(stub, 'nonexistent_field'))
+          self.assertIs(
+              stub.DESCRIPTOR,
+              unittest_pb2.TestAllTypes.NestedMessage.DESCRIPTOR,
+          )
+          self.assertIs(
+              stub.DESCRIPTOR.containing_type,
+              unittest_pb2.TestAllTypes.DESCRIPTOR,
+          )
+
+      self.RunConcurrently([Mutator] + [Inspector] * 3)
+      self.assertEqual(stub.bb, 7)
+
+    for _ in range(50):
+      RunOnce()
+
+  def testConcurrentContainingTypeAccess(self):
+    pool = descriptor_pool.DescriptorPool()
+    base_proto = descriptor_pb2.FileDescriptorProto(
+        name='containing_type_base.proto', package='pkg'
+    )
+    outer = base_proto.message_type.add(name='OuterMessage')
+    outer.nested_type.add(name='NestedMessage')
+    pool.Add(base_proto)
+    top_desc = pool.FindMessageTypeByName('pkg.OuterMessage')
+    nested_desc = pool.FindMessageTypeByName('pkg.OuterMessage.NestedMessage')
+
+    dynamic_files = []
+    for i in range(200):
+      f_proto = descriptor_pb2.FileDescriptorProto(
+          name=f'containing_type_dyn_{i}.proto', package='pkg'
+      )
+      f_proto.message_type.add(name=f'DynMessage_{i}')
+      dynamic_files.append(f_proto)
+
+    barrier = threading.Barrier(5)
+
+    def Adder():
+      barrier.wait()
+      for f_proto in dynamic_files:
+        pool.Add(f_proto)
+
+    def Worker():
+      barrier.wait()
+      for _ in range(500):
+        self.assertIs(nested_desc.containing_type, top_desc)
+        self.assertIsNone(top_desc.containing_type)
+
+    self.RunConcurrently([Adder] + [Worker] * 4)
 
 
 class FreeThreadingTest(unittest.TestCase):
@@ -277,10 +432,6 @@ class FreeThreadingTest(unittest.TestCase):
     self.RunThreads(thread_size, CreatePool)
     self.assertEqual(thread_size, self.success_count)
 
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testConcurrentGetFieldValueRace(self):
     """Reproduces a data race in GetFieldValue due to lazy initialization."""
 
@@ -306,10 +457,6 @@ class FreeThreadingTest(unittest.TestCase):
       for thread in threads:
         thread.join()
 
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testConcurrentGetOptionsRace(self):
     """Reproduces a data race in GetOptions."""
 
@@ -329,10 +476,6 @@ class FreeThreadingTest(unittest.TestCase):
       for thread in threads:
         thread.join()
 
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Upb has not been fixed to handle this case.',
-  )
   def testConcurrentGetAndRegisterMessageClassDataRace(self):
     """Reproduces the data race in GetMessageClass/RegisterMessageClass."""
     pool = descriptor_pool.DescriptorPool()
@@ -376,6 +519,361 @@ class FreeThreadingTest(unittest.TestCase):
     for thread in threads:
       thread.join()
 
+  def testConcurrentDescriptorFileAccessDataRace(self):
+    """Reproduces the data race in PyFileDescriptor_FromDescriptorWithSerializedPb."""
+    pool = descriptor_pool.DescriptorPool()
+    num_messages = 500
+    descriptors = []
+    for i in range(num_messages):
+      f_proto = descriptor_pb2.FileDescriptorProto(name=f'race_{i}.proto')
+      f_proto.message_type.add(name=f'Message_{i}')
+      pool.Add(f_proto)
+      descriptors.append(pool.FindMessageTypeByName(f'Message_{i}'))
+
+    barrier = threading.Barrier(10)
+
+    def Worker():
+      barrier.wait()
+      for desc in descriptors:
+        _ = getattr(getattr(desc, 'file', None), 'name', '')
+
+    threads = [threading.Thread(target=Worker) for _ in range(10)]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'cpp',
+      'BuildFileErrorCollector only exists in the cpp implementation.',
+  )
+  @unittest.skipIf(
+      getattr(sys, '_is_gil_enabled', lambda: True)(),
+      'Requires free-threaded Python (GIL-enabled runs deadlock in'
+      ' PyDescriptorDatabase).',
+  )
+  def testConcurrentBuildFileErrorCollectorRaisesKeyError(self):
+    db = descriptor_database.DescriptorDatabase()
+    num_threads = 10
+    for i in range(num_threads):
+      f_proto = descriptor_pb2.FileDescriptorProto(
+          name=f'bad_{i}.proto', package=f'pkg_{i}'
+      )
+      msg = f_proto.message_type.add(name='BadMessage')
+      msg.field.add(
+          name='bad_field',
+          number=1,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='UndefinedSubMessage',
+      )
+      db.Add(f_proto)
+
+    pool = descriptor_pool.DescriptorPool(db)
+    barrier = threading.Barrier(num_threads)
+    errors = []
+
+    def Worker(thread_id):
+      barrier.wait()
+      try:
+        for i in range(20):
+          idx = (thread_id + i) % num_threads
+          bad_file = f'bad_{idx}.proto'
+          with self.assertRaises(KeyError) as exc:
+            pool.FindFileByName(bad_file)
+          self.assertIn('Invalid proto descriptor', str(exc.exception))
+          self.assertIn(bad_file, str(exc.exception))
+
+          with self.assertRaises(KeyError) as exc:
+            pool.FindMessageTypeByName(f'pkg_{idx}.BadMessage')
+          self.assertIn('Invalid proto descriptor', str(exc.exception))
+          self.assertIn(bad_file, str(exc.exception))
+
+          with self.assertRaises(KeyError) as exc:
+            pool.FindFileByName(f'missing_{idx}.proto')
+          self.assertNotIn('Invalid proto descriptor', str(exc.exception))
+
+          with self.assertRaises(KeyError) as exc:
+            pool.FindMessageTypeByName(f'pkg_{idx}.MissingMessage')
+          self.assertNotIn('Invalid proto descriptor', str(exc.exception))
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        errors.append(e)
+
+    threads = [
+        threading.Thread(target=Worker, args=(i,)) for i in range(num_threads)
+    ]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+    self.assertEqual([], errors)
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'upb',
+      'upb DescriptorPool.AddSerializedFile is not yet thread-safe.',
+  )
+  def testConcurrentAddSerializedFileDataRace(self):
+    """Tests concurrent AddSerializedFile on the default descriptor pool."""
+    pool = descriptor_pool.Default()
+    num_threads = 10
+    files_per_thread = 5
+    protos = []
+    for t in range(num_threads):
+      thread_protos = []
+      for i in range(files_per_thread):
+        f = descriptor_pb2.FileDescriptorProto()
+        f.name = f'concurrent_add_{t}_{i}.proto'
+        msg = f.message_type.add()
+        msg.name = f'Msg_{t}_{i}'
+        thread_protos.append(f.SerializeToString())
+      protos.append(thread_protos)
+
+    barrier = threading.Barrier(num_threads)
+    errors = []
+
+    def Worker(t):
+      try:
+        barrier.wait()
+        for serialized in protos[t]:
+          pool.AddSerializedFile(serialized)
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        errors.append(e)
+
+    threads = [
+        threading.Thread(target=Worker, args=(t,)) for t in range(num_threads)
+    ]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+
+    self.assertEqual([], errors)
+    for t in range(num_threads):
+      for i in range(files_per_thread):
+        self.assertIsNotNone(
+            pool.FindFileByName(f'concurrent_add_{t}_{i}.proto')
+        )
+        self.assertIsNotNone(pool.FindMessageTypeByName(f'Msg_{t}_{i}'))
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'upb',
+      'upb DescriptorPool.AddSerializedFile is not yet thread-safe.',
+  )
+  def testConcurrentAddSerializedFileCustomPoolDataRace(self):
+    """Tests concurrent AddSerializedFile on a custom descriptor pool."""
+    pool = descriptor_pool.DescriptorPool()
+    num_threads = 10
+    files_per_thread = 5
+    protos = []
+    for t in range(num_threads):
+      thread_protos = []
+      for i in range(files_per_thread):
+        f = descriptor_pb2.FileDescriptorProto()
+        f.name = f'custom_pool_concurrent_add_{t}_{i}.proto'
+        msg = f.message_type.add()
+        msg.name = f'CustomMsg_{t}_{i}'
+        thread_protos.append(f.SerializeToString())
+      protos.append(thread_protos)
+
+    barrier = threading.Barrier(num_threads)
+    errors = []
+
+    def Worker(t):
+      try:
+        barrier.wait()
+        for serialized in protos[t]:
+          pool.AddSerializedFile(serialized)
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        errors.append(e)
+
+    threads = [
+        threading.Thread(target=Worker, args=(t,)) for t in range(num_threads)
+    ]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+
+    self.assertEqual([], errors)
+
+    for t in range(num_threads):
+      for i in range(files_per_thread):
+        self.assertIsNotNone(
+            pool.FindFileByName(f'custom_pool_concurrent_add_{t}_{i}.proto')
+        )
+        self.assertIsNotNone(pool.FindMessageTypeByName(f'CustomMsg_{t}_{i}'))
+
+  def testConcurrentDescriptorDeallocRace(self):
+    """Tests descriptor cache interning under concurrent deallocation."""
+    pool = descriptor_pool.DescriptorPool()
+    file_proto = descriptor_pb2.FileDescriptorProto(name='race.proto')
+    file_proto.message_type.add(name='RaceMessage')
+    pool.Add(file_proto)
+
+    barrier = threading.Barrier(10)
+    errors = []
+
+    def Worker():
+      barrier.wait()
+      for _ in range(500):
+        try:
+          d1 = pool.FindMessageTypeByName('RaceMessage')
+          d2 = pool.FindMessageTypeByName('RaceMessage')
+          if d1 is not d2:
+            errors.append('Descriptor interning broken')
+            break
+          # Explicitly delete local references to trigger concurrent tp_dealloc
+          del d1
+          del d2
+        except Exception as e:
+          errors.append(str(e))
+          break
+
+    threads = [threading.Thread(target=Worker) for _ in range(10)]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+    self.assertEqual([], errors)
+
+  def testConcurrentSubmessageDeallocRace(self):
+    """Tests child submessage wrapper interning under concurrent deallocation."""
+    msg = unittest_proto3_pb2.TestAllTypes()
+    msg.repeated_nested_message.add(bb=123)
+
+    barrier = threading.Barrier(10)
+    errors = []
+
+    def Worker():
+      barrier.wait()
+      for _ in range(500):
+        try:
+          m1 = msg.repeated_nested_message[0]
+          m2 = msg.repeated_nested_message[0]
+          if m1 is not m2:
+            errors.append('Child submessage interning broken')
+            break
+          del m1
+          del m2
+        except Exception as e:
+          errors.append(str(e))
+          break
+
+    threads = [threading.Thread(target=Worker) for _ in range(10)]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+    self.assertEqual([], errors)
+
+  def testConcurrentCompositeFieldDeallocRace(self):
+    """Tests composite field wrapper interning under concurrent deallocation."""
+    msg = unittest_proto3_pb2.TestAllTypes()
+
+    barrier = threading.Barrier(10)
+    errors = []
+
+    def Worker():
+      barrier.wait()
+      for _ in range(500):
+        try:
+          # Test singular composite field wrapper
+          sub1 = msg.optional_nested_message
+          sub2 = msg.optional_nested_message
+          if sub1 is not sub2:
+            errors.append('Singular composite field interning broken')
+            break
+          del sub1
+          del sub2
+
+          # Test repeated container wrapper
+          rep1 = msg.repeated_int32
+          rep2 = msg.repeated_int32
+          if rep1 is not rep2:
+            errors.append('Repeated container interning broken')
+            break
+          del rep1
+          del rep2
+        except Exception as e:
+          errors.append(str(e))
+          break
+
+    threads = [threading.Thread(target=Worker) for _ in range(10)]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+    self.assertEqual([], errors)
+
+  def testConcurrentClearAndSubObjectDeletionRace(self):
+    """Reproduces a dangling pointer dereference race between Clear() and sub-object deallocation."""
+
+    def ClearMsg(msg, barrier):
+      barrier.wait()
+      msg.Clear()
+
+    def DeleteSub(container, barrier):
+      barrier.wait()
+      container.clear()
+
+    for _ in range(500):
+      msg = unittest_proto3_pb2.TestAllTypes()
+      container = [msg.optional_nested_message]
+      barrier = threading.Barrier(2)
+
+      thread1 = threading.Thread(target=ClearMsg, args=(msg, barrier))
+      thread2 = threading.Thread(target=DeleteSub, args=(container, barrier))
+      thread1.start()
+      thread2.start()
+      thread1.join()
+      thread2.join()
+
+  def testConcurrentMergeFromAndSubObjectAccessRace(self):
+    """Tests snapshot iteration of unset_subobj_map during MergeFrom reification."""
+    pool = descriptor_pool.DescriptorPool()
+    file_proto = descriptor_pb2.FileDescriptorProto(name='weakmap_race.proto')
+    file_proto.message_type.add(name='RaceMessage')
+    pool.Add(file_proto)
+
+    source = unittest_proto3_pb2.TestAllTypes(
+        optional_nested_message=unittest_proto3_pb2.TestAllTypes.NestedMessage(
+            bb=42
+        ),
+        repeated_int32=[1, 2, 3],
+    )
+
+    def MergeMsg(msg, barrier):
+      barrier.wait()
+      msg.MergeFrom(source)
+      if hasattr(pool, '_obj_cache_count'):
+        _ = pool._obj_cache_count
+
+    def DropAndReaccessSub(stubs, barrier):
+      barrier.wait()
+      stubs.clear()
+      d = pool.FindMessageTypeByName('RaceMessage')
+      del d
+
+    for _ in range(500):
+      msg = unittest_proto3_pb2.TestAllTypes()
+      stubs = [
+          msg.optional_nested_message,
+          msg.optional_foreign_message,
+          msg.repeated_int32,
+      ]
+      barrier = threading.Barrier(2)
+
+      thread1 = threading.Thread(target=MergeMsg, args=(msg, barrier))
+      thread2 = threading.Thread(
+          target=DropAndReaccessSub, args=(stubs, barrier)
+      )
+      thread1.start()
+      thread2.start()
+      thread1.join()
+      thread2.join()
+      self.assertEqual(msg.optional_nested_message.bb, 42)
+      self.assertEqual(list(msg.repeated_int32), [1, 2, 3])
+
   @unittest.skipIf(not ALSO_RUN_BENCHMARKS, 'Benchmarks are disabled.')
   def testConcurrentGetOptionsBenchmark(self):
     """Benchmarks concurrent GetOptions calls."""
@@ -396,6 +894,295 @@ class FreeThreadingTest(unittest.TestCase):
       )
     else:
       print('Skipping benchmark in non-benchmark mode.')
+
+  def testConcurrentLazyUnpackAndRead(self):
+    # 1. Create a template proto containing a lazy sub-message
+    template = test_proto2_pb2.ReproMessageForLazy()
+    template.lazy_field.value = 'repro_value'
+    serialized_bytes = template.SerializeToString()
+
+    # 2. Helper to run concurrent read/write loops on shared unparsed instances
+    def RunRace():
+      # Parse a fresh unparsed message instance
+      shared_msg = test_proto2_pb2.ReproMessageForLazy.FromString(
+          serialized_bytes
+      )
+
+      barrier = threading.Barrier(2)
+
+      def ThreadWriter():
+        barrier.wait()
+        # Access the lazy field for the first time.
+        # This forces the C++ protobuf library to unpack the lazy field,
+        _ = shared_msg.lazy_field.value
+
+      def ThreadReader():
+        barrier.wait()
+        # Concurrently read field presence or format to string.
+        _ = shared_msg.HasField('lazy_field')
+        _ = str(shared_msg)
+
+      t1 = threading.Thread(target=ThreadWriter)
+      t2 = threading.Thread(target=ThreadReader)
+
+      t1.start()
+      t2.start()
+      t1.join()
+      t2.join()
+
+    # 3. Run in a loop to reliably trigger
+    for _ in range(500):
+      RunRace()
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'upb',
+      'Upb has not been fixed to handle this case.',
+  )
+  def testConcurrentRepeatedCompositeSubscript(self):
+    msg = test_proto2_pb2.ContainerForRepeatedComposite()
+    msg.submessage.items.add(value='foo')
+    msg.submessage.items.add(value='bar')
+    serialized = msg.SerializeToString()
+
+    def RunRace():
+      shared_msg = test_proto2_pb2.ContainerForRepeatedComposite.FromString(
+          serialized
+      )
+      barrier = threading.Barrier(2)
+
+      def Thread1():
+        barrier.wait()
+        _ = shared_msg.submessage.items[0].value
+
+      def Thread2():
+        barrier.wait()
+        _ = shared_msg.submessage.items[1].value
+
+      t1 = threading.Thread(target=Thread1)
+      t2 = threading.Thread(target=Thread2)
+      t1.start()
+      t2.start()
+      t1.join()
+      t2.join()
+
+    for _ in range(500):
+      RunRace()
+
+  def testLazyFieldRepeatedChildMutation(self):
+    msg = test_proto2_pb2.ContainerForLazyRepeatedAndMap()
+    msg.lazy_field.repeated_items.add(value='initial')
+    serialized = msg.SerializeToString()
+
+    parsed = test_proto2_pb2.ContainerForLazyRepeatedAndMap.FromString(
+        serialized
+    )
+    item = parsed.lazy_field.repeated_items[0]
+    item.value = 'updated'
+
+    reserialized = parsed.SerializeToString()
+    reparsed = test_proto2_pb2.ContainerForLazyRepeatedAndMap.FromString(
+        reserialized
+    )
+    self.assertEqual(reparsed.lazy_field.repeated_items[0].value, 'updated')
+
+  def testLazyFieldMapChildMutation(self):
+    msg = test_proto2_pb2.ContainerForLazyRepeatedAndMap()
+    msg.lazy_field.map_items['key'].value = 'initial'
+    serialized = msg.SerializeToString()
+
+    parsed = test_proto2_pb2.ContainerForLazyRepeatedAndMap.FromString(
+        serialized
+    )
+    item = parsed.lazy_field.map_items['key']
+    item.value = 'updated'
+
+    reserialized = parsed.SerializeToString()
+    reparsed = test_proto2_pb2.ContainerForLazyRepeatedAndMap.FromString(
+        reserialized
+    )
+    self.assertEqual(reparsed.lazy_field.map_items['key'].value, 'updated')
+
+  def testConcurrentMapSubscriptReadAndSerialization(self):
+    msg = test_proto2_pb2.MessageWithRepeatedAndMap()
+    msg.map_items['k1'].value = 'v1'
+    msg.map_items['k2'].value = 'v2'
+    msg.scalar_map['s1'] = 'val1'
+    msg.scalar_map['s2'] = 'val2'
+    serialized = msg.SerializeToString()
+
+    def RunRace():
+      shared_msg = test_proto2_pb2.MessageWithRepeatedAndMap.FromString(
+          serialized
+      )
+      barrier = threading.Barrier(3)
+      errors = []
+
+      def Thread1():
+        try:
+          barrier.wait()
+          self.assertEqual(shared_msg.map_items['k1'].value, 'v1')
+          self.assertEqual(shared_msg.map_items.get('k1').value, 'v1')
+          self.assertIsNone(shared_msg.map_items.get('missing'))
+          self.assertEqual(shared_msg.scalar_map['s1'], 'val1')
+          self.assertEqual(shared_msg.scalar_map.get('s1'), 'val1')
+          self.assertIsNone(shared_msg.scalar_map.get('missing'))
+        except Exception as e:
+          errors.append(e)
+
+      def Thread2():
+        try:
+          barrier.wait()
+          self.assertEqual(shared_msg.map_items['k2'].value, 'v2')
+          self.assertEqual(shared_msg.map_items.get('k2').value, 'v2')
+          self.assertIsNone(shared_msg.map_items.get('missing2'))
+          self.assertEqual(shared_msg.scalar_map['s2'], 'val2')
+          self.assertEqual(shared_msg.scalar_map.get('s2'), 'val2')
+          self.assertIsNone(shared_msg.scalar_map.get('missing2'))
+        except Exception as e:
+          errors.append(e)
+
+      def Thread3():
+        try:
+          barrier.wait()
+          parsed_msg = test_proto2_pb2.MessageWithRepeatedAndMap.FromString(
+              shared_msg.SerializeToString()
+          )
+          self.assertEqual(parsed_msg, msg)
+        except Exception as e:
+          errors.append(e)
+
+      threads = [
+          threading.Thread(target=Thread1),
+          threading.Thread(target=Thread2),
+          threading.Thread(target=Thread3),
+      ]
+      for t in threads:
+        t.start()
+      for t in threads:
+        t.join()
+      for err in errors:
+        raise err
+
+    for _ in range(200):
+      RunRace()
+
+  def testConcurrentMapIterationAndSerialization(self):
+    msg = test_proto2_pb2.MessageWithRepeatedAndMap()
+    msg.map_items['k1'].value = 'v1'
+    msg.map_items['k2'].value = 'v2'
+    msg.scalar_map['s1'] = 'val1'
+    msg.scalar_map['s2'] = 'val2'
+    serialized = msg.SerializeToString()
+
+    def RunRace():
+      shared_msg = test_proto2_pb2.MessageWithRepeatedAndMap.FromString(
+          serialized
+      )
+      barrier = threading.Barrier(3)
+      errors = []
+
+      def Thread1():
+        try:
+          barrier.wait()
+          items = dict(shared_msg.map_items.items())
+          self.assertEqual(items['k1'].value, 'v1')
+          self.assertEqual(items['k2'].value, 'v2')
+          scalar_items = dict(shared_msg.scalar_map.items())
+          self.assertEqual(scalar_items['s1'], 'val1')
+          self.assertEqual(scalar_items['s2'], 'val2')
+        except Exception as e:
+          errors.append(e)
+
+      def Thread2():
+        try:
+          barrier.wait()
+          keys = list(shared_msg.map_items)
+          self.assertCountEqual(keys, ['k1', 'k2'])
+          scalar_keys = list(shared_msg.scalar_map)
+          self.assertCountEqual(scalar_keys, ['s1', 's2'])
+        except Exception as e:
+          errors.append(e)
+
+      def Thread3():
+        try:
+          barrier.wait()
+          parsed_msg = test_proto2_pb2.MessageWithRepeatedAndMap.FromString(
+              shared_msg.SerializeToString()
+          )
+          self.assertEqual(parsed_msg, msg)
+        except Exception as e:
+          errors.append(e)
+
+      threads = [
+          threading.Thread(target=Thread1),
+          threading.Thread(target=Thread2),
+          threading.Thread(target=Thread3),
+      ]
+      for t in threads:
+        t.start()
+      for t in threads:
+        t.join()
+      for err in errors:
+        raise err
+
+    for _ in range(200):
+      RunRace()
+
+  def testConcurrentMapMultiWorkerContention(self):
+    """Verifies thread-safety under sustained multi-worker contention."""
+    msg = test_proto2_pb2.MessageWithRepeatedAndMap()
+    for i in range(10):
+      msg.map_items[f'key_{i}'].value = f'val_{i}'
+      msg.scalar_map[f'key_{i}'] = f'val_{i}'
+
+    errors = []
+
+    def ReaderWorker():
+      try:
+        for _ in range(50):
+          for i in range(10):
+            val = msg.map_items[f'key_{i}'].value
+            if val != f'val_{i}':
+              errors.append(f'Unexpected map_items value: {val}')
+            val_get = msg.map_items.get(f'key_{i}').value
+            if val_get != f'val_{i}':
+              errors.append(f'Unexpected map_items get value: {val_get}')
+            sval = msg.scalar_map[f'key_{i}']
+            if sval != f'val_{i}':
+              errors.append(f'Unexpected scalar_map value: {sval}')
+            sval_get = msg.scalar_map.get(f'key_{i}')
+            if sval_get != f'val_{i}':
+              errors.append(f'Unexpected scalar_map get value: {sval_get}')
+          for k, v in msg.map_items.items():
+            _ = k, v.value
+          for k, v in msg.scalar_map.items():
+            _ = k, v
+      except Exception as e:
+        errors.append(str(e))
+
+    def SerializerWorker():
+      try:
+        for _ in range(50):
+          data = msg.SerializeToString()
+          parsed = test_proto2_pb2.MessageWithRepeatedAndMap.FromString(data)
+          if parsed != msg:
+            errors.append(
+                'Serialized message mismatch during concurrent map read'
+            )
+      except Exception as e:
+        errors.append(str(e))
+
+    threads = []
+    for _ in range(8):
+      threads.append(threading.Thread(target=ReaderWorker))
+      threads.append(threading.Thread(target=SerializerWorker))
+
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+
+    self.assertEqual(errors, [])
 
 
 if __name__ == '__main__':

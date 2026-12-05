@@ -205,19 +205,26 @@ class InternalLazyField {
     }
 
     synchronized (this) {
+      if (value != null) {
+        return;
+      }
       if (corrupted) {
         throw new InvalidProtocolBufferException("Repeat access to corrupted lazy field");
       }
       try {
         // `bytes` is guaranteed to be non-null since `value` was null.
+        CodedInputStream input = bytes.newCodedInput();
+        input.enableAliasing(/* enabled= */ true);
         // When lazyExtensionEnabled() returns true, it means all extensions including MessageSet's
-        // will be fully parsed. When it returns false, it basically implies this is a message set
-        // extension, and we should fall back to the old behavior of silently returning the default
-        // instance on corrupted extensions i.e. full parse.
-        value =
-            ExtensionRegistryLite.lazyExtensionEnabled()
-                ? defaultInstance.getParserForType().parsePartialFrom(bytes, extensionRegistry)
-                : defaultInstance.getParserForType().parseFrom(bytes, extensionRegistry);
+        // will be fully parsed. When it returns false, it basically implies this can only be a
+        // MessageSet extension, and we should fall back to the old behavior of silently returning
+        // the default instance on corrupted extensions i.e. a full parse.
+        MessageLite parsed =
+            extensionRegistry.lazyExtensionEnabled()
+                ? defaultInstance.getParserForType().parsePartialFrom(input, extensionRegistry)
+                : defaultInstance.getParserForType().parseFrom(input, extensionRegistry);
+        input.checkLastTagWas(0);
+        value = parsed;
       } catch (InvalidProtocolBufferException e) {
         corrupted = true;
         throw e;
@@ -237,7 +244,7 @@ class InternalLazyField {
       ensureInitialized();
       return value;
     } catch (InvalidProtocolBufferException e) {
-      if (ExtensionRegistryLite.lazyExtensionEnabled()) {
+      if (extensionRegistry.lazyExtensionEnabled()) {
         // New behavior: runtime exception on corrupted extensions.
         throw new InvalidProtobufRuntimeException(e);
       } else {

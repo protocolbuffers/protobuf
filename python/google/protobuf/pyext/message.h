@@ -11,15 +11,20 @@
 #ifndef GOOGLE_PROTOBUF_PYTHON_CPP_MESSAGE_H__
 #define GOOGLE_PROTOBUF_PYTHON_CPP_MESSAGE_H__
 
-#include <atomic>
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 
+#include "absl/log/absl_check.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/pyext/container_base.h"
+#include "google/protobuf/pyext/free_threading/access_guard.h"
+#include "google/protobuf/pyext/free_threading/guarded.h"
 #include "google/protobuf/pyext/lazy_unique_ptr.h"
+#include "google/protobuf/pyext/message_tree.h"
 #include "google/protobuf/pyext/weak_value_map.h"
 
 namespace google {
@@ -48,62 +53,42 @@ struct CMessageClass;
 // ExtensionDicts and UnknownFields containers do NOT follow this rule. They
 // don't store any data, and always refer to their parent message.
 
-// Defines the mutability and allocation state of a CMessage.
-// A default instance can be either mutable (MESSAGE_MUTABLE_DEFAULT) or frozen
-// (MESSAGE_FROZEN).
-enum MessageMutabilityState {
-  // Backed by a fully allocated, mutable C++ Message object.
+// Defines the mutability and promotion state of a CMessage.
+enum MessageMutabilityState : uint8_t {
+  // Backed by a fully allocated, mutable C++ Message object whose parent
+  // hierarchy is already mutable / marked dirty. Mutations on this message
+  // do not require promoting the parent hierarchy.
   MESSAGE_MUTABLE = 0,
 
-  // Backed by a const default instance that is mutable on write (not frozen).
-  // Acts as a "stub".
-  // Will automatically transition to MESSAGE_MUTABLE upon first mutation.
-  MESSAGE_MUTABLE_DEFAULT = 1,
+  // Backed by a const Message* (e.g., a default instance, a submessage inside
+  // an unpromoted parent, a message backed by a LazyField, or a read-only
+  // element from a repeated or map field) that is mutable on write (not
+  // frozen).
+  //
+  // Even if the C++ Message* is already allocated (e.g., in a RepeatedPtrField
+  // or Map), it must remain in MESSAGE_UNPROMOTED until the first mutation so
+  // that AssureWritable promotes the entire parent hierarchy (e.g., allocating
+  // default submessages, setting oneof cases, and marking LazyField ancestors
+  // as dirty). Transitions to MESSAGE_MUTABLE upon the first mutation via
+  // AssureWritable.
+  MESSAGE_UNPROMOTED = 1,
 
   // Permanently read-only (e.g., Descriptor Options).
-  // Any attempt to mutate will raise a Python TypeError.
+  // Any attempt to mutate will raise a Python FrozenInstanceError.
   MESSAGE_FROZEN = 2,
 };
 
-struct ContainerBase {
-  // clang-format off
-  PyObject_HEAD
+PyObject* PyMessage_NewMessageOwnedExternally(Message* message,
+                                              PyObject* py_message_factory);
 
-  // Strong reference to a parent message object. For a CMessage there are three
-  // cases:
-  // - For a top-level message, this pointer is NULL.
-  // - For a sub-message, this points to the parent message.
-  // - For a message managed externally, this is a owned reference to Py_None.
-  //
-  // For all other types: repeated containers, maps, it always point to a
-  // valid parent CMessage.
-  struct CMessage* parent;
-  // clang-format on
+namespace cmessage {
+struct Impl;
+}  // namespace cmessage
 
-  // If this object belongs to a parent message, describes which field it comes
-  // from.
-  // The pointer is owned by the DescriptorPool (which is kept alive
-  // through the message's Python class)
-  const FieldDescriptor* parent_field_descriptor;
-
-  PyObject* AsPyObject() { return reinterpret_cast<PyObject*>(this); }
-
-  // The Three methods below are only used by Repeated containers, and Maps.
-
-  // This implementation works for all containers which have a parent.
-  PyObject* DeepCopy();
-  // Delete this container object from its parent. Does not work for messages.
-  void RemoveFromParentCache();
-};
-
-typedef struct CMessage : public ContainerBase {
-  // Pointer to the C++ Message object for this CMessage.
-  // - If this object has no parent, we own this pointer.
-  // - If this object has a parent message, the parent owns this pointer.
-  const Message* message;
-
-  // Indicates the mutability state of this CMessage wrapper.
-  MessageMutabilityState state;
+typedef struct CMessage : public TreeLockable<CMessage> {
+  // Allocates an incomplete Python Message: the caller must fill self->tree,
+  // self->message, and eventually self->parent.
+  static CMessage* NewEmpty(CMessageClass* type);
 
   // A mapping indexed by field, containing weak references to contained objects
   // which need to implement the "Release" mechanism:
@@ -124,16 +109,143 @@ typedef struct CMessage : public ContainerBase {
   PyObject* weakreflist;
 
   // Return a *borrowed* reference to the message class.
-  CMessageClass* GetMessageClass() {
+  CMessageClass* GetMessageClass() const {
     return reinterpret_cast<CMessageClass*>(Py_TYPE(this));
   }
 
+  // Return the C++ Descriptor for this message from its Python type.
+  const Descriptor* GetDescriptor() const;
+
+  // A message is a view of its own contents (see TreeLockable).
+  const CMessage* Owner(const ReadAccess&) const { return this; }
+  CMessage* Owner(const WriteAccess&) { return this; }
+
+  bool IsFrozen(const ReadAccess& access) const {
+    return state.Get(access) == MESSAGE_FROZEN;
+  }
+  bool IsMutable(const ReadAccess& access) const {
+    return state.Get(access) == MESSAGE_MUTABLE;
+  }
+  void Freeze(const WriteAccess& access) { state.Set(MESSAGE_FROZEN, access); }
+
+  // Returns true if this CMessage is quiescent: either being deallocated
+  // (ob_refcnt == 0), or uniquely referenced by the current thread with no
+  // parent.
+  bool IsQuiescent() const {
+    if (Py_REFCNT(this) == 0) return true;
+#ifdef Py_GIL_DISABLED
+    if (!PyUnstable_Object_IsUniquelyReferenced(
+            reinterpret_cast<PyObject*>(const_cast<CMessage*>(this)))) {
+      return false;
+    }
+#else
+    if (Py_REFCNT(this) != 1) return false;
+#endif
+    return parent == nullptr;
+  }
+
+  // Returns the underlying mutable Message* without locking. Must ONLY be used
+  // when this CMessage is quiescent.
+  Message* GetQuiescent() const {
+    ABSL_DCHECK(IsQuiescent());
+    ABSL_DCHECK_EQ(state.GetQuiescent(), MESSAGE_MUTABLE);
+    return message.GetQuiescent();
+  }
+
+  // Transitional unguarded read for the container files migrated in the next
+  // CL; removed once repeated/map/extension containers use TreeLockable.
+  // TODO: b/512503059 - Remove once all callers pass an access token.
+  const Message* DeprecatedUnguardedMessage() const {
+    return message.GetQuiescent();
+  }
+
+  // Attaches a newly constructed quiescent `child` message to `this` message's
+  // repeated field `field_descriptor`, adopting `this` message's tree and
+  // mutability state and registering `child` in `child_submessages`.
+  void AttachQuiescentChild(const FieldDescriptor* field_descriptor,
+                            CMessage* child, const WriteAccess& lock);
+  // TODO: b/512503059 - Remove once all callers pass an access token.
+  bool AttachQuiescentChild(const FieldDescriptor* field_descriptor,
+                            CMessage* child);
+
   // For container containing messages, return a Python object for the given
-  // pointer to a message.
+  // pointer to a message. Requires (at least) read access to this message's
+  // tree. This is a const operation on the message tree: it only updates this
+  // wrapper's internally synchronized child cache and Python refcount.
   CMessage* BuildSubMessageFromPointer(const FieldDescriptor* field_descriptor,
                                        const Message* sub_message,
-                                       CMessageClass* message_class);
-  CMessage* MaybeReleaseSubMessage(const Message* sub_message);
+                                       CMessageClass* message_class,
+                                       MessageMutabilityState state,
+                                       const ReadAccess& access) const;
+  // TODO: b/512503059 - Remove once all callers pass an access token.
+  CMessage* BuildSubMessageFromPointer(const FieldDescriptor* field_descriptor,
+                                       const Message* sub_message,
+                                       CMessageClass* message_class,
+                                       MessageMutabilityState state);
+
+  // If a Python wrapper exists for `sub_message`, detaches it into a new root
+  // CMessage with its own MessageTree and removes it from `child_submessages`.
+  // When `swap_to_new` is true, `sub_message`'s contents are swapped into a
+  // fresh C++ Message owned by the detached wrapper.
+  bool MaybeReleaseSubMessage(Message* sub_message, const WriteAccess& lock,
+                              bool swap_to_new = false);
+
+  // Detaches the live Python wrapper (if any) for `sub_message`, a message
+  // value in one of this message's map fields that is about to be overwritten
+  // or deleted: the wrapper becomes a standalone message that owns the value's
+  // current contents, which are moved into a new message.
+  //
+  // Note that ClearField() cannot call this, because it also must handle
+  // repeated and map fields, and their wrappers always need a parent message.
+  void DetachSubMessage(Message* sub_message, const WriteAccess& lock);
+  // TODO: b/512503059 - Remove once all callers pass an access token.
+  void DetachSubMessage(Message* sub_message);
+
+  // Initializes a new CMessage instance for a submessage. Only called once per
+  // submessage as the result is cached in composite_fields.
+  CMessage* GetSubMessage(const FieldDescriptor* field_descriptor,
+                          CMessageClass* message_class, const ReadAccess& r);
+  // TODO: b/512503059 - Remove once all callers pass an access token.
+  CMessage* GetSubMessage(const FieldDescriptor* field_descriptor);
+
+  // After a Merge, visit every sub-message that was read-only, and
+  // eventually update their pointer if the Merge operation modified them.
+  void FixupAfterMerge(const WriteAccess& lock);
+
+ private:
+  friend struct ContainerBase;
+  template <typename>
+  friend struct TreeLockable;
+  friend cmessage::Impl;
+
+  void BindDerivedFieldsQuiescent(const AccessGuard& guard) {
+    message.BindQuiescent(guard);
+    state.BindQuiescent(guard);
+    has_mutable_map_ancestor.BindQuiescent(guard);
+  }
+  void UpdateDerivedFieldsGuard(const WriteAccess& old_access,
+                                const WriteAccess& new_access) {
+    message.UpdateGuard(old_access, new_access);
+    state.UpdateGuard(old_access, new_access);
+    has_mutable_map_ancestor.UpdateGuard(old_access, new_access);
+  }
+  void UpdateSubtreeChildrenTree(MessageTree* new_tree,
+                                 const WriteAccess& old_lock,
+                                 const WriteAccess& new_lock);
+
+  // Pointer to the C++ Message object for this CMessage.
+  // - If this object has no parent, we own this pointer.
+  // - If this object has a parent message, the parent owns this pointer.
+  //
+  // Stored as non-const Message*, but may point to a const default instance
+  // while `state` is MESSAGE_UNPROMOTED; see TreeLockable::TargetMessage().
+  Guarded<Message*> message;
+
+  // Indicates the mutability state of this CMessage wrapper.
+  Guarded<MessageMutabilityState> state;
+
+  // Whether there is a map ancestor anywhere in the hierarchy.
+  Guarded<bool> has_mutable_map_ancestor;
 } CMessage;
 
 // The (meta) type of all Messages classes.
@@ -161,28 +273,27 @@ struct CMessageClass {
   PyObject* AsPyObject() { return reinterpret_cast<PyObject*>(this); }
 };
 
+inline const Descriptor* CMessage::GetDescriptor() const {
+  return GetMessageClass()->message_descriptor;
+}
+
 extern PyTypeObject* CMessageClass_Type;
 extern PyTypeObject* CMessage_Type;
 
 namespace cmessage {
 
-// Internal function to create a new empty Message Python object, but with empty
-// pointers to the C++ objects.
-// The caller must fill self->message, self->owner and eventually self->parent.
-CMessage* NewEmptyMessage(CMessageClass* type);
+// Creates a new CMessage Python object and allocates its C++ Message.
+CMessage* NewCMessage(CMessageClass* type);
 
 // Retrieves the C++ descriptor of a Python Extension descriptor.
 // On error, return NULL with an exception set.
 const FieldDescriptor* GetExtensionDescriptor(PyObject* extension);
 
-// Initializes a new CMessage instance for a submessage. Only called once per
-// submessage as the result is cached in composite_fields.
-//
-// Corresponds to reflection api method GetMessage.
-CMessage* InternalGetSubMessage(CMessage* self,
-                                const FieldDescriptor* field_descriptor);
-
 // Delete the last n items in a repeated field.
+void DeleteLastRepeatedWithSize(CMessage* self,
+                                const FieldDescriptor* field_descriptor,
+                                Py_ssize_t n, const WriteAccess& lock);
+// TODO: b/512503059 - Remove once all callers pass an access token.
 void DeleteLastRepeatedWithSize(CMessage* self,
                                 const FieldDescriptor* field_descriptor,
                                 Py_ssize_t n);
@@ -191,6 +302,9 @@ void DeleteLastRepeatedWithSize(CMessage* self,
 // removal in a RepeatedCompositeContainer).
 //
 // Corresponds to reflection api method RemoveLast.
+int DeleteRepeatedField(CMessage* self, const FieldDescriptor* field_descriptor,
+                        PyObject* slice, const WriteAccess& lock);
+// TODO: b/512503059 - Remove once all callers pass an access token.
 int DeleteRepeatedField(CMessage* self, const FieldDescriptor* field_descriptor,
                         PyObject* slice);
 
@@ -221,7 +335,8 @@ PyObject* InternalGetScalar(const Message* message,
 bool SetCompositeField(CMessage* self, const FieldDescriptor* field,
                        ContainerBase* value);
 
-bool SetSubmessage(CMessage* self, CMessage*& submessage);
+bool SetSubmessage(CMessage* self, CMessage*& submessage,
+                   const ReadAccess& access);
 
 // Clears the message, removing all contained data. Extension dictionary and
 // submessages are released first if there are remaining external references.
@@ -233,6 +348,8 @@ PyObject* Clear(CMessage* self);
 // Returns -1 on error.
 //
 // Corresponds to reflection api method ClearField.
+int ClearFieldByDescriptor(CMessage* self, const FieldDescriptor* descriptor,
+                           const WriteAccess& w);
 int ClearFieldByDescriptor(CMessage* self, const FieldDescriptor* descriptor);
 
 // Checks if the message has the field described by the descriptor. Used for
@@ -265,6 +382,7 @@ int SetFieldValue(CMessage* self, const FieldDescriptor* field_descriptor,
 
 PyObject* FindInitializationErrors(CMessage* self);
 
+// TODO: b/512503059 - Remove once all callers pass an access token.
 Message* AssureWritable(CMessage* self);
 
 // Returns the message factory for the given message.
@@ -350,6 +468,8 @@ PyObject* ToStringObject(const FieldDescriptor* descriptor,
 // If not, return false and set a Python exception (a KeyError)
 bool CheckFieldBelongsToMessage(const FieldDescriptor* field_descriptor,
                                 const Message* message);
+bool CheckFieldBelongsToMessage(const FieldDescriptor* field_descriptor,
+                                const CMessage* message);
 
 extern PyObject* PickleError_class;
 
@@ -360,6 +480,13 @@ PyObject* SetFrozenError(const char* msg);
 // Sets a Python FrozenInstanceError with the default error message for messages
 // type and returns nullptr.
 PyObject* SetMessageFrozenError();
+// Returns 0 if `parent` is writable.
+// Returns -1 if `parent` is frozen (sets a Python FrozenInstanceError with
+// `error_msg`).
+int CheckFrozen(const CMessage* parent, const ReadAccess& access,
+                const char* error_msg);
+// TODO: b/512503059 - Remove once all callers pass an access token.
+int CheckFrozen(CMessage* parent, const char* error_msg);
 
 PyObject* PyMessage_New(const Descriptor* descriptor,
                         PyObject* py_message_factory);

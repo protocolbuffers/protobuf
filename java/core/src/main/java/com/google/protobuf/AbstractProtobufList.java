@@ -7,6 +7,8 @@
 
 package com.google.protobuf;
 
+import static java.lang.Math.max;
+
 import com.google.protobuf.Internal.ProtobufList;
 import java.util.AbstractList;
 import java.util.Collection;
@@ -169,6 +171,29 @@ abstract class AbstractProtobufList<E> extends AbstractList<E> implements Protob
     if (!isMutable) {
       throwUnsupportedOperationException();
     }
+  }
+
+  /** Ensures the backing array can fit at least minCapacity elements. */
+  abstract void ensureCapacity(int minCapacity);
+
+  /**
+   * Computes a grown capacity (~1.5x {@code previousSize}, clamped to {@link Integer#MAX_VALUE}),
+   * rounded up to at least {@link #DEFAULT_CAPACITY}.
+   */
+  static int growSize(int previousSize) {
+    return growSize(previousSize, DEFAULT_CAPACITY);
+  }
+
+  /**
+   * Computes a grown capacity (~1.5x {@code previousSize}, clamped to {@link Integer#MAX_VALUE}),
+   * guaranteed to be at least {@code minCapacity}.
+   */
+  static int growSize(int previousSize, int minCapacity) {
+    long newSize = ((long) previousSize * 3L) / 2L + 1L;
+    if (newSize > Integer.MAX_VALUE) {
+      return Integer.MAX_VALUE;
+    }
+    return max((int) newSize, minCapacity);
   }
 
   @DoNotInline

@@ -7,6 +7,7 @@
 
 #include "google/protobuf/compiler/rust/enum.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -47,6 +48,16 @@ std::vector<EnumValueInput> EnumValuesInput(const EnumDescriptor& desc) {
   }
 
   return result;
+}
+
+// Whether the generated enum gets `name()`, `from_name()` and `EnumValueNames`.
+// As with `HasReflectionSupport()` in message.cc, they are omitted for
+// `optimize_for = LITE_RUNTIME` files and under `force_lite_runtime`, so that
+// Lite and mobile builds don't embed the value names and code that needs them
+// fails to compile there.
+bool HasEnumValueNames(Context& ctx, const EnumDescriptor& desc) {
+  return !ctx.opts().force_lite_runtime &&
+         desc.file()->options().optimize_for() != FileOptions::LITE_RUNTIME;
 }
 
 void TypeConversions(Context& ctx, const EnumDescriptor& desc) {
@@ -104,38 +115,59 @@ std::vector<RustEnumValue> EnumValues(absl::string_view enum_name,
                                       absl::Span<const EnumValueInput> values) {
   MultiCasePrefixStripper stripper(enum_name);
 
-  absl::flat_hash_set<std::string> seen_by_name;
+  // `numbers_seen_by_base_name` tracks the distinct enum numbers emitted for
+  // each normalized base name.
+  absl::flat_hash_map<std::string, absl::flat_hash_set<int32_t>>
+      numbers_seen_by_base_name;
+  // `seen_by_number` maps each enum number to its canonical `RustEnumValue` in
+  // `result`.
   absl::flat_hash_map<int32_t, RustEnumValue*> seen_by_number;
   std::vector<RustEnumValue> result;
   // The below code depends on pointer stability of elements in `result`;
   // this reserve must not be too low.
   result.reserve(values.size());
-  seen_by_name.reserve(values.size());
+  numbers_seen_by_base_name.reserve(values.size());
   seen_by_number.reserve(values.size());
 
-  for (const auto& name_and_number : values) {
-    int32_t number = name_and_number.number;
-    std::string rust_value_name =
-        EnumValueRsName(stripper, name_and_number.name);
+  for (const EnumValueInput& value : values) {
+    int32_t number = value.number;
+    std::string base_name = EnumValueRsBaseName(stripper, value.name);
 
-    if (seen_by_name.contains(rust_value_name)) {
-      // Don't add an alias with the same normalized name.
+    // `numbers_seen` tracks the distinct enum numbers emitted for this base
+    // name so far.
+    absl::flat_hash_set<int32_t>& numbers_seen =
+        numbers_seen_by_base_name[base_name];
+
+    // Look up and insert the enum number into the set for this base name. If
+    // the enum number was already present, it is a same-base-name alias; skip
+    // it.
+    if (!numbers_seen.insert(number).second) {
       continue;
     }
 
-    auto it_and_inserted = seen_by_number.try_emplace(number);
-    if (it_and_inserted.second) {
-      // This is the first value with this number; this name is canonical.
-      result.push_back(
-          RustEnumValue{rust_value_name, name_and_number.desc, number});
-      it_and_inserted.first->second = &result.back();
+    // Determine the Rust constant name for this enum value.
+    std::string value_name;
+    if (numbers_seen.size() == 1) {
+      // First time this base name is seen; use it without disambiguation.
+      value_name = RsSafeName(base_name);
     } else {
-      // This number has been seen before; this name is an alias.
-      it_and_inserted.first->second->aliases.push_back(
-          {rust_value_name, name_and_number.desc});
+      // Multiple values share this base name; append the number to
+      // disambiguate.
+      value_name = DisambiguateEnumValueRsName(base_name, number);
     }
 
-    seen_by_name.insert(std::move(rust_value_name));
+    // Now that the Rust constant name is determined uniquely, do a reverse
+    // lookup by number to see if it is an alias of a different base name.
+    auto [it, inserted] = seen_by_number.try_emplace(number);
+    if (inserted) {
+      // This is the first enum value with this number; this name is canonical.
+      result.push_back(
+          RustEnumValue{std::move(value_name), value.desc, number});
+      it->second = &result.back();
+    } else {
+      // This number was seen; this name is a different-base-name alias.
+      it->second->aliases.emplace_back(std::move(value_name), value.desc);
+    }
   }
   return result;
 }
@@ -195,6 +227,85 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
                 }
               )rs");
            }},
+          {"proto_name_fns",
+           [&] {
+             if (!HasEnumValueNames(ctx, desc)) return;
+             // Uses the names as written in the .proto file, including
+             // aliases, rather than the Rust constant names.
+             auto name_cases = [&] {
+               for (int i = 0; i < desc.value_count(); ++i) {
+                 ctx.Emit({{"proto_name", desc.value(i)->name()},
+                           {"number", absl::StrCat(desc.value(i)->number())}},
+                          R"rs(
+                   $number$ => "$proto_name$",
+                 )rs");
+               }
+             };
+             // The table `from_name()` binary-searches: every name, including
+             // aliases, with its number, sorted at codegen time. `std::string`
+             // compares bytes as unsigned, as Rust's `str` does.
+             std::vector<std::pair<std::string, int>> names_by_name;
+             names_by_name.reserve(static_cast<size_t>(desc.value_count()));
+             for (int i = 0; i < desc.value_count(); ++i) {
+               names_by_name.emplace_back(desc.value(i)->name(),
+                                          desc.value(i)->number());
+             }
+             std::sort(names_by_name.begin(), names_by_name.end());
+             auto names_by_name_entries = [&] {
+               for (const auto& [proto_name, number] : names_by_name) {
+                 ctx.Emit({{"proto_name", proto_name},
+                           {"number", absl::StrCat(number)}},
+                          R"rs(
+                   ("$proto_name$", $number$),
+                 )rs");
+               }
+             };
+             ctx.Emit({{"name_cases", name_cases},
+                       {"names_by_name_entries", names_by_name_entries}},
+                      R"rs(
+                /// Returns the name of this value as written in the .proto
+                /// file (e.g. `"FOO_BAR"`), or `None` for a number that has
+                /// no declared value.
+                ///
+                /// If several names share this number (`allow_alias`), returns
+                /// the first one declared.
+                pub const fn name(self) -> $Option$<&'static str> {
+                  #[allow(unreachable_patterns)] // Aliases: the first declared name matches.
+                  Some(match self.0 {
+                    $name_cases$
+                    _ => return None
+                  })
+                }
+
+                /// Returns the value with the given name as written in the
+                /// .proto file (e.g. `"FOO_BAR"`), or `None` if no value has
+                /// that name. Accepts every alias.
+                pub fn from_name(name: &str) -> $Option$<Self> {
+                  // Sorted by name, for a binary search.
+                  const NAMES_BY_NAME: &[(&str, i32)] = &[
+                    $names_by_name_entries$
+                  ];
+                  $pbi$::enum_value_from_name(NAMES_BY_NAME, name).map(Self)
+                }
+              )rs");
+           }},
+          {"enum_value_names_impl",
+           [&] {
+             if (!HasEnumValueNames(ctx, desc)) return;
+             ctx.Emit(R"rs(
+               impl $pbi$::EnumValueNames for $name$ {
+                 fn name(self) -> $Option$<&'static str> {
+                   // The inherent `const fn`, which takes precedence over this
+                   // method.
+                   $name$::name(self)
+                 }
+
+                 fn from_name(name: &str) -> $Option$<Self> {
+                   $name$::from_name(name)
+                 }
+               }
+             )rs");
+           }},
           // The default value of an enum is the first listed value.
           // The compiler checks that this is equal to 0 for open enums.
           {"default_int_value", absl::StrCat(desc.value(0)->number())},
@@ -243,6 +354,17 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
         $variants$
 
         $constant_name_fn$
+
+        $proto_name_fns$
+
+        /// Returns the numeric value of this enum value, as declared in the
+        /// .proto file.
+        ///
+        /// Unlike the `Into<i32>` impl, this is a `const fn`, so it can be
+        /// used to initialize constants and statics.
+        pub const fn number(self) -> i32 {
+          self.0
+        }
       }
 
       impl $std$::convert::From<$name$> for i32 {
@@ -304,6 +426,8 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
         }
       }
 
+      $enum_value_names_impl$
+
       $type_conversions_impl$
 
       $mini_table$
@@ -334,6 +458,14 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
 
         fn repeated_clear(_private: $pbi$::Private, r: $pb$::Mut<$pb$::Repeated<Self>>) {
           $pbr$::cast_enum_repeated_mut(r).clear()
+        }
+
+        fn repeated_truncate(
+            _private: $pbi$::Private,
+            r: $pb$::Mut<$pb$::Repeated<Self>>,
+            new_len: usize,
+        ) {
+          $pbr$::cast_enum_repeated_mut(r).truncate(new_len)
         }
 
         unsafe fn repeated_get_unchecked(

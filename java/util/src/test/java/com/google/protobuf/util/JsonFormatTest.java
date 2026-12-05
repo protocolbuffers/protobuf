@@ -19,8 +19,14 @@ import com.google.protobuf.Any;
 import com.google.protobuf.BoolValue;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
+import com.google.protobuf.DescriptorProtos.DescriptorProto;
+import com.google.protobuf.DescriptorProtos.FieldDescriptorProto;
+import com.google.protobuf.DescriptorProtos.FileDescriptorProto;
+import com.google.protobuf.DescriptorProtos.MessageOptions;
 import com.google.protobuf.Descriptors.Descriptor;
+import com.google.protobuf.Descriptors.DescriptorValidationException;
 import com.google.protobuf.Descriptors.FieldDescriptor;
+import com.google.protobuf.Descriptors.FileDescriptor;
 import com.google.protobuf.DoubleValue;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.ExtensionRegistry;
@@ -28,6 +34,7 @@ import com.google.protobuf.FloatValue;
 import com.google.protobuf.Int32Value;
 import com.google.protobuf.Int64Value;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.InvalidProtocolBufferException.RecursionLimitExceededException;
 import com.google.protobuf.ListValue;
 import com.google.protobuf.Message;
 import com.google.protobuf.MessageOrBuilder;
@@ -38,6 +45,8 @@ import com.google.protobuf.UInt32Value;
 import com.google.protobuf.UInt64Value;
 import com.google.protobuf.Value;
 import com.google.protobuf.util.JsonFormat.TypeRegistry;
+import com.google.protobuf.util.proto.Armor;
+import com.google.protobuf.util.proto.Helmet;
 import com.google.protobuf.util.proto.JsonTestProto.TestAllTypes;
 import com.google.protobuf.util.proto.JsonTestProto.TestAllTypes.AliasedEnum;
 import com.google.protobuf.util.proto.JsonTestProto.TestAllTypes.NestedEnum;
@@ -54,6 +63,7 @@ import com.google.protobuf.util.proto.JsonTestProto.TestTimestamp;
 import com.google.protobuf.util.proto.JsonTestProto.TestWrappers;
 import com.google.protobuf.util.proto.JsonTestProto2;
 import com.google.protobuf.util.proto.JsonTestProto2.TestAllTypesProto2;
+import com.google.protobuf.util.proto.Knight;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -61,10 +71,18 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -72,7 +90,7 @@ import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
 @RunWith(JUnit4.class)
-@SuppressWarnings("AvoidValueSetter")
+@SuppressWarnings({"AvoidValueSetter", "StringConcatToTextBlock"})
 public class JsonFormatTest {
 
   private static Locale originalLocale;
@@ -323,6 +341,50 @@ public class JsonFormatTest {
         .hasMessageThat()
         .contains(
             "Cannot find field: extensionInt32 in message json_test_proto2.TestAllTypesProto2");
+  }
+
+  @Test
+  @SuppressWarnings("deprecation") // Need to test deprecated method.
+  public void testExtensionFields_printingDeprecatedNonConformantShortExtensionNames_logsWarning()
+      throws Exception {
+    TypeRegistry registry =
+        TypeRegistry.newBuilder().add(TestAllTypesProto2.getDescriptor()).build();
+    JsonFormat.Printer printer =
+        JsonFormat.printer()
+            .usingTypeRegistry(registry)
+            .printingDeprecatedNonConformantShortExtensionNames();
+    TestAllTypesProto2 message =
+        TestAllTypesProto2.newBuilder().setExtension(JsonTestProto2.extensionInt32, 123).build();
+
+    List<LogRecord> records = new ArrayList<>();
+    Handler handler =
+        new Handler() {
+          @Override
+          public void publish(LogRecord record) {
+            records.add(record);
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+
+    Logger logger = Logger.getLogger(JsonFormat.class.getName());
+    logger.addHandler(handler);
+    try {
+      String json = printer.print(message);
+      assertThat(json).isEqualTo("{\n  \"extensionInt32\": 123\n}");
+
+      assertThat(records).hasSize(1);
+      assertThat(records.get(0).getLevel()).isEqualTo(Level.WARNING);
+      assertThat(records.get(0).getMessage())
+          .contains(
+              "Extension json_test_proto2.extension_int32 is being printed with its short name");
+    } finally {
+      logger.removeHandler(handler);
+    }
   }
 
   /**
@@ -810,7 +872,7 @@ public class JsonFormatTest {
       TestAllTypes.Builder builder = TestAllTypes.newBuilder();
       try {
         mergeFromJson("{\"" + field + "\":\"" + longNumber + "\"}", builder);
-        assertWithMessage("Exception expected for " + field + " with long numeric string").fail();
+        assertWithMessage("Exception expected for %s with long numeric string", field).fail();
       } catch (InvalidProtocolBufferException expected) {
         // Expected: rejected before expensive BigDecimal construction.
       }
@@ -1441,6 +1503,51 @@ public class JsonFormatTest {
   }
 
   @Test
+  public void testTypeRegistryWithDeepImportChain() throws Exception {
+    // first.proto, second.proto, and top.proto all define test.Foo. top.proto imports a long chain
+    // of files that ends with first.proto, and then second.proto. Files are added depth-first in
+    // import order, each after the files it imports, so first.proto's test.Foo is the one kept.
+    FileDescriptor first = buildFile("first.proto", "Foo");
+    FileDescriptor file = first;
+    for (int i = 0; i < 10000; i++) {
+      file = buildFile("import_" + i + ".proto", "Import" + i, file);
+    }
+    Descriptor top =
+        buildFile("top.proto", "Foo", file, buildFile("second.proto", "Foo"))
+            .findMessageTypeByName("Foo");
+    TypeRegistry.Builder builder = TypeRegistry.newBuilder();
+
+    TypeRegistry registry = startWithSmallStack(() -> builder.add(top).build()).get();
+
+    assertThat(registry.find("test.Foo")).isSameInstanceAs(first.findMessageTypeByName("Foo"));
+  }
+
+  /** Builds a file in package "test" that defines one message and imports {@code dependencies}. */
+  private static FileDescriptor buildFile(
+      String name, String messageName, FileDescriptor... dependencies)
+      throws DescriptorValidationException {
+    FileDescriptorProto.Builder proto =
+        FileDescriptorProto.newBuilder()
+            .setName(name)
+            .setPackage("test")
+            .addMessageType(DescriptorProto.newBuilder().setName(messageName));
+    for (FileDescriptor dependency : dependencies) {
+      proto.addDependency(dependency.getName());
+    }
+    return FileDescriptor.buildFrom(proto.build(), dependencies);
+  }
+
+  /**
+   * Starts {@code callable} on a thread that requests a small stack, which recursion over a long
+   * import chain would overflow. The JVM may round the size up to a platform minimum.
+   */
+  private static <T> FutureTask<T> startWithSmallStack(Callable<T> callable) {
+    FutureTask<T> task = new FutureTask<>(callable);
+    new Thread(null, task, "small-stack", 128 * 1024).start();
+    return task;
+  }
+
+  @Test
   public void testAnyFields() throws Exception {
     TestAllTypes content = TestAllTypes.newBuilder().setOptionalInt32(1234).build();
     TestAny message = TestAny.newBuilder().setAnyValue(Any.pack(content)).build();
@@ -1913,6 +2020,25 @@ public class JsonFormatTest {
   }
 
   @Test
+  public void testParserIgnoringUnknownEnumsUnknownNumber() throws Exception {
+    // Unknown integer enum value for an open enum creates an unknown EnumValueDescriptor
+    // rather than being ignored as an unknown field.
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    String json = "{\n  \"optionalNestedEnum\": 99999\n}";
+    JsonFormat.parser().ignoringUnknownFields().merge(json, builder);
+    assertThat(builder.getOptionalNestedEnumValue()).isEqualTo(99999);
+  }
+
+  @Test
+  public void testParserIgnoringUnknownEnumsBoolean() throws Exception {
+    // Boolean enum value when ignoring unknown fields is ignored (value remains default 0).
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    String json = "{\n  \"optionalNestedEnum\": true\n}";
+    JsonFormat.parser().ignoringUnknownFields().merge(json, builder);
+    assertThat(builder.getOptionalNestedEnumValue()).isEqualTo(0);
+  }
+
+  @Test
   public void testParserSupportAliasEnums() throws Exception {
     TestAllTypes.Builder builder = TestAllTypes.newBuilder();
     String json = "{\n" + "  \"optionalAliasedEnum\": \"QUX\"\n" + "}";
@@ -1935,7 +2061,7 @@ public class JsonFormatTest {
     TestMap.Builder builder = TestMap.newBuilder();
     JsonFormat.parser()
         .ignoringUnknownFields()
-        .merge("{\"int32ToEnumMap\": {1: XXX, 2: FOO}}", builder);
+        .merge("{\"int32ToEnumMap\": {\"1\": \"XXX\", \"2\": \"FOO\"}}", builder);
 
     assertThat(builder.getInt32ToEnumMapMap()).containsEntry(2, NestedEnum.FOO);
     assertThat(builder.getInt32ToEnumMapMap()).hasSize(1);
@@ -1946,7 +2072,7 @@ public class JsonFormatTest {
     TestAllTypes.Builder builder = TestAllTypes.newBuilder();
     JsonFormat.parser()
         .ignoringUnknownFields()
-        .merge("{\"repeatedNestedEnum\": [XXX, FOO, BAR, BAZ]}", builder);
+        .merge("{\"repeatedNestedEnum\": [\"XXX\", \"FOO\", \"BAR\", \"BAZ\"]}", builder);
 
     assertThat(builder.getRepeatedNestedEnum(0)).isEqualTo(NestedEnum.FOO);
     assertThat(builder.getRepeatedNestedEnum(1)).isEqualTo(NestedEnum.BAR);
@@ -1963,12 +2089,104 @@ public class JsonFormatTest {
     assertThat(actualBuilder.build()).isEqualTo(expected);
   }
 
+  // TODO: b/534418787 - Investigate this behavior further, especially in conformance tests.
+  @Test
+  public void testParserSingleElementArrayForNonRepeatedEnum() throws Exception {
+    TestAllTypes.Builder actualBuilder = TestAllTypes.newBuilder();
+    mergeFromJson("{\"optionalNestedEnum\": [\"FOO\"]}", actualBuilder);
+
+    TestAllTypes expected = TestAllTypes.newBuilder().setOptionalNestedEnum(NestedEnum.FOO).build();
+    assertThat(actualBuilder.build()).isEqualTo(expected);
+  }
+
+  // TODO: b/534418787 - Investigate this behavior further, especially in conformance tests.
+  @Test
+  public void testParserSingleElementArrayForNonRepeatedIntegerEnum() throws Exception {
+    TestAllTypes.Builder actualBuilder = TestAllTypes.newBuilder();
+    mergeFromJson("{\"optionalNestedEnum\": [2]}", actualBuilder);
+
+    TestAllTypes expected = TestAllTypes.newBuilder().setOptionalNestedEnum(NestedEnum.BAZ).build();
+    assertThat(actualBuilder.build()).isEqualTo(expected);
+  }
+
   @Test
   public void testCustomJsonName() throws Exception {
     TestCustomJsonName message = TestCustomJsonName.newBuilder().setValue(12345).build();
     assertThat(JsonFormat.printer().print(message))
         .isEqualTo("{\n" + "  \"@value\": 12345\n" + "}");
     assertRoundTripEquals(message);
+  }
+
+  @Test
+  public void testCustomJsonNameIsEscaped() throws Exception {
+    FileDescriptorProto fileProto =
+        FileDescriptorProto.newBuilder()
+            .setName("evil_json_name.proto")
+            .setSyntax("proto3")
+            .addMessageType(
+                DescriptorProto.newBuilder()
+                    .setName("EvilJsonName")
+                    .addField(
+                        FieldDescriptorProto.newBuilder()
+                            .setName("value")
+                            .setNumber(1)
+                            .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                            .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                            .setJsonName("a\":0,\"b\\\n</script>")))
+            .build();
+    Descriptor descriptor =
+        FileDescriptor.buildFrom(fileProto, new FileDescriptor[0])
+            .findMessageTypeByName("EvilJsonName");
+    DynamicMessage message =
+        DynamicMessage.newBuilder(descriptor)
+            .setField(descriptor.findFieldByName("value"), 1)
+            .build();
+
+    String json = JsonFormat.printer().omittingInsignificantWhitespace().print(message);
+
+    assertThat(json).isEqualTo("{\"a\\\":0,\\\"b\\\\\\n\\u003c/script\\u003e\":1}");
+    DynamicMessage.Builder builder = DynamicMessage.newBuilder(descriptor);
+    JsonFormat.parser().merge(json, builder);
+    assertThat(builder.build()).isEqualTo(message);
+  }
+
+  @Test
+  public void testFullyQualifiedExtensionNameIsEscaped() throws Exception {
+    // Package names are not validated when building descriptors dynamically.
+    FileDescriptorProto fileProto =
+        FileDescriptorProto.newBuilder()
+            .setName("evil_package.proto")
+            .setPackage("p\"]:0,\"<q")
+            .addMessageType(
+                DescriptorProto.newBuilder()
+                    .setName("Extendee")
+                    .addExtensionRange(
+                        DescriptorProto.ExtensionRange.newBuilder().setStart(1).setEnd(2)))
+            .addExtension(
+                FieldDescriptorProto.newBuilder()
+                    .setName("ext")
+                    .setNumber(1)
+                    .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                    .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                    .setExtendee(".p\"]:0,\"<q.Extendee"))
+            .build();
+    FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+    Descriptor descriptor = file.findMessageTypeByName("Extendee");
+    FieldDescriptor extension = file.findExtensionByName("ext");
+    DynamicMessage message = DynamicMessage.newBuilder(descriptor).setField(extension, 1).build();
+
+    String json =
+        JsonFormat.printer()
+            .omittingInsignificantWhitespace()
+            .printingFullyQualifiedExtensionNames()
+            .print(message);
+
+    assertThat(json).isEqualTo("{\"[p\\\"]:0,\\\"\\u003cq.ext]\":1}");
+    ExtensionRegistry extensionRegistry = ExtensionRegistry.newInstance();
+    extensionRegistry.add(extension);
+    DynamicMessage.Builder builder = DynamicMessage.newBuilder(descriptor);
+    JsonFormat.parser().usingExtensionRegistry(extensionRegistry).merge(json, builder);
+    assertThat(builder.build()).isEqualTo(message);
   }
 
   // Regression test for b/73832901. Make sure html tags are escaped.
@@ -2260,53 +2478,66 @@ public class JsonFormatTest {
   @Test
   public void testRecursionLimitConsistency() throws Exception {
     // We will test various nesting depths and recursion limits.
-    // And verify that Struct (concrete) and DynamicMessage (reflective) behave identically.
+    // And verify that Struct/ListValue (concrete) and DynamicMessage (reflective) behave
+    // identically.
 
     for (int limit = 1; limit <= 5; limit++) {
       for (int depth = 1; depth <= 6; depth++) {
-        String input = createNestedStructJson(depth);
-
-        // Test Concrete
-        boolean concreteFailed = false;
-        try {
-          JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(limit);
-          TestStruct.Builder builder = TestStruct.newBuilder();
-          parser.merge(input, builder);
-        } catch (InvalidProtocolBufferException e) {
-          if (e.getMessage().contains("recursion")) {
-            concreteFailed = true;
-          } else {
-            throw e; // unexpected error
+        for (String input :
+            ImmutableList.of(createNestedStructJson(depth), createNestedListValueJson(depth))) {
+          // Test Concrete
+          boolean concreteFailed = false;
+          try {
+            JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(limit);
+            TestStruct.Builder builder = TestStruct.newBuilder();
+            parser.merge(input, builder);
+          } catch (InvalidProtocolBufferException e) {
+            if (e.getMessage().contains("recursion")) {
+              concreteFailed = true;
+            } else {
+              throw e; // unexpected error
+            }
           }
-        }
 
-        // Test Reflective (using DynamicMessage)
-        boolean reflectiveFailed = false;
-        try {
-          JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(limit);
-          DynamicMessage.Builder builder = DynamicMessage.newBuilder(TestStruct.getDescriptor());
-          parser.merge(input, builder);
-        } catch (InvalidProtocolBufferException e) {
-          if (e.getMessage().contains("recursion")) {
-            reflectiveFailed = true;
-          } else {
-            throw e; // unexpected error
+          // Test Reflective (using DynamicMessage)
+          boolean reflectiveFailed = false;
+          try {
+            JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(limit);
+            DynamicMessage.Builder builder = DynamicMessage.newBuilder(TestStruct.getDescriptor());
+            parser.merge(input, builder);
+          } catch (InvalidProtocolBufferException e) {
+            if (e.getMessage().contains("recursion")) {
+              reflectiveFailed = true;
+            } else {
+              throw e; // unexpected error
+            }
           }
-        }
 
-        assertWithMessage(
-                "Consistency failed for limit="
-                    + limit
-                    + ", depth="
-                    + depth
-                    + ". Concrete failed: "
-                    + concreteFailed
-                    + ", Reflective failed: "
-                    + reflectiveFailed)
-            .that(concreteFailed)
-            .isEqualTo(reflectiveFailed);
+          assertWithMessage(
+                  "Consistency failed for limit=%s, depth=%s, input=%s. Concrete failed: %s,"
+                      + " Reflective failed: %s",
+                  limit, depth, input, concreteFailed, reflectiveFailed)
+              .that(concreteFailed)
+              .isEqualTo(reflectiveFailed);
+        }
       }
     }
+  }
+
+  private String createNestedListValueJson(int depth) {
+    // depth 1: {"listValue": [1]}
+    // depth 2: {"listValue": [[1]]}
+    // depth 3: {"listValue": [[[1]]]}
+    StringBuilder sb = new StringBuilder("{\"listValue\": ");
+    for (int i = 0; i < depth; i++) {
+      sb.append('[');
+    }
+    sb.append('1');
+    for (int i = 0; i < depth; i++) {
+      sb.append(']');
+    }
+    sb.append('}');
+    return sb.toString();
   }
 
   private String createNestedStructJson(int depth) {
@@ -2461,6 +2692,125 @@ public class JsonFormatTest {
     }
   }
 
+  @Test
+  public void testForgedValueDoesNotOverflowStack() throws Exception {
+    FileDescriptor file =
+        FileDescriptor.buildFrom(
+            FileDescriptorProto.newBuilder()
+                .setName("forged_value.proto")
+                .setPackage("google.protobuf")
+                .setSyntax("proto3")
+                .addMessageType(
+                    DescriptorProto.newBuilder()
+                        .setName("Value")
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("struct_value")
+                                .setNumber(5)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value"))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("list_value")
+                                .setNumber(6)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value")))
+                .build(),
+            new FileDescriptor[0]);
+    Descriptor forgedValue = file.findMessageTypeByName("Value");
+    JsonFormat.Parser parser = JsonFormat.parser();
+
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> parser.merge("{}", DynamicMessage.newBuilder(forgedValue)));
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> parser.merge("[]", DynamicMessage.newBuilder(forgedValue)));
+  }
+
+  @Test
+  public void testForgedValueWithFieldsAndValuesRespectsRecursionLimit() throws Exception {
+    FileDescriptor file =
+        FileDescriptor.buildFrom(
+            FileDescriptorProto.newBuilder()
+                .setName("forged_value_with_containers.proto")
+                .setPackage("google.protobuf")
+                .setSyntax("proto3")
+                .addMessageType(
+                    DescriptorProto.newBuilder()
+                        .setName("Value")
+                        .addNestedType(
+                            DescriptorProto.newBuilder()
+                                .setName("FieldsEntry")
+                                .setOptions(MessageOptions.newBuilder().setMapEntry(true))
+                                .addField(
+                                    FieldDescriptorProto.newBuilder()
+                                        .setName("key")
+                                        .setNumber(1)
+                                        .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                        .setType(FieldDescriptorProto.Type.TYPE_STRING))
+                                .addField(
+                                    FieldDescriptorProto.newBuilder()
+                                        .setName("value")
+                                        .setNumber(2)
+                                        .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                        .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                        .setTypeName(".google.protobuf.Value")))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("fields")
+                                .setNumber(1)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value.FieldsEntry"))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("values")
+                                .setNumber(2)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value"))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("struct_value")
+                                .setNumber(5)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value"))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("list_value")
+                                .setNumber(6)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value")))
+                .build(),
+            new FileDescriptor[0]);
+    Descriptor forgedValue = file.findMessageTypeByName("Value");
+    JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(3);
+
+    parser.merge("{}", DynamicMessage.newBuilder(forgedValue));
+    parser.merge("[]", DynamicMessage.newBuilder(forgedValue));
+    parser.merge("{\"a\":{\"b\":{\"c\":{}}}}", DynamicMessage.newBuilder(forgedValue));
+    parser.merge("[[[[]]]]", DynamicMessage.newBuilder(forgedValue));
+
+    InvalidProtocolBufferException structError =
+        assertThrows(
+            InvalidProtocolBufferException.class,
+            () ->
+                parser.merge(
+                    "{\"a\":{\"b\":{\"c\":{\"d\":{}}}}}", DynamicMessage.newBuilder(forgedValue)));
+    assertThat(structError).hasMessageThat().contains("recursion");
+
+    InvalidProtocolBufferException listError =
+        assertThrows(
+            InvalidProtocolBufferException.class,
+            () -> parser.merge("[[[[[]]]]]", DynamicMessage.newBuilder(forgedValue)));
+    assertThat(listError).hasMessageThat().contains("recursion");
+  }
+
   // Test that we are not leaking out JSON exceptions.
   @Test
   public void testJsonException_forwardsIOException() throws Exception {
@@ -2581,5 +2931,340 @@ public class JsonFormatTest {
         TestAllTypes.newBuilder().setOptionalFloat(-0.0f).setOptionalDouble(-0.0).build();
     assertThat(JsonFormat.printer().print(message))
         .isEqualTo("{\n  \"optionalFloat\": -0.0,\n  \"optionalDouble\": -0.0\n}");
+  }
+
+  @Test
+  public void testGsonLenientUnquotedStringKeys() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson("{optionalString: \"hello\"}", builder);
+    assertThat(builder.getOptionalString()).isEqualTo("hello");
+  }
+
+  @Test
+  public void testGsonLenientUnquotedStringValues() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson("{\"optionalString\": hello}", builder);
+    assertThat(builder.getOptionalString()).isEqualTo("hello");
+  }
+
+  @Test
+  public void testGsonLenientUnquotedKeyAndValue() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson("{optionalString: hello}", builder);
+    assertThat(builder.getOptionalString()).isEqualTo("hello");
+  }
+
+  @Test
+  public void testGsonLenientUnquotedValueStripsWhitespace() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson("{\"optionalString\":   hello   }", builder);
+    assertThat(builder.getOptionalString()).isEqualTo("hello");
+  }
+
+  @Test
+  public void testGsonLenientUnquotedKeyStripsWhitespace() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson("{   optionalString   : \"hello\"}", builder);
+    assertThat(builder.getOptionalString()).isEqualTo("hello");
+  }
+
+  @Test
+  public void testGsonLenientUnquotedKeyWithWhitespaceInMiddleFails() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    try {
+      mergeFromJson("{optional String: \"hello\"}", builder);
+      assertWithMessage("Exception is expected.").fail();
+    } catch (InvalidProtocolBufferException e) {
+      // Expected: unquoted keys cannot contain whitespace in the middle.
+    }
+  }
+
+  @Test
+  public void testGsonLenientSingleQuotedKeys() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson("{'optionalString': \"hello\"}", builder);
+    assertThat(builder.getOptionalString()).isEqualTo("hello");
+  }
+
+  @Test
+  public void testGsonLenientSingleQuotedValues() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson("{\"optionalString\": 'hello'}", builder);
+    assertThat(builder.getOptionalString()).isEqualTo("hello");
+  }
+
+  @Test
+  public void testGsonLenientSingleQuotedKeyAndValue() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson("{'optionalString': 'hello'}", builder);
+    assertThat(builder.getOptionalString()).isEqualTo("hello");
+  }
+
+  @Test
+  public void testGsonLenientLineComment() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson("{\n" + "  // this is a comment\n" + "  \"optionalInt32\": 123\n" + "}", builder);
+    assertThat(builder.getOptionalInt32()).isEqualTo(123);
+  }
+
+  @Test
+  public void testGsonLenientBlockComment() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson(
+        "{\n" + "  /* this is a\n" + "     block comment */\n" + "  \"optionalInt32\": 123\n" + "}",
+        builder);
+    assertThat(builder.getOptionalInt32()).isEqualTo(123);
+  }
+
+  @Test
+  public void testGsonLenientHashComment() throws Exception {
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    mergeFromJson(
+        "{\n" + "  # this is a hash comment\n" + "  \"optionalInt32\": 123\n" + "}", builder);
+    assertThat(builder.getOptionalInt32()).isEqualTo(123);
+  }
+
+  @Test
+  public void testHtmlEscapeAllGsonCharacters() throws Exception {
+    // Gson HTML-escapes these characters by default: < > & = '
+    TestAllTypes message =
+        TestAllTypes.newBuilder().setOptionalString("<tag>&amp='value'</tag>").build();
+    String json = toJsonString(message);
+    assertThat(json).contains("\\u003c"); // <
+    assertThat(json).contains("\\u003e"); // >
+    assertThat(json).contains("\\u0026"); // &
+    assertThat(json).contains("\\u003d"); // =
+    assertThat(json).contains("\\u0027"); // '
+    assertThat(json).doesNotContain("<");
+    assertThat(json).doesNotContain(">");
+    assertThat(json).doesNotContain("&");
+    assertThat(json).doesNotContain("=");
+
+    TestAllTypes.Builder builder = TestAllTypes.newBuilder();
+    JsonFormat.parser().merge(json, builder);
+    assertThat(builder.getOptionalString()).isEqualTo("<tag>&amp='value'</tag>");
+  }
+
+  @Test
+  public void testGsonLenientMapWithUnquotedStringKeys() throws Exception {
+    TestMap.Builder builder = TestMap.newBuilder();
+    mergeFromJson("{\"stringToInt32Map\": {foo: 10, bar: 20, baz: 30}}", builder);
+    assertThat(builder.getStringToInt32MapMap()).containsEntry("foo", 10);
+    assertThat(builder.getStringToInt32MapMap()).containsEntry("bar", 20);
+    assertThat(builder.getStringToInt32MapMap()).containsEntry("baz", 30);
+    assertThat(builder.getStringToInt32MapMap()).hasSize(3);
+  }
+
+  @Test
+  public void testGsonLenientMapWithUnquotedNumericKeys() throws Exception {
+    TestMap.Builder builder = TestMap.newBuilder();
+    mergeFromJson("{\"int32ToStringMap\": {1: \"foo\", 2: \"bar\", 3: \"baz\"}}", builder);
+    assertThat(builder.getInt32ToStringMapMap()).containsEntry(1, "foo");
+    assertThat(builder.getInt32ToStringMapMap()).containsEntry(2, "bar");
+    assertThat(builder.getInt32ToStringMapMap()).containsEntry(3, "baz");
+    assertThat(builder.getInt32ToStringMapMap()).hasSize(3);
+  }
+
+  @Test
+  public void gorgetDefaultSerialization() throws Exception {
+    Knight msg = Knight.newBuilder().setArmor(Armor.ARMOR_GORGET).build();
+    assertThat(msg.getArmor()).isEqualTo(Armor.ARMOR_GORGET);
+
+    String jsonRes = JsonFormat.printer().omittingInsignificantWhitespace().print(msg);
+
+    assertThat(jsonRes).isEqualTo("{\"armor\":\"ARMOR_GORGET\"}");
+  }
+
+  @Test
+  public void greatHelmSerialization() throws Exception {
+    Knight msg = Knight.newBuilder().setArmor(Armor.ARMOR_GREAT_HELM).build();
+    assertThat(msg.getArmor()).isEqualTo(Armor.ARMOR_GREAT_HELM);
+
+    String jsonRes = JsonFormat.printer().omittingInsignificantWhitespace().print(msg);
+
+    assertThat(jsonRes).isEqualTo("{\"armor\":\"gr8 helm\"}");
+  }
+
+  @Test
+  public void gauntletSerialization() throws Exception {
+    Knight msg = Knight.newBuilder().setArmor(Armor.ARMOR_GAUNTLET).build();
+    assertThat(msg.getArmor()).isEqualTo(Armor.ARMOR_GAUNTLET);
+
+    String jsonRes = JsonFormat.printer().omittingInsignificantWhitespace().print(msg);
+
+    assertThat(jsonRes).isEqualTo("{\"armor\":\"a\\\"b\"}");
+  }
+
+  @Test
+  public void doubleQuoteEnumSerialization() throws Exception {
+    Knight msg = Knight.newBuilder().setArmor(Armor.ARMOR_PLATE).build();
+    assertThat(msg.getArmor()).isEqualTo(Armor.ARMOR_PLATE);
+
+    String jsonRes = JsonFormat.printer().omittingInsignificantWhitespace().print(msg);
+
+    assertThat(jsonRes).isEqualTo("{\"armor\":\"\\\"plate\\\"\"}");
+  }
+
+  @Test
+  public void coifEmptySerialization() throws Exception {
+    Knight msg = Knight.newBuilder().setArmor(Armor.ARMOR_COIF).build();
+    assertThat(msg.getArmor()).isEqualTo(Armor.ARMOR_COIF);
+
+    String jsonRes = JsonFormat.printer().omittingInsignificantWhitespace().print(msg);
+
+    assertThat(jsonRes).isEqualTo("{\"armor\":\"\"}");
+  }
+
+  @Test
+  public void helmetEmptyOptionSerialization() throws Exception {
+    Knight msg = Knight.newBuilder().setHelmet(Helmet.HELMET_GOBLIN).build();
+    assertThat(msg.getHelmet()).isEqualTo(Helmet.HELMET_GOBLIN);
+
+    String jsonRes = JsonFormat.printer().omittingInsignificantWhitespace().print(msg);
+
+    assertThat(jsonRes).isEqualTo("{\"helmet\":\"HELMET_GOBLIN\"}");
+  }
+
+  @Test
+  public void pauldronEscapingSerialization() throws Exception {
+    Knight msg = Knight.newBuilder().setArmor(Armor.ARMOR_PAULDRON).build();
+    assertThat(msg.getArmor()).isEqualTo(Armor.ARMOR_PAULDRON);
+
+    String jsonRes = JsonFormat.printer().omittingInsignificantWhitespace().print(msg);
+
+    assertThat(jsonRes).isEqualTo("{\"armor\":\"p\\taul\\ndron\"}");
+  }
+
+  @Test
+  public void hachiMaiDoSerialization() throws Exception {
+    Knight msg = Knight.newBuilder().setArmor(Armor.ARMOR_HACHI_MAI_DO).build();
+    assertThat(msg.getArmor()).isEqualTo(Armor.ARMOR_HACHI_MAI_DO);
+
+    String jsonRes = JsonFormat.printer().omittingInsignificantWhitespace().print(msg);
+
+    assertThat(jsonRes).isEqualTo("{\"armor\":\"8\"}");
+  }
+
+  @Test
+  public void greatHelmIntOverride() throws Exception {
+    Knight msg = Knight.newBuilder().setArmor(Armor.ARMOR_GREAT_HELM).build();
+
+    String jsonRes =
+        JsonFormat.printer().omittingInsignificantWhitespace().printingEnumsAsInts().print(msg);
+
+    // Integer overrides always win.
+    assertThat(jsonRes).isEqualTo("{\"armor\":1}");
+  }
+
+  // --- Parser Tests ---
+
+  @Test
+  public void greatHelmParsing() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"armor\":\"gr8 helm\"}", builder);
+    assertThat(builder.getArmor()).isEqualTo(Armor.ARMOR_GREAT_HELM);
+  }
+
+  @Test
+  public void greatHelmRawNameParsing() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"armor\":\"ARMOR_GREAT_HELM\"}", builder);
+    assertThat(builder.getArmor()).isEqualTo(Armor.ARMOR_GREAT_HELM);
+  }
+
+  @Test
+  public void gauntletParsing() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"armor\":\"a\\\"b\"}", builder);
+    assertThat(builder.getArmor()).isEqualTo(Armor.ARMOR_GAUNTLET);
+  }
+
+  @Test
+  public void doubleQuoteEnumParsing() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"armor\":\"\\\"plate\\\"\"}", builder);
+    assertThat(builder.getArmor()).isEqualTo(Armor.ARMOR_PLATE);
+  }
+
+  @Test
+  public void coifEmptyParsing() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"armor\":\"\"}", builder);
+    assertThat(builder.getArmor()).isEqualTo(Armor.ARMOR_COIF);
+  }
+
+  @Test
+  public void helmetEmptyOptionParsing() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"helmet\":\"HELMET_GOBLIN\"}", builder);
+    assertThat(builder.getHelmet()).isEqualTo(Helmet.HELMET_GOBLIN);
+  }
+
+  @Test
+  public void helmetEmptyStringParsingFails() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> JsonFormat.parser().merge("{\"helmet\":\"\"}", builder));
+  }
+
+  @Test
+  public void pauldronEscapingParsing() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"armor\":\"p\\taul\\ndron\"}", builder);
+    assertThat(builder.getArmor()).isEqualTo(Armor.ARMOR_PAULDRON);
+  }
+
+  @Test
+  public void hachiMaiDoParsing() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"armor\":\"8\"}", builder);
+    assertThat(builder.getArmor()).isEqualTo(Armor.ARMOR_HACHI_MAI_DO);
+  }
+
+  @Test
+  public void hachiMaiDoIntParsing() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"armor\":8}", builder);
+    assertThat(builder.getArmor()).isEqualTo(Armor.ARMOR_HACHI_MAI_DO);
+  }
+
+  @Test
+  public void parseCustomStringTrue() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    JsonFormat.parser().merge("{\"armor\":\"true\"}", builder);
+    assertThat(builder.getArmor()).isEqualTo(Armor.ARMOR_SHIELD);
+  }
+
+  @Test
+  public void parseCustomStringSingleElementArrayFails() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> JsonFormat.parser().merge("{\"armor\":[\"gr8 helm\"]}", builder));
+  }
+
+  @Test
+  public void parseCustomStringTrueAsBooleanFails() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> JsonFormat.parser().merge("{\"armor\":true}", builder));
+  }
+
+  @Test
+  public void caseInsensitiveGauntletParsingFails() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> JsonFormat.parser().merge("{\"armor\":\"A\\\"b\"}", builder));
+  }
+
+  @Test
+  public void caseInsensitiveGauntletRawNameParsingFails() throws Exception {
+    Knight.Builder builder = Knight.newBuilder();
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> JsonFormat.parser().merge("{\"armor\":\"armor_GAUNtlet\"}", builder));
   }
 }

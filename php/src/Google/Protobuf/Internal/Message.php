@@ -416,7 +416,7 @@ class Message
             case GPBType::MESSAGE:
                 if ($field->isMap()) {
                     $value = new MapEntry($field->getMessageType());
-                } else {
+                } elseif (is_null($value)) {
                     $klass = $field->getMessageType()->getClass();
                     $value = new $klass;
                 }
@@ -500,6 +500,12 @@ class Message
             $this->skipField($input, $tag);
             return;
         } elseif ($value_format === GPBWire::NORMAL_FORMAT) {
+            if ($field->getType() === GPBType::MESSAGE &&
+                !$field->isRepeated() &&
+                $this->existField($field)) {
+                $getter = $field->getGetter();
+                $value = $this->$getter();
+            }
             self::parseFieldFromStreamNoTag($input, $field, $value);
         } elseif ($value_format === GPBWire::PACKED_FORMAT) {
             $length = 0;
@@ -754,12 +760,14 @@ class Message
      * specified message.
      *
      * @param string $data Binary protobuf data.
+     * @param int $recursion_limit Maximum message nesting depth allowed while
+     *     parsing. Defaults to 100.
      * @return null
      * @throws \Exception Invalid data.
      */
-    public function mergeFromString($data)
+    public function mergeFromString($data, $recursion_limit = CodedInputStream::DEFAULT_RECURSION_LIMIT)
     {
-        $input = new CodedInputStream($data);
+        $input = new CodedInputStream($data, $recursion_limit);
         $this->parseFromStream($input);
     }
 
@@ -863,9 +871,10 @@ class Message
                 if (is_integer($value)) {
                     return $value;
                 }
-                $enum_value = $field->getEnumType()->getValueByName($value);
-                if (!is_null($enum_value)) {
-                    return $enum_value->getNumber();
+                $enum_desc = $field->getEnumType();
+                $enum_value_desc = $enum_desc->getValueByJsonName($value);
+                if (!is_null($enum_value_desc)) {
+                    return $enum_value_desc->getNumber();
                 } else if ($ignore_unknown) {
                     return $this->defaultValue($field);
                 } else {
@@ -929,6 +938,10 @@ class Message
                 }
                 if ($value === "NaN") {
                     return NAN;
+                }
+                if (!is_numeric($value)) {
+                    throw new GPBDecodeException(
+                        "Invalid data type for float field");
                 }
                 return $value;
             case GPBType::INT32:
@@ -1270,7 +1283,7 @@ class Message
                     if ($value_field->getType() == GPBType::ENUM &&
                         is_string($tmp_value) &&
                         is_null(
-                          $value_field->getEnumType()->getValueByName($tmp_value)
+                          $value_field->getEnumType()->getValueByJsonName($tmp_value)
                         ) &&
                         $ignore_unknown) {
                         continue;
@@ -1281,6 +1294,10 @@ class Message
             } else if ($field->isRepeated()) {
                 if (is_null($value)) {
                     continue;
+                }
+                if (!is_array($value)) {
+                    throw new GPBDecodeException(
+                        "Invalid data type for repeated field");
                 }
                 foreach ($value as $tmp) {
                     if (is_null($tmp)) {
@@ -1296,7 +1313,7 @@ class Message
                     // ignored if ignore_unknown is set.
                     if ($field->getType() == GPBType::ENUM &&
                         is_string($tmp) &&
-                        is_null($field->getEnumType()->getValueByName($tmp)) &&
+                        is_null($field->getEnumType()->getValueByJsonName($tmp)) &&
                         $ignore_unknown) {
                         continue;
                     }
@@ -1450,12 +1467,23 @@ class Message
     /**
      * @ignore
      */
-    private function serializeFieldToJsonStream(&$output, $field)
+    private function serializeFieldToJsonStream(&$output, $field, $depth = 0)
     {
         $getter = $field->getGetter();
         $values = $this->$getter();
         return GPBJsonWire::serializeFieldToStream(
-            $values, $field, $output, !GPBUtil::hasSpecialJsonMapping($this));
+            $values, $field, $output, !GPBUtil::hasSpecialJsonMapping($this), $depth);
+    }
+
+    /**
+     * @ignore
+     */
+    private static function checkJsonRecursionDepth($depth)
+    {
+        if ($depth >= CodedInputStream::DEFAULT_RECURSION_LIMIT) {
+            throw new \Exception(
+                "Error occurred during JSON serialization: Max depth exceeded");
+        }
     }
 
     /**
@@ -1476,10 +1504,12 @@ class Message
     /**
      * @ignore
      */
-    public function serializeToJsonStream(&$output)
+    public function serializeToJsonStream(&$output, $depth = 0)
     {
         $options = $output->getOptions();
         if (is_a($this, 'Google\Protobuf\Any')) {
+            self::checkJsonRecursionDepth($depth);
+            $next_depth = $depth + 1;
             $output->writeRaw("{", 1);
             $type_field = $this->desc->getFieldByNumber(1);
             $value_msg = $this->unpack();
@@ -1493,13 +1523,14 @@ class Message
             // Serialize value
             if (GPBUtil::hasSpecialJsonMapping($value_msg)) {
                 $output->writeRaw(",\"value\":", 9);
-                $value_msg->serializeToJsonStream($output);
+                $value_msg->serializeToJsonStream($output, $next_depth);
             } else {
                 $value_fields = $value_msg->desc->getField();
                 foreach ($value_fields as $field) {
                     if ($value_msg->existField($field, $options)) {
                         $output->writeRaw(",", 1);
-                        if (!$value_msg->serializeFieldToJsonStream($output, $field)) {
+                        if (!$value_msg->serializeFieldToJsonStream(
+                            $output, $field, $next_depth)) {
                             return false;
                         }
                     }
@@ -1508,10 +1539,8 @@ class Message
 
             $output->writeRaw("}", 1);
         } elseif (is_a($this, 'Google\Protobuf\FieldMask')) {
-            $field_mask = GPBUtil::formatFieldMask($this);
-            $output->writeRaw("\"", 1);
-            $output->writeRaw($field_mask, strlen($field_mask));
-            $output->writeRaw("\"", 1);
+            $field_mask_json = json_encode(GPBUtil::formatFieldMask($this));
+            $output->writeRaw($field_mask_json, strlen($field_mask_json));
         } elseif (is_a($this, 'Google\Protobuf\Duration')) {
             $duration = GPBUtil::formatDuration($this) . "s";
             $output->writeRaw("\"", 1);
@@ -1522,25 +1551,30 @@ class Message
             $timestamp = json_encode($timestamp);
             $output->writeRaw($timestamp, strlen($timestamp));
         } elseif (get_class($this) === 'Google\Protobuf\ListValue') {
+            self::checkJsonRecursionDepth($depth);
             $field = $this->desc->getField()[1];
             if (!$this->existField($field, $options)) {
                 $output->writeRaw("[]", 2);
             } else {
-                if (!$this->serializeFieldToJsonStream($output, $field)) {
+                if (!$this->serializeFieldToJsonStream($output, $field, $depth + 1)) {
                     return false;
                 }
             }
         } elseif (get_class($this) === 'Google\Protobuf\Struct') {
+            self::checkJsonRecursionDepth($depth);
             $field = $this->desc->getField()[1];
             if (!$this->existField($field, $options)) {
                 $output->writeRaw("{}", 2);
             } else {
-                if (!$this->serializeFieldToJsonStream($output, $field)) {
+                if (!$this->serializeFieldToJsonStream($output, $field, $depth + 1)) {
                     return false;
                 }
             }
         } else {
+            $next_depth = $depth;
             if (!GPBUtil::hasSpecialJsonMapping($this)) {
+                self::checkJsonRecursionDepth($depth);
+                $next_depth = $depth + 1;
                 $output->writeRaw("{", 1);
             }
             $fields = $this->desc->getField();
@@ -1553,7 +1587,7 @@ class Message
                     } else {
                         $output->writeRaw(",", 1);
                     }
-                    if (!$this->serializeFieldToJsonStream($output, $field)) {
+                    if (!$this->serializeFieldToJsonStream($output, $field, $next_depth)) {
                         return false;
                     }
                 }
@@ -1567,9 +1601,15 @@ class Message
 
     /**
      * Serialize the message to string.
+     * @param int $recursion_limit Accepted for API parity with the C extension
+     *     (and with mergeFromString). The pure-PHP encoder (CodedOutputStream)
+     *     does not enforce a recursion-depth guard, so this argument has no
+     *     effect here and deep messages always serialize successfully. The C
+     *     extension does enforce it and throws "Max nesting exceeded" past the
+     *     limit. Defaults to 100.
      * @return string Serialized binary protobuf data.
      */
-    public function serializeToString()
+    public function serializeToString($recursion_limit = CodedInputStream::DEFAULT_RECURSION_LIMIT)
     {
         $output = new CodedOutputStream($this->byteSize());
         $this->serializeToStream($output);
@@ -1704,7 +1744,7 @@ class Message
     /**
      * @ignore
      */
-    private function fieldDataOnlyJsonByteSize($field, $value, $options = 0)
+    private function fieldDataOnlyJsonByteSize($field, $value, $options = 0, $depth = 0)
     {
         $size = 0;
 
@@ -1766,8 +1806,11 @@ class Message
                 } else {
                     $enum_value_desc = $enum_desc->getValueByNumber($value);
                     if (!is_null($enum_value_desc)) {
-                        $size += 2;  // size for ""
-                        $size += strlen($enum_value_desc->getName());
+                        $name = GPBJsonWire::formatEnumValueName($enum_value_desc);
+                        $encoded = json_encode(
+                            $name,
+                            JSON_UNESCAPED_UNICODE);
+                        $size += strlen($encoded);
                     } else {
                         $str_value = strval($value);
                         $size += strlen($str_value);
@@ -1796,7 +1839,7 @@ class Message
                 $size += 2;  // size for \"\"
                 break;
             case GPBType::MESSAGE:
-                $size += $value->jsonByteSize($options);
+                $size += $value->jsonByteSize($options, $depth);
                 break;
 #             case GPBType::GROUP:
 #                 // TODO: Add support.
@@ -1874,7 +1917,7 @@ class Message
     /**
      * @ignore
      */
-    private function fieldJsonByteSize($field, $options = 0)
+    private function fieldJsonByteSize($field, $options = 0, $depth = 0)
     {
         $size = 0;
 
@@ -1914,8 +1957,8 @@ class Message
                         if ($additional_quote) {
                             $size += 2;  // size for ""
                         }
-                        $size += $this->fieldDataOnlyJsonByteSize($key_field, $key, $options);
-                        $size += $this->fieldDataOnlyJsonByteSize($value_field, $value, $options);
+                        $size += $this->fieldDataOnlyJsonByteSize($key_field, $key, $options, $depth);
+                        $size += $this->fieldDataOnlyJsonByteSize($value_field, $value, $options, $depth);
                         $size += 1;  // size for :
                     }
                 }
@@ -1938,7 +1981,7 @@ class Message
                     $size += $count - 1;                     // size for commas
                     $getter = $field->getGetter();
                     foreach ($values as $value) {
-                        $size += $this->fieldDataOnlyJsonByteSize($field, $value, $options);
+                        $size += $this->fieldDataOnlyJsonByteSize($field, $value, $options, $depth);
                     }
                 }
             }
@@ -1953,7 +1996,7 @@ class Message
             }
             $getter = $field->getGetter();
             $value = $this->$getter();
-            $size += $this->fieldDataOnlyJsonByteSize($field, $value, $options);
+            $size += $this->fieldDataOnlyJsonByteSize($field, $value, $options, $depth);
         }
         return $size;
     }
@@ -2002,10 +2045,32 @@ class Message
     /**
      * @ignore
      */
-    public function jsonByteSize($options = 0)
+    private function fieldsJsonByteSize($options = 0, $depth = 0)
+    {
+        $size = 0;
+        $fields = $this->desc->getField();
+        $count = 0;
+        foreach ($fields as $field) {
+            $field_size = $this->fieldJsonByteSize($field, $options, $depth);
+            $size += $field_size;
+            if ($field_size != 0) {
+                $count++;
+            }
+        }
+        // size for comma
+        $size += $count > 0 ? ($count - 1) : 0;
+        return $size;
+    }
+
+    /**
+     * @ignore
+     */
+    public function jsonByteSize($options = 0, $depth = 0)
     {
         $size = 0;
         if (is_a($this, 'Google\Protobuf\Any')) {
+            self::checkJsonRecursionDepth($depth);
+            $next_depth = $depth + 1;
             // Size for "{}".
             $size += 2;
 
@@ -2019,18 +2084,17 @@ class Message
             if (GPBUtil::hasSpecialJsonMapping($value_msg)) {
                 // Size for "\",value\":".
                 $size += 9;
-                $size += $value_msg->jsonByteSize($options);
+                $size += $value_msg->jsonByteSize($options, $next_depth);
             } else {
-                $value_size = $value_msg->jsonByteSize($options);
-                // size === 2 it's empty message {} which is not serialized inside any
-                if ($value_size !== 2) {
-                    // Size for value. +1 for comma, -2 for "{}".
-                    $size += $value_size -1;
+                $value_size = $value_msg->fieldsJsonByteSize($options, $next_depth);
+                if ($value_size !== 0) {
+                    // Size for value. +1 for comma.
+                    $size += $value_size + 1;
                 }
             }
         } elseif (get_class($this) === 'Google\Protobuf\FieldMask') {
-            $field_mask = GPBUtil::formatFieldMask($this);
-            $size += strlen($field_mask) + 2;  // 2 for ""
+            $field_mask_json = json_encode(GPBUtil::formatFieldMask($this));
+            $size += strlen($field_mask_json);
         } elseif (get_class($this) === 'Google\Protobuf\Duration') {
             $duration = GPBUtil::formatDuration($this) . "s";
             $size += strlen($duration) + 2;  // 2 for ""
@@ -2039,40 +2103,35 @@ class Message
             $timestamp = json_encode($timestamp);
             $size += strlen($timestamp);
         } elseif (get_class($this) === 'Google\Protobuf\ListValue') {
+            self::checkJsonRecursionDepth($depth);
             $field = $this->desc->getField()[1];
             if ($this->existField($field, $options)) {
-                $field_size = $this->fieldJsonByteSize($field, $options);
+                $field_size = $this->fieldJsonByteSize($field, $options, $depth + 1);
                 $size += $field_size;
             } else {
                 // Size for "[]".
                 $size += 2;
             }
         } elseif (get_class($this) === 'Google\Protobuf\Struct') {
+            self::checkJsonRecursionDepth($depth);
             $field = $this->desc->getField()[1];
             if ($this->existField($field, $options)) {
-                $field_size = $this->fieldJsonByteSize($field, $options);
+                $field_size = $this->fieldJsonByteSize($field, $options, $depth + 1);
                 $size += $field_size;
             } else {
                 // Size for "{}".
                 $size += 2;
             }
         } else {
+            $next_depth = $depth;
             if (!GPBUtil::hasSpecialJsonMapping($this)) {
+                self::checkJsonRecursionDepth($depth);
+                $next_depth = $depth + 1;
                 // Size for "{}".
                 $size += 2;
             }
 
-            $fields = $this->desc->getField();
-            $count = 0;
-            foreach ($fields as $field) {
-                $field_size = $this->fieldJsonByteSize($field, $options);
-                $size += $field_size;
-                if ($field_size != 0) {
-                  $count++;
-                }
-            }
-            // size for comma
-            $size += $count > 0 ? ($count - 1) : 0;
+            $size += $this->fieldsJsonByteSize($options, $next_depth);
         }
         return $size;
     }

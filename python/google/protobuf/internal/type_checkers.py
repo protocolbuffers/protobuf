@@ -95,6 +95,11 @@ class TypeChecker(object):
     The returned value might have been normalized to another type.
     """
     if not isinstance(proposed_value, self._acceptable_types):
+      if bytes in self._acceptable_types:
+        if isinstance(proposed_value, memoryview):
+          if not (proposed_value.itemsize == 1 and proposed_value.c_contiguous):
+            raise ValueError('Buffer must be 1-byte contiguous')
+          return proposed_value.tobytes()
       message = '%.1024r has type %s, but expected one of: %s' % (
           proposed_value,
           type(proposed_value),
@@ -121,8 +126,8 @@ class BoolValueChecker(object):
     if not hasattr(proposed_value, '__index__'):
       # Under NumPy 2.3, numpy.bool does not have an __index__ method.
       if (
-          type(proposed_value).__module__ == 'numpy'
-          and type(proposed_value).__name__ == 'bool'
+          getattr(type(proposed_value), '__module__', None) == 'numpy'
+          and getattr(type(proposed_value), '__name__', None) == 'bool'
       ):
         return bool(proposed_value)
       message = '%.1024r has type %s, but expected one of: %s' % (
@@ -133,8 +138,8 @@ class BoolValueChecker(object):
       raise TypeError(message)
 
     if (
-        type(proposed_value).__module__ == 'numpy'
-        and type(proposed_value).__name__ == 'ndarray'
+        getattr(type(proposed_value), '__module__', None) == 'numpy'
+        and getattr(type(proposed_value), '__name__', None) == 'ndarray'
     ):
       message = '%.1024r has type %s, but expected one of: %s' % (
           proposed_value,
@@ -166,8 +171,8 @@ class IntValueChecker(object):
       raise TypeError(message)
 
     if not hasattr(proposed_value, '__index__') or (
-        type(proposed_value).__module__ == 'numpy'
-        and type(proposed_value).__name__ == 'ndarray'
+        getattr(type(proposed_value), '__module__', None) == 'numpy'
+        and getattr(type(proposed_value), '__name__', None) == 'ndarray'
     ):
       message = '%.1024r has type %s, but expected one of: %s' % (
           proposed_value,
@@ -227,12 +232,28 @@ class UnicodeValueChecker(object):
 
   def CheckValue(self, proposed_value):
     if not isinstance(proposed_value, (bytes, str)):
-      message = '%.1024r has type %s, but expected one of: %s' % (
-          proposed_value,
-          type(proposed_value),
-          (bytes, str),
-      )
-      raise TypeError(message)
+      if not isinstance(proposed_value, memoryview):
+        message = '%.1024r has type %s, but expected one of: %s' % (
+            proposed_value,
+            type(proposed_value),
+            (bytes, str),
+        )
+        raise TypeError(message)
+      if not (proposed_value.itemsize == 1 and proposed_value.c_contiguous):
+        raise ValueError(
+            '%.1024r has type %s, but expected a contiguous array of bytes.'
+            % (proposed_value, type(proposed_value))
+        )
+
+      proposed_value = proposed_value.tobytes()
+      try:
+        proposed_value = proposed_value.decode('utf-8')
+      except UnicodeDecodeError:
+        raise ValueError(
+            "%.1024r has type %s, but isn't valid UTF-8 encoding. Non-UTF-8 "
+            'strings must be converted to unicode objects before being added.'
+            % (proposed_value, type(proposed_value))
+        )
 
     # If the value is of type 'bytes' make sure that it is valid UTF-8 data.
     if isinstance(proposed_value, bytes):
@@ -301,8 +322,8 @@ class DoubleValueChecker(object):
         not hasattr(proposed_value, '__float__')
         and not hasattr(proposed_value, '__index__')
     ) or (
-        type(proposed_value).__module__ == 'numpy'
-        and type(proposed_value).__name__ == 'ndarray'
+        getattr(type(proposed_value), '__module__', None) == 'numpy'
+        and getattr(type(proposed_value), '__name__', None) == 'ndarray'
     ):
       message = '%.1024r has type %s, but expected one of: int, float' % (
           proposed_value,

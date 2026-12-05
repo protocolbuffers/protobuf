@@ -13,8 +13,14 @@ pub use arena::Arena;
 mod associated_mini_table;
 pub use associated_mini_table::{AssociatedMiniTable, AssociatedMiniTableEnum};
 
+mod encode_string;
+pub use encode_string::{encode_to_string_with, EncodeError};
+
+mod status;
+pub use status::Status;
+
 mod text;
-pub use text::debug_string;
+pub use text::{debug_string, TextEncodeOptions};
 
 mod message;
 pub use message::MessagePtr;
@@ -30,6 +36,11 @@ extern crate sys;
 #[cfg(not(bzl))]
 #[path = "sys/lib.rs"]
 mod sys;
+
+#[cfg(not(bzl))]
+pub mod json;
+#[cfg(not(bzl))]
+pub mod reflection;
 
 // All sys re-exports below here intended to be burned down.
 pub use sys::base::ctype::CType;
@@ -55,7 +66,7 @@ pub use sys::message::message::{
     upb_Message_SetExtensionBool, upb_Message_SetExtensionDouble, upb_Message_SetExtensionFloat,
     upb_Message_SetExtensionInt32, upb_Message_SetExtensionInt64, upb_Message_SetExtensionMessage,
     upb_Message_SetExtensionString, upb_Message_SetExtensionUInt32, upb_Message_SetExtensionUInt64,
-    upb_Message_WhichOneofFieldNumber, RawMessage,
+    upb_Message_WhichOneofFieldNumber, MergeStatus, RawMessage,
 };
 
 pub use sys::message::message_value::upb_MessageValue;
@@ -66,5 +77,5 @@ pub use sys::mini_table::mini_table::{
     upb_MiniTable, upb_MiniTableEnum, upb_MiniTableEnum_Build, upb_MiniTableExtension,
     upb_MiniTableExtension_Build, upb_MiniTableExtension_SetSubEnum,
     upb_MiniTableExtension_SetSubMessage, upb_MiniTable_Build, upb_MiniTable_Link,
-    upb_MiniTable_SubMessage, upb_Status, RawMiniTable, RawMiniTableEnum, RawMiniTableExtension,
+    upb_MiniTable_SubMessage, RawMiniTable, RawMiniTableEnum, RawMiniTableExtension,
 };

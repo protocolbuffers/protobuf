@@ -88,49 +88,8 @@
   // Proto3 optionals should be just like proto2, zero values also get serialized.
   //
 
-  // Disable clang-format for the macros.
-  // clang-format off
-
-//%PDDM-DEFINE PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(FIELD, ZERO_VALUE, EXPECTED_LEN)
-//%  {  // optional##FIELD
-//%    Message3Optional *msg = [[Message3Optional alloc] init];
-//%    NSData *data = [msg data];
-//%    XCTAssertEqual([data length], 0U);
-//%    msg.optional##FIELD = ZERO_VALUE;
-//%    data = [msg data];
-//%    XCTAssertEqual(data.length, EXPECTED_LEN);
-//%    NSError *err = nil;
-//%    Message3Optional *msg2 = [Message3Optional parseFromData:data error:&err];
-//%    XCTAssertNotNil(msg2);
-//%    XCTAssertNil(err);
-//%    XCTAssertTrue(msg2.hasOptional##FIELD);
-//%    XCTAssertEqualObjects(msg, msg2);
-//%    [msg release];
-//%  }
-//%
-//%PDDM-DEFINE PROTO3_TEST_SERIALIZE_OPTIONAL_FIELDS()
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Int32, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Int64, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Uint32, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Uint64, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Sint32, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Sint64, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Fixed32, 0, 5)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Fixed64, 0, 9)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Sfixed32, 0, 5)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Sfixed64, 0, 9)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Float, 0.0f, 5)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Double, 0.0, 9)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Bool, NO, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(String, @"", 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Bytes, [NSData data], 2)
-//%  //
-//%  // Test doesn't apply to optionalMessage (no groups in proto3).
-//%  //
-//%
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Enum, Message3Optional_Enum_Foo, 3)
-//%PDDM-EXPAND PROTO3_TEST_SERIALIZE_OPTIONAL_FIELDS()
-// This block of code is generated, do not edit it directly.
+  // @@protoc_objc_autogen: Tests/GPBMessageTests+Serialization.m:proto3_serialize_optional_fields
+  // This block of code is generated, do not edit it directly.
 
   {  // optionalInt32
     Message3Optional *msg = [[Message3Optional alloc] init];
@@ -391,10 +350,7 @@
     XCTAssertEqualObjects(msg, msg2);
     [msg release];
   }
-
-//%PDDM-EXPAND-END PROTO3_TEST_SERIALIZE_OPTIONAL_FIELDS()
-
-  // clang-format on
+  // @@protoc_objc_autogen_end
 }
 
 - (void)testProto2UnknownEnumToUnknownField {
@@ -478,75 +434,10 @@
   XCTAssertEqual(orig.oneofE1, UnknownEnumsMyEnumPlusExtra_EExtra);
 }
 
-// Disable clang-format for the macros.
-// clang-format off
-
-//%PDDM-DEFINE TEST_ROUNDTRIP_ONEOF(MESSAGE, FIELD, VALUE)
-//%TEST_ROUNDTRIP_ONEOF_ADV(MESSAGE, FIELD, VALUE, )
-//%PDDM-DEFINE TEST_ROUNDTRIP_ONEOF_ADV(MESSAGE, FIELD, VALUE, EQ_SUFFIX)
-//%  {  // oneof##FIELD
-//%    MESSAGE *orig = [[MESSAGE alloc] init];
-//%    orig.oneof##FIELD = VALUE;
-//%    XCTAssertEqual(orig.oOneOfCase, MESSAGE##_O_OneOfCase_Oneof##FIELD);
-//%    NSData *data = [orig data];
-//%    XCTAssertNotNil(data);
-//%    MESSAGE *msg = [MESSAGE parseFromData:data error:NULL];
-//%    XCTAssertEqual(msg.oOneOfCase, MESSAGE##_O_OneOfCase_Oneof##FIELD);
-//%    XCTAssertEqual##EQ_SUFFIX(msg.oneof##FIELD, VALUE);
-//%    [orig release];
-//%  }
-//%
-//%PDDM-DEFINE TEST_ROUNDTRIP_ONEOFS(SYNTAX, BOOL_NON_DEFAULT)
-//%- (void)testProto##SYNTAX##RoundTripOneof {
-//%
-//%GROUP_INIT##SYNTAX()  Message##SYNTAX *subMessage = [[Message##SYNTAX alloc] init];
-//%  XCTAssertNotNil(subMessage);
-//%  subMessage.optionalInt32 = 666;
-//%
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Int32, 1)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Int64, 2)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Uint32, 3U)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Uint64, 4U)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Sint32, 5)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Sint64, 6)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Fixed32, 7U)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Fixed64, 8U)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Sfixed32, 9)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Sfixed64, 10)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Float, 11.0f)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Double, 12.0)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Bool, BOOL_NON_DEFAULT)
-//%TEST_ROUNDTRIP_ONEOF_ADV(Message##SYNTAX, String, @"foo", Objects)
-//%TEST_ROUNDTRIP_ONEOF_ADV(Message##SYNTAX, Bytes, [@"bar" dataUsingEncoding:NSUTF8StringEncoding], Objects)
-//%GROUP_TEST##SYNTAX()TEST_ROUNDTRIP_ONEOF_ADV(Message##SYNTAX, Message, subMessage, Objects)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Enum, Message##SYNTAX##_Enum_Bar)
-//%GROUP_CLEANUP##SYNTAX()  [subMessage release];
-//%}
-//%
-//%PDDM-DEFINE GROUP_INIT2()
-//%  Message2_OneofGroup *group = [[Message2_OneofGroup alloc] init];
-//%  XCTAssertNotNil(group);
-//%  group.a = 777;
-//%
-//%PDDM-DEFINE GROUP_CLEANUP2()
-//%  [group release];
-//%
-//%PDDM-DEFINE GROUP_TEST2()
-//%TEST_ROUNDTRIP_ONEOF_ADV(Message2, Group, group, Objects)
-//%
-//%PDDM-DEFINE GROUP_INIT3()
-// Empty
-//%PDDM-DEFINE GROUP_CLEANUP3()
-// Empty
-//%PDDM-DEFINE GROUP_TEST3()
-//%  // Not "group" in proto3.
-//%
-//%
-//%PDDM-EXPAND TEST_ROUNDTRIP_ONEOFS(2, NO)
+// @@protoc_objc_autogen: Tests/GPBMessageTests+Serialization.m:roundtrip_oneofs
 // This block of code is generated, do not edit it directly.
 
 - (void)testProto2RoundTripOneof {
-
   Message2_OneofGroup *group = [[Message2_OneofGroup alloc] init];
   XCTAssertNotNil(group);
   group.a = 777;
@@ -774,11 +665,7 @@
   [subMessage release];
 }
 
-//%PDDM-EXPAND TEST_ROUNDTRIP_ONEOFS(3, YES)
-// This block of code is generated, do not edit it directly.
-
 - (void)testProto3RoundTripOneof {
-
   Message3 *subMessage = [[Message3 alloc] init];
   XCTAssertNotNil(subMessage);
   subMessage.optionalInt32 = 666;
@@ -991,10 +878,7 @@
 
   [subMessage release];
 }
-
-//%PDDM-EXPAND-END (2 expansions)
-
-// clang-format on
+// @@protoc_objc_autogen_end
 
 - (void)testPackedUnpackedMessageParsing {
   // packed is optional, a repeated field should parse when packed or unpacked.
@@ -1110,6 +994,7 @@
   TestUnpackedExtensions *extsOrig = [TestUnpackedExtensions message];
   [self setUnpackedFields:fieldsOrig repeatedCount:3];
   [self setUnpackedExtensions:extsOrig repeatedCount:3];
+  XCTAssertEqual([extsOrig serializedSize], [fieldsOrig serializedSize]);
 
   NSData *fieldsData = [fieldsOrig data];
   NSData *extsData = [extsOrig data];
@@ -1396,19 +1281,41 @@
       initWithValidationFunction:Proto2MapEnumPlusExtra_IsValidValue] autorelease];
   [orig.knownMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumFoo forKey:0];
   [orig.unknownMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumExtra forKey:0];
+  orig.knownBoolMapField = [[[GPBBoolEnumDictionary alloc]
+      initWithValidationFunction:Proto2MapEnumPlusExtra_IsValidValue] autorelease];
+  orig.unknownBoolMapField = [[[GPBBoolEnumDictionary alloc]
+      initWithValidationFunction:Proto2MapEnumPlusExtra_IsValidValue] autorelease];
+  [orig.knownBoolMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumFoo forKey:NO];
+  [orig.knownBoolMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumBar forKey:YES];
+  [orig.unknownBoolMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumBaz forKey:NO];
+  [orig.unknownBoolMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumExtra forKey:YES];
 
   NSData *data = [orig data];
   XCTAssertNotNil(data);
+  XCTAssertEqual([orig serializedSize], data.length);
   TestEnumMap *msg1 = [TestEnumMap parseFromData:data error:NULL];
   XCTAssertEqual(msg1.knownMapField.count, 1U);
   int32_t val = -1;
   XCTAssertTrue([msg1.knownMapField getEnum:&val forKey:0]);
   XCTAssertEqual(val, Proto2MapEnum_Proto2MapEnumFoo);
+  XCTAssertEqual(msg1.knownBoolMapField.count, 2U);
+  val = -1;
+  XCTAssertTrue([msg1.knownBoolMapField getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Proto2MapEnum_Proto2MapEnumFoo);
+  val = -1;
+  XCTAssertTrue([msg1.knownBoolMapField getEnum:&val forKey:YES]);
+  XCTAssertEqual(val, Proto2MapEnum_Proto2MapEnumBar);
+  XCTAssertEqual(msg1.unknownBoolMapField.count, 1U);
+  val = -1;
+  XCTAssertTrue([msg1.unknownBoolMapField getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Proto2MapEnum_Proto2MapEnumBaz);
+  XCTAssertFalse([msg1.unknownBoolMapField getEnum:&val forKey:YES]);
   GPBUnknownFields *ufs = [[GPBUnknownFields alloc] initFromMessage:msg1];
-  XCTAssertEqual(ufs.count, 1U);
+  XCTAssertEqual(ufs.count, 2U);
   [ufs release];
 
   data = [msg1 data];
+  XCTAssertEqual([msg1 serializedSize], data.length);
   TestEnumMapPlusExtra *msg2 = [TestEnumMapPlusExtra parseFromData:data error:NULL];
   val = -1;
   XCTAssertEqual(msg2.knownMapField.count, 1U);
@@ -1417,6 +1324,20 @@
   val = -1;
   XCTAssertEqual(msg2.unknownMapField.count, 1U);
   XCTAssertTrue([msg2.unknownMapField getEnum:&val forKey:0]);
+  XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumExtra);
+  XCTAssertEqual(msg2.knownBoolMapField.count, 2U);
+  val = -1;
+  XCTAssertTrue([msg2.knownBoolMapField getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumFoo);
+  val = -1;
+  XCTAssertTrue([msg2.knownBoolMapField getEnum:&val forKey:YES]);
+  XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumBar);
+  XCTAssertEqual(msg2.unknownBoolMapField.count, 2U);
+  val = -1;
+  XCTAssertTrue([msg2.unknownBoolMapField getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumBaz);
+  val = -1;
+  XCTAssertTrue([msg2.unknownBoolMapField getEnum:&val forKey:YES]);
   XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumExtra);
   ufs = [[GPBUnknownFields alloc] initFromMessage:msg2];
   XCTAssertTrue(ufs.empty);
@@ -1485,6 +1406,8 @@
   val4.optionalInt32 = 135;
   [msg.mapInt32Message setObject:val3 forKey:234];
   [msg.mapInt32Message setObject:val4 forKey:2035];
+  [msg.mapBoolEnum setEnum:Message2_Enum_Bar forKey:false];
+  [msg.mapBoolEnum setEnum:Message2_Enum_Baz forKey:true];
 
   NSData *data = [msg data];
   XCTAssertNotNil(data);
@@ -1497,6 +1420,32 @@
   [val3 release];
   [val2 release];
   [val1 release];
+  [msg2 release];
+  [msg release];
+}
+
+- (void)testProto3MapBoolEnumRoundTripping {
+  Message3 *msg = [[Message3 alloc] init];
+  [msg.mapBoolEnum setEnum:Message3_Enum_Bar forKey:NO];
+  // Negative unknown raw enum value exercises 10-byte sign-extended int32 varints.
+  [msg.mapBoolEnum setRawValue:-1 forKey:YES];
+
+  NSData *data = [msg data];
+  XCTAssertNotNil(data);
+  XCTAssertEqual([msg serializedSize], data.length);
+
+  Message3 *msg2 = [[Message3 alloc] initWithData:data error:NULL];
+  XCTAssertNotNil(msg2);
+  XCTAssertEqualObjects(msg2, msg);
+
+  int32_t val = 0;
+  XCTAssertTrue([msg2.mapBoolEnum getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Message3_Enum_Bar);
+  XCTAssertTrue([msg2.mapBoolEnum getEnum:&val forKey:YES]);
+  XCTAssertEqual(val, Message3_Enum_GPBUnrecognizedEnumeratorValue);
+  XCTAssertTrue([msg2.mapBoolEnum getRawValue:&val forKey:YES]);
+  XCTAssertEqual(val, -1);
+
   [msg2 release];
   [msg release];
 }

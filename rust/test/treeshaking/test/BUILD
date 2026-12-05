@@ -1,4 +1,11 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary")
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 load("//bazel:proto_library.bzl", "proto_library")
 load("//rust:defs.bzl", "rust_proto_library")
 
@@ -19,9 +26,18 @@ rust_proto_library(
     deps = [":treeshaking_proto"],
 )
 
+rust_library(
+    name = "treeshaking_lib",
+    testonly = True,
+    srcs = ["//rust/test/treeshaking:lib.rs"],
+    edition = "2024",
+    deps = [":treeshaking_rust_proto"],
+)
+
 rust_binary(
     name = "treeshaking_app",
     testonly = True,
-    srcs = ["main.rs"],
-    deps = [":treeshaking_rust_proto"],
+    srcs = ["//rust/test/treeshaking:main.rs"],
+    edition = "2024",
+    deps = [":treeshaking_lib"],
 )

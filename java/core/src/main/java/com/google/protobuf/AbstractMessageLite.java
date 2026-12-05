@@ -35,8 +35,9 @@ public abstract class AbstractMessageLite<
         MessageType extends AbstractMessageLite<MessageType, BuilderType>,
         BuilderType extends AbstractMessageLite.Builder<MessageType, BuilderType>>
     implements MessageLite {
-  protected
-  int memoizedHashCode = 0;
+  // This is a transient field that is used to optimize the hashCode() method.
+  // Marking transient to exclude it from output of incorrectly applied GSON.
+  protected transient int memoizedHashCode = 0;
 
   @Override
   public ByteString toByteString() {
@@ -52,7 +53,11 @@ public abstract class AbstractMessageLite<
   @Override
   public byte[] toByteArray() {
     try {
-      final byte[] result = new byte[getSerializedSize()];
+      final int size = getSerializedSize();
+      if (size == 0) {
+        return Internal.EMPTY_BYTE_ARRAY;
+      }
+      final byte[] result = new byte[size];
       final CodedOutputStream output = CodedOutputStream.newInstance(result);
       writeTo(output);
       output.checkNoSpaceLeft();
@@ -260,8 +265,11 @@ public abstract class AbstractMessageLite<
     static final class LimitedInputStream extends FilterInputStream {
       private int limit;
 
-      LimitedInputStream(InputStream in, int limit) {
+      LimitedInputStream(InputStream in, int limit) throws InvalidProtocolBufferException {
         super(in);
+        if (limit < 0) {
+          throw InvalidProtocolBufferException.negativeSize();
+        }
         this.limit = limit;
       }
 
@@ -346,10 +354,16 @@ public abstract class AbstractMessageLite<
     private static <T> void addAllCheckingNulls(Iterable<T> values, List<? super T> list) {
       if (values instanceof Collection) {
         int growth = ((Collection<T>) values).size();
-        if (list instanceof ArrayList) {
-          ((ArrayList<T>) list).ensureCapacity(list.size() + growth);
-        } else if (list instanceof ProtobufArrayList) {
-          ((ProtobufArrayList<T>) list).ensureCapacity(list.size() + growth);
+        if (growth > 0) {
+          int minCapacity = list.size() + growth;
+          if (minCapacity < 0) {
+            throw new OutOfMemoryError();
+          }
+          if (list instanceof ArrayList) {
+            ((ArrayList<T>) list).ensureCapacity(minCapacity);
+          } else if (list instanceof AbstractProtobufList) {
+            ((AbstractProtobufList<T>) list).ensureCapacity(minCapacity);
+          }
         }
       }
       int begin = list.size();

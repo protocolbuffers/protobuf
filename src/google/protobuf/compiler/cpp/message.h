@@ -90,8 +90,13 @@ class MessageGenerator {
   using GeneratorFunction = FieldGeneratorBase::GeneratorFunction;
   enum class InitType { kConstexpr, kArena, kArenaCopy };
 
+  std::vector<const FieldDescriptor*> AllFields() const;
+
+  void GeneratePrivateHelpers(io::Printer* p);
+
   // Generate declarations and definitions of accessors for fields.
   void GenerateFieldAccessorDeclarations(io::Printer* p);
+  void GenerateFieldAccessorPrivateHelpers(io::Printer* p);
   void GenerateFieldAccessorDefinitions(io::Printer* p);
 
   // Generate constructors and destructor.
@@ -132,11 +137,21 @@ class MessageGenerator {
   void GenerateMapEntryClassDefinition(io::Printer* p);
   void GenerateAnyMethodDefinition(io::Printer* p);
   void GenerateImplDefinition(io::Printer* p);
+  void GenerateSplitMembers(io::Printer* p);
+  void GenerateSplitMethods(io::Printer* p);
+  void GenerateSplitHelpers(io::Printer* p);
   void GenerateClassSpecificMergeImpl(io::Printer* p);
+  void GenerateMergeImplForField(io::Printer* p, const FieldDescriptor* field,
+                                 bool is_split, int cached_has_word_index);
   void GenerateCopyFrom(io::Printer* p);
   void GenerateSwap(io::Printer* p);
   void GenerateIsInitialized(io::Printer* p);
   bool NeedsIsInitialized();
+
+  void EmitClearChunks(io::Printer* p, bool is_split);
+  void EmitByteSizeChunks(io::Printer* p, bool is_split);
+  // Returns true if `cached_has_bits` was populated.
+  bool EmitMergeChunks(io::Printer* p, bool is_split);
 
   struct NewOpRequirements {
     // Some field is initialized to non-zero values. Eg string fields pointing
@@ -176,7 +191,7 @@ class MessageGenerator {
 
   // Returns true if any of the fields needs an `arena` variable containing
   // the current message's arena, reducing `GetArena()` call churn.
-  bool RequiresArena(GeneratorFunction function) const;
+  bool RequiresArena(GeneratorFunction function, bool is_split) const;
 
   // Returns true if all fields are trivially copayble, and has no non-field
   // state (eg extensions).
@@ -223,7 +238,6 @@ class MessageGenerator {
   std::vector<const EnumGenerator*> enum_generators_;
   std::vector<const ExtensionGenerator*> extension_generators_;
   int num_required_fields_ = 0;
-  int num_weak_fields_ = 0;
 
   FieldLayout field_layout_;
 

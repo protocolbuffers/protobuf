@@ -9,6 +9,7 @@
 
 __author__ = 'robinson@google.com (Will Robinson)'
 
+import gc
 import unittest
 import warnings
 
@@ -16,9 +17,11 @@ from google.protobuf import descriptor
 from google.protobuf import descriptor_pb2
 from google.protobuf import descriptor_pool
 from google.protobuf import message
+from google.protobuf import message_factory
 from google.protobuf import symbol_database
 from google.protobuf import text_format
 from google.protobuf.internal import api_implementation
+from google.protobuf.internal import encoder
 from google.protobuf.internal import test_proto2_pb2
 from google.protobuf.internal import test_util
 from google.protobuf.internal import testing_refleaks
@@ -27,6 +30,7 @@ from absl.testing import parameterized
 from google.protobuf import unittest_custom_options_pb2
 from google.protobuf import unittest_features_pb2
 from google.protobuf import unittest_import_pb2
+from google.protobuf import unittest_import_public_pb2
 from google.protobuf import unittest_legacy_features_pb2
 from google.protobuf import unittest_pb2
 from google.protobuf import unittest_proto3_extensions_pb2
@@ -105,6 +109,28 @@ class DescriptorTest(unittest.TestCase):
   def GetDescriptorPool(self):
     return symbol_database.Default().pool
 
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'This test relies on the _obj_cache_count attribute, which is not '
+      'available in non-upb implementations.'
+  )
+  def testWeakMapCleanupOnObjectDestruction(self):
+    pool = descriptor_pool.DescriptorPool()
+    pool.AddSerializedFile(unittest_import_public_pb2.DESCRIPTOR.serialized_pb)
+    pool.AddSerializedFile(unittest_import_pb2.DESCRIPTOR.serialized_pb)
+    pool.AddSerializedFile(unittest_pb2.DESCRIPTOR.serialized_pb)
+    desc = pool.FindMessageTypeByName('proto2_unittest.TestAllTypes')
+    msg_cls = message_factory.GetMessageClass(desc)
+
+    self.assertIsNotNone(desc._concrete_class)
+    self.assertIs(desc._concrete_class, msg_cls)
+
+    del desc
+    del msg_cls
+    gc.collect()
+
+    self.assertEqual(0, pool._obj_cache_count)
+
   def testMissingPackage(self):
     file_proto = descriptor_pb2.FileDescriptorProto(
         name='some/filename/some.proto'
@@ -123,10 +149,6 @@ class DescriptorTest(unittest.TestCase):
     file_descriptor = pool.AddSerializedFile(serialized)
     self.assertEqual('', file_descriptor.package)
 
-  @unittest.skipIf(
-      api_implementation.Type() in ('upb', 'cpp'),
-      "Currently broken in OSS, will be fixed in the next breaking release"
-  )
   def testBadEqOnFieldsByName(self):
     fields = unittest_pb2.TestAllTypes.DESCRIPTOR.fields_by_name
 
@@ -226,15 +248,6 @@ class DescriptorTest(unittest.TestCase):
     desc2 = descriptor_pool.Default().AddSerializedFile(serialized)
     self.assertEqual(desc1, desc2)
 
-  def testFindMethodByName(self):
-    service_descriptor = (
-        unittest_custom_options_pb2.TestServiceWithCustomOptions.DESCRIPTOR
-    )
-    method_descriptor = service_descriptor.FindMethodByName('Foo')
-    self.assertEqual(method_descriptor.name, 'Foo')
-    with self.assertRaises(KeyError):
-      service_descriptor.FindMethodByName('MethodDoesNotExist')
-
   def testEnumValueName(self):
     self.assertEqual(
         self.my_message.EnumValueName('ForeignEnum', 4), 'FOREIGN_FOO'
@@ -281,18 +294,6 @@ class DescriptorTest(unittest.TestCase):
         self.my_service.GetOptions(), descriptor_pb2.ServiceOptions()
     )
 
-  @unittest.skipIf(
-      api_implementation.Type() == 'upb',
-      'Needs to wait for a breaking change release in OSS'
-  )
-  @unittest.skipIf(
-      api_implementation.Type() == 'cpp',
-      'Needs to wait for a breaking change release in OSS'
-  )
-  @unittest.skipIf(
-      api_implementation.Type() == 'python',
-      'Needs to wait for a breaking change release in OSS'
-  )
   def testModifyFrozenMessage(self):
     immutability_error = message.FrozenInstanceError
     message_options = self.my_message.GetOptions()
@@ -399,24 +400,6 @@ class DescriptorTest(unittest.TestCase):
     with self.assertRaises(immutability_error):
       map_field.MergeFrom(map_field)
 
-  def testModifyOptions(self):
-    # We unfortunately allow modification of options returned from GetOptions().
-    # This is not intended, and has negative consequences:
-    # - It makes the results of GetOptions() invalid if the options are
-    #   modified.
-    # - It has an efficiency cost from copying the options.
-    #
-    # This will be fixed in a breaking change release.
-    message_options = self.my_message.GetOptions()
-    message_options.deprecated = True
-    self.assertTrue(
-        message_options.deprecated,
-        f'Modification ignored on {api_implementation.Type()}',
-    )
-
-    # Modification is (unfortunately) reflected in the descriptor.
-    self.assertTrue(self.my_message.GetOptions().deprecated)
-
   def testImmutableMapLookup(self):
     complex_opt1 = unittest_custom_options_pb2.complex_opt1
     complex_options_msg = (
@@ -452,6 +435,146 @@ class DescriptorTest(unittest.TestCase):
     self.assertEqual(immutable_map.get('nonexistent_key'), None)
     self.assertEqual(immutable_map.get('nonexistent_key', 999), 999)
 
+    # Test get() with bytes.
+    self.assertEqual(immutable_map.get(b'key'), 123)
+    self.assertEqual(immutable_map.get(b'nonexistent_key'), None)
+    self.assertEqual(immutable_map.get(b'nonexistent_key', 999), 999)
+
+    # Test immutability
+    with self.assertRaises(message.FrozenInstanceError):
+      _ = immutable_map['missing_key']
+    with self.assertRaises(message.FrozenInstanceError):
+      immutable_map['new_key'] = 789
+
+  def testImmutableMessageMapLookup(self):
+    complex_opt1 = unittest_custom_options_pb2.complex_opt1
+    complex_options_msg = (
+        unittest_custom_options_pb2.VariousComplexOptions.DESCRIPTOR.GetOptions()
+    )
+    immutable_map = complex_options_msg.Extensions[complex_opt1].submsg_map
+
+    # Test lookups.
+    self.assertEqual(immutable_map['sub_key'].moo, 555)
+    self.assertIn('sub_key', immutable_map)
+    self.assertNotIn('nonexistent_key', immutable_map)
+    self.assertEqual(len(immutable_map), 1)
+
+    # Test lookups via bytes.
+    self.assertEqual(immutable_map[b'sub_key'].moo, 555)
+    self.assertIn(b'sub_key', immutable_map)
+    self.assertNotIn(b'nonexistent_key', immutable_map)
+
+    # Test iteration.
+    self.assertEqual(set(immutable_map.keys()), {'sub_key'})
+    self.assertEqual([item[1].moo for item in immutable_map.items()], [555])
+
+    # Test get().
+    self.assertEqual(immutable_map.get('sub_key').moo, 555)
+    self.assertIsNone(immutable_map.get('nonexistent_key'))
+    default_obj = object()
+    self.assertIs(
+        immutable_map.get('nonexistent_key', default_obj), default_obj
+    )
+
+    # Test get() with bytes.
+    self.assertEqual(immutable_map.get(b'sub_key').moo, 555)
+    self.assertIsNone(immutable_map.get(b'nonexistent_key'))
+
+    # Test text formatting on frozen message with message map.
+    text = text_format.MessageToString(complex_options_msg)
+    self.assertIn('sub_key', text)
+    self.assertIn('555', text)
+
+    # Verify the message, map, and elements are frozen (immutable).
+    with self.assertRaises(message.FrozenInstanceError):
+      immutable_map.clear()
+    with self.assertRaises(message.FrozenInstanceError):
+      del immutable_map['sub_key']
+    with self.assertRaises(message.FrozenInstanceError):
+      immutable_map.MergeFrom(immutable_map)
+    with self.assertRaises(message.FrozenInstanceError):
+      _ = immutable_map['missing_key']
+    with self.assertRaises(message.FrozenInstanceError):
+      immutable_map['sub_key'].moo = 999
+    with self.assertRaises(message.FrozenInstanceError):
+      immutable_map['sub_key'].Clear()
+    with self.assertRaises(message.FrozenInstanceError):
+      immutable_map['new_key'].moo = 999
+    with self.assertRaises((message.FrozenInstanceError, ValueError)):
+      immutable_map['new_key'] = (
+          unittest_custom_options_pb2.ComplexOptionType3()
+      )
+    with self.assertRaises(message.FrozenInstanceError):
+      complex_options_msg.Extensions[complex_opt1].ClearField('submsg_map')
+
+  def testFrozenAncestorCopyAndMergeRaisesFrozenError(self):
+    default_pool = descriptor_pool.Default()
+    try:
+      fdesc = default_pool.FindFileByName('frozen_ancestor_test.proto')
+    except KeyError:
+      file_proto = descriptor_pb2.FileDescriptorProto(
+          name='frozen_ancestor_test.proto',
+          package='frozen_ancestor_test',
+          syntax='proto2',
+          dependency=[descriptor_pb2.DESCRIPTOR.name],
+      )
+      node = file_proto.message_type.add(name='RecursiveOpt')
+      node.field.add(
+          name='child',
+          number=1,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.frozen_ancestor_test.RecursiveOpt',
+      )
+      entry = node.nested_type.add(name='ChildMapEntry')
+      entry.options.map_entry = True
+      entry.field.add(
+          name='key',
+          number=1,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_STRING,
+      )
+      entry.field.add(
+          name='value',
+          number=2,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.frozen_ancestor_test.RecursiveOpt',
+      )
+      node.field.add(
+          name='child_map',
+          number=2,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.frozen_ancestor_test.RecursiveOpt.ChildMapEntry',
+      )
+      file_proto.extension.add(
+          name='rec_opt',
+          number=50000,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.frozen_ancestor_test.RecursiveOpt',
+          extendee='.' + descriptor_pb2.MessageOptions.DESCRIPTOR.full_name,
+      )
+      holder = file_proto.message_type.add(name='Holder')
+      # Tag 50000 wire-encoded as length-delimited message: (50000 << 3) | 2,
+      # with present `child` (0x0a, 0x00) and `child_map['a']` (0x12, 0x05...).
+      holder.options.MergeFromString(
+          encoder.TagBytes(50000, 2) + b'\x09\x0a\x00\x12\x05\x0a\x01a\x12\x00'
+      )
+      fdesc = default_pool.AddSerializedFile(file_proto.SerializeToString())
+    ext = fdesc.extensions_by_name['rec_opt']
+    frozen = fdesc.message_types_by_name['Holder'].GetOptions().Extensions[ext]
+
+    with self.assertRaises(message.FrozenInstanceError):
+      frozen.MergeFrom(frozen)
+    with self.assertRaises(message.FrozenInstanceError):
+      frozen.child.CopyFrom(frozen)
+    with self.assertRaises(message.FrozenInstanceError):
+      frozen.child.MergeFrom(frozen)
+    with self.assertRaises(message.FrozenInstanceError):
+      frozen.child_map['a'].child_map.MergeFrom(frozen.child_map)
+
   def testSimpleCustomOptions(self):
     file_descriptor = unittest_custom_options_pb2.DESCRIPTOR
     message_descriptor = (
@@ -466,10 +589,6 @@ class DescriptorTest(unittest.TestCase):
     other_enum_value_descriptor = message_descriptor.enum_values_by_name[
         'ANENUM_VAL1'
     ]
-    service_descriptor = (
-        unittest_custom_options_pb2.TestServiceWithCustomOptions.DESCRIPTOR
-    )
-    method_descriptor = service_descriptor.FindMethodByName('Foo')
 
     file_options = file_descriptor.GetOptions()
     file_opt1 = unittest_custom_options_pb2.file_opt1
@@ -491,17 +610,6 @@ class DescriptorTest(unittest.TestCase):
     enum_value_options = enum_value_descriptor.GetOptions()
     enum_value_opt1 = unittest_custom_options_pb2.enum_value_opt1
     self.assertEqual(123, enum_value_options.Extensions[enum_value_opt1])
-
-    service_options = service_descriptor.GetOptions()
-    service_opt1 = unittest_custom_options_pb2.service_opt1
-    self.assertEqual(-9876543210, service_options.Extensions[service_opt1])
-    self.assertTrue(method_descriptor.has_options)
-    method_options = method_descriptor.GetOptions()
-    method_opt1 = unittest_custom_options_pb2.method_opt1
-    self.assertEqual(
-        unittest_custom_options_pb2.METHODOPT1_VAL2,
-        method_options.Extensions[method_opt1],
-    )
 
     message_descriptor = (
         unittest_custom_options_pb2.DummyMessageContainingEnum.DESCRIPTOR
@@ -769,8 +877,6 @@ class DescriptorTest(unittest.TestCase):
     field_descriptor = message_descriptor.fields_by_name['fieldname']
     enum_descriptor = unittest_custom_options_pb2.AggregateEnum.DESCRIPTOR
     enum_value_descriptor = enum_descriptor.values_by_name['VALUE']
-    service_descriptor = unittest_custom_options_pb2.AggregateService.DESCRIPTOR
-    method_descriptor = service_descriptor.FindMethodByName('Method')
 
     # Tests for the different types of data embedded in fileopt
     file_options = file_descriptor.GetOptions().Extensions[
@@ -813,18 +919,6 @@ class DescriptorTest(unittest.TestCase):
         'EnumValueAnnotation',
         enum_value_descriptor.GetOptions()
         .Extensions[unittest_custom_options_pb2.enumvalopt]
-        .s,
-    )
-    self.assertEqual(
-        'ServiceAnnotation',
-        service_descriptor.GetOptions()
-        .Extensions[unittest_custom_options_pb2.serviceopt]
-        .s,
-    )
-    self.assertEqual(
-        'MethodAnnotation',
-        method_descriptor.GetOptions()
-        .Extensions[unittest_custom_options_pb2.methodopt]
         .s,
     )
 
@@ -1433,43 +1527,6 @@ class DescriptorCopyToProtoTest(unittest.TestCase):
         UNITTEST_IMPORT_FILE_DESCRIPTOR_ASCII,
     )
 
-  def testCopyToProto_ServiceDescriptor(self):
-    TEST_SERVICE_ASCII = """
-      name: 'TestService'
-      method: <
-        name: 'Foo'
-        input_type: '.proto2_unittest.FooRequest'
-        output_type: '.proto2_unittest.FooResponse'
-      >
-      method: <
-        name: 'Bar'
-        input_type: '.proto2_unittest.BarRequest'
-        output_type: '.proto2_unittest.BarResponse'
-      >
-      """
-    self._InternalTestCopyToProto(
-        unittest_pb2.TestService.DESCRIPTOR,
-        descriptor_pb2.ServiceDescriptorProto,
-        TEST_SERVICE_ASCII,
-    )
-
-  def testCopyToProto_MethodDescriptor(self):
-    expected_ascii = """
-      name: 'Foo'
-      input_type: '.proto2_unittest.FooRequest'
-      output_type: '.proto2_unittest.FooResponse'
-    """
-    method_descriptor = unittest_pb2.TestService.DESCRIPTOR.FindMethodByName(
-        'Foo'
-    )
-    self._InternalTestCopyToProto(
-        method_descriptor, descriptor_pb2.MethodDescriptorProto, expected_ascii
-    )
-
-  @unittest.skipIf(
-      api_implementation.Type() == 'python', 'Pure python does not raise error.'
-  )
-  # TODO: Fix pure python to check with the proto type.
   def testCopyToProto_TypeError(self):
     file_proto = descriptor_pb2.FileDescriptorProto()
     self.assertRaises(
@@ -1479,9 +1536,6 @@ class DescriptorCopyToProtoTest(unittest.TestCase):
     )
     self.assertRaises(
         TypeError, unittest_pb2.ForeignEnum.DESCRIPTOR.CopyToProto, file_proto
-    )
-    self.assertRaises(
-        TypeError, unittest_pb2.TestService.DESCRIPTOR.CopyToProto, file_proto
     )
     proto = descriptor_pb2.DescriptorProto()
     self.assertRaises(
@@ -1866,7 +1920,7 @@ class FeatureInheritanceTest(unittest.TestCase):
             )
         ],
         minimum_edition=descriptor_pb2.Edition.EDITION_PROTO2,
-        maximum_edition=descriptor_pb2.Edition.EDITION_2024,
+        maximum_edition=descriptor_pb2.Edition.EDITION_2026,
     )
     defaults.defaults[0].overridable_features.Extensions[
         unittest_features_pb2.test
@@ -2042,6 +2096,14 @@ class FeatureInheritanceTest(unittest.TestCase):
     SetTestFeature(self.method_proto, 5)
     pool = self.BuildPool()
     self.assertEqual(GetTestFeature(pool.method), 5)
+
+
+@testing_refleaks.TestCase
+class ExtensionRangesRefleakTest(unittest.TestCase):
+
+  def testExtensionRangesRefleak(self):
+    _ = unittest_pb2.TestAllExtensions.DESCRIPTOR.extension_ranges
+    _ = unittest_pb2.TestMultipleExtensionRanges.DESCRIPTOR.extension_ranges
 
 
 if __name__ == '__main__':

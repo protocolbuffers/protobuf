@@ -75,9 +75,10 @@ static size_t upb_MiniTablePrinter_NullTerminate(upb_MiniTablePrinter* p,
 static int upb_MiniTablePrinter_InsertNext(upb_MiniTablePrinter* p,
                                            const void* key, bool visited) {
   uint64_t id = p->count++;
-  upb_inttable_insert(&p->inttable, (intptr_t)key,
-                      upb_value_uint64(id | (visited ? 0x100000000 : 0)),
-                      p->arena);
+  bool ok = upb_inttable_insert(
+      &p->inttable, (intptr_t)key,
+      upb_value_uint64(id | (visited ? 0x100000000 : 0)), p->arena);
+  UPB_ASSERT(ok);
   return id;
 }
 
@@ -304,7 +305,8 @@ static void upb_MiniTablePrinter_PrintMessage(upb_MiniTablePrinter* p,
 
 size_t upb_MiniTable_DebugString(const upb_MiniTable* mini_table, char* buf,
                                  size_t size) {
-  upb_MiniTablePrinter p = {buf, buf, buf + size, 0, upb_Arena_New(), 0};
+  upb_MiniTablePrinter p = {buf, buf, UPB_PTRADD(buf, size), 0, upb_Arena_New(),
+                            0};
 
   if (!p.arena) return 0;
   if (!upb_inttable_init(&p.inttable, p.arena)) return 0;

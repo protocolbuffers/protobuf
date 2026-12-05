@@ -1,5 +1,5 @@
-# Copyright (c) 2009-2024, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -30,9 +30,7 @@ cc_library(
     visibility = [
         "//hpb_generator:__subpackages__",
         "//java/com/google/protobuf/interop:__subpackages__",
-        "//net/proto2/interop:__subpackages__",
         "//src/google/protobuf/compiler/interop:__subpackages__",
-        "//third_party/kotlin/protobuf/generator/native:__subpackages__",
     ],
     deps = [
         "//src/google/protobuf",
@@ -40,7 +38,7 @@ cc_library(
         "//upb/base",
         "//upb/mem",
         "//upb/mini_table",
-        "//upb/reflection",
+        "//upb/reflection:reflection_cc",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/log:absl_check",
     ],

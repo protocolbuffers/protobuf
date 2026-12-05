@@ -29,43 +29,45 @@ jobs:
       fail-fast: false   # Don't cancel all jobs if one fails.
       matrix:
         include:
-          - name: 8.2 Optimized
-            version: "8.2.2"
-            version-short: "8.2"
-            command: composer test && composer test_c
-          - name: 8.2 Debug
-            version: 8.2.2-dbg
-            version-short: "8.2"
-            command: composer test && composer test_c
-          - name: 8.2 Memory Leak
-            version: 8.2.2-dbg
-            version-short: "8.2"
+          - name: 8.3 Optimized
+            version: "8.3.1"
+            version-short: "8.3"
+            command: composer test; composer test_c
+          # Debug builds use a later 8.3 patch release because PHP 8.3.1 crashes
+          # during startup when run under valgrind.
+          - name: 8.3 Debug
+            version: 8.3.36-dbg
+            version-short: "8.3"
+            command: composer test; composer test_c
+          - name: 8.3 Memory Leak
+            version: 8.3.36-dbg
+            version-short: "8.3"
             # Run specialized memory leak & multirequest tests.
-            command: composer test_c && tests/multirequest.sh && tests/memory_leak_test.sh
+            command: composer test_c; tests/multirequest.sh; tests/memory_leak_test.sh
             continuous-only: true
-          - name: 8.2 Valgrind
-            version: 8.2.2-dbg
-            version-short: "8.2"
+          - name: 8.3 Valgrind
+            version: 8.3.36-dbg
+            version-short: "8.3"
             command: composer test_valgrind
             continuous-only: true
           - name: 8.5 Optimized
             version: "8.5.2"
             version-short: "8.5"
-            command: composer test && composer test_c
+            command: composer test; composer test_c
 
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} Linux ${{ matrix.name}}
     runs-on: ubuntu-22-4core
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/checkout@v5
+        uses: protocolbuffers/protobuf-ci/checkout@v7
         with:
           ref: ${{ inputs.safe-checkout }}
       - name: Run tests
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/bazel-docker@v5
+        uses: protocolbuffers/protobuf-ci/bazel-docker@v7
         with:
-          image: us-docker.pkg.dev/protobuf-build/containers/test/linux/php:9.0.0-${{ matrix.version }}-9fc33a0c378b5affd3c85d3f5ae4f330993048f7
+          image: us-docker.pkg.dev/protobuf-build/containers/test/linux/php:9.2.0-${{ matrix.version }}-844d9c8d477b547072bfd35582983db52618b108
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazel-cache: php_linux/${{ matrix.version }}
           bash: |
@@ -75,7 +77,7 @@ jobs:
             ./regenerate_stale_files.sh $BAZEL_FLAGS
             pushd /workspace/php
             composer update
-            ${{ matrix.command }}
+            (${{ matrix.command }})
             popd
             bazel test //php:conformance_test //php:conformance_test_c --action_env=PATH --test_env=PATH $BAZEL_FLAGS
 
@@ -83,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false   # Don't cancel all jobs if one fails.
       matrix:
-        version: ['8.2', '8.5']
+        version: ['8.3', '8.5']
         suffix: [ '', '-zts']
         test: ['test', 'test_c']
         exclude:
@@ -102,26 +104,26 @@ jobs:
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} Linux 32-bit ${{ matrix.version}}${{ matrix.suffix_name }}${{ matrix.test_name }}
     runs-on: ubuntu-22-4core
     env:
-      image: us-docker.pkg.dev/protobuf-build/containers/test/linux/32bit@sha256:60f8ce4a5b28c9d017468a8ff39f2b1aacb711b8a6f27bcd8f5bc463674e78b1
+      image: us-docker.pkg.dev/protobuf-build/containers/test/linux/32bit@sha256:68c52641061ffeeada105875242190c163cd8612aaa62a9d0c37cf8f40a1d047
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/checkout@v5
+        uses: protocolbuffers/protobuf-ci/checkout@v7
         with:
           ref: ${{ inputs.safe-checkout }}
 
       - name: Cross compile protoc for i386
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
         id: cross-compile
-        uses: protocolbuffers/protobuf-ci/cross-compile-protoc@v5
+        uses: protocolbuffers/protobuf-ci/cross-compile-protoc@v7
         with:
-          image: us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.0.0-7932bf8b25fb76a111e7257d151a6a58d5c3c671
+          image: us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.2.0-4d8e80ef93b0219fb907af9dd4596b92946995d8
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           architecture: linux-i386
 
       - name: Run tests
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/docker@v5
+        uses: protocolbuffers/protobuf-ci/docker@v7
         with:
           image: ${{ env.image }}
           platform: linux/386
@@ -130,7 +132,7 @@ jobs:
           command: >-
             /bin/bash -cex '
             PATH="/usr/local/php-${{ matrix.version }}${{matrix.suffix}}/bin:$PATH";
-            cd php && php -v && php -m;
+            cd php; php -v; php -m;
             composer update;
             composer ${{ matrix.test }}'
 
@@ -139,22 +141,22 @@ jobs:
     runs-on: ubuntu-22-4core
     steps:
       - name: Checkout pending changes
-        uses: protocolbuffers/protobuf-ci/checkout@v5
+        uses: protocolbuffers/protobuf-ci/checkout@v7
         with:
           ref: ${{ inputs.safe-checkout }}
 
       - name: Cross compile protoc for aarch64
         id: cross-compile
-        uses: protocolbuffers/protobuf-ci/cross-compile-protoc@v5
+        uses: protocolbuffers/protobuf-ci/cross-compile-protoc@v7
         with:
-          image: us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.0.0-7932bf8b25fb76a111e7257d151a6a58d5c3c671
+          image: us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.2.0-4d8e80ef93b0219fb907af9dd4596b92946995d8
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           architecture: linux-aarch64
 
       - name: Run tests
-        uses: protocolbuffers/protobuf-ci/docker@v5
+        uses: protocolbuffers/protobuf-ci/docker@v7
         with:
-          image: us-docker.pkg.dev/protobuf-build/containers/test/linux/php-aarch64@sha256:77ff9fdec867bbfb290ee0b10d8b7a3e5e434155daa5ec93de7341c7592b858d
+          image: us-docker.pkg.dev/protobuf-build/containers/test/linux/php-aarch64@sha256:444346b6e916d9d7c6f220161d76f34aad0ba8e2c9cd76f98193b0f8dcf28dbe
           platform: linux/arm64
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           extra-flags: -e COMPOSER_HOME=/workspace/composer-cache -e PROTOC=/workspace/${{ steps.cross-compile.outputs.protoc }}
@@ -178,7 +180,7 @@ jobs:
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/checkout@v5
+        uses: protocolbuffers/protobuf-ci/checkout@v7
         with:
           ref: ${{ inputs.safe-checkout }}
 
@@ -194,17 +196,17 @@ jobs:
 
       - name: Setup composer
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/composer-setup@v5
+        uses: protocolbuffers/protobuf-ci/composer-setup@v7
         with:
           cache-prefix: php-${{ matrix.version }}
           directory: php
 
       - name: Run tests
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/bash@v5
+        uses: protocolbuffers/protobuf-ci/bash@v7
         with:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
-          bazel-version: 9.0.0
+          bazel-version: 9.2.0
           # TODO this shouldn't be necessary, remove it
           bazel-flags: --xcode_version_config=//.github:host_xcodes_macos15
           command: |
@@ -217,9 +219,9 @@ jobs:
 
       - name: Run conformance tests
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/bazel@v5
+        uses: protocolbuffers/protobuf-ci/bazel@v7
         with:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
-          version: 9.0.0 # Bazel version
+          version: 9.2.0 # Bazel version
           bazel-cache: php_macos15/${{ matrix.version }}
           bazel: test //php:conformance_test //php:conformance_test_c --action_env=PATH --test_env=PATH --xcode_version_config=//.github:host_xcodes_macos15

@@ -1,3 +1,10 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 #include "google/protobuf/field_with_arena.h"
 
 #include <string>
@@ -19,7 +26,7 @@ struct TestType {
   InternalMetadataResolver resolver;
 
   explicit TestType(int value) : value(value) {}
-  TestType(InternalMetadataOffset offset, int value)
+  TestType(InternalMetadataOffset offset, Arena* arena, int value)
       : value(value), resolver(offset) {}
 
   Arena* GetArena() const { return ResolveArena<&TestType::resolver>(this); }
@@ -43,7 +50,7 @@ struct TestTypeNotDestructorSkippable {
 
   explicit TestTypeNotDestructorSkippable(std::string value)
       : value(std::move(value)) {}
-  TestTypeNotDestructorSkippable(InternalMetadataOffset offset,
+  TestTypeNotDestructorSkippable(InternalMetadataOffset offset, Arena* arena,
                                  std::string value)
       : value(std::move(value)), resolver(offset) {}
 

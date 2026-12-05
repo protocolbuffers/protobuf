@@ -17,9 +17,16 @@ use Foo\TestStringValue;
 use Foo\TestBytesValue;
 use Foo\TestAny;
 use Foo\TestEnum;
+use Foo\TestFieldMask;
 use Foo\TestLargeFieldNumber;
 use Foo\TestMessage;
 use Foo\TestMessage\Sub;
+use Custom_enum_json\Knight;
+use Custom_enum_json\Knight\Shield;
+use Custom_enum_json\Armor;
+use Custom_enum_json\Weapon;
+use Custom_enum_json\EmptyOptionOrder;
+use Google\Protobuf\DescriptorPool;
 use Foo\TestPackedMessage;
 use Foo\TestRandomFieldOrder;
 use Foo\TestUnpackedMessage;
@@ -407,6 +414,19 @@ class EncodeDecodeTest extends TestBase
 
     }
 
+    public function testDecodeOneofMessageAfterOtherCase()
+    {
+        $m1 = new TestMessage(['oneof_message' => new Sub(['a' => 1])]);
+        $m2 = new TestMessage(['oneof_int32' => 5]);
+        $m3 = new TestMessage(['oneof_message' => new Sub()]);
+
+        $m = new TestMessage();
+        $m->mergeFromString($m1->serializeToString() .
+            $m2->serializeToString() . $m3->serializeToString());
+
+        $this->assertSame(0, $m->getOneofMessage()->getA());
+    }
+
     public function testEncodeDecodeOptional()
     {
       $m = new TestMessage();
@@ -572,6 +592,33 @@ class EncodeDecodeTest extends TestBase
 
         $m1->mergeFromString($data);
         $this->expectFieldsMerged($m1);
+    }
+
+    public function testDecodeToExistingSubMessage()
+    {
+        $m1 = new TestMessage(['optional_message' => new Sub(['a' => 1])]);
+        $m2 = new TestMessage(['optional_message' => new Sub(['b' => [2]])]);
+
+        $m1->mergeFromString($m2->serializeToString());
+
+        $this->assertSame(1, $m1->getOptionalMessage()->getA());
+        $this->assertSame(2, $m1->getOptionalMessage()->getB()[0]);
+    }
+
+    public function testDecodeToClearedSubMessage()
+    {
+        $m1 = new TestMessage(['optional_message' => new Sub(['a' => 1])]);
+        $m1->clearOptionalMessage();
+        $m2 = new TestMessage(['optional_message' => new Sub(['b' => [2]])]);
+
+        $warnings = 0;
+        set_error_handler(function () use (&$warnings) {
+            $warnings++;
+        }, E_WARNING);
+        $m1->mergeFromString($m2->serializeToString());
+        restore_error_handler();
+
+        $this->assertSame(0, $warnings);
     }
 
     public function testDecodeFieldNonExist()
@@ -934,6 +981,36 @@ class EncodeDecodeTest extends TestBase
         $m->discardUnknownFields();
         $to = $m->serializeToString();
         $this->assertSame("9a0400", bin2hex($to));
+    }
+
+    public function testDiscardUnknownFieldsAtDefaultMaxDepth()
+    {
+        $cleanPayload = $this->makeRecursiveMessage(100)->serializeToString();
+
+        $dirty = $this->makeRecursiveMessage(100);
+        $cur = $dirty;
+        for ($i = 0; $i < 100; $i++) {
+            $cur = $cur->getRecursive();
+        }
+        $cur->mergeFromString(hex2bin('F80601'));
+        $dirtyPayload = $dirty->serializeToString();
+        $this->assertNotSame($cleanPayload, $dirtyPayload);
+
+        $decoded = new TestMessage();
+        $decoded->mergeFromString($dirtyPayload);
+        $decoded->discardUnknownFields();
+        $this->assertSame($cleanPayload, $decoded->serializeToString());
+    }
+
+    public function testDiscardUnknownFieldsMaxDepthExceeded()
+    {
+        if (!extension_loaded('protobuf')) {
+            $this->markTestSkipped(
+                'discardUnknownFields depth limit is C-extension only');
+        }
+
+        $this->expectException(Exception::class);
+        $this->makeRecursiveMessage(101)->discardUnknownFields();
     }
 
     public function testJsonUnknown()
@@ -1938,8 +2015,8 @@ class EncodeDecodeTest extends TestBase
     {
         $m = new TestMessage();
         $json = $m->serializeToJsonString(
-            PrintOptions::EMIT_DEFAULTS | 
-            PrintOptions::PRESERVE_PROTO_FIELD_NAMES | 
+            PrintOptions::EMIT_DEFAULTS |
+            PrintOptions::PRESERVE_PROTO_FIELD_NAMES |
             PrintOptions::ALWAYS_PRINT_ENUMS_AS_INTS
         );
 
@@ -2064,5 +2141,585 @@ class EncodeDecodeTest extends TestBase
         } finally {
             setlocale(LC_NUMERIC, $originalLocale);
         }
+    }
+
+    public function testDecodeRecursionLimit()
+    {
+        // Build a message nested deeper than the default limit of 100.
+        $msg = $this->makeRecursiveMessage(150);
+        $payload = $msg->serializeToString(200);
+
+        // Decoding deeper than the default limit fails without an override
+        try {
+            (new TestMessage())->mergeFromString($payload);
+            $this->fail('Expected an exception for exceeding the recursion limit');
+        } catch (Exception $e) {
+        }
+
+        // Raising the limit lets the deep message parse all the way down.
+        $decoded = new TestMessage();
+        $decoded->mergeFromString($payload, 200);
+
+        $cur = $decoded;
+        for ($i = 0; $i < 150; $i++) {
+            $cur = $cur->getRecursive();
+            $this->assertNotNull($cur);
+        }
+        $this->assertSame(1, $cur->getOptionalInt32());
+    }
+
+    public function testEncodeRecursionLimit()
+    {
+        $msg = $this->makeRecursiveMessage(150);
+
+        // The C extension enforces a depth limit on encode and throws past it;
+        // the pure-PHP encoder has no such guard, so only assert on the C ext.
+        if (extension_loaded('protobuf')) {
+            try {
+                $msg->serializeToString();
+                $this->fail('Expected an exception for exceeding the recursion limit');
+            } catch (Exception $e) {
+                $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
+            }
+        }
+
+        // Raising the limit lets the deep message serialize.
+        $payload = $msg->serializeToString(200);
+        $this->assertNotEquals('', $payload);
+    }
+
+    public function testInvalidRecursionLimit()
+    {
+        if (!extension_loaded('protobuf')) {
+            $this->markTestSkipped(
+                'recursion_limit range validation is C-extension only');
+        }
+
+        $payload = $this->makeRecursiveMessage(2)->serializeToString();
+
+        $threwNegative = false;
+        try {
+            (new TestMessage())->mergeFromString($payload, -1);
+        } catch (Exception $e) {
+            $threwNegative = true;
+        }
+        $this->assertTrue($threwNegative, 'a negative recursion_limit must throw');
+
+        $threwTooLarge = false;
+        try {
+            $this->makeRecursiveMessage(2)->serializeToString(70000);
+        } catch (Exception $e) {
+            $threwTooLarge = true;
+        }
+        $this->assertTrue($threwTooLarge, 'recursion_limit > 65535 must throw');
+    }
+
+    public function testLargeMessageWithSubMessage()
+    {
+        // 33MB string to exceed the 32MB former limit.
+        $str = str_repeat('a', 33 * 1024 * 1024);
+        $m = new TestMessage();
+        $m->setOptionalString($str);
+        $sub = new Sub();
+        $sub->setA(42);
+        $m->setOptionalMessage($sub);
+
+        $data = $m->serializeToString();
+        $this->assertNotEmpty($data);
+
+        $m2 = new TestMessage();
+        $m2->mergeFromString($data);
+        $this->assertEquals(42, $m2->getOptionalMessage()->getA());
+        $this->assertEquals(33 * 1024 * 1024, strlen($m2->getOptionalString()));
+    }
+
+    public function testSerializeGreatHelm() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_GREAT_HELM);
+        $this->assertEquals(
+            '{"armor":"gr8 helm"}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParseGreatHelm() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"gr8 helm"}');
+        $this->assertEquals(Armor::ARMOR_GREAT_HELM, $message->getArmor());
+    }
+
+    public function testParseGorgetDefault() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"ARMOR_GORGET"}');
+        $this->assertEquals(Armor::ARMOR_GORGET, $message->getArmor());
+    }
+
+    public function testParseGorgetNumber() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":2}');
+        $this->assertEquals(Armor::ARMOR_GORGET, $message->getArmor());
+    }
+
+    public function testSerializeGorget() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_GORGET);
+        $this->assertEquals(
+            '{"armor":"ARMOR_GORGET"}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testSerializeGauntlet() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_GAUNTLET);
+        $this->assertEquals(
+            '{"armor":"a\"b"}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParseGauntlet() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"a\"b"}');
+        $this->assertEquals(Armor::ARMOR_GAUNTLET, $message->getArmor());
+    }
+
+    public function testParseGauntletRawName() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"ARMOR_GAUNTLET"}');
+        $this->assertEquals(Armor::ARMOR_GAUNTLET, $message->getArmor());
+    }
+
+    public function testSerializePlate() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_PLATE);
+        $this->assertEquals(
+            '{"armor":"\"plate\""}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParsePlate() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"\"plate\""}');
+        $this->assertEquals(Armor::ARMOR_PLATE, $message->getArmor());
+    }
+
+    public function testSerializeCoif() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_COIF);
+        $this->assertEquals(
+            '{"armor":""}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParseCoif() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":""}');
+        $this->assertEquals(Armor::ARMOR_COIF, $message->getArmor());
+    }
+
+    public function testSerializePauldron() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_PAULDRON);
+        $this->assertEquals(
+            '{"armor":"p\\taul\\ndron"}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParsePauldron() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"p\\taul\\ndron"}');
+        $this->assertEquals(Armor::ARMOR_PAULDRON, $message->getArmor());
+    }
+
+    public function testSerializeSabaton() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_SABATON);
+        $this->assertEquals(
+            '{"armor":"sabaton"}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParseSabaton() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"sabaton"}');
+        $this->assertEquals(Armor::ARMOR_SABATON, $message->getArmor());
+    }
+
+    public function testSerializeSolleret() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_SOLLERET);
+        $this->assertEquals(
+            '{"armor":"sabaton"}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParseSolleret() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"sabaton"}');
+        $this->assertEquals(Armor::ARMOR_SOLLERET, $message->getArmor());
+    }
+
+    public function testSerializeHachiMaiDo() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_HACHI_MAI_DO);
+        $this->assertEquals(
+            '{"armor":"8"}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParseHachiMaiDo() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"8"}');
+        $this->assertEquals(Armor::ARMOR_HACHI_MAI_DO, $message->getArmor());
+    }
+
+    public function testParseHachiMaiDoNumber() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":8}');
+        $this->assertEquals(Armor::ARMOR_HACHI_MAI_DO, $message->getArmor());
+    }
+
+    public function testCaseSensitiveGauntletParsingFails() {
+        $message = new Knight();
+        $this->expectException(Exception::class);
+        $message->mergeFromJsonString('{"armor":"A\"b"}');
+    }
+
+    public function testCaseSensitiveRawNameParsingFails() {
+        $message = new Knight();
+        $this->expectException(Exception::class);
+        $message->mergeFromJsonString('{"armor":"armor_GAUNtlet"}');
+    }
+
+    public function testSerializeRepeatedEnum() {
+        $message = new Knight();
+        $message->setArmors([Armor::ARMOR_GREAT_HELM, Armor::ARMOR_GORGET]);
+        $this->assertEquals(
+            '{"armors":["gr8 helm","ARMOR_GORGET"]}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParseRepeatedEnumStrict() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armors":["gr8 helm","ARMOR_GORGET"]}', false);
+        $this->assertCount(2, $message->getArmors());
+        $this->assertEquals(Armor::ARMOR_GREAT_HELM, $message->getArmors()[0]);
+        $this->assertEquals(Armor::ARMOR_GORGET, $message->getArmors()[1]);
+    }
+
+    public function testParseRepeatedEnumStrictUnknownFails() {
+        $message = new Knight();
+        $this->expectException(Exception::class);
+        $message->mergeFromJsonString('{"armors":["gr8 helm","UNKNOWN_ARMOR"]}', false);
+    }
+
+    public function testParseRepeatedEnumLenient() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armors":["gr8 helm","ARMOR_GORGET"]}', true);
+        $this->assertCount(2, $message->getArmors());
+        $this->assertEquals(Armor::ARMOR_GREAT_HELM, $message->getArmors()[0]);
+        $this->assertEquals(Armor::ARMOR_GORGET, $message->getArmors()[1]);
+    }
+
+    public function testParseRepeatedEnumLenientIgnoresUnknown() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armors":["gr8 helm","UNKNOWN_ARMOR","ARMOR_GORGET"]}', true);
+        $this->assertCount(2, $message->getArmors());
+        $this->assertEquals(Armor::ARMOR_GREAT_HELM, $message->getArmors()[0]);
+        $this->assertEquals(Armor::ARMOR_GORGET, $message->getArmors()[1]);
+    }
+
+    public function testSerializeMapEnum() {
+        $message = new Knight();
+        $message->setArmorMap(['head' => Armor::ARMOR_GREAT_HELM]);
+        $this->assertEquals(
+            '{"armorMap":{"head":"gr8 helm"}}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParseMapEnumStrict() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor_map":{"head":"gr8 helm"}}', false);
+        $this->assertEquals(Armor::ARMOR_GREAT_HELM, $message->getArmorMap()['head']);
+    }
+
+    public function testParseMapEnumStrictUnknownFails() {
+        $message = new Knight();
+        $this->expectException(Exception::class);
+        $message->mergeFromJsonString('{"armor_map":{"head":"UNKNOWN_ARMOR"}}', false);
+    }
+
+    public function testParseMapEnumLenient() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor_map":{"head":"gr8 helm"}}', true);
+        $this->assertCount(1, $message->getArmorMap());
+        $this->assertEquals(Armor::ARMOR_GREAT_HELM, $message->getArmorMap()['head']);
+    }
+
+    public function testParseMapEnumLenientIgnoresUnknown() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor_map":{"head":"gr8 helm","unknown_key":"UNKNOWN_ARMOR"}}', true);
+        $this->assertCount(1, $message->getArmorMap());
+        $this->assertEquals(Armor::ARMOR_GREAT_HELM, $message->getArmorMap()['head']);
+    }
+
+    public function testSerializeNestedEnumShield() {
+        $message = new Knight();
+        $message->setShield(Shield::SHIELD_BUCKLER);
+        $this->assertEquals(
+            '{"shield":"buckler-custom"}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testParseNestedEnumShieldCustomName() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"shield":"buckler-custom"}');
+        $this->assertEquals(Shield::SHIELD_BUCKLER, $message->getShield());
+    }
+
+    public function testParseNestedEnumShieldRawName() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"shield":"SHIELD_BUCKLER"}');
+        $this->assertEquals(Shield::SHIELD_BUCKLER, $message->getShield());
+    }
+
+    public function testParseNestedEnumShieldNumber() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"shield":1}');
+        $this->assertEquals(Shield::SHIELD_BUCKLER, $message->getShield());
+    }
+
+    public function testEmptyJsonOptionUsesDefaultIdentifier() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_VAMBRACE);
+        $message->setWeapon(Weapon::WEAPON_SWORD);
+        $message->setEmptyOptionOrder(EmptyOptionOrder::VAL_EMPTY_OPT);
+        $json = $message->serializeToJsonString();
+        $this->assertEquals(
+            '{"armor":"ARMOR_VAMBRACE","weapon":"WEAPON_SWORD","emptyOptionOrder":"VAL_EMPTY_OPT"}',
+            $json
+        );
+
+        $parsed = new Knight();
+        $parsed->mergeFromJsonString($json);
+        $this->assertEquals(Armor::ARMOR_VAMBRACE, $parsed->getArmor());
+        $this->assertEquals(Weapon::WEAPON_SWORD, $parsed->getWeapon());
+        $this->assertEquals(EmptyOptionOrder::VAL_EMPTY_OPT, $parsed->getEmptyOptionOrder());
+    }
+
+    public function testEmptyStringResolvesToExplicitEmptyCustomString() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"","emptyOptionOrder":""}');
+        $this->assertEquals(Armor::ARMOR_COIF, $message->getArmor());
+        $this->assertEquals(EmptyOptionOrder::VAL_EMPTY_STR, $message->getEmptyOptionOrder());
+        $this->assertEquals(
+            '{"armor":"","emptyOptionOrder":""}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testEmptyJsonOptionRejectsEmptyString() {
+        $message = new Knight();
+        $this->expectException(Exception::class);
+        $message->mergeFromJsonString('{"weapon":""}');
+    }
+
+    public function testEmptyJsonOptionIgnoresEmptyStringWhenLenient() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"weapons":["WEAPON_SWORD","","WEAPON_MACE"]}', true);
+        $this->assertCount(2, $message->getWeapons());
+        $this->assertEquals(Weapon::WEAPON_SWORD, $message->getWeapons()[0]);
+        $this->assertEquals(Weapon::WEAPON_MACE, $message->getWeapons()[1]);
+    }
+
+    public function testAliasedEmptyJsonOptionAndOmitted() {
+        // Test both alias orderings (= {} first on 11, = {} second on 12) so
+        // both C-ext (first-wins) and pure-PHP (last-wins) exercise the = {}
+        // descriptor entry without serializing "".
+        $m1 = new Knight();
+        $m1->setArmor(Armor::ARMOR_CUIRASS);
+        $this->assertContains(
+            $m1->serializeToJsonString(),
+            ['{"armor":"ARMOR_CUIRASS"}', '{"armor":"ARMOR_BREASTPLATE"}']
+        );
+
+        $m2 = new Knight();
+        $m2->setArmor(Armor::ARMOR_TASSET);
+        $this->assertContains(
+            $m2->serializeToJsonString(),
+            ['{"armor":"ARMOR_TASSET"}', '{"armor":"ARMOR_FAULD"}']
+        );
+
+        foreach (['ARMOR_CUIRASS', 'ARMOR_BREASTPLATE'] as $name) {
+            $parsed = new Knight();
+            $parsed->mergeFromJsonString('{"armor":"' . $name . '"}');
+            $this->assertEquals(Armor::ARMOR_CUIRASS, $parsed->getArmor());
+        }
+        foreach (['ARMOR_TASSET', 'ARMOR_FAULD'] as $name) {
+            $parsed = new Knight();
+            $parsed->mergeFromJsonString('{"armor":"' . $name . '"}');
+            $this->assertEquals(Armor::ARMOR_TASSET, $parsed->getArmor());
+        }
+    }
+
+    public function testEnumDescriptorReflection() {
+        new Knight();
+        $pool = DescriptorPool::getGeneratedPool();
+
+        $shieldDesc = $pool->getEnumDescriptorByClassName(Shield::class);
+        $this->assertInstanceOf('\Google\Protobuf\EnumDescriptor', $shieldDesc);
+        $this->assertSame(2, $shieldDesc->getValueCount());
+
+        $val0 = $shieldDesc->getValue(0);
+        $this->assertInstanceOf('\Google\Protobuf\EnumValueDescriptor', $val0);
+        $this->assertSame('SHIELD_UNKNOWN', $val0->getName());
+        $this->assertSame(0, $val0->getNumber());
+
+        $val1 = $shieldDesc->getValue(1);
+        $this->assertInstanceOf('\Google\Protobuf\EnumValueDescriptor', $val1);
+        $this->assertSame('SHIELD_BUCKLER', $val1->getName());
+        $this->assertSame(1, $val1->getNumber());
+    }
+
+    public function testFieldMaskJsonEscaping()
+    {
+        $badpath = 'a","a":true,"z":"b';
+        $m = new TestFieldMask();
+        $m->setMask(new FieldMask(['paths' => [$badpath]]));
+        $json = $m->serializeToJsonString();
+
+        $m2 = new TestFieldMask();
+        $m2->mergeFromJsonString($json);
+        $this->assertFalse($m2->getA());
+        $this->assertEquals('', $m2->getZ());
+    }
+
+    public function testDecodeBoolForFloatFails()
+    {
+        if (extension_loaded('protobuf')) {
+            $this->expectException(Exception::class);
+        } else {
+            $this->expectException(\Google\Protobuf\Internal\GPBDecodeException::class);
+        }
+        $m = new TestMessage();
+        $m->mergeFromJsonString('{"optionalFloat": true}');
+    }
+
+    public function testDecodeBoolForDoubleFails()
+    {
+        if (extension_loaded('protobuf')) {
+            $this->expectException(Exception::class);
+        } else {
+            $this->expectException(\Google\Protobuf\Internal\GPBDecodeException::class);
+        }
+        $m = new TestMessage();
+        $m->mergeFromJsonString('{"optionalDouble": false}');
+    }
+
+    public function testDecodeNonArrayForRepeatedFieldFails()
+    {
+        if (extension_loaded('protobuf')) {
+            $this->expectException(Exception::class);
+        } else {
+            $this->expectException(\Google\Protobuf\Internal\GPBDecodeException::class);
+        }
+        $m = new TestMessage();
+        $m->mergeFromJsonString('{"repeatedInt32": 123}');
+    }
+
+    private function assertJsonEncodeDepthLimit($atLimit, $overLimit)
+    {
+        $this->assertNotEmpty($atLimit->serializeToJsonString());
+        try {
+            $overLimit->serializeToJsonString();
+            $this->fail('Expected an exception for exceeding the JSON recursion limit');
+        } catch (Exception $e) {
+            $this->assertStringContainsString('Max depth exceeded', $e->getMessage());
+        }
+
+        if (!extension_loaded('protobuf')) {
+            // Exercise serializeToJsonStream() directly so pass 2 and
+            // GPBJsonWire depth forwarding are verified on over-limit inputs.
+            try {
+                $output = new CodedOutputStream(65536);
+                $overLimit->serializeToJsonStream($output);
+                $this->fail('Expected an exception for exceeding the JSON recursion limit in serializeToJsonStream');
+            } catch (Exception $e) {
+                $this->assertStringContainsString('Max depth exceeded', $e->getMessage());
+            }
+        }
+    }
+
+    public function testJsonEncodeRecursionLimit()
+    {
+        $makeNestedAny = function ($depth) {
+            $cur = (new Int32Value())->setValue(1);
+            for ($i = 0; $i < $depth; $i++) {
+                $outer = new Any();
+                $outer->pack($cur);
+                $cur = $outer;
+            }
+            return $cur;
+        };
+        $this->assertJsonEncodeDepthLimit($makeNestedAny(100), $makeNestedAny(101));
+
+        $makeNestedAnyMessage = function ($depth) {
+            $cur = new TestAny();
+            for ($i = 0; $i < $depth; $i++) {
+                if ($i > 0) {
+                    $cur = (new TestAny())->setAny($cur);
+                }
+                $outer = new Any();
+                $outer->pack($cur);
+                $cur = $outer;
+            }
+            return $cur;
+        };
+        $this->assertJsonEncodeDepthLimit(
+            $makeNestedAnyMessage(100),
+            $makeNestedAnyMessage(101)
+        );
+
+        $this->assertJsonEncodeDepthLimit(
+            $this->makeRecursiveMessage(99),
+            $this->makeRecursiveMessage(100)
+        );
+
+        $makeNestedStruct = function ($depth) {
+            $cur = new Struct();
+            for ($i = 1; $i < $depth; $i++) {
+                $cur = (new Struct())->setFields(['a' => (new Value())->setStructValue($cur)]);
+            }
+            return $cur;
+        };
+        $this->assertJsonEncodeDepthLimit($makeNestedStruct(100), $makeNestedStruct(101));
+
+        $makeNestedList = function ($depth) {
+            $cur = new ListValue();
+            for ($i = 1; $i < $depth; $i++) {
+                $cur = (new ListValue())->setValues([(new Value())->setListValue($cur)]);
+            }
+            return $cur;
+        };
+        $this->assertJsonEncodeDepthLimit($makeNestedList(100), $makeNestedList(101));
+    }
+
+    public function testSerializeToJsonStringLarge()
+    {
+        $value = str_repeat('a', 2048);
+        $m = new TestMessage();
+        $m->setOptionalString($value);
+        $json = $m->serializeToJsonString();
+        $this->assertSame('{"optionalString":"' . $value . '"}', $json);
     }
 }

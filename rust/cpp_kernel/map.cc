@@ -1,8 +1,16 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 #include "google/protobuf/map.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <new>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -10,8 +18,10 @@
 #include "absl/functional/overload.h"
 #include "absl/memory/memory.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/arena.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "rust/cpp_kernel/strings.h"
 
 namespace google {
@@ -34,7 +44,7 @@ struct FfiMapValue {
     google::protobuf::MessageLite* message;
   };
 };
-// LINT.ThenChange(//depot/google3/third_party/protobuf/rust/cpp_kernel/map.rs:map_ffi)
+// LINT.ThenChange(rust/cpp_kernel/map.rs:map_ffi)
 
 template <typename T>
 struct FromViewType {
@@ -60,32 +70,30 @@ absl::string_view AsViewType(PtrAndLen key) { return key.AsStringView(); }
 constexpr bool kHasFullRuntime = true;
 
 void InitializeMessageValue(void* raw_ptr,
-                            std::unique_ptr<MessageLite> prototype) {
+                            std::unique_ptr<MessageLite> prototype,
+                            Arena* arena) {
   MessageLite* new_msg =
-      internal::RustMapHelper::PlacementNew(prototype.get(), raw_ptr);
-  // If we are working with a full (non-lite) proto, we reflectively swap the
-  // value into place. Otherwise, we have to perform a copy.
+      internal::GetClassData(*prototype)->PlacementNew(raw_ptr, arena);
+  // If we are working with a full (non-lite) heap-allocated proto, we
+  // reflectively swap the value into place. Otherwise, we perform a copy.
   if constexpr (kHasFullRuntime) {
-    auto* full_msg = DynamicCastMessage<Message>(new_msg);
-    if (full_msg != nullptr) {
-      full_msg->GetReflection()->Swap(
-          full_msg, DynamicCastMessage<Message>(prototype.get()));
-    } else {
-      new_msg->CheckTypeAndMergeFrom(*prototype);
+    if (arena == nullptr) {
+      if (auto* full_msg = DynamicCastMessage<Message>(new_msg)) {
+        full_msg->GetReflection()->Swap(
+            full_msg, DynamicCastMessage<Message>(prototype.get()));
+        return;
+      }
     }
-  } else {
-    new_msg->CheckTypeAndMergeFrom(*prototype);
   }
+  new_msg->CheckTypeAndMergeFrom(*prototype);
 }
 
 template <typename Key>
 bool Insert(internal::UntypedMapBase* m, Key key, FfiMapValue value) {
-  internal::NodeBase* node = internal::RustMapHelper::AllocNode(m);
-  if constexpr (std::is_same<Key, PtrAndLen>::value) {
-    key.PlacementNewString(node->GetVoidKey());
-  } else {
-    *static_cast<Key*>(node->GetVoidKey()) = key;
-  }
+  Arena* arena = m->arena();
+  auto* map_base = static_cast<KeyMap<Key>*>(m);
+  internal::NodeBase* node =
+      internal::RustMapHelper::AllocNode(map_base, AsViewType(key));
 
   m->VisitValue(node, absl::Overload{
                           [&](bool* v) { *v = value.b; },
@@ -95,16 +103,16 @@ bool Insert(internal::UntypedMapBase* m, Key key, FfiMapValue value) {
                           [&](double* v) { *v = value.f64; },
                           [&](std::string* str) {
                             new (str) std::string(std::move(*value.s));
+                            if (arena != nullptr) arena->OwnDestructor(str);
                             delete value.s;
                           },
                           [&](MessageLite* msg) {
                             InitializeMessageValue(
-                                msg, absl::WrapUnique(value.message));
+                                msg, absl::WrapUnique(value.message), arena);
                           },
                       });
 
-  return internal::RustMapHelper::InsertOrReplaceNode(
-      static_cast<KeyMap<Key>*>(m), node);
+  return internal::RustMapHelper::InsertOrReplaceNode(map_base, node);
 }
 
 void PopulateMapValue(const internal::UntypedMapBase& map,
@@ -162,7 +170,7 @@ template <typename Key>
 void IterGet(const internal::UntypedMapIterator* iter, Key* key,
              FfiMapValue* value) {
   internal::NodeBase* node = iter->node_;
-  if constexpr (std::is_same<Key, PtrAndLen>::value) {
+  if constexpr (std::is_same_v<Key, PtrAndLen>) {
     const std::string* s = iter->m_->GetKey<std::string>(node);
     *key = PtrAndLen{s->data(), s->size()};
   } else {
@@ -198,9 +206,11 @@ size_t proto2_rust_map_size(google::protobuf::internal::UntypedMapBase* m) {
   return m->size();
 }
 
-google::protobuf::internal::UntypedMapIterator proto2_rust_map_iter(
-    google::protobuf::internal::UntypedMapBase* m) {
-  return m->begin();
+// Uses an out-param rather than returning by value. An `sret` return from Rust
+// leaves `__msan_param_tls` stale, which MSAN misreports inside `begin()`. See
+// b/563626875.
+void proto2_rust_map_iter(google::protobuf::internal::UntypedMapBase* m, void* iter_mem) {
+  ::new (iter_mem) google::protobuf::internal::UntypedMapIterator(m->begin());
 }
 
 void proto2_rust_map_free(google::protobuf::internal::UntypedMapBase* m) {

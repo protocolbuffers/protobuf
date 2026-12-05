@@ -18,11 +18,12 @@
 
 #include "absl/base/attributes.h"
 #include "absl/base/optimization.h"
+#include "absl/log/absl_check.h"
 #include "absl/synchronization/mutex.h"
-#include "google/protobuf/arena_align.h"
 #include "google/protobuf/arena_allocation_policy.h"
 #include "google/protobuf/arena_cleanup.h"
 #include "google/protobuf/arenaz_sampler.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/serial_arena.h"
 
@@ -70,12 +71,24 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   uint64_t SpaceUsed() const;
 
   template <AllocationClient alloc_client = AllocationClient::kDefault>
-  void* AllocateAligned(size_t n) {
+  void* AllocateDefaultAligned(size_t n) {
+    ABSL_DCHECK(internal::ArenaAlignDefault{}.IsAligned(n));
     SerialArena* arena;
     if (ABSL_PREDICT_TRUE(GetSerialArenaFast(&arena))) {
-      return arena->AllocateAligned<alloc_client>(n);
+      return arena->AllocateDefaultAligned<alloc_client>(n);
     } else {
-      return AllocateAlignedFallback<alloc_client>(n);
+      return AllocateDefaultAlignedFallback<alloc_client>(n);
+    }
+  }
+
+  void* AllocateOverAligned(size_t n, size_t align) {
+    ABSL_DCHECK_GT(align, ArenaAlignDefault{}.align());
+    SerialArena* arena;
+    if (ABSL_PREDICT_TRUE(GetSerialArenaFast(&arena))) {
+      return arena->AllocateImpl<SerialArena::AllocationMode::kDefault>(
+          n, ArenaAlignAs(align));
+    } else {
+      return AllocateOverAlignedFallback(n, align);
     }
   }
 
@@ -86,17 +99,14 @@ class PROTOBUF_EXPORT ThreadSafeArena {
     }
   }
 
-  // This function allocates n bytes if the common happy case is true and
-  // returns true. Otherwise does nothing and returns false. This strange
-  // semantics is necessary to allow callers to program functions that only
-  // have fallback function calls in tail position. This substantially improves
-  // code for the happy path.
-  PROTOBUF_NDEBUG_INLINE bool MaybeAllocateAligned(size_t n, void** out) {
+  // This function allocates n bytes if the current block has enough space.
+  // Otherwise does nothing and returns `nullptr`.
+  PROTOBUF_NDEBUG_INLINE void* MaybeAllocateAligned(size_t n) {
     SerialArena* arena = nullptr;
     if (ABSL_PREDICT_TRUE(GetSerialArenaFast(&arena))) {
-      return arena->MaybeAllocateAligned(n, out);
+      return arena->AllocateImpl<SerialArena::AllocationMode::kNoFallback>(n);
     }
-    return false;
+    return nullptr;
   }
 
   void* AllocateAlignedWithCleanup(size_t n, size_t align,
@@ -126,13 +136,6 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   static SerialArenaChunk* NewSerialArenaChunk(uint32_t prev_capacity, void* id,
                                                SerialArena* serial);
   static SerialArenaChunk* SentrySerialArenaChunk();
-
-  // Returns the first ArenaBlock* for the first SerialArena. If users provide
-  // one, use it if it's acceptable. Otherwise returns a sentry block.
-  ArenaBlock* FirstBlock(void* buf, size_t size);
-  // Same as the above but returns a valid block if "policy" is not default.
-  ArenaBlock* FirstBlock(void* buf, size_t size,
-                         const AllocationPolicy& policy);
 
   // Adds SerialArena to the chunked list. May create a new chunk.
   void AddSerialArena(void* id, SerialArena* serial);
@@ -174,7 +177,7 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   // Delete or Destruct all objects owned by the arena.
   void CleanupList();
 
-  inline void CacheSerialArena(SerialArena* serial) {
+  void CacheSerialArena(SerialArena* serial) {
     thread_cache().last_serial_arena = serial;
     thread_cache().last_lifecycle_id_seen = tag_and_id_;
   }
@@ -205,7 +208,9 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   }
 
   template <AllocationClient alloc_client = AllocationClient::kDefault>
-  void* AllocateAlignedFallback(size_t n);
+  void* AllocateDefaultAlignedFallback(size_t n);
+
+  void* AllocateOverAlignedFallback(size_t n, size_t align);
 
   // Executes callback function over SerialArenaChunk. Passes const
   // SerialArenaChunk*.
@@ -278,9 +283,9 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   // of 8 to protect the invariant that pos is always at a multiple of 8.
   static constexpr size_t kBlockHeaderSize = SerialArena::kBlockHeaderSize;
   static constexpr size_t kSerialArenaSize =
-      (sizeof(SerialArena) + 7) & static_cast<size_t>(-8);
+      ArenaAlignDefault{}.Ceil(sizeof(SerialArena));
   static constexpr size_t kAllocPolicySize =
-      ArenaAlignDefault::Ceil(sizeof(AllocationPolicy));
+      ArenaAlignDefault{}.Ceil(sizeof(AllocationPolicy));
   static constexpr size_t kMaxCleanupNodeSize = 16;
   static_assert(kBlockHeaderSize % 8 == 0,
                 "kBlockHeaderSize must be a multiple of 8.");

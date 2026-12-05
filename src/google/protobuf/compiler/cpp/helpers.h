@@ -192,9 +192,6 @@ std::string QualifiedMsgGlobalsInstanceName(const Descriptor* descriptor,
 std::string QualifiedMsgGlobalsInstancePtr(const Descriptor* descriptor,
                                            const Options& options);
 
-// Name of the ClassData subclass used for a message.
-std::string ClassDataType(const Descriptor* descriptor, const Options& options);
-
 // DescriptorTable variable name.
 std::string DescriptorTableName(const FileDescriptor* file,
                                 const Options& options);
@@ -393,15 +390,28 @@ PROTOC_EXPORT bool IsRarelyPresent(const FieldDescriptor* field,
 // Returns true if `field` is likely to be present based on PDProto profile.
 bool IsLikelyPresent(const FieldDescriptor* field, const Options& options);
 
-absl::optional<float> GetPresenceProbability(const FieldDescriptor* field,
-                                             const Options& options);
+enum class PresenceType {
+  kSerialize,
+  kParse,
+  kSerializeParse,
+};
+
+// TODO: Remove this overload once all callers are migrated to
+// directional counters via the `PresenceType` overload below.
+PROTOC_EXPORT absl::optional<float> GetPresenceProbability(
+    const FieldDescriptor* field, const Options& options);
+
+PROTOC_EXPORT absl::optional<float> GetPresenceProbability(
+    const FieldDescriptor* field, const Options& options,
+    PresenceType presence_type);
 
 // GetFieldGroupPresenceProbability computes presence probability for a group of
 // fields. It uses the absence probability (easier to compute)
 // (1 - p1) * (1 - p2) * ... * (1 - pn), and in the end the aggregate presence
 // probability can be expressed as (1 - all_absent_probability).
 absl::optional<float> GetFieldGroupPresenceProbability(
-    const std::vector<const FieldDescriptor*>& fields, const Options& options);
+    const std::vector<const FieldDescriptor*>& fields, const Options& options,
+    PresenceType presence_type);
 
 // Returns the "hasbit mode" of the field, which may depend on profile data.
 internal::cpp::HasbitMode GetFieldHasbitMode(const FieldDescriptor* field,
@@ -545,7 +555,7 @@ inline bool HasDescriptorMethods(const FileDescriptor* file,
 // Should we generate generic services for this file?
 inline bool HasGenericServices(const FileDescriptor* file,
                                const Options& options) {
-  return file->service_count() > 0 &&
+  return options.allow_legacy_generic_services && file->service_count() > 0 &&
          GetOptimizeFor(file, options) != FileOptions::LITE_RUNTIME &&
          file->options().cc_generic_services();
 }
@@ -573,7 +583,7 @@ bool IsStringOrMessage(const FieldDescriptor* field);
 // Note that this returns false for map fields, even though they use a
 // `RepeatedPtrField` internally for some reflection API methods. This method is
 // mainly used to inform how a field's constructor should be invoked.
-bool IsRepeatedPtrField(const FieldDescriptor* field);
+PROTOC_EXPORT bool IsRepeatedPtrField(const FieldDescriptor* field);
 
 std::string UnderscoresToCamelCase(absl::string_view input,
                                    bool cap_next_letter);
@@ -657,9 +667,9 @@ inline std::string IncludeGuard(const FileDescriptor* file,
 // bool if has_opt_codesize_extension is non-null. If this status bool is true
 // it means this file contains an extension that itself is defined as
 // optimized_for = CODE_SIZE.
-FileOptions_OptimizeMode GetOptimizeFor(const FileDescriptor* file,
-                                        const Options& options,
-                                        bool* has_opt_codesize_extension);
+PROTOC_EXPORT FileOptions_OptimizeMode
+GetOptimizeFor(const FileDescriptor* file, const Options& options,
+               bool* has_opt_codesize_extension);
 inline FileOptions_OptimizeMode GetOptimizeFor(const FileDescriptor* file,
                                                const Options& options) {
   return GetOptimizeFor(file, options, nullptr);
@@ -707,8 +717,6 @@ inline static bool ShouldIgnoreRequiredFieldCheck(const FieldDescriptor* field,
 }
 
 struct MessageAnalysis {
-  bool is_recursive = false;
-  bool contains_cord = false;
   bool contains_extension = false;
   bool contains_required = false;
   bool contains_weak = false;  // Implicit weak as well.
@@ -762,13 +770,9 @@ void ListAllFields(const FileDescriptor* d,
 // optimizer.
 bool IsLayoutOptimized(const FieldDescriptor* field, const Options& options);
 
-// Collects all fields from the given descriptor, excluding weak fields and
-// fields in oneofs.
-//
-// Returns the number of weak fields.
-int CollectFieldsExcludingWeakAndOneof(
-    const Descriptor* d, const Options& options,
-    std::vector<const FieldDescriptor*>& fields);
+// Collects all fields from the given descriptor, excluding fields in oneofs.
+void CollectFieldsExcludingOneof(const Descriptor* d, const Options& options,
+                                 std::vector<const FieldDescriptor*>& fields);
 
 template <bool do_nested_types, class T>
 void ForEachField(const Descriptor* d, T&& func) {
@@ -851,41 +855,18 @@ void ListAllTypesForServices(const FileDescriptor* fd,
 // For services, the TU unconditionally pins the request/response objects.
 // This is the status quo for simplicity to avoid modifying the RPC layer. It
 // might be improved in the future.
-bool UsingImplicitWeakDescriptor(const FileDescriptor* file,
-                                 const Options& options);
+PROTOC_EXPORT bool UsingImplicitWeakDescriptor(const FileDescriptor* file,
+                                               const Options& options);
 
 // Generates a strong reference to the message in `desc`, as a statement.
 std::string StrongReferenceToType(const Descriptor* desc,
                                   const Options& options);
 
-// Generates the section name to be used for a data object when using implicit
-// weak descriptors. The prefix determines the kind of object and the section it
-// will be merged into afterwards.
-// See `UsingImplicitWeakDescriptor` above.
-std::string WeakDescriptorDataSection(absl::string_view prefix,
-                                      const Descriptor* descriptor,
-                                      int index_in_file_messages,
-                                      const Options& options);
-
 // Section name to be used for the default instance for implicit weak descriptor
 // objects. See `UsingImplicitWeakDescriptor` above.
-inline std::string WeakDefaultInstanceSection(const Descriptor* descriptor,
-                                              int index_in_file_messages,
-                                              const Options& options) {
-#ifdef PROTOBUF_MESSAGE_GLOBALS
-  std::string prefix = !IsProfileDriven(options)               ? "def"
-                       : IsPresentMessage(descriptor, options) ? "gh"
-                                                               : "gl";
-#else
-  std::string prefix = "def";
-#endif
-  // TODO: b/474609573 - Remove WeakDescriptorDataSection() once
-  // PROTOBUF_MESSAGE_GLOBALS becomes the default. Note that section assignment
-  // is nuanced to maximize the spatial locality and to support weak descriptor
-  // GC. The status quo is vulnerable to suboptimal prefix.
-  return WeakDescriptorDataSection(prefix, descriptor, index_in_file_messages,
-                                   options);
-}
+std::string WeakDefaultInstanceSection(const Descriptor* descriptor,
+                                       int index_in_file_messages,
+                                       const Options& options);
 
 // Indicates whether we should use implicit weak fields for this file.
 bool UsingImplicitWeakFields(const FileDescriptor* file,
@@ -1023,8 +1004,7 @@ class PROTOC_EXPORT Formatter {
 
   // Convenience overloads to accept different types as arguments.
   static std::string ToString(absl::string_view s) { return std::string(s); }
-  template <typename I, typename = typename std::enable_if<
-                            std::is_integral<I>::value>::type>
+  template <typename I, typename = std::enable_if_t<std::is_integral_v<I>>>
   static std::string ToString(I x) {
     return absl::StrCat(x);
   }
@@ -1110,9 +1090,10 @@ std::string FieldComment(const T* field, const Options& options) {
 }
 
 template <class T>
-void PrintFieldComment(const Formatter& format, const T* field,
-                       const Options& options) {
-  format("// $1$\n", FieldComment(field, options));
+void PrintFieldComment(io::Printer* p, const T* field, const Options& options) {
+  p->Emit({{"comment", FieldComment(field, options)}}, R"cc(
+    // $comment$
+  )cc");
 }
 
 class PROTOC_EXPORT NamespaceOpener {
@@ -1165,7 +1146,8 @@ void GenerateUtf8CheckCodeForCord(io::Printer* p, const FieldDescriptor* field,
                                   const Options& options, bool for_parse,
                                   absl::string_view parameters);
 
-bool IsStrictUtf8String(const FieldDescriptor* field, const Options& options);
+PROTOC_EXPORT bool IsStrictUtf8String(const FieldDescriptor* field,
+                                      const Options& options);
 
 inline bool ShouldGenerateExternSpecializations(const Options& options) {
   // For OSS we omit the specializations to reduce codegen size.

@@ -17,6 +17,7 @@
 
 #include "absl/base/attributes.h"
 #include "absl/base/optimization.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/functional/overload.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
@@ -26,7 +27,9 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/optional.h"
+#include "google/protobuf/arena.h"
 #include "google/protobuf/arenastring.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/generated_message_tctable_decl.h"
 #include "google/protobuf/generated_message_tctable_impl.h"
@@ -35,12 +38,15 @@
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/map.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/micro_string.h"
 #include "google/protobuf/parse_context.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/raw_ptr.h"
 #include "google/protobuf/repeated_field.h"
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/serial_arena.h"
+#include "google/protobuf/unknown_field_set.h"
 #include "google/protobuf/varint_shuffle.h"
 #include "google/protobuf/wire_format_lite.h"
 #include "utf8_validity.h"
@@ -72,13 +78,15 @@ using FieldEntry = TcParseTableBase::FieldEntry;
 #endif
 
 const char* TcParser::GenericFallbackLite(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return GenericFallbackImpl<MessageLite, std::string>(
+  PROTOBUF_MUSTTAIL return GenericFallbackImpl<MessageLite>(
       PROTOBUF_TC_PARAM_PASS);
 }
 
 namespace {
 
 bool ReadHas(const FieldEntry& entry, const MessageLite* msg) {
+  // Hasbits never overlap the MessageLite base object.
+  ABSL_DCHECK_GE(entry.has_idx, static_cast<int32_t>(sizeof(MessageLite) * 8));
   auto has_idx = static_cast<uint32_t>(entry.has_idx);
   const auto& hasblock = TcParser::RefAt<const uint32_t>(msg, has_idx / 32 * 4);
   return (hasblock & (uint32_t{1} << (has_idx % 32))) != 0;
@@ -91,15 +99,6 @@ PROTOBUF_ALWAYS_INLINE void SetCachedHasBit(uint64_t& cached_hasbits,
 
 }  // namespace
 
-LazyEagerVerifyFnType TcParser::GetLazyEagerVerifyFn(
-    const google::protobuf::internal::TcParseTableBase* table, uint32_t field_number) {
-  auto* entry = TcParser::FindFieldEntry(table, field_number);
-  if (ABSL_PREDICT_FALSE(entry == nullptr)) return nullptr;
-  if (ABSL_PREDICT_FALSE(entry->aux_idx == entry->kNoAuxIdx)) return nullptr;
-
-  const auto* aux = table->field_aux(entry);
-  return aux[1].verify_func;
-}
 
 absl::Status TcParser::VerifyHasBitConsistency(const MessageLite* msg,
                                                const TcParseTableBase* table) {
@@ -121,19 +120,10 @@ absl::Status TcParser::VerifyHasBitConsistency(const MessageLite* msg,
       continue;
     }
     const bool has_bit = ReadHas(entry, msg);
-    const void* base = msg;
-    const void* default_base = table->default_instance();
-    const bool is_split = (entry.type_card & field_layout::kSplitMask) ==
-                          field_layout::kSplitTrue;
-    if (is_split) {
-      const size_t offset = table->field_aux(kSplitOffsetAuxIdx)->offset;
-      base = TcParser::RefAt<const void*>(base, offset);
-      default_base = TcParser::RefAt<const void*>(default_base, offset);
-    }
+    const MessageLite* def = table->default_instance();
 
     if (cardinality == fl::kFcRepeated) {
-      if (!has_bit &&
-          !RepeatedFieldIsEmptySlow(msg, table, entry, base, is_split)) {
+      if (!has_bit && !RepeatedFieldIsEmptySlow(msg, table, entry)) {
         return make_error_status();
       }
       continue;
@@ -146,20 +136,20 @@ absl::Status TcParser::VerifyHasBitConsistency(const MessageLite* msg,
         if (has_bit) break;
         switch (entry.type_card & fl::kRepMask) {
           case fl::kRep8Bits:
-            if (RefAt<bool>(base, entry.offset) !=
-                RefAt<bool>(default_base, entry.offset)) {
+            if (GetField<bool>(msg, table, entry) !=
+                GetField<bool>(def, table, entry)) {
               return make_error_status();
             }
             break;
           case fl::kRep32Bits:
-            if (RefAt<uint32_t>(base, entry.offset) !=
-                RefAt<uint32_t>(default_base, entry.offset)) {
+            if (GetField<uint32_t>(msg, table, entry) !=
+                GetField<uint32_t>(def, table, entry)) {
               return make_error_status();
             }
             break;
           case fl::kRep64Bits:
-            if (RefAt<uint64_t>(base, entry.offset) !=
-                RefAt<uint64_t>(default_base, entry.offset)) {
+            if (GetField<uint64_t>(msg, table, entry) !=
+                GetField<uint64_t>(def, table, entry)) {
               return make_error_status();
             }
             break;
@@ -171,7 +161,7 @@ absl::Status TcParser::VerifyHasBitConsistency(const MessageLite* msg,
           case field_layout::kRepAString:
             // Must not point to the default if the has bit is on.
             if (has_bit &&
-                RefAt<ArenaStringPtr>(base, entry.offset).IsDefault()) {
+                GetField<ArenaStringPtr>(msg, table, entry).IsDefault()) {
               return make_error_status();
             } else {
               // We should technically check that the value matches the default
@@ -181,16 +171,16 @@ absl::Status TcParser::VerifyHasBitConsistency(const MessageLite* msg,
             break;
           case field_layout::kRepCord:
             // If the has bit is off, it must match the default.
-            if (!has_bit && (RefAt<absl::Cord>(base, entry.offset) !=
-                             RefAt<absl::Cord>(default_base, entry.offset))) {
+            if (!has_bit && (GetField<absl::Cord>(msg, table, entry) !=
+                             GetField<absl::Cord>(def, table, entry))) {
               return make_error_status();
             }
             break;
           case field_layout::kRepIString:
             // If the has bit is off, it must match the default.
             if (!has_bit &&
-                (RefAt<InlinedStringField>(base, entry.offset).Get() !=
-                 RefAt<InlinedStringField>(default_base, entry.offset).Get())) {
+                (GetField<InlinedStringField>(msg, table, entry).Get() !=
+                 GetField<InlinedStringField>(def, table, entry).Get())) {
               return make_error_status();
             }
             break;
@@ -205,7 +195,7 @@ absl::Status TcParser::VerifyHasBitConsistency(const MessageLite* msg,
             // Note: An off has_bit does not imply a null pointer. We might have
             // a previous instance that we cached.
             if (has_bit &&
-                RefAt<const MessageLite*>(base, entry.offset) == nullptr) {
+                GetField<const MessageLite*>(msg, table, entry) == nullptr) {
               return make_error_status();
             }
             break;
@@ -230,8 +220,7 @@ void TcParser::CheckHasBitConsistency(const MessageLite* msg,
 
 bool TcParser::RepeatedFieldIsEmptySlow(const MessageLite* msg,
                                         const TcParseTableBase* table,
-                                        const FieldEntry& entry,
-                                        const void* base, bool is_split) {
+                                        const FieldEntry& entry) {
   namespace fl = internal::field_layout;
 
   switch (entry.type_card & fl::kFkMask) {
@@ -239,28 +228,7 @@ bool TcParser::RepeatedFieldIsEmptySlow(const MessageLite* msg,
     case fl::kFkPackedVarint:
     case fl::kFkFixed:
     case fl::kFkPackedFixed:
-      switch (entry.type_card & fl::kRepMask) {
-        case fl::kRep8Bits: {
-          const auto& repeated_field =
-              GetRepeatedFieldAt<RepeatedField<uint8_t>>(base, entry.offset,
-                                                         msg, is_split);
-          return repeated_field.empty();
-        }
-        case fl::kRep32Bits: {
-          const auto& repeated_field =
-              GetRepeatedFieldAt<RepeatedField<uint32_t>>(base, entry.offset,
-                                                          msg, is_split);
-          return repeated_field.empty();
-        }
-        case fl::kRep64Bits: {
-          const auto& repeated_field =
-              GetRepeatedFieldAt<RepeatedField<uint64_t>>(base, entry.offset,
-                                                          msg, is_split);
-          return repeated_field.empty();
-        }
-        default:
-          Unreachable();
-      }
+      return GetRepeatedField<RepeatedFieldBase>(msg, table, entry).empty();
       break;
     case fl::kFkString: {
       switch (entry.type_card & fl::kRepMask) {
@@ -268,33 +236,25 @@ bool TcParser::RepeatedFieldIsEmptySlow(const MessageLite* msg,
         case fl::kRepSString:
           // Fall through to the RepeatedPtrFieldBase case.
           break;
-        case fl::kRepIString: {
+        case fl::kRepIString:
           // Inline strings cannot be repeated.
           Unreachable();
-        }
-        case fl::kRepCord: {
-          const auto& repeated_field =
-              GetRepeatedFieldAt<RepeatedField<absl::Cord>>(base, entry.offset,
-                                                            msg, is_split);
-          return repeated_field.empty();
-        }
+        case fl::kRepCord:
+          return GetRepeatedField<RepeatedFieldBase>(msg, table, entry).empty();
         default:
           Unreachable();
       }
-      ABSL_FALLTHROUGH_INTENDED;
+      [[fallthrough]];
     }
-    case fl::kFkMessage: {
-      const auto& repeated_field = GetRepeatedFieldAt<RepeatedPtrFieldBase>(
-          base, entry.offset, msg, is_split);
-      return repeated_field.empty();
-    }
+    case fl::kFkMessage:
+      return GetRepeatedField<RepeatedPtrFieldBase>(msg, table, entry).empty();
     case fl::kFkMap: {
       const auto* aux = table->field_aux(&entry);
       const auto map_info = aux[0].map_info;
       const UntypedMapBase& map_field =
           map_info.use_lite
-              ? RefAt<const UntypedMapBase>(base, entry.offset)
-              : RefAt<const MapFieldBaseForParse>(base, entry.offset).GetMap();
+              ? RefAt<const UntypedMapBase>(msg, entry.offset)
+              : RefAt<const MapFieldBaseForParse>(msg, entry.offset).GetMap();
       return map_field.empty();
     }
     default:
@@ -328,7 +288,7 @@ static uint32_t FastDecodeTag(uint16_t coded_tag) {
 
 // Field lookup table layout:
 //
-// Because it consists of a series of variable-length segments, the lookuup
+// Because it consists of a series of variable-length segments, the lookup
 // table is organized within an array of uint16_t, and each element is either
 // a uint16_t or a uint32_t stored little-endian as a pair of uint16_t.
 //
@@ -378,16 +338,17 @@ const TcParseTableBase::FieldEntry* TcParser::FindFieldEntry(
     PROTOBUF_ASSUME(entry != nullptr);
     return entry;
   }
+  ABSL_DCHECK_LT(field_num, 0xFFFFFFFFu);
   const uint16_t* lookup_table = table->field_lookup_begin();
   for (;;) {
 #ifdef ABSL_IS_LITTLE_ENDIAN
     memcpy(&fstart, lookup_table, sizeof(fstart));
 #else
-    fstart = lookup_table[0] | (lookup_table[1] << 16);
+    fstart = uint32_t{lookup_table[0]} | (uint32_t{lookup_table[1]} << 16);
 #endif
+    if (field_num < fstart) return nullptr;
     lookup_table += sizeof(fstart) / sizeof(*lookup_table);
     uint32_t num_skip_entries = *lookup_table++;
-    if (field_num < fstart) return nullptr;
     adj_fnum = field_num - fstart;
     uint32_t skip_num = adj_fnum / 16;
     if (ABSL_PREDICT_TRUE(skip_num < num_skip_entries)) {
@@ -436,7 +397,7 @@ static absl::string_view FindName(const char* name_data, size_t entries,
   size_t num_sizes = (entries + 7) & -8;
   auto* uint8s = reinterpret_cast<const uint8_t*>(name_data);
   size_t pos = std::accumulate(uint8s, uint8s + index, num_sizes);
-  size_t size = name_data[index];
+  size_t size = uint8s[index];
   auto* start = &name_data[pos];
   return {start, size};
 }
@@ -500,6 +461,30 @@ PROTOBUF_NOINLINE const char* TcParser::Error(PROTOBUF_TC_PARAM_NO_DATA_DECL) {
   return nullptr;
 }
 
+constexpr TailCallParseFunc TcParser::kMiniParseTable[] = {
+    &MpFallback,             // FieldKind::kFkNone
+    &MpVarint<false>,        // FieldKind::kFkVarint
+    &MpPackedVarint<false>,  // FieldKind::kFkPackedVarint
+    &MpFixed<false>,         // FieldKind::kFkFixed
+    &MpPackedFixed<false>,   // FieldKind::kFkPackedFixed
+    &MpString<false>,        // FieldKind::kFkString
+    &MpMessage<false>,       // FieldKind::kFkMessage
+    &MpMap<false>,           // FieldKind::kFkMap
+    &Error,                  // kSplitMask | FieldKind::kFkNone
+    &MpVarint<true>,         // kSplitMask | FieldKind::kFkVarint
+    &MpPackedVarint<true>,   // kSplitMask | FieldKind::kFkPackedVarint
+    &MpFixed<true>,          // kSplitMask | FieldKind::kFkFixed
+    &MpPackedFixed<true>,    // kSplitMask | FieldKind::kFkPackedFixed
+    &MpString<true>,         // kSplitMask | FieldKind::kFkString
+    &MpMessage<true>,        // kSplitMask | FieldKind::kFkMessage
+    &Error,                  // kSplitMask | FieldKind::kFkMap
+};
+
+// We have a constexpr variable for this to workaround issues with ASSUME and
+// function calls.
+constexpr size_t TcParser::kMiniParseTableSize =
+    std::size(TcParser::kMiniParseTable);
+
 template <bool export_called_function>
 PROTOBUF_ALWAYS_INLINE const char* TcParser::MiniParse(PROTOBUF_TC_PARAM_DECL) {
   TestMiniParseResult* test_out;
@@ -530,27 +515,14 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::MiniParse(PROTOBUF_TC_PARAM_DECL) {
   data.data = entry_offset << 32 | tag;
 
   using field_layout::FieldKind;
-  auto field_type =
-      entry->type_card & (+field_layout::kSplitMask | FieldKind::kFkMask);
 
-  static constexpr TailCallParseFunc kMiniParseTable[] = {
-      &MpFallback,             // FieldKind::kFkNone
-      &MpVarint<false>,        // FieldKind::kFkVarint
-      &MpPackedVarint<false>,  // FieldKind::kFkPackedVarint
-      &MpFixed<false>,         // FieldKind::kFkFixed
-      &MpPackedFixed<false>,   // FieldKind::kFkPackedFixed
-      &MpString<false>,        // FieldKind::kFkString
-      &MpMessage<false>,       // FieldKind::kFkMessage
-      &MpMap<false>,           // FieldKind::kFkMap
-      &Error,                  // kSplitMask | FieldKind::kFkNone
-      &MpVarint<true>,         // kSplitMask | FieldKind::kFkVarint
-      &MpPackedVarint<true>,   // kSplitMask | FieldKind::kFkPackedVarint
-      &MpFixed<true>,          // kSplitMask | FieldKind::kFkFixed
-      &MpPackedFixed<true>,    // kSplitMask | FieldKind::kFkPackedFixed
-      &MpString<true>,         // kSplitMask | FieldKind::kFkString
-      &MpMessage<true>,        // kSplitMask | FieldKind::kFkMessage
-      &MpMap<true>,            // kSplitMask | FieldKind::kFkMap
-  };
+  static_assert(
+      absl::has_single_bit(size_t{kMiniParseTableTypeCardMask} + 1) &&
+          kMiniParseTableTypeCardMask + 1 == kMiniParseTableSize,
+      "kMiniParseTableTypeCardMask must be of the form 2^n - 1, as it is used "
+      "to index the mini parse table");
+
+  auto field_type = entry->type_card & kMiniParseTableTypeCardMask;
   // Just to be sure we got the order right, above.
   static_assert(0 == FieldKind::kFkNone, "Invalid table order");
   static_assert(1 == FieldKind::kFkVarint, "Invalid table order");
@@ -578,6 +550,7 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::MiniParse(PROTOBUF_TC_PARAM_DECL) {
   static_assert(15 == (+field_layout::kSplitMask | FieldKind::kFkMap),
                 "Invalid table order");
 
+  ABSL_DCHECK_LT(field_type, kMiniParseTableSize);
   TailCallParseFunc parse_fn = kMiniParseTable[field_type];
   if (export_called_function) *test_out = {parse_fn, tag, entry};
 
@@ -627,47 +600,29 @@ PROTOBUF_ALWAYS_INLINE MessageLite* TcParser::NewMessage(
 }
 
 MessageLite* TcParser::AddMessage(const ClassData* class_data,
-                                  RepeatedPtrFieldBase& field, Arena* arena) {
-  return field.AddFromPrototype<GenericTypeHandler<MessageLite>>(
-      arena, class_data->default_instance());
+                                  RepeatedPtrFieldBase& field,
+                                  SerialArena* arena) {
+  return field.AddFromClassData<GenericTypeHandler<MessageLite>>(arena,
+                                                                 class_data);
 }
 
-template <bool kIsTable>
-inline TcParser::TableAndClassData TcParser::GetTableAndClassDataFromAux(
-    TcParseTableBase::FieldAux aux) {
-  if constexpr (kIsTable) {
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-    const TcParseTableBase* inner_table = aux.table_ptr();
-    return {inner_table, inner_table->class_data};
-#else
-    const auto* globals = aux.message_globals();
-    return {MessageGlobalsBase::ToParseTableBase(globals),
-            MessageGlobalsBase::GetClassData(globals)};
-#endif
-  } else {
-    const MessageLite* prototype = aux.message_default();
-    const TcParseTableBase* inner_table = prototype->GetTcParseTable();
-    return {inner_table, inner_table->class_data};
-  }
-}
-
-inline TcParser::TableAndClassData TcParser::GetTableAndClassDataFromAux(
+static inline const ClassData* GetClassDataFromAux(
     uint16_t type_card, TcParseTableBase::FieldAux aux) {
-  uint16_t tv = type_card & field_layout::kTvMask;
-  if (ABSL_PREDICT_TRUE(tv == field_layout::kTvTable)) {
-    return GetTableAndClassDataFromAux</*kIsTable=*/true>(aux);
+  ABSL_DCHECK((type_card & field_layout::kTvMask) ==
+                  field_layout::kTvClassData ||
+              (type_card & field_layout::kTvMask) == field_layout::kTvWeakPtr);
+  // To optimize the check, we want to make sure we can do a single it test
+  // instead of and/==
+  static_assert(absl::has_single_bit<uint16_t>(field_layout::kTvClassData));
+  static_assert((field_layout::kTvClassData & field_layout::kTvWeakPtr) == 0);
+  if (ABSL_PREDICT_TRUE(type_card & field_layout::kTvClassData)) {
+    return aux.class_data();
   } else {
-    ABSL_DCHECK(tv == field_layout::kTvDefault ||
-                tv == field_layout::kTvWeakPtr);
-    const MessageLite* prototype = tv == field_layout::kTvDefault
-                                       ? aux.message_default()
-                                       : aux.message_default_weak();
-    const TcParseTableBase* inner_table = prototype->GetTcParseTable();
-    return {inner_table, inner_table->class_data};
+    return aux.class_data_weak();
   }
 }
 
-template <typename TagType, bool group_coding, bool aux_is_table>
+template <typename TagType, bool group_coding>
 PROTOBUF_ALWAYS_INLINE const char* TcParser::SingularParseMessageAuxImpl(
     PROTOBUF_TC_PARAM_DECL) {
   PROTOBUF_PREFETCH_WITH_OFFSET(ptr, 192);
@@ -680,74 +635,39 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::SingularParseMessageAuxImpl(
   SetCachedHasBit(hasbits, data.hasbit_idx());
   SyncHasbits(msg, hasbits, table);
   auto& field = RefAt<MessageLite*>(msg, data.offset());
-  const auto aux = *table->field_aux(data.aux_idx());
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-  const auto* inner_table =
-      aux_is_table ? aux.table_ptr() : aux.message_default()->GetTcParseTable();
-  if (field == nullptr) {
-    field = NewMessage(inner_table->class_data, msg->GetArena());
+  const auto* class_data = table->field_aux(data.aux_idx())->class_data();
+  // Keep `inner_msg` in a local variable to avoid a second read in the
+  // ParseLoop call.
+  MessageLite* inner_msg = field;
+  if (inner_msg == nullptr) {
+    inner_msg = field = NewMessage(class_data, msg->GetArena());
   }
-#else
-  const TcParseTableBase* inner_table;
-  if constexpr (aux_is_table) {
-    inner_table = MessageGlobalsBase::ToParseTableBase(aux.message_globals());
-    if (field == nullptr) {
-      field =
-          NewMessage(MessageGlobalsBase::GetClassData(aux.message_globals()),
-                     msg->GetArena());
-    }
-  } else {
-    inner_table = aux.message_default()->GetTcParseTable();
-    if (field == nullptr) {
-      field = NewMessage(inner_table->class_data, msg->GetArena());
-    }
-  }
-#endif  // PROTOBUF_MESSAGE_GLOBALS
+  const auto* inner_table = class_data->GetTcParseTable();
   const auto inner_loop = [&](const char* ptr) {
-    return ParseLoop(field, ptr, ctx, inner_table);
+    return ParseLoop(inner_msg, ptr, ctx, inner_table);
   };
   return group_coding
              ? ctx->ParseGroupInlined(ptr, FastDecodeTag(saved_tag), inner_loop)
              : ctx->ParseLengthDelimitedInlined(ptr, inner_loop);
 }
 
-PROTOBUF_NOINLINE const char* TcParser::FastMdS1(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint8_t, false, false>(
+PROTOBUF_NOINLINE const char* TcParser::FastMcS1(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint8_t, false>(
       PROTOBUF_TC_PARAM_PASS);
 }
 
-PROTOBUF_NOINLINE const char* TcParser::FastMdS2(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint16_t, false, false>(
+PROTOBUF_NOINLINE const char* TcParser::FastMcS2(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint16_t, false>(
       PROTOBUF_TC_PARAM_PASS);
 }
 
-PROTOBUF_NOINLINE const char* TcParser::FastGdS1(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint8_t, true, false>(
+PROTOBUF_NOINLINE const char* TcParser::FastGcS1(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint8_t, true>(
       PROTOBUF_TC_PARAM_PASS);
 }
 
-PROTOBUF_NOINLINE const char* TcParser::FastGdS2(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint16_t, true, false>(
-      PROTOBUF_TC_PARAM_PASS);
-}
-
-PROTOBUF_NOINLINE const char* TcParser::FastMtS1(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint8_t, false, true>(
-      PROTOBUF_TC_PARAM_PASS);
-}
-
-PROTOBUF_NOINLINE const char* TcParser::FastMtS2(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint16_t, false, true>(
-      PROTOBUF_TC_PARAM_PASS);
-}
-
-PROTOBUF_NOINLINE const char* TcParser::FastGtS1(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint8_t, true, true>(
-      PROTOBUF_TC_PARAM_PASS);
-}
-
-PROTOBUF_NOINLINE const char* TcParser::FastGtS2(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint16_t, true, true>(
+PROTOBUF_NOINLINE const char* TcParser::FastGcS2(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_MUSTTAIL return SingularParseMessageAuxImpl<uint16_t, true>(
       PROTOBUF_TC_PARAM_PASS);
 }
 
@@ -765,7 +685,7 @@ PROTOBUF_NOINLINE const char* TcParser::FastMlS2(PROTOBUF_TC_PARAM_DECL) {
   PROTOBUF_MUSTTAIL return LazyMessage<uint16_t>(PROTOBUF_TC_PARAM_PASS);
 }
 
-template <typename TagType, bool group_coding, bool aux_is_table>
+template <typename TagType, bool group_coding>
 PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedParseMessageAuxImpl(
     PROTOBUF_TC_PARAM_DECL) {
   if (ABSL_PREDICT_FALSE(data.coded_tag<TagType>() != 0)) {
@@ -773,15 +693,13 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedParseMessageAuxImpl(
   }
   PROTOBUF_PREFETCH_WITH_OFFSET(ptr, 256);
   SetCachedHasBit(hasbits, data.hasbit_idx());
-  Arena* arena = msg->GetArena();
+  SerialArena* arena = GetSerialArena(msg);
   const auto expected_tag = UnalignedLoad<TagType>(ptr);
   const auto aux = *table->field_aux(data.aux_idx());
   auto& field = RefAt<RepeatedPtrFieldBase>(msg, data.offset());
-  ABSL_DCHECK_EQ(field.GetArena(), arena);
-  // Captured structured bindings are a C++20 feature.
-  auto [inner_table_alias, class_data] =
-      GetTableAndClassDataFromAux<aux_is_table>(aux);
-  const TcParseTableBase* inner_table = inner_table_alias;
+  ABSL_DCHECK_EQ(GetSerialArena(field.GetArena()), arena);
+  const auto* class_data = aux.class_data();
+  const TcParseTableBase* inner_table = class_data->GetTcParseTable();
   do {
     ptr += sizeof(TagType);
     MessageLite* submsg = AddMessage(class_data, field, arena);
@@ -802,43 +720,23 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedParseMessageAuxImpl(
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
-PROTOBUF_NOINLINE const char* TcParser::FastMdR1(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint8_t, false, false>(
+PROTOBUF_NOINLINE const char* TcParser::FastMcR1(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint8_t, false>(
       PROTOBUF_TC_PARAM_PASS);
 }
 
-PROTOBUF_NOINLINE const char* TcParser::FastMdR2(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint16_t, false, false>(
+PROTOBUF_NOINLINE const char* TcParser::FastMcR2(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint16_t, false>(
       PROTOBUF_TC_PARAM_PASS);
 }
 
-PROTOBUF_NOINLINE const char* TcParser::FastGdR1(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint8_t, true, false>(
+PROTOBUF_NOINLINE const char* TcParser::FastGcR1(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint8_t, true>(
       PROTOBUF_TC_PARAM_PASS);
 }
 
-PROTOBUF_NOINLINE const char* TcParser::FastGdR2(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint16_t, true, false>(
-      PROTOBUF_TC_PARAM_PASS);
-}
-
-PROTOBUF_NOINLINE const char* TcParser::FastMtR1(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint8_t, false, true>(
-      PROTOBUF_TC_PARAM_PASS);
-}
-
-PROTOBUF_NOINLINE const char* TcParser::FastMtR2(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint16_t, false, true>(
-      PROTOBUF_TC_PARAM_PASS);
-}
-
-PROTOBUF_NOINLINE const char* TcParser::FastGtR1(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint8_t, true, true>(
-      PROTOBUF_TC_PARAM_PASS);
-}
-
-PROTOBUF_NOINLINE const char* TcParser::FastGtR2(PROTOBUF_TC_PARAM_DECL) {
-  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint16_t, true, true>(
+PROTOBUF_NOINLINE const char* TcParser::FastGcR2(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_MUSTTAIL return RepeatedParseMessageAuxImpl<uint16_t, true>(
       PROTOBUF_TC_PARAM_PASS);
 }
 
@@ -884,16 +782,22 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedFixed(
   }
   SetCachedHasBit(hasbits, data.hasbit_idx());
   auto& field = RefAt<RepeatedField<LayoutType>>(msg, data.offset());
-  Arena* arena = msg->GetArena();
+  SerialArena* arena = GetSerialArena(msg);
   const auto tag = UnalignedLoad<TagType>(ptr);
-  do {
-    field.AddWithArena(arena, UnalignedLoad<LayoutType>(ptr + sizeof(TagType)));
-    ptr += sizeof(TagType) + sizeof(LayoutType);
-    if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) {
-      PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
-    }
-  } while (UnalignedLoad<TagType>(ptr) == tag);
+  {
+    absl::Cleanup trim = [&] { field.TryShrinkToFit(arena); };
+    do {
+      field.AddWithArena(arena,
+                         UnalignedLoad<LayoutType>(ptr + sizeof(TagType)));
+      ptr += sizeof(TagType) + sizeof(LayoutType);
+      if (ABSL_PREDICT_FALSE(!DataAvailableForRepeatedField(ptr, ctx))) {
+        goto parse_loop;
+      }
+    } while (UnalignedLoad<TagType>(ptr) == tag);
+  }
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+parse_loop:
+  PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 PROTOBUF_NOINLINE const char* TcParser::FastF32R1(PROTOBUF_TC_PARAM_DECL) {
@@ -921,14 +825,14 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::PackedFixed(
   }
   ptr += sizeof(TagType);
   SetCachedHasBit(hasbits, data.hasbit_idx());
-  // Since ctx->ReadPackedFixed does not use TailCall<> or Return<>, sync any
-  // pending hasbits now:
-  SyncHasbits(msg, hasbits, table);
   auto& field = RefAt<RepeatedField<LayoutType>>(msg, data.offset());
   int size = ReadSize(&ptr);
-  // TODO: add a tailcalling variant of ReadPackedFixed.
-  return ctx->ReadPackedFixed(ptr, msg->GetArena(), size,
-                              static_cast<RepeatedField<LayoutType>*>(&field));
+  ptr = ctx->ReadPackedFixed(*msg, ptr, size, &field);
+
+  if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
+    PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+  }
+  PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 PROTOBUF_NOINLINE const char* TcParser::FastF32P1(PROTOBUF_TC_PARAM_DECL) {
@@ -1199,40 +1103,63 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedVarint(
   SetCachedHasBit(hasbits, data.hasbit_idx());
   auto& field = RefAt<RepeatedField<FieldType>>(msg, data.offset());
   const auto expected_tag = UnalignedLoad<TagType>(ptr);
-  // Count the number of varint (same as number of bytes with 0 in top bit)
-  // and preallocte space in repeated field.
-  int len = 0;
-  auto ptr2 = ptr;
-  do {
-    ptr2 += sizeof(TagType);
-    // Defend against overflowing available data due to malformed input of
-    // infinite number of bytes with top bit set. Longest legal varint is 10
-    // bytes, which is also < 16 bytes of slop.
-    int limit = 10;
-    while ((*ptr2 & 0x80) && limit--) ptr2++;
-    len++;
-    ptr2++;
-  } while (ctx->DataAvailable(ptr2) &&
-           UnalignedLoad<TagType>(ptr2) == expected_tag);
-  int added = 0;
-  field.Reserve(field.size() + len);
-  // Allows us to skip SOO checks.
-  FieldType* x = field.AddNAlreadyReserved(len);
-  do {
-    ABSL_DCHECK(ctx->DataAvailable(ptr));
-    ABSL_DCHECK_EQ(UnalignedLoad<TagType>(ptr), expected_tag);
-    ptr += sizeof(TagType);
-    FieldType tmp;
-    ptr = ParseVarint(ptr, &tmp);
-    if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
-      field.Truncate(x - field.data());
-      PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
-    }
-    added++;
-    *x = ZigZagDecodeHelper<FieldType, zigzag>(tmp);
-    x++;
-  } while (added < len);
+
+  if (SerialArena* const arena = GetSerialArena(msg); arena != nullptr) {
+    absl::Cleanup trim = [&] { field.TryShrinkToFit(arena); };
+    // If we have an arena, we parse directly and trim later.
+    // This is cheaper than scanning.
+    do {
+      ABSL_DCHECK(ctx->DataAvailable(ptr));
+      ABSL_DCHECK_EQ(UnalignedLoad<TagType>(ptr), expected_tag);
+      ptr += sizeof(TagType);
+      FieldType tmp;
+      ptr = ParseVarint(ptr, &tmp);
+      if (ABSL_PREDICT_FALSE(ptr == nullptr)) goto error;
+      field.AddWithArena(arena, ZigZagDecodeHelper<FieldType, zigzag>(tmp));
+      if (ABSL_PREDICT_FALSE(!DataAvailableForRepeatedField(ptr, ctx))) {
+        goto parse_loop;
+      }
+    } while (UnalignedLoad<TagType>(ptr) == expected_tag);
+  } else {
+    // Count the number of varint (same as number of bytes with 0 in top bit)
+    // and preallocte space in repeated field.
+    int len = 0;
+    auto ptr2 = ptr;
+    do {
+      ptr2 += sizeof(TagType);
+      // Defend against overflowing available data due to malformed input of
+      // infinite number of bytes with top bit set. Longest legal varint is 10
+      // bytes, which is also < 16 bytes of slop.
+      int limit = 10;
+      while ((*ptr2 & 0x80) && limit--) ptr2++;
+      len++;
+      ptr2++;
+    } while (ctx->DataAvailable(ptr2) &&
+             UnalignedLoad<TagType>(ptr2) == expected_tag);
+    int added = 0;
+    field.ReserveWithArena(nullptr, internal::CheckedAdd(field.size(), len));
+    // Allows us to skip SOO checks.
+    FieldType* x = field.AddNAlreadyReserved(len);
+    do {
+      ABSL_DCHECK(ctx->DataAvailable(ptr));
+      ABSL_DCHECK_EQ(UnalignedLoad<TagType>(ptr), expected_tag);
+      ptr += sizeof(TagType);
+      FieldType tmp;
+      ptr = ParseVarint(ptr, &tmp);
+      if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
+        field.Truncate(x - field.data());
+        goto error;
+      }
+      added++;
+      *x = ZigZagDecodeHelper<FieldType, zigzag>(tmp);
+      x++;
+    } while (added < len);
+  }
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+parse_loop:
+  PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+error:
+  PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 PROTOBUF_NOINLINE const char* TcParser::FastV8R1(PROTOBUF_TC_PARAM_DECL) {
@@ -1285,12 +1212,9 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::PackedVarint(
   }
   ptr += sizeof(TagType);
   SetCachedHasBit(hasbits, data.hasbit_idx());
-  // Since ctx->ReadPackedVarint does not use TailCall or Return, sync any
-  // pending hasbits now:
-  SyncHasbits(msg, hasbits, table);
   auto& field = RefAt<RepeatedField<FieldType>>(msg, data.offset());
-  return ctx->ReadPackedVarintWithField(
-      ptr, msg->GetArena(),
+  ptr = ctx->ReadPackedVarintWithField(
+      ptr, *msg,
       [](uint64_t varint) {
         FieldType val;
         if (zigzag) {
@@ -1305,6 +1229,11 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::PackedVarint(
         return val;
       },
       field);
+
+  if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
+    PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+  }
+  PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 PROTOBUF_NOINLINE const char* TcParser::FastV8P1(PROTOBUF_TC_PARAM_DECL) {
@@ -1433,50 +1362,96 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedEnum(
   }
   SetCachedHasBit(hasbits, data.hasbit_idx());
   auto& field = RefAt<RepeatedField<int32_t>>(msg, data.offset());
-  Arena* arena = msg->GetArena();
+  SerialArena* arena = GetSerialArena(msg);
   const auto expected_tag = UnalignedLoad<TagType>(ptr);
   const TcParseTableBase::FieldAux aux = *table->field_aux(data.aux_idx());
   PrefetchEnumData(xform_val, aux);
-  do {
-    const char* ptr2 = ptr;  // save for unknown enum case
-    ptr += sizeof(TagType);
-    uint64_t tmp;
-    ptr = ParseVarint(ptr, &tmp);
-    if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
-      PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
-    }
-    if (ABSL_PREDICT_FALSE(
-            !EnumIsValidAux(static_cast<int32_t>(tmp), xform_val, aux))) {
-      // We can avoid duplicate work in MiniParse by directly calling
-      // table->fallback.
-      ptr = ptr2;
-      PROTOBUF_MUSTTAIL return FastUnknownEnumFallback(PROTOBUF_TC_PARAM_PASS);
-    }
-    field.AddWithArena(arena, static_cast<int32_t>(tmp));
-    if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) {
-      PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
-    }
-  } while (UnalignedLoad<TagType>(ptr) == expected_tag);
+  {
+    absl::Cleanup trim = [&] { field.TryShrinkToFit(arena); };
+    do {
+      const char* ptr2 = ptr;  // save for unknown enum case
+      ptr += sizeof(TagType);
+      uint64_t tmp;
+      ptr = ParseVarint(ptr, &tmp);
+      if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
+        goto error;
+      }
+      if (ABSL_PREDICT_FALSE(
+              !EnumIsValidAux(static_cast<int32_t>(tmp), xform_val, aux))) {
+        // We can avoid duplicate work in MiniParse by directly calling
+        // table->fallback.
+        ptr = ptr2;
+        goto unknown;
+      }
+      field.AddWithArena(arena, static_cast<int32_t>(tmp));
+      if (ABSL_PREDICT_FALSE(!DataAvailableForRepeatedField(ptr, ctx))) {
+        goto parse_loop;
+      }
+    } while (UnalignedLoad<TagType>(ptr) == expected_tag);
+  }
 
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+parse_loop:
+  PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+error:
+  PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+unknown:
+  PROTOBUF_MUSTTAIL return FastUnknownEnumFallback(PROTOBUF_TC_PARAM_PASS);
 }
 
-const TcParser::UnknownFieldOps& TcParser::GetUnknownFieldOps(
-    const TcParseTableBase* table) {
-  // Call the fallback function in a special mode to only act as a
-  // way to return the ops.
-  // Hiding the unknown fields vtable behind the fallback function avoids adding
-  // more pointers in TcParseTableBase, and the extra runtime jumps are not
-  // relevant because unknown fields are rare.
-  const char* ptr = table->fallback(nullptr, nullptr, nullptr, {}, nullptr, 0);
-  return *reinterpret_cast<const UnknownFieldOps*>(ptr);
+void TcParser::WriteVarintToUnknown(MessageLite* msg,
+                                    const ClassData* class_data, int number,
+                                    int value) {
+  if (class_data->is_lite) {
+    internal::WriteVarint(
+        number, value,
+        msg->_internal_metadata_.mutable_unknown_fields<std::string>());
+  } else {
+    internal::WriteVarint(
+        number, value,
+        msg->_internal_metadata_.mutable_unknown_fields<UnknownFieldSet>());
+  }
+}
+
+void TcParser::WriteLengthDelimitedToUnknown(MessageLite* msg,
+                                             const ClassData* class_data,
+                                             int number,
+                                             absl::string_view value) {
+  if (class_data->is_lite) {
+    internal::WriteLengthDelimited(
+        number, value,
+        msg->_internal_metadata_.mutable_unknown_fields<std::string>());
+  } else {
+    internal::WriteLengthDelimited(
+        number, value,
+        msg->_internal_metadata_.mutable_unknown_fields<UnknownFieldSet>());
+  }
+}
+
+const char* TcParser::MpUnknownFields(PROTOBUF_TC_PARAM_DECL) {
+  SyncHasbits(msg, hasbits, table);
+  uint32_t tag = data.tag();
+  if (ABSL_PREDICT_FALSE((tag & 7) == WireFormatLite::WIRETYPE_END_GROUP ||
+                         tag == 0)) {
+    ctx->SetLastTag(tag);
+    return ptr;
+  }
+  if (table->class_data->is_lite) {
+    return UnknownFieldParse(
+        tag, msg->_internal_metadata_.mutable_unknown_fields<std::string>(),
+        ptr, ctx);
+  } else {
+    return UnknownFieldParse(
+        tag, msg->_internal_metadata_.mutable_unknown_fields<UnknownFieldSet>(),
+        ptr, ctx);
+  }
 }
 
 PROTOBUF_NOINLINE void TcParser::AddUnknownEnum(MessageLite* msg,
                                                 const TcParseTableBase* table,
                                                 uint32_t tag,
                                                 int32_t enum_value) {
-  GetUnknownFieldOps(table).write_varint(msg, tag >> 3, enum_value);
+  WriteVarintToUnknown(msg, table->class_data, tag >> 3, enum_value);
 }
 
 template <typename TagType, uint16_t xform_val>
@@ -1488,20 +1463,25 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::PackedEnum(
   const auto saved_tag = UnalignedLoad<TagType>(ptr);
   ptr += sizeof(TagType);
   SetCachedHasBit(hasbits, data.hasbit_idx());
-  // Since ctx->ReadPackedVarint does not use TailCall or Return, sync any
-  // pending hasbits now:
-  SyncHasbits(msg, hasbits, table);
   auto* field = &RefAt<RepeatedField<int32_t>>(msg, data.offset());
-  Arena* arena = msg->GetArena();
+  SerialArena* arena = GetSerialArena(msg);
   const TcParseTableBase::FieldAux aux = *table->field_aux(data.aux_idx());
   PrefetchEnumData(xform_val, aux);
-  return ctx->ReadPackedVarint(ptr, [=](int32_t value) {
-    if (!EnumIsValidAux(value, xform_val, aux)) {
-      AddUnknownEnum(msg, table, FastDecodeTag(saved_tag), value);
-    } else {
-      field->AddWithArena(arena, value);
-    }
-  });
+  {
+    absl::Cleanup trim = [=] { field->TryShrinkToFit(arena); };
+    ptr = ctx->ReadPackedVarint(ptr, [=](int32_t value) {
+      if (!EnumIsValidAux(value, xform_val, aux)) {
+        AddUnknownEnum(msg, table, FastDecodeTag(saved_tag), value);
+      } else {
+        field->AddWithArena(arena, value);
+      }
+    });
+  }
+
+  if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
+    PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+  }
+  PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 PROTOBUF_NOINLINE const char* TcParser::FastErR1(PROTOBUF_TC_PARAM_DECL) {
@@ -1584,22 +1564,29 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedEnumSmallRange(
   }
   SetCachedHasBit(hasbits, data.hasbit_idx());
   auto& field = RefAt<RepeatedField<int32_t>>(msg, data.offset());
-  Arena* arena = msg->GetArena();
+  SerialArena* arena = GetSerialArena(msg);
   auto expected_tag = UnalignedLoad<TagType>(ptr);
   const uint8_t max = data.aux_idx();
-  do {
-    uint8_t v = ptr[sizeof(TagType)];
-    if (ABSL_PREDICT_FALSE(min > v || v > max)) {
-      PROTOBUF_MUSTTAIL return MiniParse(PROTOBUF_TC_PARAM_NO_DATA_PASS);
-    }
-    field.AddWithArena(arena, static_cast<int32_t>(v));
-    ptr += sizeof(TagType) + 1;
-    if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) {
-      PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
-    }
-  } while (UnalignedLoad<TagType>(ptr) == expected_tag);
+  {
+    absl::Cleanup trim = [&] { field.TryShrinkToFit(arena); };
+    do {
+      uint8_t v = ptr[sizeof(TagType)];
+      if (ABSL_PREDICT_FALSE(min > v || v > max)) {
+        goto mini_parse;
+      }
+      field.AddWithArena(arena, static_cast<int32_t>(v));
+      ptr += sizeof(TagType) + 1;
+      if (ABSL_PREDICT_FALSE(!DataAvailableForRepeatedField(ptr, ctx))) {
+        goto parse_loop;
+      }
+    } while (UnalignedLoad<TagType>(ptr) == expected_tag);
+  }
 
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+parse_loop:
+  PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+mini_parse:
+  PROTOBUF_MUSTTAIL return MiniParse(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 PROTOBUF_NOINLINE const char* TcParser::FastEr0R1(PROTOBUF_TC_PARAM_DECL) {
@@ -1629,51 +1616,64 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::PackedEnumSmallRange(
 
   SetCachedHasBit(hasbits, data.hasbit_idx());
 
-  // Since ctx->ReadPackedVarint does not use TailCall or Return, sync any
-  // pending hasbits now:
-  SyncHasbits(msg, hasbits, table);
-
   const auto saved_tag = UnalignedLoad<TagType>(ptr);
   ptr += sizeof(TagType);
   auto* field = &RefAt<RepeatedField<int32_t>>(msg, data.offset());
   const uint8_t max = data.aux_idx();
-  Arena* arena = msg->GetArena();
 
-  return ctx->ReadPackedVarint(
-      ptr,
-      [=](int32_t v) {
-        if (ABSL_PREDICT_FALSE(min > v || v > max)) {
-          AddUnknownEnum(msg, table, FastDecodeTag(saved_tag), v);
-        } else {
-          field->AddWithArena(arena, v);
-        }
-      },
-      /*size_callback=*/
-      [=](int32_t size_bytes) {
-        // For enums that fit in one varint byte, optimistically assume that all
-        // the values are one byte long (i.e. no large unknown values).  If so,
-        // we know exactly how many values we're going to get.
-        //
-        // But! size_bytes might be much larger than the total size of the
-        // serialized proto (e.g. input corruption, or parsing msg1 as msg2).
-        // We don't want a small serialized proto to lead to giant memory
-        // allocations.
-        //
-        // Ideally we'd restrict size_bytes to the total size of the input, but
-        // we don't know that value.  The best we can do is to restrict it to
-        // the remaining bytes in the chunk, plus a "benefit of the doubt"
-        // factor if we're very close to the end of the chunk.
-        //
-        // Do these calculations in int64 because it's possible we overflow
-        // int32 (imgaine that field->size() and size_bytes are both large).
-        int64_t new_size =
-            int64_t{field->size()} +
-            std::min(size_bytes, std::max(1024, ctx->MaximumReadSize(ptr)));
-        field->ReserveWithArena(
-            arena,
-            static_cast<int32_t>(std::min(
-                new_size, int64_t{std::numeric_limits<int32_t>::max()})));
-      });
+  // If we have an arena, we parse directly and trim later.
+  // This is cheaper than scanning.
+  if (SerialArena* arena = GetSerialArena(msg); arena != nullptr) {
+    absl::Cleanup trim = [=] { field->TryShrinkToFit(arena); };
+    ptr = ctx->ReadPackedVarint(ptr, [=](int32_t v) {
+      if (ABSL_PREDICT_FALSE(min > v || v > max)) {
+        AddUnknownEnum(msg, table, FastDecodeTag(saved_tag), v);
+      } else {
+        field->AddWithArena(arena, v);
+      }
+    });
+  } else {
+    ptr = ctx->ReadPackedVarint(
+        ptr,
+        [=](int32_t v) {
+          if (ABSL_PREDICT_FALSE(min > v || v > max)) {
+            AddUnknownEnum(msg, table, FastDecodeTag(saved_tag), v);
+          } else {
+            field->AddWithArena(nullptr, v);
+          }
+        },
+        /*size_callback=*/
+        [=](int32_t size_bytes) {
+          // For enums that fit in one varint byte, optimistically assume that
+          // all the values are one byte long (i.e. no large unknown values). If
+          // so, we know exactly how many values we're going to get.
+          //
+          // But! size_bytes might be much larger than the total size of the
+          // serialized proto (e.g. input corruption, or parsing msg1 as msg2).
+          // We don't want a small serialized proto to lead to giant memory
+          // allocations.
+          //
+          // Ideally we'd restrict size_bytes to the total size of the input,
+          // but we don't know that value.  The best we can do is to restrict it
+          // to the remaining bytes in the chunk, plus a "benefit of the doubt"
+          // factor if we're very close to the end of the chunk.
+          //
+          // Do these calculations in int64 because it's possible we overflow
+          // int32 (imgaine that field->size() and size_bytes are both large).
+          int64_t new_size =
+              int64_t{field->size()} +
+              std::min(size_bytes, std::max(1024, ctx->MaximumReadSize(ptr)));
+          field->ReserveWithArena(
+              nullptr,
+              static_cast<int32_t>(std::min(
+                  new_size, int64_t{std::numeric_limits<int32_t>::max()})));
+        });
+  }
+
+  if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
+    PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+  }
+  PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 PROTOBUF_NOINLINE const char* TcParser::FastEr0P1(PROTOBUF_TC_PARAM_DECL) {
@@ -1716,20 +1716,18 @@ namespace {
 // Here are overloads of ReadStringIntoArena, ReadStringNoArena and IsValidUTF8
 // for every string class for which we provide fast-table parser support.
 
-PROTOBUF_ALWAYS_INLINE const char* ReadStringIntoArena(const char* ptr,
-                                                       ParseContext* ctx,
-                                                       TcFieldData,
-                                                       ArenaStringPtr& field,
-                                                       Arena* arena) {
-  return ctx->ReadArenaString(ptr, &field, arena);
-}
-
-PROTOBUF_ALWAYS_INLINE
-const char* ReadStringNoArena(const char* ptr, ParseContext* ctx, TcFieldData,
-                              ArenaStringPtr& field) {
-  int size = ReadSize(&ptr);
-  if (!ptr) return nullptr;
-  return ctx->ReadString(ptr, size, field.MutableNoCopy(nullptr));
+PROTOBUF_ALWAYS_INLINE const char* ReadString(const char* ptr,
+                                              ParseContext* ctx, TcFieldData,
+                                              ArenaStringPtr& field,
+                                              const MessageLite& parent) {
+  Arena* arena = parent.GetArena();
+  if (arena == nullptr) {
+    int size = ReadSize(&ptr);
+    if (!ptr) return nullptr;
+    return ctx->ReadString(ptr, size, field.MutableNoCopy(parent));
+  } else {
+    return ctx->ReadArenaString(ptr, &field, arena);
+  }
 }
 
 PROTOBUF_ALWAYS_INLINE bool IsValidUTF8(ArenaStringPtr& field) {
@@ -1737,19 +1735,12 @@ PROTOBUF_ALWAYS_INLINE bool IsValidUTF8(ArenaStringPtr& field) {
 }
 
 
-PROTOBUF_ALWAYS_INLINE const char* ReadStringIntoArena(const char* ptr,
-                                                       ParseContext* ctx,
-                                                       TcFieldData data,
-                                                       MicroString& field,
-                                                       Arena* arena) {
-  return ctx->ReadMicroString(ptr, field, data.aux_idx(), arena);
-}
-
-PROTOBUF_ALWAYS_INLINE const char* ReadStringNoArena(const char* ptr,
-                                                     ParseContext* ctx,
-                                                     TcFieldData data,
-                                                     MicroString& field) {
-  return ctx->ReadMicroString(ptr, field, data.aux_idx(), nullptr);
+PROTOBUF_ALWAYS_INLINE const char* ReadString(const char* ptr,
+                                              ParseContext* ctx,
+                                              TcFieldData data,
+                                              MicroString& field,
+                                              const MessageLite& parent) {
+  return ctx->ReadMicroString(ptr, field, data.aux_idx(), parent);
 }
 
 PROTOBUF_ALWAYS_INLINE bool IsValidUTF8(const MicroString& field) {
@@ -1762,7 +1753,7 @@ void EnsureArenaStringIsNotDefault(const MessageLite* msg,
   // already set the has bit which breaks the message invariants. We must make
   // it consistent again. We do that by guaranteeing the string always exists.
   if (field->IsDefault()) {
-    field->Set("", msg->GetArena());
+    field->Set("", *msg);
   }
 }
 // The rest do nothing.
@@ -1781,12 +1772,7 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::SingularString(
   ptr += sizeof(TagType);
   SetCachedHasBit(hasbits, data.hasbit_idx());
   auto& field = RefAt<FieldType>(msg, data.offset());
-  auto arena = msg->GetArena();
-  if (arena) {
-    ptr = ReadStringIntoArena(ptr, ctx, data, field, arena);
-  } else {
-    ptr = ReadStringNoArena(ptr, ctx, data, field);
-  }
+  ptr = ReadString(ptr, ctx, data, field, *msg);
   if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
     EnsureArenaStringIsNotDefault(msg, &field);
     PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
@@ -1880,48 +1866,30 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedString(
   auto& field = RefAt<FieldType>(msg, data.offset());
   ABSL_DCHECK_EQ(field.GetArena(), msg->GetArena());
 
-  const auto validate_last_string = [expected_tag, table, &field] {
-    switch (utf8) {
-      case kNoUtf8:
-        return true;
-      case kUtf8:
-        if (ABSL_PREDICT_TRUE(
-                utf8_range::IsStructurallyValid(field[field.size() - 1]))) {
-          return true;
+  {
+    SerialArena* serial_arena = GetSerialArena(msg);
+    absl::Cleanup trim = [&] { field.TryShrinkToFit(serial_arena); };
+    do {
+      ptr += sizeof(TagType);
+      std::string* str = ParseRepeatedStringOnce(ptr, serial_arena, ctx, field);
+
+      if (ABSL_PREDICT_FALSE(ptr == nullptr)) goto error;
+      if constexpr (utf8 == kUtf8) {
+        if (ABSL_PREDICT_FALSE(!utf8_range::IsStructurallyValid(*str))) {
+          ReportFastUtf8Error(FastDecodeTag(expected_tag), table);
+          goto error;
         }
-        ReportFastUtf8Error(FastDecodeTag(expected_tag), table);
-        return false;
-    }
-  };
-
-  auto* arena = field.GetArena();
-  SerialArena* serial_arena;
-  if (ABSL_PREDICT_TRUE(arena != nullptr &&
-                        arena->impl_.GetSerialArenaFast(&serial_arena) &&
-                        field.PrepareForParse())) {
-    do {
-      ptr += sizeof(TagType);
-      ptr = ParseRepeatedStringOnce(ptr, arena, serial_arena, ctx, field);
-
-      if (ABSL_PREDICT_FALSE(ptr == nullptr || !validate_last_string())) {
-        PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
       }
-      if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) goto parse_loop;
-    } while (UnalignedLoad<TagType>(ptr) == expected_tag);
-  } else {
-    do {
-      ptr += sizeof(TagType);
-      std::string* str = field.AddWithArena(arena);
-      ptr = InlineGreedyStringParser(str, ptr, ctx);
-      if (ABSL_PREDICT_FALSE(ptr == nullptr || !validate_last_string())) {
-        PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+      if (ABSL_PREDICT_FALSE(!DataAvailableForRepeatedField(ptr, ctx))) {
+        goto parse_loop;
       }
-      if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) goto parse_loop;
     } while (UnalignedLoad<TagType>(ptr) == expected_tag);
   }
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 parse_loop:
   PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+error:
+  PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 PROTOBUF_NOINLINE const char* TcParser::FastBR1(PROTOBUF_TC_PARAM_DECL) {
@@ -1962,6 +1930,8 @@ PROTOBUF_NOINLINE const char* TcParser::FastUcR2(PROTOBUF_TC_PARAM_DECL) {
 
 namespace {
 inline void SetHas(const FieldEntry& entry, MessageLite* msg) {
+  // Hasbits never overlap the MessageLite base object.
+  ABSL_DCHECK_GE(entry.has_idx, static_cast<int32_t>(sizeof(MessageLite) * 8));
   auto has_idx = static_cast<uint32_t>(entry.has_idx);
   auto& hasblock = TcParser::RefAt<uint32_t>(msg, has_idx / 32 * 4);
   hasblock |= uint32_t{1} << (has_idx % 32);
@@ -2051,13 +2021,13 @@ void TcParser::ChangeOneof(const TcParseTableBase* table,
         break;
       }
       case field_layout::kRepMString: {
-        if (msg->GetArena() == nullptr) {
+        if (!internal::HasArena(*msg)) {
           RefAt<MicroString>(msg, current_entry->offset).Destroy();
         }
         break;
       }
       case field_layout::kRepCord: {
-        if (msg->GetArena() == nullptr) {
+        if (!internal::HasArena(*msg)) {
           delete RefAt<absl::Cord*>(msg, current_entry->offset);
         }
         break;
@@ -2073,7 +2043,7 @@ void TcParser::ChangeOneof(const TcParseTableBase* table,
       case field_layout::kRepMessage:
       case field_layout::kRepGroup: {
         auto& field = RefAt<MessageLite*>(msg, current_entry->offset);
-        if (!msg->GetArena()) {
+        if (!internal::HasArena(*msg)) {
           delete field;
         }
         break;
@@ -2096,25 +2066,58 @@ uint32_t GetSizeofSplit(const TcParseTableBase* table) {
 }
 }  // namespace
 
-void* TcParser::MaybeGetSplitBase(MessageLite* msg, const bool is_split,
-                                  const TcParseTableBase* table) {
-  void* out = msg;
-  if (is_split) {
-    const uint32_t split_offset = GetSplitOffset(table);
-    void* default_split =
-        TcParser::RefAt<void*>(table->default_instance(), split_offset);
-    void*& split = TcParser::RefAt<void*>(msg, split_offset);
-    if (split == default_split) {
-      // Allocate split instance when needed.
-      uint32_t size = GetSizeofSplit(table);
-      Arena* arena = msg->GetArena();
-      split =
-          (arena == nullptr) ? Allocate(size) : arena->AllocateAligned(size);
-      memcpy(split, default_split, size);
-    }
-    out = split;
+PROTOBUF_NOINLINE void* TcParser::MutableSplitField(
+    MessageLite* msg, const TcParseTableBase* table,
+    const TcParseTableBase::FieldEntry& entry) {
+  const uint32_t split_offset = GetSplitOffset(table);
+  void* default_split =
+      TcParser::RefAt<void*>(table->default_instance(), split_offset);
+  void*& split = TcParser::RefAt<void*>(msg, split_offset);
+  if (split == default_split) {
+    // Allocate split instance when needed.
+    uint32_t size = GetSizeofSplit(table);
+    Arena* arena = msg->GetArena();
+    split = (arena == nullptr) ? Allocate(size) : arena->AllocateAligned(size);
+    memcpy(split, default_split, size);
   }
-  return out;
+  return &RefAt<char>(split, entry.offset);
+}
+
+template <typename T, bool is_split>
+PROTOBUF_ALWAYS_INLINE T& TcParser::MutableField(
+    MessageLite* msg, const TcParseTableBase* table,
+    const TcParseTableBase::FieldEntry& entry) {
+  if constexpr (is_split) {
+    return *static_cast<T*>(MutableSplitField(msg, table, entry));
+  } else {
+    return RefAt<T>(msg, entry.offset);
+  }
+}
+
+template <typename T>
+const T& TcParser::GetField(const MessageLite* msg,
+                            const TcParseTableBase* table,
+                            const TcParseTableBase::FieldEntry& entry) {
+  if ((entry.type_card & field_layout::kSplitMask) ==
+      field_layout::kSplitTrue) {
+    const size_t offset = table->field_aux(kSplitOffsetAuxIdx)->offset;
+    const void* split_base = TcParser::RefAt<const void*>(msg, offset);
+    return RefAt<T>(split_base, entry.offset);
+  } else {
+    return RefAt<T>(msg, entry.offset);
+  }
+}
+
+template <typename T>
+const T& TcParser::GetRepeatedField(const MessageLite* msg,
+                                    const TcParseTableBase* table,
+                                    const TcParseTableBase::FieldEntry& entry) {
+  if ((entry.type_card & field_layout::kSplitMask) ==
+      field_layout::kSplitTrue) {
+    return *GetField<RawPtr<T>>(msg, table, entry);
+  } else {
+    return GetField<T>(msg, table, entry);
+  }
 }
 
 template <bool is_split>
@@ -2147,13 +2150,14 @@ PROTOBUF_NOINLINE const char* TcParser::MpFixed(PROTOBUF_TC_PARAM_DECL) {
     ChangeOneof(table, /*class_data=*/nullptr, entry, data.tag() >> 3, ctx,
                 msg);
   }
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
   // Copy the value:
   if (rep == field_layout::kRep64Bits) {
-    RefAt<uint64_t>(base, entry.offset) = UnalignedLoad<uint64_t>(ptr);
+    MutableField<uint64_t, is_split>(msg, table, entry) =
+        UnalignedLoad<uint64_t>(ptr);
     ptr += sizeof(uint64_t);
   } else {
-    RefAt<uint32_t>(base, entry.offset) = UnalignedLoad<uint32_t>(ptr);
+    MutableField<uint32_t, is_split>(msg, table, entry) =
+        UnalignedLoad<uint32_t>(ptr);
     ptr += sizeof(uint32_t);
   }
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
@@ -2173,16 +2177,15 @@ PROTOBUF_NOINLINE const char* TcParser::MpRepeatedFixed(
 
   SetHasForRepeated(entry, msg);
 
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
   const uint16_t type_card = entry.type_card;
   const uint16_t rep = type_card & field_layout::kRepMask;
-  Arena* arena = msg->GetArena();
+  SerialArena* arena = GetSerialArena(msg);
   if (rep == field_layout::kRep64Bits) {
     if (decoded_wiretype != WireFormatLite::WIRETYPE_FIXED64) {
       PROTOBUF_MUSTTAIL return table->fallback(PROTOBUF_TC_PARAM_PASS);
     }
-    auto& field = MaybeCreateRepeatedFieldRefAt<uint64_t, is_split>(
-        base, entry.offset, msg);
+    auto& field = MutableRepeatedField<uint64_t, is_split>(msg, table, entry);
+    absl::Cleanup trim = [&] { field.TryShrinkToFit(arena); };
     constexpr auto size = sizeof(uint64_t);
     const char* ptr2 = ptr;
     uint32_t next_tag;
@@ -2190,7 +2193,9 @@ PROTOBUF_NOINLINE const char* TcParser::MpRepeatedFixed(
       ptr = ptr2;
       *field.AddWithArena(arena) = UnalignedLoad<uint64_t>(ptr);
       ptr += size;
-      if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) goto parse_loop;
+      if (ABSL_PREDICT_FALSE(!DataAvailableForRepeatedField(ptr, ctx))) {
+        goto parse_loop;
+      }
       ptr2 = ReadTag(ptr, &next_tag);
       if (ABSL_PREDICT_FALSE(ptr2 == nullptr)) goto error;
     } while (next_tag == decoded_tag);
@@ -2199,8 +2204,8 @@ PROTOBUF_NOINLINE const char* TcParser::MpRepeatedFixed(
     if (decoded_wiretype != WireFormatLite::WIRETYPE_FIXED32) {
       PROTOBUF_MUSTTAIL return table->fallback(PROTOBUF_TC_PARAM_PASS);
     }
-    auto& field = MaybeCreateRepeatedFieldRefAt<uint32_t, is_split>(
-        base, entry.offset, msg);
+    auto& field = MutableRepeatedField<uint32_t, is_split>(msg, table, entry);
+    absl::Cleanup trim = [&] { field.TryShrinkToFit(arena); };
     constexpr auto size = sizeof(uint32_t);
     const char* ptr2 = ptr;
     uint32_t next_tag;
@@ -2208,7 +2213,9 @@ PROTOBUF_NOINLINE const char* TcParser::MpRepeatedFixed(
       ptr = ptr2;
       *field.AddWithArena(arena) = UnalignedLoad<uint32_t>(ptr);
       ptr += size;
-      if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) goto parse_loop;
+      if (ABSL_PREDICT_FALSE(!DataAvailableForRepeatedField(ptr, ctx))) {
+        goto parse_loop;
+      }
       ptr2 = ReadTag(ptr, &next_tag);
       if (ABSL_PREDICT_FALSE(ptr2 == nullptr)) goto error;
     } while (next_tag == decoded_tag);
@@ -2234,19 +2241,15 @@ PROTOBUF_NOINLINE const char* TcParser::MpPackedFixed(PROTOBUF_TC_PARAM_DECL) {
 
   SetHasForRepeated(entry, msg);
 
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
   int size = ReadSize(&ptr);
   uint16_t rep = type_card & field_layout::kRepMask;
-  Arena* arena = msg->GetArena();
   if (rep == field_layout::kRep64Bits) {
-    auto& field = MaybeCreateRepeatedFieldRefAt<uint64_t, is_split>(
-        base, entry.offset, msg);
-    ptr = ctx->ReadPackedFixed(ptr, arena, size, &field);
+    auto& field = MutableRepeatedField<uint64_t, is_split>(msg, table, entry);
+    ptr = ctx->ReadPackedFixed(*msg, ptr, size, &field);
   } else {
     ABSL_DCHECK_EQ(rep, static_cast<uint16_t>(field_layout::kRep32Bits));
-    auto& field = MaybeCreateRepeatedFieldRefAt<uint32_t, is_split>(
-        base, entry.offset, msg);
-    ptr = ctx->ReadPackedFixed(ptr, arena, size, &field);
+    auto& field = MutableRepeatedField<uint32_t, is_split>(msg, table, entry);
+    ptr = ctx->ReadPackedFixed(*msg, ptr, size, &field);
   }
 
   if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
@@ -2307,14 +2310,14 @@ PROTOBUF_NOINLINE const char* TcParser::MpVarint(PROTOBUF_TC_PARAM_DECL) {
                 msg);
   }
 
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
   if (rep == field_layout::kRep64Bits) {
-    RefAt<uint64_t>(base, entry.offset) = tmp;
+    MutableField<uint64_t, is_split>(msg, table, entry) = tmp;
   } else if (rep == field_layout::kRep32Bits) {
-    RefAt<uint32_t>(base, entry.offset) = static_cast<uint32_t>(tmp);
+    MutableField<uint32_t, is_split>(msg, table, entry) =
+        static_cast<uint32_t>(tmp);
   } else {
     ABSL_DCHECK_EQ(rep, static_cast<uint16_t>(field_layout::kRep8Bits));
-    RefAt<bool>(base, entry.offset) = static_cast<bool>(tmp);
+    MutableField<bool, is_split>(msg, table, entry) = static_cast<bool>(tmp);
   }
 
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
@@ -2333,10 +2336,8 @@ const char* TcParser::MpRepeatedVarintT(PROTOBUF_TC_PARAM_DECL) {
 
   const char* ptr2 = ptr;
   uint32_t next_tag;
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
-  auto& field = MaybeCreateRepeatedFieldRefAt<FieldType, is_split>(
-      base, entry.offset, msg);
-  Arena* arena = msg->GetArena();
+  auto& field = MutableRepeatedField<FieldType, is_split>(msg, table, entry);
+  SerialArena* arena = GetSerialArena(msg);
 
   TcParseTableBase::FieldAux aux;
   if (is_validated_enum) {
@@ -2344,29 +2345,36 @@ const char* TcParser::MpRepeatedVarintT(PROTOBUF_TC_PARAM_DECL) {
     PrefetchEnumData(xform_val, aux);
   }
 
-  do {
-    uint64_t tmp;
-    ptr = ParseVarint(ptr2, &tmp);
-    if (ABSL_PREDICT_FALSE(ptr == nullptr)) goto error;
-    if (is_validated_enum) {
-      if (!EnumIsValidAux(static_cast<int32_t>(tmp), xform_val, aux)) {
-        ptr = ptr2;
-        PROTOBUF_MUSTTAIL return MpUnknownEnumFallback(PROTOBUF_TC_PARAM_PASS);
+  {
+    absl::Cleanup trim = [&] { field.TryShrinkToFit(arena); };
+    do {
+      uint64_t tmp;
+      ptr = ParseVarint(ptr2, &tmp);
+      if (ABSL_PREDICT_FALSE(ptr == nullptr)) goto error;
+      if (is_validated_enum) {
+        if (!EnumIsValidAux(static_cast<int32_t>(tmp), xform_val, aux)) {
+          ptr = ptr2;
+          goto unknown;
+        }
+      } else if (is_zigzag) {
+        tmp = sizeof(FieldType) == 8 ? WireFormatLite::ZigZagDecode64(tmp)
+                                     : WireFormatLite::ZigZagDecode32(tmp);
       }
-    } else if (is_zigzag) {
-      tmp = sizeof(FieldType) == 8 ? WireFormatLite::ZigZagDecode64(tmp)
-                                   : WireFormatLite::ZigZagDecode32(tmp);
-    }
-    field.AddWithArena(arena, static_cast<FieldType>(tmp));
-    if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) goto parse_loop;
-    ptr2 = ReadTag(ptr, &next_tag);
-    if (ABSL_PREDICT_FALSE(ptr2 == nullptr)) goto error;
-  } while (next_tag == decoded_tag);
+      field.AddWithArena(arena, static_cast<FieldType>(tmp));
+      if (ABSL_PREDICT_FALSE(!DataAvailableForRepeatedField(ptr, ctx))) {
+        goto parse_loop;
+      }
+      ptr2 = ReadTag(ptr, &next_tag);
+      if (ABSL_PREDICT_FALSE(ptr2 == nullptr)) goto error;
+    } while (next_tag == decoded_tag);
+  }
 
 parse_loop:
   PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 error:
   PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+unknown:
+  PROTOBUF_MUSTTAIL return MpUnknownEnumFallback(PROTOBUF_TC_PARAM_PASS);
 }
 
 template <bool is_split>
@@ -2443,31 +2451,37 @@ const char* TcParser::MpPackedVarintT(PROTOBUF_TC_PARAM_DECL) {
   const bool is_zigzag = xform_val == field_layout::kTvZigZag;
   const bool is_validated_enum = xform_val & field_layout::kTvEnum;
 
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
-  auto* field = &MaybeCreateRepeatedFieldRefAt<FieldType, is_split>(
-      base, entry.offset, msg);
-  Arena* arena = msg->GetArena();
+  auto* field = &MutableRepeatedField<FieldType, is_split>(msg, table, entry);
+  SerialArena* arena = GetSerialArena(msg);
+  {
+    absl::Cleanup trim = [=] { field->TryShrinkToFit(arena); };
 
-  if (is_validated_enum) {
-    const TcParseTableBase::FieldAux aux = *table->field_aux(entry.aux_idx);
-    PrefetchEnumData(xform_val, aux);
-    return ctx->ReadPackedVarint(ptr, [=](int32_t value) {
-      if (!EnumIsValidAux(value, xform_val, aux)) {
-        AddUnknownEnum(msg, table, data.tag(), value);
-      } else {
-        field->AddWithArena(arena, value);
-      }
-    });
-  } else {
-    return ctx->ReadPackedVarint(ptr, [=](uint64_t value) {
-      field->AddWithArena(
-          arena, is_zigzag ? (sizeof(FieldType) == 8
-                                  ? WireFormatLite::ZigZagDecode64(value)
-                                  : WireFormatLite::ZigZagDecode32(
-                                        static_cast<uint32_t>(value)))
-                           : value);
-    });
+    if (is_validated_enum) {
+      const TcParseTableBase::FieldAux aux = *table->field_aux(entry.aux_idx);
+      PrefetchEnumData(xform_val, aux);
+      ptr = ctx->ReadPackedVarint(ptr, [=](int32_t value) {
+        if (!EnumIsValidAux(value, xform_val, aux)) {
+          AddUnknownEnum(msg, table, data.tag(), value);
+        } else {
+          field->AddWithArena(arena, value);
+        }
+      });
+    } else {
+      ptr = ctx->ReadPackedVarint(ptr, [=](uint64_t value) {
+        field->AddWithArena(
+            arena, is_zigzag ? (sizeof(FieldType) == 8
+                                    ? WireFormatLite::ZigZagDecode64(value)
+                                    : WireFormatLite::ZigZagDecode32(
+                                          static_cast<uint32_t>(value)))
+                             : value);
+      });
+    }
   }
+
+  if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
+    PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+  }
+  PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 template <bool is_split>
@@ -2485,10 +2499,6 @@ PROTOBUF_NOINLINE const char* TcParser::MpPackedVarint(PROTOBUF_TC_PARAM_DECL) {
   // For split we avoid the duplicate code and have the impl reload the value.
   // Less code bloat for uncommon paths.
   const uint16_t xform_val = (type_card & field_layout::kTvMask);
-
-  // Since ctx->ReadPackedFixed does not use TailCall<> or Return<>, sync any
-  // pending hasbits now:
-  SyncHasbits(msg, hasbits, table);
 
   const uint16_t rep = type_card & field_layout::kRepMask;
 
@@ -2582,15 +2592,14 @@ PROTOBUF_NOINLINE const char* TcParser::MpString(PROTOBUF_TC_PARAM_DECL) {
   }
 
   bool is_valid = false;
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
   switch (rep) {
     case field_layout::kRepAString: {
-      auto& field = RefAt<ArenaStringPtr>(base, entry.offset);
+      auto& field = MutableField<ArenaStringPtr, is_split>(msg, table, entry);
       Arena* arena = msg->GetArena();
       if (arena) {
         ptr = ctx->ReadArenaString(ptr, &field, arena);
       } else {
-        std::string* str = field.MutableNoCopy(nullptr);
+        std::string* str = field.MutableNoCopy(*msg);
         ptr = InlineGreedyStringParser(str, ptr, ctx);
       }
       if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
@@ -2602,8 +2611,8 @@ PROTOBUF_NOINLINE const char* TcParser::MpString(PROTOBUF_TC_PARAM_DECL) {
     }
 
     case field_layout::kRepMString: {
-      auto& field = RefAt<MicroString>(base, entry.offset);
-      ptr = ctx->ReadMicroString(ptr, field, entry.aux_idx, msg->GetArena());
+      auto& field = MutableField<MicroString, is_split>(msg, table, entry);
+      ptr = ctx->ReadMicroString(ptr, field, entry.aux_idx, *msg);
       is_valid = MpVerifyUtf8(field.Get(), table, entry, xform_val);
       break;
     }
@@ -2614,7 +2623,7 @@ PROTOBUF_NOINLINE const char* TcParser::MpString(PROTOBUF_TC_PARAM_DECL) {
       if (is_oneof) {
         field = RefAt<absl::Cord*>(msg, entry.offset);
       } else {
-        field = &RefAt<absl::Cord>(base, entry.offset);
+        field = &MutableField<absl::Cord, is_split>(msg, table, entry);
       }
       ptr = InlineCordParser(field, ptr, ctx);
       if (!ptr) break;
@@ -2632,17 +2641,44 @@ PROTOBUF_NOINLINE const char* TcParser::MpString(PROTOBUF_TC_PARAM_DECL) {
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
-PROTOBUF_ALWAYS_INLINE const char* TcParser::ParseRepeatedStringOnce(
-    const char* ptr, Arena* arena, SerialArena* serial_arena, ParseContext* ctx,
+PROTOBUF_ALWAYS_INLINE bool TcParser::DataAvailableForRepeatedField(
+    const char*& ptr, ParseContext* ctx) {
+  return !ctx->Done(&ptr);
+}
+
+PROTOBUF_ALWAYS_INLINE std::string* TcParser::ParseRepeatedStringOnce(
+    const char*& ptr, SerialArena* serial_arena, ParseContext* ctx,
     RepeatedPtrField<std::string>& field) {
+  if (std::string* str =
+          field.AddFromCleared<GenericTypeHandler<std::string>>();
+      ABSL_PREDICT_FALSE(str != nullptr)) {
+    ptr = InlineGreedyStringParser(str, ptr, ctx);
+    return str;
+  }
+
+  // For simplicity we allocate and add the object now, even though it is not
+  // yet initialized.
+  // We make sure below to not have early exits that leave it uninitialized.
+  auto* mem = serial_arena != nullptr ? serial_arena->AllocateFromStringBlock()
+                                      : ::operator new(sizeof(std::string));
+  field.AddAllocatedForParse(mem, serial_arena);
   int size = ReadSize(&ptr);
-  if (ABSL_PREDICT_FALSE(!ptr)) return {};
-  auto* str = new (serial_arena->AllocateFromStringBlock()) std::string();
-  ptr = ctx->ReadString(ptr, size, str);
-  field.AddAllocatedForParse(str, arena);
-  if (ABSL_PREDICT_FALSE(!ptr)) return {};
-  PROTOBUF_ASSUME(ptr != nullptr);
-  return ptr;
+  if (ABSL_PREDICT_FALSE(!ptr)) {
+    ::new (mem) std::string();
+    return nullptr;
+  }
+
+  // If the input is contiguous, construct the string directly with it.
+  if (size <= ctx->MaximumReadSize(ptr)) {
+    std::string* str = ::new (mem) std::string(ptr, static_cast<size_t>(size));
+    ptr += size;
+    PROTOBUF_ASSUME(ptr != nullptr);
+    return str;
+  } else {
+    std::string* str = new (mem) std::string();
+    ptr = ctx->ReadString(ptr, size, str);
+    return str;
+  }
 }
 
 template <bool is_split>
@@ -2661,45 +2697,27 @@ PROTOBUF_NOINLINE const char* TcParser::MpRepeatedString(
 
   const uint16_t rep = type_card & field_layout::kRepMask;
   const uint16_t xform_val = type_card & field_layout::kTvMask;
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
-  auto* arena = msg->GetArena();
+  auto* arena = GetSerialArena(msg);
   switch (rep) {
     case field_layout::kRepSString: {
-      auto& field = MaybeCreateRepeatedPtrFieldRefAt<std::string, is_split>(
-          base, entry.offset, msg);
+      auto& field =
+          MutableRepeatedPtrField<std::string, is_split>(msg, table, entry);
       const char* ptr2 = ptr;
       uint32_t next_tag;
+      absl::Cleanup trim = [&] { field.TryShrinkToFit(arena); };
 
-      SerialArena* serial_arena;
-      if (ABSL_PREDICT_TRUE(arena != nullptr &&
-                            arena->impl_.GetSerialArenaFast(&serial_arena) &&
-                            field.PrepareForParse())) {
-        do {
-          ptr = ptr2;
-          ptr = ParseRepeatedStringOnce(ptr, arena, serial_arena, ctx, field);
-          if (ABSL_PREDICT_FALSE(ptr == nullptr ||
-                                 !MpVerifyUtf8(field[field.size() - 1], table,
-                                               entry, xform_val))) {
-            PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
-          }
-          if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) goto parse_loop;
-          ptr2 = ReadTag(ptr, &next_tag);
-        } while (next_tag == decoded_tag);
-      } else {
-        do {
-          ptr = ptr2;
-          std::string* str = field.AddWithArena(arena);
-          ptr = InlineGreedyStringParser(str, ptr, ctx);
-          if (ABSL_PREDICT_FALSE(
-                  ptr == nullptr ||
-                  !MpVerifyUtf8(*str, table, entry, xform_val))) {
-            PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
-          }
-          if (ABSL_PREDICT_FALSE(!ctx->DataAvailable(ptr))) goto parse_loop;
-          ptr2 = ReadTag(ptr, &next_tag);
-        } while (next_tag == decoded_tag);
-      }
-
+      do {
+        ptr = ptr2;
+        std::string* str = ParseRepeatedStringOnce(ptr, arena, ctx, field);
+        if (ABSL_PREDICT_FALSE(ptr == nullptr ||
+                               !MpVerifyUtf8(*str, table, entry, xform_val))) {
+          goto error;
+        }
+        if (ABSL_PREDICT_FALSE(!DataAvailableForRepeatedField(ptr, ctx))) {
+          goto parse_loop;
+        }
+        ptr2 = ReadTag(ptr, &next_tag);
+      } while (next_tag == decoded_tag);
       break;
     }
 
@@ -2713,6 +2731,8 @@ PROTOBUF_NOINLINE const char* TcParser::MpRepeatedString(
   PROTOBUF_MUSTTAIL return ToTagDispatch(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 parse_loop:
   PROTOBUF_MUSTTAIL return ToParseLoop(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+error:
+  PROTOBUF_MUSTTAIL return Error(PROTOBUF_TC_PARAM_NO_DATA_PASS);
 }
 
 
@@ -2761,10 +2781,7 @@ PROTOBUF_NOINLINE const char* TcParser::MpMessage(PROTOBUF_TC_PARAM_DECL) {
   }
 
   const auto aux = *table->field_aux(&entry);
-  // Captured structured bindings are a C++20 feature.
-  auto [inner_table_alias, class_data] =
-      GetTableAndClassDataFromAux(type_card, aux);
-  const TcParseTableBase* inner_table = inner_table_alias;
+  const ClassData* class_data = GetClassDataFromAux(type_card, aux);
 
   const bool is_oneof = card == field_layout::kFcOneof;
   if (card == field_layout::kFcOptional) {
@@ -2775,13 +2792,17 @@ PROTOBUF_NOINLINE const char* TcParser::MpMessage(PROTOBUF_TC_PARAM_DECL) {
 
   SyncHasbits(msg, hasbits, table);
 
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
-  MessageLite*& field = RefAt<MessageLite*>(base, entry.offset);
-  if (field == nullptr) {
-    field = NewMessage(class_data, msg->GetArena());
+  MessageLite*& field = MutableField<MessageLite*, is_split>(msg, table, entry);
+
+  // Keep `inner_msg` in a local variable to avoid a second read in the
+  // ParseLoop call.
+  MessageLite* inner_msg = field;
+  if (inner_msg == nullptr) {
+    inner_msg = field = NewMessage(class_data, msg->GetArena());
   }
+  const auto* inner_table = class_data->GetTcParseTable();
   const auto inner_loop = [&](const char* ptr) {
-    return ParseLoopPreserveNone(field, ptr, ctx, inner_table);
+    return ParseLoopPreserveNone(inner_msg, ptr, ctx, inner_table);
   };
   return is_group ? ctx->ParseGroupInlined(ptr, decoded_tag, inner_loop)
                   : ctx->ParseLengthDelimitedInlined(ptr, inner_loop);
@@ -2811,21 +2832,17 @@ const char* TcParser::MpRepeatedMessageOrGroup(PROTOBUF_TC_PARAM_DECL) {
     }
   }
 
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
   RepeatedPtrFieldBase& field =
-      MaybeCreateRepeatedRefAt<RepeatedPtrFieldBase, is_split>(
-          base, entry.offset, msg);
+      MutableRepeatedImpl<RepeatedPtrFieldBase, is_split>(msg, table, entry);
   ABSL_DCHECK_EQ(field.GetArena(), msg->GetArena());
   const auto aux = *table->field_aux(&entry);
-  // Captured structured bindings are a C++20 feature.
-  auto [inner_table_alias, class_data] =
-      GetTableAndClassDataFromAux(type_card, aux);
-  const TcParseTableBase* inner_table = inner_table_alias;
+  const ClassData* class_data = GetClassDataFromAux(type_card, aux);
+  const auto* inner_table = class_data->GetTcParseTable();
   SetHasForRepeated(entry, msg);
 
   const char* ptr2 = ptr;
   uint32_t next_tag;
-  Arena* arena = msg->GetArena();
+  SerialArena* arena = GetSerialArena(msg);
   do {
     MessageLite* value = AddMessage(class_data, field, arena);
     const auto inner_loop = [&](const char* ptr) {
@@ -2910,7 +2927,7 @@ void TcParser::WriteMapEntryAsUnknown(MessageLite* msg,
     ABSL_DCHECK(map_info.value_is_validated_enum);
     WireFormatLite::WriteInt32(2, *map.GetValue<int32_t>(node), &coded_output);
   }
-  GetUnknownFieldOps(table).write_length_delimited(msg, tag >> 3, serialized);
+  WriteLengthDelimitedToUnknown(msg, table->class_data, tag >> 3, serialized);
 
   if (arena == nullptr) {
     map.DeleteNode(node);
@@ -3022,7 +3039,7 @@ const char* TcParser::ParseOneMapEntry(
           ABSL_DCHECK_EQ(inner_tag, value_tag);
           ptr = ctx->ParseLengthDelimitedInlined(ptr, [&](const char* ptr) {
             return ParseLoop(reinterpret_cast<MessageLite*>(obj), ptr, ctx,
-                             aux[1].table_ptr());
+                             aux[1].class_data()->GetTcParseTable());
           });
           if (ABSL_PREDICT_FALSE(ptr == nullptr)) return nullptr;
           continue;
@@ -3038,7 +3055,7 @@ template <bool is_split>
 PROTOBUF_NOINLINE const char* TcParser::MpMap(PROTOBUF_TC_PARAM_DECL) {
   const auto& entry = RefAt<FieldEntry>(table, data.entry_offset());
   // `aux[0]` points into a MapAuxInfo.
-  // If we have a message mapped_type aux[1] points into a `create_in_arena`.
+  // If we have a message mapped_type aux[1] points into a `ClassData*`.
   // If we have a validated enum mapped_type aux[1] point into a
   // `enum_data`.
   const auto* aux = table->field_aux(&entry);
@@ -3054,11 +3071,11 @@ PROTOBUF_NOINLINE const char* TcParser::MpMap(PROTOBUF_TC_PARAM_DECL) {
   // Otherwise, it points into a MapField and we must synchronize with
   // reflection. It is done by calling the MutableMap() virtual function on the
   // field's base class.
-  void* const base = MaybeGetSplitBase(msg, is_split, table);
+  static_assert(!is_split);
   UntypedMapBase& map =
       map_info.use_lite
-          ? RefAt<UntypedMapBase>(base, entry.offset)
-          : *RefAt<MapFieldBaseForParse>(base, entry.offset).MutableMap();
+          ? RefAt<UntypedMapBase>(msg, entry.offset)
+          : *RefAt<MapFieldBaseForParse>(msg, entry.offset).MutableMap();
 
   SetHasForRepeated(entry, msg);
 
@@ -3102,12 +3119,7 @@ PROTOBUF_NOINLINE const char* TcParser::MpMap(PROTOBUF_TC_PARAM_DECL) {
         absl::Overload{
             [&](std::string* str) { Arena::CreateInArenaStorage(str, arena); },
             [&](MessageLite* msg) {
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-              aux[1].table_ptr()->class_data->PlacementNew(msg, arena);
-#else
-              MessageGlobalsBase::GetClassData(aux[1].message_globals())
-                  ->PlacementNew(msg, arena);
-#endif
+              aux[1].class_data()->PlacementNew(msg, arena);
             },
             // Already initialized above. Do nothing here.
             [](void*) {},
@@ -3220,12 +3232,11 @@ std::string TypeCardToString(uint16_t type_card) {
         absl::StrAppend(&out, " | ::_fl::kRep", rep);
       }
 
-      static constexpr const char* kXFormNames[2][4] = {
-          {nullptr, "Default", "Table", "WeakPtr"}, {nullptr, "Eager", "Lazy"}};
+      static constexpr const char* kXFormNames[2][3] = {
+          {nullptr, "ClassData", "WeakPtr"}, {nullptr, "Eager", "Lazy"}};
 
-      static_assert((fl::kTvDefault >> fl::kTvShift) == 1, "");
-      static_assert((fl::kTvTable >> fl::kTvShift) == 2, "");
-      static_assert((fl::kTvWeakPtr >> fl::kTvShift) == 3, "");
+      static_assert((fl::kTvClassData >> fl::kTvShift) == 1, "");
+      static_assert((fl::kTvWeakPtr >> fl::kTvShift) == 2, "");
       static_assert((fl::kTvEager >> fl::kTvShift) == 1, "");
       static_assert((fl::kTvLazy >> fl::kTvShift) == 2, "");
 
@@ -3302,6 +3313,36 @@ const char* TcParser::DiscardEverythingFallback(PROTOBUF_TC_PARAM_DECL) {
     return ptr;
   }
   return UnknownFieldParse(tag, nullptr, ptr, ctx);
+}
+
+template <typename TagType>
+PROTOBUF_ALWAYS_INLINE const char* TcParser::FastMpImpl(
+    PROTOBUF_TC_PARAM_DECL) {
+  if (ABSL_PREDICT_FALSE(data.coded_tag<TagType>() != 0)) {
+    PROTOBUF_DEBUG_COUNTER("TcParser.FastMiniParse_Fail").Inc();
+    PROTOBUF_MUSTTAIL return MiniParse(PROTOBUF_TC_PARAM_NO_DATA_PASS);
+  }
+
+  const uint32_t tag = FastDecodeTag(UnalignedLoad<TagType>(ptr));
+  ptr += sizeof(TagType);
+
+  const size_t function_index = data.function_idx();
+  PROTOBUF_ASSUME(function_index < kMiniParseTableSize);
+  const auto func = kMiniParseTable[function_index];
+
+  data.data = uint64_t{data.entry_offset()} << 32 | tag;
+
+  PROTOBUF_MUSTTAIL return func(PROTOBUF_TC_PARAM_PASS);
+}
+
+const char* TcParser::FastMiniParse1(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_DEBUG_COUNTER("TcParser.FastMiniParse1").Inc();
+  PROTOBUF_MUSTTAIL return FastMpImpl<uint8_t>(PROTOBUF_TC_PARAM_PASS);
+}
+
+const char* TcParser::FastMiniParse2(PROTOBUF_TC_PARAM_DECL) {
+  PROTOBUF_DEBUG_COUNTER("TcParser.FastMiniParse2").Inc();
+  PROTOBUF_MUSTTAIL return FastMpImpl<uint16_t>(PROTOBUF_TC_PARAM_PASS);
 }
 
 }  // namespace internal

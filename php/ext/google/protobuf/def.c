@@ -142,18 +142,15 @@ static void EnumDescriptor_FromEnumDef(zval* val, const upb_EnumDef* m) {
   if (!m) {
     ZVAL_NULL(val);
   } else {
-    char* classname =
+    zend_string* str =
         GetPhpClassname(upb_EnumDef_File(m), upb_EnumDef_FullName(m), false);
-    zend_string* str = zend_string_init(classname, strlen(classname), 0);
     zend_class_entry* ce = zend_lookup_class(str);  // May autoload the class.
 
-    zend_string_release(str);
-
     if (!ce) {
-      zend_error(E_ERROR, "Couldn't load generated class %s", classname);
+      zend_error(E_ERROR, "Couldn't load generated class %s", ZSTR_VAL(str));
     }
 
-    free(classname);
+    zend_string_release(str);
     EnumDescriptor_FromClassEntry(val, ce);
   }
 }
@@ -554,22 +551,21 @@ static void Descriptor_destructor(zend_object* obj) {
 
 static zend_class_entry* Descriptor_GetGeneratedClass(const upb_MessageDef* m) {
   for (int i = 0; i < 2; ++i) {
-    char* classname = GetPhpClassname(upb_MessageDef_File(m),
-                                      upb_MessageDef_FullName(m), (bool)i);
-    zend_string* str = zend_string_init(classname, strlen(classname), 0);
+    zend_string* str = GetPhpClassname(upb_MessageDef_File(m),
+                                       upb_MessageDef_FullName(m), (bool)i);
     zend_class_entry* ce = zend_lookup_class(str);  // May autoload the class.
 
     zend_string_release(str);
-    free(classname);
 
     if (ce) {
       return ce;
     }
   }
 
-  char* classname = GetPhpClassname(upb_MessageDef_File(m),
-                                    upb_MessageDef_FullName(m), false);
-  zend_error(E_ERROR, "Couldn't load generated class %s", classname);
+  zend_string* str = GetPhpClassname(upb_MessageDef_File(m),
+                                     upb_MessageDef_FullName(m), false);
+  zend_error(E_ERROR, "Couldn't load generated class %s", ZSTR_VAL(str));
+  zend_string_release(str);
   return NULL;
 }
 
@@ -971,7 +967,7 @@ static void add_descriptor(upb_DefPool* symtab,
  * Adds the given descriptor data to this DescriptorPool.
  */
 static void add_descriptor_set(upb_DefPool* symtab, const char* data,
-                               int data_len, upb_Arena* arena) {
+                               size_t data_len, upb_Arena* arena) {
   size_t i, n;
   google_protobuf_FileDescriptorSet* set;
   const google_protobuf_FileDescriptorProto* const* files;
@@ -998,10 +994,15 @@ bool DescriptorPool_HasFile(const char* filename) {
 void DescriptorPool_AddDescriptor(const char* filename, const char* data,
                                   int size) {
   upb_Arena* arena = upb_Arena_New();
+  if (!arena) {
+    zend_error(E_ERROR, "Out of memory");
+    return;
+  }
   const google_protobuf_FileDescriptorProto* file =
       google_protobuf_FileDescriptorProto_parse(data, size, arena);
 
   if (!file) {
+    upb_Arena_Free(arena);
     zend_error(E_ERROR, "Failed to parse binary descriptor for %s\n", filename);
     return;
   }
@@ -1020,14 +1021,25 @@ PHP_METHOD(DescriptorPool, internalAddGeneratedFile) {
   char* data = NULL;
   zend_long data_len;
   zend_bool use_nested_submsg = false;
+  zval* custom_json_names = NULL;
   upb_Arena* arena;
 
-  if (zend_parse_parameters(ZEND_NUM_ARGS(), "s|b", &data, &data_len,
-                            &use_nested_submsg) != SUCCESS) {
+  if (zend_parse_parameters(ZEND_NUM_ARGS(), "s|bz", &data, &data_len,
+                            &use_nested_submsg,
+                            &custom_json_names) != SUCCESS) {
     return;
   }
 
+  // custom_json_names is passed by generated PHP metadata for pure-PHP mode,
+  // but is unused in the C extension because upb parses enum JSON names
+  // directly from the descriptor data.
+  (void)custom_json_names;
+
   arena = upb_Arena_New();
+  if (!arena) {
+    OutOfMemory();
+    return;
+  }
   add_descriptor_set(intern->symtab, data, data_len, arena);
   upb_Arena_Free(arena);
 }
@@ -1037,9 +1049,10 @@ ZEND_BEGIN_ARG_INFO_EX(arginfo_lookupByName, 0, 0, 1)
   ZEND_ARG_INFO(0, name)
 ZEND_END_ARG_INFO()
 
-ZEND_BEGIN_ARG_INFO_EX(arginfo_addgeneratedfile, 0, 0, 2)
+ZEND_BEGIN_ARG_INFO_EX(arginfo_addgeneratedfile, 0, 0, 1)
   ZEND_ARG_INFO(0, data)
-  ZEND_ARG_INFO(0, data_len)
+  ZEND_ARG_INFO(0, use_nested_submsg)
+  ZEND_ARG_INFO(0, custom_json_names)
 ZEND_END_ARG_INFO()
 
 static zend_function_entry DescriptorPool_methods[] = {

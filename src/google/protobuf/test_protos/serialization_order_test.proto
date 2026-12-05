@@ -1,0 +1,32 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+edition = "2024";
+
+package proto2_unittest;
+
+// Interleaves fields and extension ranges by field number to test
+// serialization order. The name must start with a letter in [a-r] so that the
+// generated code uses the reversed serialization order in debug builds (see
+// `ShouldSerializeInOrder()` in compiler/cpp/message.cc).
+message ReversedSerializationOrderTester {
+  int32 field1 = 1;
+
+  extensions 2;
+
+  int32 field3 = 3;
+
+  extensions 4 to 5;
+
+  int32 field6 = 6;
+
+  extend ReversedSerializationOrderTester {
+    int32 extension2 = 2;
+    int32 extension4 = 4;
+    int32 extension5 = 5;
+  }
+}

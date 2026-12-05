@@ -33,6 +33,7 @@ import com.google.protobuf.JavaFeaturesProto.JavaFeatures;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -66,6 +67,8 @@ import java.util.logging.Logger;
 @CheckReturnValue
 public final class Descriptors {
   private static final Logger logger = Logger.getLogger(Descriptors.class.getName());
+  private static final int MAX_PACKAGE_NAME_LENGTH = 511;
+  private static final int MAX_PACKAGE_PERIODS = 64;
   private static final int[] EMPTY_INT_ARRAY = new int[0];
   private static final Descriptor[] EMPTY_DESCRIPTORS = new Descriptor[0];
   private static final FieldDescriptor[] EMPTY_FIELD_DESCRIPTORS = new FieldDescriptor[0];
@@ -709,7 +712,7 @@ public final class Descriptors {
         EnumDescriptor[] enums,
         FileDescriptorProto proto)
         throws DescriptorValidationException {
-      this.tables = new FileDescriptorTables(new FileDescriptor[0], true);
+      this.tables = FileDescriptorTables.EMPTY;
       this.proto = proto;
       this.dependencies = new FileDescriptor[0];
       this.publicDependencies = new FileDescriptor[0];
@@ -722,7 +725,7 @@ public final class Descriptors {
 
       placeholder = true;
 
-      tables.addPackage(packageName, this);
+      FileDescriptorTables.validatePackageName(packageName, this);
     }
 
     /** Create a placeholder FileDescriptor for a message Descriptor. */
@@ -929,6 +932,15 @@ public final class Descriptors {
       return parent;
     }
 
+    /**
+     * Checks whether this message type is defined in {@code descriptor.proto}.
+     *
+     * <p>For example, it returns true for {@code MessageOptions}, {@code FieldOptions}, etc.
+     */
+    boolean isDescriptorProtoType() {
+      return getFile() == DescriptorProtos.getDescriptor();
+    }
+
     public boolean isPlaceholder() {
       return placeholder;
     }
@@ -963,6 +975,10 @@ public final class Descriptors {
     /** Get a list of this message type's fields. */
     public List<FieldDescriptor> getFields() {
       return Collections.unmodifiableList(Arrays.asList(fields));
+    }
+
+    List<FieldDescriptor> getFieldsSortedByNumber() {
+      return Collections.unmodifiableList(Arrays.asList(fieldsSortedByNumber));
     }
 
     /** Get a count of this message type's fields. */
@@ -1107,6 +1123,26 @@ public final class Descriptors {
       final GenericDescriptor result = getFile().tables.findSymbol(fullName + '.' + name);
       if (result instanceof FieldDescriptor) {
         return (FieldDescriptor) result;
+      } else {
+        return null;
+      }
+    }
+
+    /**
+     * Finds a oneof by name.
+     *
+     * @param name The unqualified name of the oneof (e.g. "foo"). For protocol buffer messages that
+     *     follow <a
+     *     href=https://developers.google.com/protocol-buffers/docs/style#message_and_field_names>Google's
+     *     guidance on naming</a> this will be a snake case string, such as
+     *     <pre>song_name</pre>
+     *     .
+     * @return The oneof's descriptor, or {@code null} if not found.
+     */
+    public OneofDescriptor findOneofByName(final String name) {
+      final GenericDescriptor result = getFile().tables.findSymbol(fullName + '.' + name);
+      if (result instanceof OneofDescriptor) {
+        return (OneofDescriptor) result;
       } else {
         return null;
       }
@@ -1361,6 +1397,7 @@ public final class Descriptors {
         field.crossLink();
       }
       validateNoDuplicateFieldNumbers();
+      validateMapEntry();
 
       for (final FieldDescriptor extension : extensions) {
         extension.crossLink();
@@ -1383,6 +1420,50 @@ public final class Descriptors {
                   + "\".");
         }
       }
+    }
+
+    /**
+     * Checks that a message with {@code map_entry = true} has the shape of a synthetic {@code
+     * map<KeyType, ValueType>} entry, which map APIs such as {@code equals()}, TextFormat, and
+     * JsonFormat rely on.
+     */
+    // Switch expressions were released in Java 14, and we support Java 8.
+    @SuppressWarnings("StatementSwitchToExpressionSwitch")
+    private void validateMapEntry() throws DescriptorValidationException {
+      if (!proto.getOptions().getMapEntry()) {
+        return;
+      }
+      if (proto.getOptions().getMessageSetWireFormat()
+          || extensions.length != 0
+          || proto.getExtensionRangeCount() != 0
+          || nestedTypes.length != 0
+          || enumTypes.length != 0
+          || oneofs.length != 0
+          || fields.length != 2
+          || !isValidMapEntryField(fields[0], 1, "key")
+          || !isValidMapEntryField(fields[1], 2, "value")
+          || fields[1].getType() == FieldDescriptor.Type.GROUP) {
+        throw new DescriptorValidationException(
+            this, "map_entry should not be set explicitly. Use map<KeyType, ValueType> instead.");
+      }
+      switch (fields[0].getType()) {
+        case ENUM:
+        case FLOAT:
+        case DOUBLE:
+        case MESSAGE:
+        case GROUP:
+        case BYTES:
+          throw new DescriptorValidationException(
+              this, "Key in map fields cannot be enum, float/double, bytes or message types.");
+        default:
+          break;
+      }
+    }
+
+    private static boolean isValidMapEntryField(FieldDescriptor field, int number, String name) {
+      return field.toProto().getLabel() == FieldDescriptorProto.Label.LABEL_OPTIONAL
+          && field.getNumber() == number
+          && field.getName().equals(name);
     }
 
     /** See {@link FileDescriptor#setProto}. */
@@ -1500,11 +1581,11 @@ public final class Descriptors {
       // since these are used before feature resolution when parsing java feature set defaults
       // (custom options) into unknown fields.
       if (type == Type.MESSAGE
+          && this.features != null
+          && getFeatures().getMessageEncoding() == FeatureSet.MessageEncoding.DELIMITED
           && !(typeDescriptor != null
               && ((Descriptor) typeDescriptor).toProto().getOptions().getMapEntry())
-          && !(containingType != null && containingType.toProto().getOptions().getMapEntry())
-          && this.features != null
-          && getFeatures().getMessageEncoding() == FeatureSet.MessageEncoding.DELIMITED) {
+          && !(containingType != null && containingType.toProto().getOptions().getMapEntry())) {
         return Type.GROUP;
       }
       return type;
@@ -1949,8 +2030,7 @@ public final class Descriptors {
         if (ch == '_') {
           isNextUpperCase = true;
         } else if (isNextUpperCase) {
-          // This closely matches the logic for ASCII characters in:
-          // http://google3/google/protobuf/descriptor.cc?l=249-251&rcl=228891689
+          // This closely matches the logic for ASCII characters in descriptor.cc.
           if ('a' <= ch && ch <= 'z') {
             ch = (char) (ch - 'a' + 'A');
           }
@@ -2078,7 +2158,10 @@ public final class Descriptors {
           state = redactionState;
           if (state == null) {
             FieldOptions options = getOptions();
-            state = RedactionState.of(options.getDebugRedact());
+            // The raw payload of an unexpanded google.protobuf.Any may contain sensitive data, so
+            // treat it as if it were marked debug_redact=true.
+            boolean isAnyValue = getFullName().equals("google.protobuf.Any.value");
+            state = RedactionState.of(options.getDebugRedact() || isAnyValue);
             // Check if the FieldOptions contain any enums that are marked as debug_redact=true,
             // either directly or indirectly via a message option.
             for (Map.Entry<Descriptors.FieldDescriptor, Object> entry :
@@ -2229,6 +2312,9 @@ public final class Descriptors {
           throw new DescriptorValidationException(this, "Field with primitive type has type_name.");
         }
       } else {
+        if (type == null) {
+          throw new DescriptorValidationException(this, "Field missing type and type_name.");
+        }
         if (type.getJavaType() == JavaType.MESSAGE || type.getJavaType() == JavaType.ENUM) {
           throw new DescriptorValidationException(
               this, "Field with message or enum type missing type_name.");
@@ -3210,7 +3296,11 @@ public final class Descriptors {
       FeatureSet.Builder features;
       if (parent == null) {
         Edition edition = getFile().getEdition();
-        features = getEditionDefaults(edition).toBuilder();
+        try {
+          features = getEditionDefaults(edition).toBuilder();
+        } catch (IllegalArgumentException e) {
+          throw new DescriptorValidationException(this, e.getMessage(), e);
+        }
       } else {
         features = parent.features.toBuilder();
       }
@@ -3318,11 +3408,20 @@ public final class Descriptors {
       ALL_SYMBOLS
     }
 
+    static final FileDescriptorTables EMPTY = new FileDescriptorTables();
+
+    private FileDescriptorTables() {
+      this.dependencies = Collections.emptySet();
+      this.allowUnknownDependencies = false;
+      this.descriptorsByName = Collections.emptyMap();
+    }
+
     FileDescriptorTables(final FileDescriptor[] dependencies, boolean allowUnknownDependencies) {
       this.dependencies =
           Collections.newSetFromMap(
               new IdentityHashMap<FileDescriptor, Boolean>(dependencies.length));
       this.allowUnknownDependencies = allowUnknownDependencies;
+      this.descriptorsByName = new HashMap<>();
 
       for (Descriptors.FileDescriptor dependency : dependencies) {
         this.dependencies.add(dependency);
@@ -3343,9 +3442,18 @@ public final class Descriptors {
 
     /** Find and put public dependencies of the file into dependencies set. */
     private void importPublicDependencies(final FileDescriptor file) {
-      for (FileDescriptor dependency : file.getPublicDependencies()) {
-        if (dependencies.add(dependency)) {
-          importPublicDependencies(dependency);
+      if (file.publicDependencies.length == 0) {
+        return; // Avoid allocating a stack in the common case.
+      }
+      // Use an explicit stack rather than recursion, so that a long chain of public imports can't
+      // overflow the call stack.
+      ArrayDeque<FileDescriptor> pending = new ArrayDeque<>();
+      pending.push(file);
+      while (!pending.isEmpty()) {
+        for (FileDescriptor dependency : pending.pop().publicDependencies) {
+          if (dependencies.add(dependency)) {
+            pending.push(dependency);
+          }
         }
       }
     }
@@ -3353,7 +3461,7 @@ public final class Descriptors {
     private final Set<FileDescriptor> dependencies;
     private final boolean allowUnknownDependencies;
 
-    private final Map<String, GenericDescriptor> descriptorsByName = new HashMap<>();
+    private final Map<String, GenericDescriptor> descriptorsByName;
 
     /** Find a generic descriptor by fully-qualified name. */
     GenericDescriptor findSymbol(final String fullName) {
@@ -3488,10 +3596,6 @@ public final class Descriptors {
 
       if (result == null) {
         if (allowUnknownDependencies && filter == SearchFilter.TYPES_ONLY) {
-          logger.warning(
-              "The descriptor for type \""
-                  + name
-                  + "\" cannot be found and a placeholder is created for it");
           // If we have good reason to believe that the type is an enum, create an EnumDescriptor
           // placeholder here. Otherwise, create a Descriptor placeholder.  If we're wrong, a
           // DescriptorValidationException will be thrown later.
@@ -3500,9 +3604,6 @@ public final class Descriptors {
           } else {
             result = new Descriptor(fullname);
           }
-          // Add the placeholder file as a dependency so we can find the
-          // placeholder symbol when resolving other references.
-          this.dependencies.add(result.getFile());
           return result;
         } else {
           throw new DescriptorValidationException(relativeTo, '\"' + name + "\" is not defined.");
@@ -3600,12 +3701,39 @@ public final class Descriptors {
      */
     void addPackage(final String fullName, final FileDescriptor file)
         throws DescriptorValidationException {
+      validatePackageName(fullName, file);
+      addPackageInternal(fullName, file);
+    }
+
+    static void validatePackageName(final String fullName, final FileDescriptor file)
+        throws DescriptorValidationException {
+      if (fullName.length() > MAX_PACKAGE_NAME_LENGTH) {
+        throw new DescriptorValidationException(
+            file,
+            "Package name is too long (exceeds limit of "
+                + MAX_PACKAGE_NAME_LENGTH
+                + " characters).");
+      }
+      int periods = 0;
+      for (int i = 0; i < fullName.length(); i++) {
+        if (fullName.charAt(i) == '.' && ++periods > MAX_PACKAGE_PERIODS) {
+          throw new DescriptorValidationException(
+              file,
+              "Package name has too many components (exceeds limit of "
+                  + MAX_PACKAGE_PERIODS
+                  + " periods).");
+        }
+      }
+    }
+
+    private void addPackageInternal(final String fullName, final FileDescriptor file)
+        throws DescriptorValidationException {
       final int dotpos = fullName.lastIndexOf('.');
       final String name;
       if (dotpos == -1) {
         name = fullName;
       } else {
-        addPackage(fullName.substring(0, dotpos), file);
+        addPackageInternal(fullName.substring(0, dotpos), file);
         name = fullName.substring(dotpos + 1);
       }
 
@@ -3747,6 +3875,8 @@ public final class Descriptors {
 
       containingType = parent;
       fieldCount = 0;
+
+      parent.getFile().tables.addSymbol(this);
     }
 
     private final int index;

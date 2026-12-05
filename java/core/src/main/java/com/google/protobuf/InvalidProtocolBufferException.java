@@ -54,6 +54,9 @@ public class InvalidProtocolBufferException extends IOException {
 
   /**
    * Returns the unfinished message attached to the exception, or null if no message is attached.
+   *
+   * <p>The contents of the unfinished message may be arbitrary, since parsing failed partway
+   * through. It must not be used for anything other than internal diagnostics.
    */
   public MessageLite getUnfinishedMessage() {
     return unfinishedMessage;
@@ -130,8 +133,22 @@ public class InvalidProtocolBufferException extends IOException {
     }
   }
 
-  static InvalidProtocolBufferException recursionLimitExceeded() {
-    return new InvalidProtocolBufferException(
+  /**
+   * Exception indicating that a protocol message exceeded a recursion depth limit, either while
+   * parsing binary data (see {@link CodedInputStream#setRecursionLimit}) or while converting a
+   * message to another format (such as in {@code JsonFormat.Printer}).
+   */
+  @ExperimentalApi
+  public static final class RecursionLimitExceededException extends InvalidProtocolBufferException {
+    private static final long serialVersionUID = -2447313718617478183L;
+
+    public RecursionLimitExceededException(String description) {
+      super(description);
+    }
+  }
+
+  static RecursionLimitExceededException recursionLimitExceeded() {
+    return new RecursionLimitExceededException(
         "Protocol message had too many levels of nesting.  May be malicious.  "
             + "Use setRecursionLimit() to increase the recursion depth limit.");
   }

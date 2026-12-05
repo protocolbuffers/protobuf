@@ -1,5 +1,5 @@
-# Copyright (c) 2009-2021, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -81,6 +81,11 @@ cc_library(
         "//upb/lex",
         "//upb/message",
         "//upb/message:internal",
+        "//upb/message:iterator",
+        "//upb/message:message_unknowns",
+        "//upb/message:types",
+        "//upb/mini_table",
+        "//upb/mini_table:internal",
         "//upb/port",
         "//upb/wire:eps_copy_input_stream",
         "//upb/wire:reader",

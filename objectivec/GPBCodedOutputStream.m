@@ -132,11 +132,6 @@ static void GPBWriteInt32NoTag(GPBOutputBufferState *state, int32_t value) {
   }
 }
 
-static void GPBWriteUInt32(GPBOutputBufferState *state, int32_t fieldNumber, uint32_t value) {
-  GPBWriteTagWithFormat(state, fieldNumber, GPBWireFormatVarint);
-  GPBWriteRawVarint32(state, value);
-}
-
 static void GPBWriteTagWithFormat(GPBOutputBufferState *state, uint32_t fieldNumber,
                                   GPBWireFormat format) {
   GPBWriteRawVarint32(state, GPBWireFormatMakeTag(fieldNumber, format));
@@ -383,7 +378,8 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 }
 
 - (void)writeUInt32:(int32_t)fieldNumber value:(uint32_t)value {
-  GPBWriteUInt32(&state_, fieldNumber, value);
+  GPBWriteTagWithFormat(&state_, fieldNumber, GPBWireFormatVarint);
+  GPBWriteRawVarint32(&state_, value);
 }
 
 - (void)writeEnumNoTag:(int32_t)value {
@@ -431,49 +427,35 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
   GPBWriteRawVarint64(&state_, GPBEncodeZigZag64(value));
 }
 
-// clang-format off
-
-//%PDDM-DEFINE WRITE_PACKABLE_DEFNS(NAME, ARRAY_TYPE, TYPE, ACCESSOR_NAME)
-//%- (void)write##NAME##Array:(int32_t)fieldNumber
-//%       NAME$S     values:(GPB##ARRAY_TYPE##Array *)values
-//%       NAME$S        tag:(uint32_t)tag {
-//%  if (tag != 0) {
-//%    if (values.count == 0) return;
-//%    __block size_t dataSize = 0;
-//%    [values enumerate##ACCESSOR_NAME##ValuesWithBlock:^(TYPE value, __unused NSUInteger idx,__unused  BOOL *stop) {
-//%      dataSize += GPBCompute##NAME##SizeNoTag(value);
-//%    }];
-//%    GPBWriteRawVarint32(&state_, tag);
-//%    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-//%    [values enumerate##ACCESSOR_NAME##ValuesWithBlock:^(TYPE value, __unused NSUInteger idx, __unused BOOL *stop) {
-//%      [self write##NAME##NoTag:value];
-//%    }];
-//%  } else {
-//%    [values enumerate##ACCESSOR_NAME##ValuesWithBlock:^(TYPE value, __unused NSUInteger idx, __unused BOOL *stop) {
-//%      [self write##NAME:fieldNumber value:value];
-//%    }];
-//%  }
-//%}
-//%
-//%PDDM-DEFINE WRITE_UNPACKABLE_DEFNS(NAME, TYPE)
-//%- (void)write##NAME##Array:(int32_t)fieldNumber values:(NSArray *)values {
-//%  for (TYPE *value in values) {
-//%    [self write##NAME:fieldNumber value:value];
-//%  }
-//%}
-//%
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(Double, Double, double, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeDoubleArray:(int32_t)fieldNumber
-                  values:(GPBDoubleArray *)values
-                     tag:(uint32_t)tag {
+// @@protoc_objc_exemplar: GPBCodedOutputStream.m:write_fixed_array_defns(Fixed64)
+- (void)writeFixed64Array:(int32_t)fieldNumber values:(GPBUInt64Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(double value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeDoubleSizeNoTag(value);
-    }];
+    // Value doesn't matter since the size is constant.
+    size_t dataSize = values.count * GPBComputeFixed64SizeNoTag(0);
+    GPBWriteRawVarint32(&state_, tag);
+    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+    [values
+        enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeFixed64NoTag:value];
+        }];
+  } else {
+    [values
+        enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeFixed64:fieldNumber value:value];
+        }];
+  }
+}
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBCodedOutputStream.m:write_fixed_array_defns
+// This block of code is generated, do not edit it directly.
+
+- (void)writeDoubleArray:(int32_t)fieldNumber values:(GPBDoubleArray *)values tag:(uint32_t)tag {
+  if (tag != 0) {
+    if (values.count == 0) return;
+    // Value doesn't matter since the size is constant.
+    size_t dataSize = values.count * GPBComputeDoubleSizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values enumerateValuesWithBlock:^(double value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -486,18 +468,11 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
   }
 }
 
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(Float, Float, float, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeFloatArray:(int32_t)fieldNumber
-                 values:(GPBFloatArray *)values
-                    tag:(uint32_t)tag {
+- (void)writeFloatArray:(int32_t)fieldNumber values:(GPBFloatArray *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(float value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeFloatSizeNoTag(value);
-    }];
+    // Value doesn't matter since the size is constant.
+    size_t dataSize = values.count * GPBComputeFloatSizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values enumerateValuesWithBlock:^(float value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -510,258 +485,68 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
   }
 }
 
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(UInt64, UInt64, uint64_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeUInt64Array:(int32_t)fieldNumber
-                  values:(GPBUInt64Array *)values
-                     tag:(uint32_t)tag {
+- (void)writeFixed32Array:(int32_t)fieldNumber values:(GPBUInt32Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeUInt64SizeNoTag(value);
-    }];
+    // Value doesn't matter since the size is constant.
+    size_t dataSize = values.count * GPBComputeFixed32SizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeUInt64NoTag:value];
-    }];
+    [values
+        enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeFixed32NoTag:value];
+        }];
   } else {
-    [values enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeUInt64:fieldNumber value:value];
-    }];
+    [values
+        enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeFixed32:fieldNumber value:value];
+        }];
   }
 }
 
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(Int64, Int64, int64_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeInt64Array:(int32_t)fieldNumber
-                 values:(GPBInt64Array *)values
-                    tag:(uint32_t)tag {
+- (void)writeSFixed64Array:(int32_t)fieldNumber values:(GPBInt64Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeInt64SizeNoTag(value);
-    }];
+    // Value doesn't matter since the size is constant.
+    size_t dataSize = values.count * GPBComputeSFixed64SizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeInt64NoTag:value];
-    }];
+    [values
+        enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeSFixed64NoTag:value];
+        }];
   } else {
-    [values enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeInt64:fieldNumber value:value];
-    }];
+    [values
+        enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeSFixed64:fieldNumber value:value];
+        }];
   }
 }
 
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(Int32, Int32, int32_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeInt32Array:(int32_t)fieldNumber
-                 values:(GPBInt32Array *)values
-                    tag:(uint32_t)tag {
+- (void)writeSFixed32Array:(int32_t)fieldNumber values:(GPBInt32Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeInt32SizeNoTag(value);
-    }];
+    // Value doesn't matter since the size is constant.
+    size_t dataSize = values.count * GPBComputeSFixed32SizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeInt32NoTag:value];
-    }];
+    [values
+        enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeSFixed32NoTag:value];
+        }];
   } else {
-    [values enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeInt32:fieldNumber value:value];
-    }];
+    [values
+        enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeSFixed32:fieldNumber value:value];
+        }];
   }
 }
 
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(UInt32, UInt32, uint32_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeUInt32Array:(int32_t)fieldNumber
-                  values:(GPBUInt32Array *)values
-                     tag:(uint32_t)tag {
+- (void)writeBoolArray:(int32_t)fieldNumber values:(GPBBoolArray *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeUInt32SizeNoTag(value);
-    }];
-    GPBWriteRawVarint32(&state_, tag);
-    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeUInt32NoTag:value];
-    }];
-  } else {
-    [values enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeUInt32:fieldNumber value:value];
-    }];
-  }
-}
-
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(Fixed64, UInt64, uint64_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeFixed64Array:(int32_t)fieldNumber
-                   values:(GPBUInt64Array *)values
-                      tag:(uint32_t)tag {
-  if (tag != 0) {
-    if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeFixed64SizeNoTag(value);
-    }];
-    GPBWriteRawVarint32(&state_, tag);
-    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeFixed64NoTag:value];
-    }];
-  } else {
-    [values enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeFixed64:fieldNumber value:value];
-    }];
-  }
-}
-
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(Fixed32, UInt32, uint32_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeFixed32Array:(int32_t)fieldNumber
-                   values:(GPBUInt32Array *)values
-                      tag:(uint32_t)tag {
-  if (tag != 0) {
-    if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeFixed32SizeNoTag(value);
-    }];
-    GPBWriteRawVarint32(&state_, tag);
-    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeFixed32NoTag:value];
-    }];
-  } else {
-    [values enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeFixed32:fieldNumber value:value];
-    }];
-  }
-}
-
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(SInt32, Int32, int32_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeSInt32Array:(int32_t)fieldNumber
-                  values:(GPBInt32Array *)values
-                     tag:(uint32_t)tag {
-  if (tag != 0) {
-    if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeSInt32SizeNoTag(value);
-    }];
-    GPBWriteRawVarint32(&state_, tag);
-    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeSInt32NoTag:value];
-    }];
-  } else {
-    [values enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeSInt32:fieldNumber value:value];
-    }];
-  }
-}
-
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(SInt64, Int64, int64_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeSInt64Array:(int32_t)fieldNumber
-                  values:(GPBInt64Array *)values
-                     tag:(uint32_t)tag {
-  if (tag != 0) {
-    if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeSInt64SizeNoTag(value);
-    }];
-    GPBWriteRawVarint32(&state_, tag);
-    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeSInt64NoTag:value];
-    }];
-  } else {
-    [values enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeSInt64:fieldNumber value:value];
-    }];
-  }
-}
-
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(SFixed64, Int64, int64_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeSFixed64Array:(int32_t)fieldNumber
-                    values:(GPBInt64Array *)values
-                       tag:(uint32_t)tag {
-  if (tag != 0) {
-    if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeSFixed64SizeNoTag(value);
-    }];
-    GPBWriteRawVarint32(&state_, tag);
-    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeSFixed64NoTag:value];
-    }];
-  } else {
-    [values enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeSFixed64:fieldNumber value:value];
-    }];
-  }
-}
-
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(SFixed32, Int32, int32_t, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeSFixed32Array:(int32_t)fieldNumber
-                    values:(GPBInt32Array *)values
-                       tag:(uint32_t)tag {
-  if (tag != 0) {
-    if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeSFixed32SizeNoTag(value);
-    }];
-    GPBWriteRawVarint32(&state_, tag);
-    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeSFixed32NoTag:value];
-    }];
-  } else {
-    [values enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeSFixed32:fieldNumber value:value];
-    }];
-  }
-}
-
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(Bool, Bool, BOOL, )
-// This block of code is generated, do not edit it directly.
-
-- (void)writeBoolArray:(int32_t)fieldNumber
-                values:(GPBBoolArray *)values
-                   tag:(uint32_t)tag {
-  if (tag != 0) {
-    if (values.count == 0) return;
-    __block size_t dataSize = 0;
-    [values enumerateValuesWithBlock:^(BOOL value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeBoolSizeNoTag(value);
-    }];
+    // Value doesn't matter since the size is constant.
+    size_t dataSize = values.count * GPBComputeBoolSizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
     [values enumerateValuesWithBlock:^(BOOL value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -773,41 +558,177 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
     }];
   }
 }
+// @@protoc_objc_autogen_end
 
-//%PDDM-EXPAND WRITE_PACKABLE_DEFNS(Enum, Enum, int32_t, Raw)
-// This block of code is generated, do not edit it directly.
-
-- (void)writeEnumArray:(int32_t)fieldNumber
-                values:(GPBEnumArray *)values
-                   tag:(uint32_t)tag {
+// @@protoc_objc_exemplar: GPBCodedOutputStream.m:write_varint_array_defns(UInt64)
+- (void)writeUInt64Array:(int32_t)fieldNumber values:(GPBUInt64Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
     if (values.count == 0) return;
     __block size_t dataSize = 0;
-    [values enumerateRawValuesWithBlock:^(int32_t value, __unused NSUInteger idx,__unused  BOOL *stop) {
-      dataSize += GPBComputeEnumSizeNoTag(value);
-    }];
+    [values
+        enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          dataSize += GPBComputeUInt64SizeNoTag(value);
+        }];
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
-    [values enumerateRawValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeEnumNoTag:value];
-    }];
+    [values
+        enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeUInt64NoTag:value];
+        }];
   } else {
-    [values enumerateRawValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
-      [self writeEnum:fieldNumber value:value];
-    }];
+    [values
+        enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeUInt64:fieldNumber value:value];
+        }];
+  }
+}
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBCodedOutputStream.m:write_varint_array_defns
+// This block of code is generated, do not edit it directly.
+
+- (void)writeInt64Array:(int32_t)fieldNumber values:(GPBInt64Array *)values tag:(uint32_t)tag {
+  if (tag != 0) {
+    if (values.count == 0) return;
+    __block size_t dataSize = 0;
+    [values
+        enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          dataSize += GPBComputeInt64SizeNoTag(value);
+        }];
+    GPBWriteRawVarint32(&state_, tag);
+    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+    [values
+        enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeInt64NoTag:value];
+        }];
+  } else {
+    [values
+        enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeInt64:fieldNumber value:value];
+        }];
   }
 }
 
-//%PDDM-EXPAND WRITE_UNPACKABLE_DEFNS(String, NSString)
-// This block of code is generated, do not edit it directly.
+- (void)writeInt32Array:(int32_t)fieldNumber values:(GPBInt32Array *)values tag:(uint32_t)tag {
+  if (tag != 0) {
+    if (values.count == 0) return;
+    __block size_t dataSize = 0;
+    [values
+        enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          dataSize += GPBComputeInt32SizeNoTag(value);
+        }];
+    GPBWriteRawVarint32(&state_, tag);
+    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+    [values
+        enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeInt32NoTag:value];
+        }];
+  } else {
+    [values
+        enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeInt32:fieldNumber value:value];
+        }];
+  }
+}
 
+- (void)writeUInt32Array:(int32_t)fieldNumber values:(GPBUInt32Array *)values tag:(uint32_t)tag {
+  if (tag != 0) {
+    if (values.count == 0) return;
+    __block size_t dataSize = 0;
+    [values
+        enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          dataSize += GPBComputeUInt32SizeNoTag(value);
+        }];
+    GPBWriteRawVarint32(&state_, tag);
+    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+    [values
+        enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeUInt32NoTag:value];
+        }];
+  } else {
+    [values
+        enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeUInt32:fieldNumber value:value];
+        }];
+  }
+}
+
+- (void)writeSInt32Array:(int32_t)fieldNumber values:(GPBInt32Array *)values tag:(uint32_t)tag {
+  if (tag != 0) {
+    if (values.count == 0) return;
+    __block size_t dataSize = 0;
+    [values
+        enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          dataSize += GPBComputeSInt32SizeNoTag(value);
+        }];
+    GPBWriteRawVarint32(&state_, tag);
+    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+    [values
+        enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeSInt32NoTag:value];
+        }];
+  } else {
+    [values
+        enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeSInt32:fieldNumber value:value];
+        }];
+  }
+}
+
+- (void)writeSInt64Array:(int32_t)fieldNumber values:(GPBInt64Array *)values tag:(uint32_t)tag {
+  if (tag != 0) {
+    if (values.count == 0) return;
+    __block size_t dataSize = 0;
+    [values
+        enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          dataSize += GPBComputeSInt64SizeNoTag(value);
+        }];
+    GPBWriteRawVarint32(&state_, tag);
+    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+    [values
+        enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeSInt64NoTag:value];
+        }];
+  } else {
+    [values
+        enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeSInt64:fieldNumber value:value];
+        }];
+  }
+}
+// @@protoc_objc_autogen_end
+
+- (void)writeEnumArray:(int32_t)fieldNumber values:(GPBEnumArray *)values tag:(uint32_t)tag {
+  if (tag != 0) {
+    if (values.count == 0) return;
+    __block size_t dataSize = 0;
+    [values
+        enumerateRawValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          dataSize += GPBComputeEnumSizeNoTag(value);
+        }];
+    GPBWriteRawVarint32(&state_, tag);
+    GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+    [values
+        enumerateRawValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeEnumNoTag:value];
+        }];
+  } else {
+    [values
+        enumerateRawValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
+          [self writeEnum:fieldNumber value:value];
+        }];
+  }
+}
+
+// @@protoc_objc_exemplar: GPBCodedOutputStream.m:write_object_array_defns(String)
 - (void)writeStringArray:(int32_t)fieldNumber values:(NSArray *)values {
   for (NSString *value in values) {
     [self writeString:fieldNumber value:value];
   }
 }
+// @@protoc_objc_exemplar_end
 
-//%PDDM-EXPAND WRITE_UNPACKABLE_DEFNS(Message, GPBMessage)
+// @@protoc_objc_autogen: GPBCodedOutputStream.m:write_object_array_defns
 // This block of code is generated, do not edit it directly.
 
 - (void)writeMessageArray:(int32_t)fieldNumber values:(NSArray *)values {
@@ -816,38 +737,31 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
   }
 }
 
-//%PDDM-EXPAND WRITE_UNPACKABLE_DEFNS(Bytes, NSData)
-// This block of code is generated, do not edit it directly.
-
 - (void)writeBytesArray:(int32_t)fieldNumber values:(NSArray *)values {
   for (NSData *value in values) {
     [self writeBytes:fieldNumber value:value];
   }
 }
 
-//%PDDM-EXPAND WRITE_UNPACKABLE_DEFNS(Group, GPBMessage)
-// This block of code is generated, do not edit it directly.
-
 - (void)writeGroupArray:(int32_t)fieldNumber values:(NSArray *)values {
   for (GPBMessage *value in values) {
     [self writeGroup:fieldNumber value:value];
   }
 }
-
-//%PDDM-EXPAND-END (18 expansions)
-
-// clang-format on
+// @@protoc_objc_autogen_end
 
 - (void)writeMessageSetExtension:(int32_t)fieldNumber value:(GPBMessage *)value {
   GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetItem, GPBWireFormatStartGroup);
-  GPBWriteUInt32(&state_, GPBWireFormatMessageSetTypeId, fieldNumber);
+  GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetTypeId, GPBWireFormatVarint);
+  GPBWriteRawVarint32(&state_, fieldNumber);
   [self writeMessage:GPBWireFormatMessageSetMessage value:value];
   GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetItem, GPBWireFormatEndGroup);
 }
 
 - (void)writeRawMessageSetExtension:(int32_t)fieldNumber value:(NSData *)value {
   GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetItem, GPBWireFormatStartGroup);
-  GPBWriteUInt32(&state_, GPBWireFormatMessageSetTypeId, fieldNumber);
+  GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetTypeId, GPBWireFormatVarint);
+  GPBWriteRawVarint32(&state_, fieldNumber);
   [self writeBytes:GPBWireFormatMessageSetMessage value:value];
   GPBWriteTagWithFormat(&state_, GPBWireFormatMessageSetItem, GPBWireFormatEndGroup);
 }

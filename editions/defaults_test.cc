@@ -1,3 +1,10 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 #include <string>
 
 #include "tools/cpp/runfiles/runfiles.h"
@@ -123,6 +130,10 @@ TEST(DefaultsTest, Check2026) {
   EXPECT_EQ(
       defaults->defaults()[4].overridable_features().enforce_proto_limits(),
       FeatureSet::ProtoLimitsFeature::PROTO_LIMITS2026);
+  EXPECT_EQ(defaults->defaults()[4]
+                .overridable_features()
+                .default_symbol_visibility(),
+            FeatureSet::VisibilityFeature::STRICT);
 }
 
 TEST(DefaultsTest, CheckFuture) {
@@ -429,7 +440,7 @@ TEST_F(OverridableDefaultsTest, Edition2026) {
                 message_encoding: LENGTH_PREFIXED
                 json_format: ALLOW
                 enforce_naming_style: STYLE2026
-                default_symbol_visibility: EXPORT_TOP_LEVEL
+                default_symbol_visibility: STRICT
                 enforce_proto_limits: PROTO_LIMITS2026
                 [pb.cpp] {
                   legacy_closed_enum: false

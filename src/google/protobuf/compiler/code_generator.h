@@ -124,6 +124,11 @@ class PROTOC_EXPORT CodeGenerator {
   // proto files with an edition after this will result in an error.
   virtual Edition GetMaximumEdition() const { return Edition::EDITION_UNKNOWN; }
 
+  // Returns true if default json_name values (matching
+  // ToJsonName(field.name())) should be stripped from FileDescriptorProtos
+  // before building descriptors.
+  virtual bool StripDefaultJsonName() const { return false; }
+
   // Builds a default feature set mapping for this generator.
   //
   // This will use the extensions specified by GetFeatureExtensions(), with the
@@ -179,7 +184,7 @@ class PROTOC_EXPORT CodeGenerator {
 // The minimum edition supported by protoc.
 constexpr auto ProtocMinimumEdition() { return Edition::EDITION_PROTO2; }
 // The maximum edition supported by protoc.
-constexpr auto ProtocMaximumEdition() { return Edition::EDITION_2024; }
+constexpr auto ProtocMaximumEdition() { return Edition::EDITION_2026; }
 
 // The maximum edition known to protoc, which may or may not be officially
 // supported yet.  During development of a new edition, this will typically be

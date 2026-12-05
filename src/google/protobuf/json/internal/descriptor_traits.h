@@ -8,32 +8,31 @@
 #ifndef GOOGLE_PROTOBUF_JSON_INTERNAL_DESCRIPTOR_TRAITS_H__
 #define GOOGLE_PROTOBUF_JSON_INTERNAL_DESCRIPTOR_TRAITS_H__
 
-#include <array>
-#include <cfloat>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <limits>
 #include <string>
 #include <utility>
 
 #include "google/protobuf/type.pb.h"
+#include "google/protobuf/wrappers.pb.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "absl/algorithm/container.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/log/absl_log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/optional.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/json/internal/lexer.h"
+#include "google/protobuf/json/internal/status_macros.h"
 #include "google/protobuf/json/internal/untyped_message.h"
 #include "google/protobuf/json_enumvalue_options.pb.h"
-#include "google/protobuf/message.h"
-#include "google/protobuf/stubs/status_macros.h"
 
 
 // Must be included last.
@@ -192,6 +191,14 @@ struct Proto2Descriptor {
 
   static Field ValueField(const Desc& d) { return d.map_value(); }
 
+  // Matches the preconditions of Descriptor::map_key() and map_value(), plus
+  // field numbers 1 and 2 per the map_entry layout (also enforced by
+  // DescriptorBuilder::ValidateMapEntry).
+  static bool IsMapEntry(const Desc& d) {
+    return d.options().map_entry() && d.field_count() == 2 &&
+           d.field(0)->number() == 1 && d.field(1)->number() == 2;
+  }
+
   static size_t FieldCount(const Desc& d) { return d.field_count(); }
 
   static Field FieldByIndex(const Desc& d, size_t idx) { return d.field(idx); }
@@ -256,33 +263,44 @@ struct Proto2Descriptor {
   static absl::StatusOr<int32_t> EnumNumberByName(Field f,
                                                   absl::string_view name,
                                                   bool case_insensitive) {
-    if (const auto* ev = f->enum_type()->FindValueByName(name)) {
+    if (const EnumValueDescriptor* ev = f->enum_type()->FindValueByName(name)) {
       return ev->number();
     }
 
-    for (int i = 0; i < f->enum_type()->value_count(); ++i) {
-      const auto* ev = f->enum_type()->value(i);
-      if (ev->options().HasExtension(pb::enumvalue::json)) {
-        auto opts = ev->options().GetExtension(pb::enumvalue::json);
-        if (opts.string() == name ||
-            (case_insensitive && absl::EqualsIgnoreCase(opts.string(), name))) {
-          return ev->number();
-        }
+    if (case_insensitive) {
+      // Under case-insensitive mode, we generate a map containing all valid
+      // lower-case strings of the enum field.
+      const absl::flat_hash_map<std::string, int32_t>& alternate_names =
+          DescriptorPool::MemoizeProjection(
+              f->enum_type(), [](const EnumDescriptor* e) {
+                return MakeEnumJsonNameMapCaseless(e);
+              });
+      // Similarly, we need to perform a lookup with the enum string transformed
+      // to lower-case.
+      auto it = alternate_names.find(absl::AsciiStrToLower(name));
+      if (it != alternate_names.end()) {
+        return it->second;
       }
-      if (case_insensitive && absl::EqualsIgnoreCase(name, ev->name())) {
-        return ev->number();
+    } else {
+      const absl::flat_hash_map<std::string, int32_t>& alternate_names =
+          DescriptorPool::MemoizeProjection(
+              f->enum_type(),
+              [](const EnumDescriptor* e) { return MakeEnumJsonNameMap(e); });
+      auto it = alternate_names.find(name);
+      if (it != alternate_names.end()) {
+        return it->second;
       }
     }
-
     return absl::InvalidArgumentError(
         absl::StrFormat("unknown enum value: '%s'", name));
   }
 
   static absl::StatusOr<std::string> EnumNameByNumber(Field f, int32_t number) {
     if (const auto* ev = f->enum_type()->FindValueByNumber(number)) {
-      if (ev->options().HasExtension(pb::enumvalue::json)) {
-        return std::string(
-            ev->options().GetExtension(pb::enumvalue::json).string());
+      if (absl::optional<absl::string_view> custom_name =
+              CustomEnumJsonName(ev);
+          custom_name.has_value()) {
+        return std::string(*custom_name);
       }
       return std::string(ev->name());
     }
@@ -321,6 +339,58 @@ struct Proto2Descriptor {
     }
 
     return body(*dyn_desc);
+  }
+
+ private:
+  // Returns the custom JSON name configured via `(pb.enumvalue.json).string`
+  // on `ev`, or `absl::nullopt` if unset. The returned view borrows from
+  // `ev->options()` and remains valid for `ev`'s lifetime.
+  static absl::optional<absl::string_view> CustomEnumJsonName(
+      const EnumValueDescriptor* ev) {
+    const EnumValueOptions& options = ev->options();
+    if (&options == &EnumValueOptions::default_instance() ||
+        !options.HasExtension(pb::enumvalue::json)) {
+      return absl::nullopt;
+    }
+    const pb::enumvalue::JsonEnumValueOptions& opts =
+        options.GetExtension(pb::enumvalue::json);
+    if (!opts.has_string()) {
+      return absl::nullopt;
+    }
+    return opts.string();
+  }
+
+  static absl::flat_hash_map<std::string, int32_t> MakeEnumJsonNameMap(
+      const EnumDescriptor* e) {
+    absl::flat_hash_map<std::string, int32_t> alternate_names;
+
+    for (int i = 0; i < e->value_count(); ++i) {
+      const EnumValueDescriptor* ev = e->value(i);
+      if (absl::optional<absl::string_view> custom_name =
+              CustomEnumJsonName(ev);
+          custom_name.has_value()) {
+        alternate_names[*custom_name] = ev->number();
+      }
+    }
+
+    return alternate_names;
+  }
+
+  static absl::flat_hash_map<std::string, int32_t> MakeEnumJsonNameMapCaseless(
+      const EnumDescriptor* e) {
+    absl::flat_hash_map<std::string, int32_t> alternate_names;
+
+    for (int i = 0; i < e->value_count(); ++i) {
+      const EnumValueDescriptor* ev = e->value(i);
+      if (absl::optional<absl::string_view> custom_name =
+              CustomEnumJsonName(ev);
+          custom_name.has_value()) {
+        alternate_names[absl::AsciiStrToLower(*custom_name)] = ev->number();
+      }
+      alternate_names[absl::AsciiStrToLower(ev->name())] = ev->number();
+    }
+
+    return alternate_names;
   }
 };
 
@@ -363,6 +433,15 @@ struct Proto3Type {
   static Field KeyField(const Desc& d) { return &d.FieldsByIndex()[0]; }
 
   static Field ValueField(const Desc& d) { return &d.FieldsByIndex()[1]; }
+
+  // Only check the 2-field (1, 2) layout expected by KeyField/ValueField rather
+  // than full map_entry spec rules: type.proto is discouraged as a schema
+  // format (see type.proto) and runtime schemas are treated as trusted input
+  // (see SECURITY.md).
+  static bool IsMapEntry(const Desc& d) {
+    return d.proto().fields_size() == 2 && d.proto().fields(0).number() == 1 &&
+           d.proto().fields(1).number() == 2;
+  }
 
   static size_t FieldCount(const Desc& d) { return d.proto().fields_size(); }
 
@@ -421,11 +500,18 @@ struct Proto3Type {
     if (f->proto().kind() != google::protobuf::Field::TYPE_MESSAGE) {
       return false;
     }
+    if (!IsRepeated(f)) {
+      return false;
+    }
 
     bool value = false;
     (void)WithFieldType(f, [&value](const Desc& desc) {
       value = absl::c_any_of(desc.proto().options(), [&](auto& option) {
-        return option.name() == "map_entry";
+        if (option.name() != "map_entry") {
+          return false;
+        }
+        google::protobuf::BoolValue map_entry;
+        return option.value().UnpackTo(&map_entry) && map_entry.value();
       });
       return absl::OkStatus();
     });
@@ -466,10 +552,9 @@ struct Proto3Type {
   static absl::StatusOr<int32_t> EnumNumberByName(Field f,
                                                   absl::string_view name,
                                                   bool case_insensitive) {
-    auto e = f->EnumType();
-    RETURN_IF_ERROR(e.status());
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(e, f->EnumType());
 
-    for (const auto& ev : (**e).proto().enumvalue()) {
+    for (const auto& ev : (*e).proto().enumvalue()) {
       if (case_insensitive) {
         // Two ifs to avoid doing operator== twice if the names are not equal.
         if (absl::EqualsIgnoreCase(ev.name(), name)) {
@@ -484,10 +569,9 @@ struct Proto3Type {
   }
 
   static absl::StatusOr<std::string> EnumNameByNumber(Field f, int32_t number) {
-    auto e = f->EnumType();
-    RETURN_IF_ERROR(e.status());
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(e, f->EnumType());
 
-    for (const auto& ev : (**e).proto().enumvalue()) {
+    for (const auto& ev : (*e).proto().enumvalue()) {
       if (ev.number() == number) {
         return ev.name();
       }
@@ -498,17 +582,16 @@ struct Proto3Type {
 
   template <typename F>
   static absl::Status WithFieldType(Field f, F body) {
-    auto m = f->MessageType();
-    RETURN_IF_ERROR(m.status());
-    return body(**m);
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(m, f->MessageType());
+    return body(*m);
   }
 
   template <typename F>
   static absl::Status WithDynamicType(const Desc& desc,
                                       const std::string& type_url, F body) {
-    auto dyn_desc = desc.pool()->FindMessage(type_url);
-    RETURN_IF_ERROR(dyn_desc.status());
-    return body(**dyn_desc);
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(dyn_desc,
+                                      desc.pool()->FindMessage(type_url));
+    return body(*dyn_desc);
   }
 };
 }  // namespace json_internal

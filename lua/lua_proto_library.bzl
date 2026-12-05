@@ -1,5 +1,5 @@
-# Copyright (c) 2023, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2023 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -60,6 +60,7 @@ def _compile_upb_protos(ctx, proto_info, proto_sources):
     files = [_generate_output_file(ctx, name, "_pb.lua") for name in proto_sources]
     transitive_sets = proto_info.transitive_descriptor_sets.to_list()
     ctx.actions.run(
+        mnemonic = "CompileUpbProtos",
         inputs = depset(
             direct = [proto_info.direct_descriptor_set],
             transitive = [proto_info.transitive_descriptor_sets],

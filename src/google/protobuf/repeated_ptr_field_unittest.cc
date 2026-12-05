@@ -1,5 +1,5 @@
 // Protocol Buffers - Google's data interchange format
-// Copyright 2008, 2024 Google Inc.  All rights reserved.
+// Copyright 2008 Google LLC
 //
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file or at
@@ -14,6 +14,7 @@
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <list>
 #include <memory>
 #include <string>
@@ -23,6 +24,7 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include "absl/container/flat_hash_set.h"
 #include "absl/log/absl_check.h"
 #include "absl/numeric/bits.h"
 #include "absl/strings/str_cat.h"
@@ -35,10 +37,12 @@
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/serial_arena.h"
 #include "google/protobuf/test_protos/repeated_ptr_field_test.pb.h"
 #include "google/protobuf/test_textproto.h"
 #include "google/protobuf/unittest.pb.h"
 #include "google/protobuf/unittest_import.pb.h"
+#include "google/protobuf/unknown_field_set.h"
 
 
 // Must be included last.
@@ -55,6 +59,7 @@ using ::testing::AllOf;
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
 using ::testing::Ge;
+using ::testing::HasSubstr;
 using ::testing::Le;
 
 using String = std::string;
@@ -69,25 +74,58 @@ enum RefMode { kConcrete = 0, kAbstract = 1 };
 
 class RepeatedPtrFieldTest : public testing::Test {
  public:
+  static constexpr size_t kMinNonSsoCapacity =
+      RepeatedPtrFieldBase::kMinNonSsoCapacity;
+
   template <typename T>
   static int ClearedCount(RepeatedPtrField<T>& field) {
     return field.ClearedCount();
+  }
+
+  // To test CheckedAdd overflow bounds checking without allocating massive
+  // amounts of memory (e.g. 16GB for 2B pointers in RepeatedPtrField), we
+  // allocate a small Rep container and then manually set its capacity and
+  // size to std::numeric_limits<int>::max() using these friend helpers.
+  template <typename T>
+  static void SetFakeCapacityAndSize(RepeatedPtrField<T>* field, int capacity,
+                                     int size) {
+    field->Reserve(10);
+    RepeatedPtrFieldBase* base = field;
+    base->rep()->capacity = capacity;
+    base->rep()->allocated_size = size;
+    base->current_size_ = size;
+  }
+
+  template <typename T>
+  static void SetFakeSizeOnly(RepeatedPtrField<T>* field, int size) {
+    RepeatedPtrFieldBase* base = field;
+    base->current_size_ = size;
+  }
+
+  template <typename T>
+  static void TryShrinkToFit(RepeatedPtrField<T>& field, SerialArena* arena) {
+    RepeatedPtrFieldBase* base = &field;
+    base->TryShrinkToFit(arena);
+  }
+
+  template <typename T>
+  static RepeatedPtrFieldBase& AsBase(RepeatedPtrField<T>& field) {
+    return field;
   }
 };
 
 TEST(RepeatedPtrOverPtrsIteratorTest, Traits) {
   using It = RepeatedPtrField<std::string>::pointer_iterator;
-  static_assert(std::is_same<It::value_type, std::string*>::value, "");
-  static_assert(std::is_same<It::reference, std::string*&>::value, "");
-  static_assert(std::is_same<It::pointer, std::string**>::value, "");
-  static_assert(std::is_same<It::difference_type, std::ptrdiff_t>::value, "");
-  static_assert(std::is_same<It::iterator_category,
-                             std::random_access_iterator_tag>::value,
-                "");
+  static_assert(std::is_same_v<It::value_type, std::string*>, "");
+  static_assert(std::is_same_v<It::reference, std::string*&>, "");
+  static_assert(std::is_same_v<It::pointer, std::string**>, "");
+  static_assert(std::is_same_v<It::difference_type, std::ptrdiff_t>, "");
+  static_assert(
+      std::is_same_v<It::iterator_category, std::random_access_iterator_tag>,
+      "");
 #if PROTOBUF_CPLUSPLUS_MIN(202002L)
   static_assert(
-      std::is_same<It::iterator_concept, std::contiguous_iterator_tag>::value,
-      "");
+      std::is_same_v<It::iterator_concept, std::contiguous_iterator_tag>, "");
 #else
   static_assert(std::is_same<It::iterator_concept,
                              std::random_access_iterator_tag>::value,
@@ -111,19 +149,16 @@ TEST(RepeatedPtrOverPtrsIteratorTest, ToAddress) {
 
 TEST(ConstRepeatedPtrOverPtrsIterator, Traits) {
   using It = RepeatedPtrField<std::string>::const_pointer_iterator;
-  static_assert(std::is_same<It::value_type, const std::string*>::value, "");
-  static_assert(std::is_same<It::reference, const std::string* const&>::value,
-                "");
-  static_assert(std::is_same<It::pointer, const std::string* const*>::value,
-                "");
-  static_assert(std::is_same<It::difference_type, std::ptrdiff_t>::value, "");
-  static_assert(std::is_same<It::iterator_category,
-                             std::random_access_iterator_tag>::value,
-                "");
+  static_assert(std::is_same_v<It::value_type, const std::string*>, "");
+  static_assert(std::is_same_v<It::reference, const std::string* const&>, "");
+  static_assert(std::is_same_v<It::pointer, const std::string* const*>, "");
+  static_assert(std::is_same_v<It::difference_type, std::ptrdiff_t>, "");
+  static_assert(
+      std::is_same_v<It::iterator_category, std::random_access_iterator_tag>,
+      "");
 #if PROTOBUF_CPLUSPLUS_MIN(202002L)
   static_assert(
-      std::is_same<It::iterator_concept, std::contiguous_iterator_tag>::value,
-      "");
+      std::is_same_v<It::iterator_concept, std::contiguous_iterator_tag>, "");
 #else
   static_assert(std::is_same<It::iterator_concept,
                              std::random_access_iterator_tag>::value,
@@ -308,6 +343,67 @@ TEST_F(RepeatedPtrFieldTest, Large) {
   EXPECT_GE(field.SpaceUsedExcludingSelf(), min_expected_usage);
 }
 
+TEST_F(RepeatedPtrFieldTest, DestroyErroneousIncorrectElement) {
+#if defined(NDEBUG) || !defined(PROTOBUF_CUSTOM_VTABLE)
+  GTEST_SKIP() << "The `DCHECK` is disabled in release builds / "
+                  "!PROTOBUF_CUSTOM_VTABLE.";
+#else
+  auto destroy_wrong_element_type = []() {
+    RepeatedPtrField<TestAllTypes> field;
+    field.AddAllocated(reinterpret_cast<TestAllTypes*>(
+        new proto2_unittest::NestedTestAllTypes));
+  };
+  // The destructor of `RepeatedPtrField` verifies that all elements are of the
+  // expected type.
+  ASSERT_DEATH(destroy_wrong_element_type(),
+               "Type mismatch in RepeatedPtrField");
+#endif
+}
+
+TEST_F(RepeatedPtrFieldTest, DestroyErroneousMixedElements) {
+#if !defined(PROTOBUF_CUSTOM_VTABLE) || !defined(GTEST_HAS_DEATH_TEST)
+  GTEST_SKIP() << "!PROTOBUF_CUSTOM_VTABLE || !GTEST_HAS_DEATH_TEST";
+#else
+  EXPECT_DEBUG_DEATH(
+      {
+        RepeatedPtrField<google::protobuf::Message> field;
+        field.AddAllocated(new proto2_unittest::ForeignMessage);
+        for (int i = 0; i < 6; ++i) {
+          auto* elem = new TestAllTypes;
+          elem->set_optional_string("element string longer than SSO buffer");
+          field.AddAllocated(elem);
+        }
+      },
+      "Type mismatch in RepeatedPtrField");
+#endif
+}
+
+TEST_F(RepeatedPtrFieldTest, DestroyErroneousMixedElementsLite) {
+#if !defined(PROTOBUF_CUSTOM_VTABLE) || !defined(GTEST_HAS_DEATH_TEST)
+  GTEST_SKIP() << "!PROTOBUF_CUSTOM_VTABLE || !GTEST_HAS_DEATH_TEST";
+#else
+  EXPECT_DEBUG_DEATH(
+      {
+        RepeatedPtrField<google::protobuf::MessageLite> field;
+        field.AddAllocated(new proto2_unittest::ForeignMessage);
+        for (int i = 0; i < 6; ++i) {
+          auto* elem = new TestAllTypes;
+          elem->set_optional_string("element string longer than SSO buffer");
+          field.AddAllocated(elem);
+        }
+      },
+      "Type mismatch in RepeatedPtrField");
+#endif
+}
+
+TEST_F(RepeatedPtrFieldTest, DestroyElementsWithUnknownFields) {
+  RepeatedPtrField<google::protobuf::MessageLite> field;
+  auto* first = new TestAllTypes;
+  first->mutable_unknown_fields()->AddVarint(999999, 1);
+  field.AddAllocated(first);
+  field.AddAllocated(new TestAllTypes);
+}
+
 namespace {
 
 template <typename Elem>
@@ -321,7 +417,7 @@ void CheckAllocationSizes() {
 
   for (int i = 0; i < 100; ++i) {
     field->Add(Elem{});
-    if (sizeof(void*) == 8) {
+    if constexpr (sizeof(void*) == 8) {
       // For `RepeatedPtrField`, we also allocate the T on the arena.
       // Subtract those from the count.
       size_t new_used = arena.SpaceUsed() - (sizeof(Elem) * (i + 1));
@@ -336,12 +432,6 @@ void CheckAllocationSizes() {
         size_t log2 = absl::bit_width(last_alloc) - 1;
         ASSERT_EQ((1 << log2), last_alloc);
       }
-
-      // The byte size must be a multiple of 8 when not SOO.
-      const int capacity_bytes = field->Capacity() * sizeof(Elem);
-      if (capacity_bytes > internal::kSooCapacityBytes) {
-        ASSERT_EQ(capacity_bytes % 8, 0);
-      }
     }
   }
 }
@@ -353,7 +443,76 @@ TEST_F(RepeatedPtrFieldTest, ArenaAllocationSizesMatchExpectedValues) {
   EXPECT_NO_FATAL_FAILURE(CheckAllocationSizes<TestAllTypes::NestedMessage>());
 }
 
-TEST_F(RepeatedPtrFieldTest, NaturalGrowthOnArenasReuseBlocks) {
+TEST_F(RepeatedPtrFieldTest, NaturalGrowthOnArenasGrowsTheTail) {
+  using Elem = std::string;
+  using Field = RepeatedPtrField<Elem>;
+
+  Arena arena;
+  internal::SerialArena* serial_arena = GetSerialArena(&arena);
+  std::vector<Field*> fields;
+  static constexpr int kNumFields = 100;
+  static constexpr int kNumElems = 100;
+  absl::optional<int> common_capacity;
+  size_t total_pointers_seen = 0;
+
+  for (int i = 0; i < kNumFields; ++i) {
+    fields.push_back(Arena::Create<Field>(&arena));
+    absl::flat_hash_set<const void*> pointers_seen;
+    absl::flat_hash_set<size_t> capacities_seen;
+    auto& field = *fields.back();
+    for (int j = 0; j < kNumElems; ++j) {
+      field.Add("");
+      capacities_seen.insert(field.Capacity());
+      pointers_seen.insert(field.data());
+    }
+
+    // Free-lists and tail grow optimizations on the arena interfere with each
+    // other.
+    // In normal usage, free list usage is distributed in a way that does not
+    // permanently affect the tail grow optimization. Arrays are different sizes
+    // and many are small so they end up taking the small blocks from the free
+    // lists.
+    //
+    // But in this test, all our arrays are very large so if a single block ends
+    // up in the first slot of the free list, we will use it consistently on
+    // every following container and that will interfere with testing the tail
+    // growth optimization.
+    //
+    // To prevent this interference, we artifically allocate from the free lists
+    // here so that containers always have their first allocation in the tail of
+    // the arena. Take into account the blocks for 32-bit and 64-bit.
+    serial_arena->TryAllocateFromCachedBlock(16);
+    serial_arena->TryAllocateFromCachedBlock(32);
+
+    total_pointers_seen += pointers_seen.size();
+
+    // We should still see the capacities grow naturally. The in-place
+    // growth is an implementation detail.
+    ASSERT_THAT(capacities_seen.size(), AllOf(Ge(6), Le(8)));
+
+    if (!common_capacity.has_value()) {
+      common_capacity = field.Capacity();
+    } else {
+      ASSERT_EQ(field.Capacity(), *common_capacity);
+    }
+  }
+
+  // We should have seen close to 2 pointers per container on average: one for
+  // the soo and one for the arena block. Sometimes we get more because we can't
+  // grow in place in the remaining space in the block. Also, every now and then
+  // the StringBlock is exhausted and we allocate a new one from the Arena
+  // block, breaking the tail growth.
+  EXPECT_THAT(static_cast<double>(total_pointers_seen) / kNumFields,
+              AllOf(Ge(2.0), Le(2.5)));
+
+  const size_t expected = kNumFields * (*common_capacity) * sizeof(Elem*) +
+                          kNumFields * kNumElems * sizeof(Elem);
+  // Verify that we used the expected, plus some overhead.
+  EXPECT_THAT(arena.SpaceUsed(), AllOf(Ge(expected), Le(1.05 * expected)));
+}
+
+TEST_F(RepeatedPtrFieldTest,
+       NaturalGrowthOnArenasReuseBlocksIfItCantGrowTheTail) {
   using Elem = std::string;
   using Field = RepeatedPtrField<Elem>;
 
@@ -361,12 +520,18 @@ TEST_F(RepeatedPtrFieldTest, NaturalGrowthOnArenasReuseBlocks) {
   std::vector<Field*> fields;
   static constexpr int kNumFields = 100;
   static constexpr int kNumElems = 1000;
+  size_t dummy_alloc = 0;
   absl::optional<int> common_capacity;
   for (int i = 0; i < kNumFields; ++i) {
     fields.push_back(Arena::Create<Field>(&arena));
     auto& field = *fields.back();
     for (int j = 0; j < kNumElems; ++j) {
       field.Add("");
+
+      // We need to force dummy allocations to exist between Add calls so that
+      // we disable the fastpath that grows the array in place.
+      (void)Arena::Create<int64_t>(&arena);
+      dummy_alloc += 8;
     }
     if (!common_capacity.has_value()) {
       common_capacity = field.Capacity();
@@ -377,10 +542,55 @@ TEST_F(RepeatedPtrFieldTest, NaturalGrowthOnArenasReuseBlocks) {
 
   const size_t expected = kNumFields * (*common_capacity) * sizeof(Elem*) +
                           kNumFields * kNumElems * sizeof(Elem);
-  // Use a 2% slack for other overhead.
+  // Verify that we used the expected, plus some overhead.
   // If we were not reusing the blocks, the actual value would be ~2x the
   // expected.
-  EXPECT_THAT(arena.SpaceUsed(), AllOf(Ge(expected), Le(1.02 * expected)));
+  EXPECT_THAT(arena.SpaceUsed() - dummy_alloc,
+              AllOf(Ge(expected), Le(1.02 * expected)));
+}
+
+TEST_F(RepeatedPtrFieldTest, TryShrinkToFitRespectsMinimumCapacityWhenEmpty) {
+  Arena arena;
+  internal::SerialArena* serial_arena = GetSerialArena(&arena);
+  auto* field = Arena::Create<RepeatedPtrField<std::string>>(&arena);
+
+  field->Reserve(10);
+  ASSERT_EQ(field->size(), 0);
+  ASSERT_GT(field->Capacity(), 1);
+
+  TryShrinkToFit(*field, serial_arena);
+
+  EXPECT_EQ(field->Capacity(), kMinNonSsoCapacity);
+
+  // Move arena tail so in-place growth is impossible.
+  (void)arena.AllocateAligned(64);
+
+  // Re-extend: returning old Rep to the arena must not trigger
+  // ReturnArrayMemory assertions or corrupt the arena freelist.
+  const void* old_data = field->data();
+  field->Reserve(20);
+  ASSERT_NE(field->data(), old_data);
+  EXPECT_GE(field->Capacity(), 20);
+
+  // Also verify for a non-SSO field emptied via UnsafeArenaReleaseLast.
+  auto* emptied_field = Arena::Create<RepeatedPtrField<std::string>>(&arena);
+  for (int i = 0; i < 5; ++i) {
+    emptied_field->Add("elem");
+  }
+  ASSERT_GT(emptied_field->Capacity(), 1);
+  for (int i = 0; i < 5; ++i) {
+    emptied_field->UnsafeArenaReleaseLast();
+  }
+  ASSERT_EQ(emptied_field->size(), 0);
+
+  TryShrinkToFit(*emptied_field, serial_arena);
+  EXPECT_EQ(emptied_field->Capacity(), kMinNonSsoCapacity);
+
+  (void)arena.AllocateAligned(64);
+  const void* old_emptied_data = emptied_field->data();
+  emptied_field->Reserve(20);
+  ASSERT_NE(emptied_field->data(), old_emptied_data);
+  EXPECT_GE(emptied_field->Capacity(), 20);
 }
 
 TEST_F(RepeatedPtrFieldTest, AddAndAssignRanges) {
@@ -798,6 +1008,26 @@ TEST_F(RepeatedPtrFieldTest, CopyFromSelf) {
   me.CopyFrom(me);
   ASSERT_EQ(1, me.size());
   EXPECT_EQ("1", me.Get(0));
+}
+
+TEST_F(RepeatedPtrFieldTest, RustRepeatedMessageHelperCopyFrom) {
+  using Field = RepeatedPtrField<TestAllTypes::NestedMessage>;
+  Field empty_src, reserved_src, dst;
+
+  dst.Add()->set_bb(42);
+  RustRepeatedMessageHelper::CopyFrom(AsBase(empty_src), AsBase(dst));
+  EXPECT_EQ(dst.size(), 0);
+
+  RustRepeatedMessageHelper::Reserve(AsBase(reserved_src), 2);
+  RustRepeatedMessageHelper::Reserve(AsBase(reserved_src), 16);
+  dst.Add()->set_bb(11);
+  RustRepeatedMessageHelper::CopyFrom(AsBase(reserved_src), AsBase(dst));
+  EXPECT_EQ(dst.size(), 0);
+
+  dst.Add()->set_bb(123);
+  RustRepeatedMessageHelper::CopyFrom(AsBase(dst), AsBase(dst));
+  ASSERT_EQ(dst.size(), 1);
+  EXPECT_EQ(dst.Get(0).bb(), 123);
 }
 
 TEST_F(RepeatedPtrFieldTest, Erase) {
@@ -1842,7 +2072,7 @@ TEST_F(RepeatedPtrFieldPtrsIteratorTest, Sort) {
 
 // -----------------------------------------------------------------------------
 // Unit-tests for the insert iterators
-// `google::protobuf::RepeatedPtrFieldBackInserter`,
+// `google::protobuf::RepeatedFieldBackInserter`,
 // `google::protobuf::AllocatedRepeatedPtrFieldBackInserter`
 // Ported from util/gtl/proto-array-iterators_unittest.
 
@@ -1905,9 +2135,8 @@ TEST_F(RepeatedPtrFieldInsertionIteratorsTest, Words2) {
   words_.push_back("six");
   words_.push_back("pence");
   protobuffer_.mutable_repeated_string()->Clear();
-  std::copy(
-      words_.begin(), words_.end(),
-      RepeatedPtrFieldBackInserter(protobuffer_.mutable_repeated_string()));
+  std::copy(words_.begin(), words_.end(),
+            RepeatedFieldBackInserter(protobuffer_.mutable_repeated_string()));
   ASSERT_EQ(words_.size(), protobuffer_.repeated_string_size());
   for (size_t i = 0; i < words_.size(); ++i) {
     EXPECT_EQ(words_.at(i), protobuffer_.repeated_string(i));
@@ -2025,6 +2254,79 @@ TEST_F(RepeatedPtrFieldInsertionIteratorsTest, MoveProtos) {
   }
 }
 
+
+class RepeatedPtrFieldIsFullTest : public RepeatedPtrFieldTest {
+ protected:
+  void SetUp() override {
+    if (GetBoundsCheckMode() != BoundsCheckMode::kAbort) {
+      GTEST_SKIP() << "Preemtive abort is not enabled.";
+    }
+  }
+};
+
+TEST_F(RepeatedPtrFieldIsFullTest, InternalExtendAbortOnFull) {
+  EXPECT_DEATH(
+      {
+        RepeatedPtrField<std::string> field;
+        SetFakeCapacityAndSize(&field, std::numeric_limits<int>::max(),
+                               std::numeric_limits<int>::max());
+        field.Add();
+      },
+      HasSubstr("Integer overflow in CheckedAdd: 2147483647 + 1"));
+}
+
+TEST_F(RepeatedPtrFieldIsFullTest, MergeFromInternalAbortOnFull) {
+  EXPECT_DEATH(
+      {
+        RepeatedPtrField<std::string> f1;
+        RepeatedPtrField<std::string> f2;
+        f2.Add("abc");
+        SetFakeSizeOnly(&f1, std::numeric_limits<int>::max());
+        f1.MergeFrom(f2);
+      },
+      HasSubstr("Integer overflow in CheckedAdd: 2147483647 + 1"));
+}
+
+TEST_F(RepeatedPtrFieldIsFullTest, MergeFromConcreteAbortOnFull) {
+  EXPECT_DEATH(
+      {
+        RepeatedPtrField<LargeMsg> f1;
+        RepeatedPtrField<LargeMsg> f2;
+        LargeMsg msg;
+        f2.Add()->CopyFrom(msg);
+        SetFakeSizeOnly(&f1, std::numeric_limits<int>::max());
+        f1.MergeFrom(f2);
+      },
+      HasSubstr("Integer overflow in CheckedAdd: 2147483647 + 1"));
+}
+
+TEST_F(RepeatedPtrFieldIsFullTest, MergeFromLiteAbortOnFull) {
+  EXPECT_DEATH(
+      {
+        RepeatedPtrField<MessageLite> f1;
+        RepeatedPtrField<MessageLite> f2;
+        f2.AddAllocated(new LargeMsg());
+        SetFakeSizeOnly(&f1, std::numeric_limits<int>::max());
+        f1.MergeFrom(f2);
+      },
+      HasSubstr("Integer overflow in CheckedAdd: 2147483647 + 1"));
+}
+
+TEST_F(RepeatedPtrFieldIsFullTest, ExtractSubrangeNegativeStart) {
+  RepeatedPtrField<std::string> field;
+  std::string* catcher[1];
+  EXPECT_DEATH(
+      field.ExtractSubrange(-1, 0, catcher),
+      HasSubstr("Value (-1) must be greater than or equal to limit (0)"));
+}
+
+TEST_F(RepeatedPtrFieldIsFullTest, ExtractSubrangeNegativeNum) {
+  RepeatedPtrField<std::string> field;
+  std::string* catcher[1];
+  EXPECT_DEATH(
+      field.ExtractSubrange(0, -1, catcher),
+      HasSubstr("Value (-1) must be greater than or equal to limit (0)"));
+}
 
 }  // namespace internal
 }  // namespace protobuf

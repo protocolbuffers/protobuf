@@ -1,5 +1,11 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load(":native_bool_flag.bzl", "native_bool_flag")
 
 package(default_applicable_licenses = ["//:license"])
 
@@ -49,6 +55,7 @@ bzl_library(
     ],
     visibility = ["//bazel:__subpackages__"],
     deps = [
+        ":proto_compile_bzl",
         ":toolchain_helpers_bzl",
         "//bazel/common:proto_common_bzl",
         "//bazel/common:proto_info_bzl",
@@ -72,6 +79,17 @@ bzl_library(
         "//bazel/common:proto_common_bzl",
         "//bazel/common:proto_info_bzl",
         "@rules_java//java/common",
+    ],
+)
+
+bzl_library(
+    name = "proto_compile_bzl",
+    srcs = [
+        "proto_compile.bzl",
+    ],
+    visibility = ["//bazel:__subpackages__"],
+    deps = [
+        ":toolchain_helpers_bzl",
     ],
 )
 
@@ -160,40 +178,19 @@ bzl_library(
     srcs = [
         "toolchain_helpers.bzl",
     ],
-    visibility = ["//bazel:__subpackages__"],
+    visibility = [
+        "//bazel:__subpackages__",
+        "//editions:__subpackages__",
+    ],
     deps = [
         ":native_bzl",
         "//bazel/common:proto_lang_toolchain_info_bzl",
-        "//bazel/flags:flags_bzl",
     ],
 )
 
-native_bool_flag(
-    name = "experimental_proto_descriptor_sets_include_source_info",
-    flag = "experimental_proto_descriptor_sets_include_source_info",
-    match_value = "true",
-    visibility = ["//bazel:__subpackages__"],
-)
-
-native_bool_flag(
-    name = "strict_proto_deps",
-    flag = "strict_proto_deps",
-    match_value = "off",
-    result = False,
-    visibility = ["//bazel:__subpackages__"],
-)
-
-native_bool_flag(
-    name = "strict_public_imports",
-    flag = "strict_public_imports",
-    match_value = "off",
-    result = False,
-    visibility = ["//bazel:__subpackages__"],
-)
-
 bzl_library(
-    name = "native_bool_flag_bzl",
-    srcs = ["native_bool_flag.bzl"],
+    name = "compat_flag_bzl",
+    srcs = ["compat_flag.bzl"],
     visibility = ["//visibility:private"],
     deps = ["@bazel_skylib//rules:common_settings"],
 )
@@ -203,8 +200,8 @@ filegroup(
     testonly = True,
     srcs = [
         "BUILD",
+        ":compat_flag_bzl",
         ":java_proto_library_bzl",
-        ":native_bool_flag_bzl",
         ":toolchain_helpers_bzl",
         "//bazel:for_bazel_tests",
         "//bazel/private/oss/toolchains:for_bazel_tests",

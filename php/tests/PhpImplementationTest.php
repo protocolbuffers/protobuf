@@ -7,7 +7,12 @@ use Foo\TestEnum;
 use Foo\TestMessage;
 use Foo\TestMessage\Sub;
 use Foo\TestPackedMessage;
+use Google\Protobuf\Any;
+use Google\Protobuf\BytesValue;
 use Google\Protobuf\Internal\CodedInputStream;
+use Google\Protobuf\Internal\DescriptorPool;
+use Google\Protobuf\Internal\FileDescriptor;
+use Google\Protobuf\Internal\FileDescriptorProto;
 use Google\Protobuf\Internal\FileDescriptorSet;
 use Google\Protobuf\Internal\GPBLabel;
 use Google\Protobuf\Internal\GPBType;
@@ -371,6 +376,47 @@ class PhpImplementationTest extends TestBase
         $this->assertSame(GPBType::INT32, $field->getType());
     }
 
+    public function testPackageNameLimits()
+    {
+        $valid_packages = [
+            str_repeat('a', 511),
+            implode('.', array_fill(0, 65, 'a')),
+        ];
+        foreach ($valid_packages as $i => $pkg) {
+            $file_proto = new FileDescriptorProto();
+            $file_proto->setName("valid_{$i}.proto");
+            $file_proto->setPackage($pkg);
+            $file_desc = FileDescriptor::buildFromProto($file_proto);
+            $this->assertSame($pkg, $file_desc->getPackage());
+
+            $file_desc_set = new FileDescriptorSet();
+            $file_desc_set->setFile([$file_proto]);
+            $pool = new DescriptorPool();
+            $pool->internalAddGeneratedFile($file_desc_set->serializeToString());
+        }
+
+        $invalid_packages = [
+            [str_repeat('a', 512), 'maximum length of 511 bytes'],
+            [implode('.', array_fill(0, 66, 'a')), 'maximum of 64 periods'],
+        ];
+        foreach ($invalid_packages as $i => [$pkg, $expected_msg]) {
+            $file_proto = new FileDescriptorProto();
+            $file_proto->setName("invalid_{$i}.proto");
+            $file_proto->setPackage($pkg);
+            $file_desc_set = new FileDescriptorSet();
+            $file_desc_set->setFile([$file_proto]);
+            $pool = new DescriptorPool();
+            $threw = false;
+            try {
+                $pool->internalAddGeneratedFile($file_desc_set->serializeToString());
+            } catch (\Exception $e) {
+                $threw = true;
+                $this->assertStringContainsString($expected_msg, $e->getMessage());
+            }
+            $this->assertTrue($threw, "Expected exception for invalid package {$i}");
+        }
+    }
+
     public function testReadVarint64()
     {
         $var = 0;
@@ -551,6 +597,83 @@ class PhpImplementationTest extends TestBase
         $output = new CodedOutputStream(8);
         $output->writeLittleEndian64(47);
         $this->assertSame(hex2bin('2F00000000000000'), $output->getData());
+    }
+
+    public function testWriteRaw()
+    {
+        $output = new CodedOutputStream(0);
+        $this->assertTrue($output->writeRaw('ignored', 0));
+        $this->assertSame('', $output->getData());
+
+        $output = new CodedOutputStream(10);
+        $this->assertTrue($output->writeRaw("a\x00b", 3));
+        $this->assertTrue($output->writeRaw('ignored', 0));
+        $this->assertTrue($output->writeRaw('cdef', 2));
+        $this->assertSame("a\x00bcd\x00\x00\x00\x00\x00", $output->getData());
+        $this->assertTrue($output->writeRaw('g', 3));
+
+        $triggered = false;
+        $triggeredErrno = null;
+        $triggeredErrstr = null;
+        set_error_handler(function ($errno, $errstr) use (&$triggered, &$triggeredErrno, &$triggeredErrstr) {
+            $triggered = true;
+            $triggeredErrno = $errno;
+            $triggeredErrstr = $errstr;
+            return true;
+        });
+        try {
+            $this->assertFalse($output->writeRaw('xyz', 3));
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertTrue($triggered);
+        $this->assertSame(E_USER_NOTICE, $triggeredErrno);
+        $this->assertSame("Output stream doesn't have enough buffer.", $triggeredErrstr);
+        $this->assertSame("a\x00bcdg\x00\x00\x00\x00", $output->getData());
+
+        $this->assertTrue($output->writeRaw('hi', 2));
+        $this->assertSame("a\x00bcdg\x00\x00hi", $output->getData());
+    }
+
+    public function testWriteRawManyChunks()
+    {
+        $output = new CodedOutputStream(20000);
+        for ($i = 0; $i < 10000; $i++) {
+            if (!$output->writeRaw('ab', 2)) {
+                $this->fail('writeRaw() failed at chunk ' . $i);
+            }
+        }
+        $expected = str_repeat('ab', 10000);
+        $this->assertSame($expected, $output->getData());
+        $this->assertSame($expected, $output->getData());
+    }
+
+    public function testNestedAnyMergeFromJsonString()
+    {
+        // Ensure Any and BytesValue descriptors are registered in the pool.
+        new Any();
+        new BytesValue();
+
+        $payload = str_repeat('x', 65536);
+        $depth = 10;
+        $json = '{"@type":"type.googleapis.com/google.protobuf.BytesValue","value":"' .
+            base64_encode($payload) . '"}';
+        for ($i = 0; $i < $depth; $i++) {
+            $json = '{"@type":"type.googleapis.com/google.protobuf.Any","value":' .
+                $json . '}';
+        }
+
+        $any = new Any();
+        $any->mergeFromJsonString($json);
+
+        $current = $any;
+        for ($i = 0; $i < $depth; $i++) {
+            $current = $current->unpack();
+            $this->assertInstanceOf(Any::class, $current);
+        }
+        $unpacked = $current->unpack();
+        $this->assertInstanceOf(BytesValue::class, $unpacked);
+        $this->assertSame($payload, $unpacked->getValue());
     }
 
     public function testByteSize()

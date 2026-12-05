@@ -20,7 +20,6 @@ import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 
 /**
  * A set of low-level, high-performance static utility methods related to the UTF-8 character
@@ -52,6 +51,8 @@ final class Utf8 {
    * delegate for which all methods are delegated directly to.
    */
   private static final Processor processor = createProcessor();
+
+  static final boolean ENCODES_VIA_INTERMEDIATE_ARRAY = processor.encodesViaIntermediateArray();
 
   private static Processor createProcessor() {
     if (Android.isOnAndroidDevice()) {
@@ -478,6 +479,9 @@ final class Utf8 {
      */
     abstract int encodeUtf8(String in, byte[] out, int offset, int length);
 
+    /** Whether this processor encodes strings to UTF-8 via an intermediate array. */
+    abstract boolean encodesViaIntermediateArray();
+
     /**
      * Encodes an input character sequence ({@code in}) to UTF-8 in the target buffer ({@code out}).
      * Upon returning from this method, the {@code out} position will point to the position after
@@ -622,7 +626,10 @@ final class Utf8 {
       return new String(resultArr, 0, resultPos);
     }
 
-
+    @Override
+    boolean encodesViaIntermediateArray() {
+      return false;
+    }
 
     @Override
     int encodeUtf8(String in, byte[] out, int offset, int length) {
@@ -764,17 +771,25 @@ final class Utf8 {
       // Since s contains '\uFFFD' there are 2 options:
       // 1) The byte array slice is invalid UTF-8.
       // 2) The byte array slice is valid UTF-8 and contains encodings for "\uFFFD".
-      // To rule out (1), we encode s and compare it to the byte array slice.
-      // If the byte array slice was invalid UTF-8, then we would get a different sequence of bytes.
-      if (Arrays.equals(
-          s.getBytes(StandardCharsets.UTF_8), Arrays.copyOfRange(bytes, index, index + size))) {
+      if (isValidUtf8Internal(bytes, index, index + size)) {
         return s;
       }
 
       throw InvalidProtocolBufferException.invalidUtf8();
     }
 
-
+    /**
+     * Whether the platform's processor encodes through an intermediate array.
+     *
+     * <p>For server processors, using a naive approach (String.getBytes() to create an intermediate
+     * array) performs exceptionally well. For mobile processors, calling String.getBytes() is more
+     * expensive than writing directly to the ByteBuffer.
+     */
+    @Override
+    boolean encodesViaIntermediateArray() {
+      // encodeUtf8Naive below goes through String.getBytes.
+      return true;
+    }
 
     @Override
     int encodeUtf8(String in, byte[] out, int offset, int length) {

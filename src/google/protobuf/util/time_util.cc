@@ -136,9 +136,9 @@ bool ParseTime(absl::string_view value, int64_t* seconds, int32_t* nanos) {
   if (!absl::ParseTime(absl::RFC3339_full, value, &result, nullptr)) {
     return false;
   }
-  timespec spec = absl::ToTimespec(result);
-  *seconds = spec.tv_sec;
-  *nanos = spec.tv_nsec;
+  *seconds = absl::ToUnixSeconds(result);
+  absl::Duration remainder = result - absl::FromUnixSeconds(*seconds);
+  *nanos = static_cast<int32_t>(absl::ToInt64Nanoseconds(remainder));
   return true;
 }
 
@@ -189,7 +189,15 @@ bool TimeUtil::FromString(absl::string_view value, Timestamp* timestamp) {
   if (!ParseTime(value, &seconds, &nanos)) {
     return false;
   }
+  // Validate before CreateNormalizedTimestamp, which has a DCHECK on range.
+  if (seconds < kTimestampMinSeconds || seconds > kTimestampMaxSeconds) {
+    return false;
+  }
   *timestamp = CreateNormalizedTimestamp(seconds, nanos);
+  if (!IsTimestampValid(*timestamp)) {
+    timestamp->Clear();
+    return false;
+  }
   return true;
 }
 
@@ -256,6 +264,13 @@ bool TimeUtil::FromString(absl::string_view value, Duration* duration) {
   if (end != nanos_part.c_str() + nanos_part.length()) {
     return false;
   }
+  // Fractional digits beyond nano-second precision cannot be represented.
+  // With more than 9 digits the exponent below would be negative, which
+  // Pow() silently treats as 0, leaving the value unscaled before it is
+  // truncated to 32 bits (e.g. "0.3294967297s" parsed as -999999999ns).
+  if (nanos_part.length() > 9) {
+    return false;
+  }
   nanos = nanos * Pow(10, static_cast<int>(9 - nanos_part.length()));
   if (negative) {
     // If a Duration is negative, both seconds and nanos should be negative.
@@ -264,6 +279,10 @@ bool TimeUtil::FromString(absl::string_view value, Duration* duration) {
   }
   duration->set_seconds(seconds);
   duration->set_nanos(static_cast<int32_t>(nanos));
+  if (!IsDurationValid(*duration)) {
+    duration->Clear();
+    return false;
+  }
   return true;
 }
 

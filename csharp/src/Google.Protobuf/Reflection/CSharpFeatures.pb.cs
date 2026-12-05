@@ -42,11 +42,23 @@ namespace Google.Protobuf.Reflection {
   }
   /// <summary>Holder for extension identifiers generated from the top level of google/protobuf/c_sharp_features.proto</summary>
   public static partial class CSharpFeaturesExtensions {
+    /**
+     * <summary>
+     *  C#-specific Protobuf Editions features.
+     *  See https://protobuf.dev/editions/features/#lang-specific
+     * </summary>
+     */
     public static readonly pb::Extension<global::Google.Protobuf.Reflection.FeatureSet, global::Google.Protobuf.Reflection.CSharpFeatures> Csharp =
       new pb::Extension<global::Google.Protobuf.Reflection.FeatureSet, global::Google.Protobuf.Reflection.CSharpFeatures>(1004, pb::FieldCodec.ForMessage(8034, global::Google.Protobuf.Reflection.CSharpFeatures.Parser));
   }
 
   #region Messages
+  /**
+   * <summary>
+   *  C#-specific features that configure C# code generation in Protobuf Editions.
+   *  See https://protobuf.dev/editions/features/#lang-specific
+   * </summary>
+   */
   [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
   public sealed partial class CSharpFeatures : pb::IMessage<CSharpFeatures>
   #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
@@ -99,11 +111,13 @@ namespace Google.Protobuf.Reflection {
     private readonly static bool NullableReferenceTypesDefaultValue = false;
 
     private bool nullableReferenceTypes_;
-    /// <summary>
-    /// Whether the generated files should have nullable reference type annotations.
-    /// When enabled, the generated C# code includes `#nullable enable annotations`
-    /// and annotates message-typed properties and certain parameters with `?`.
-    /// </summary>
+    /**
+     * <summary>
+     *  Whether the generated files should have nullable reference type annotations.
+     *  When enabled, the generated C# code includes `#nullable enable annotations`
+     *  and annotates message-typed properties and certain parameters with `?`.
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public bool NullableReferenceTypes {

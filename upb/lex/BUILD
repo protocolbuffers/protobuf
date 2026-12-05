@@ -1,5 +1,5 @@
-# Copyright (c) 2009-2021, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -16,13 +16,11 @@ cc_library(
     srcs = [
         "atoi.c",
         "round_trip.c",
-        "strtod.c",
         "unicode.c",
     ],
     hdrs = [
         "atoi.h",
         "round_trip.h",
-        "strtod.h",
         "unicode.h",
     ],
     copts = UPB_DEFAULT_COPTS,

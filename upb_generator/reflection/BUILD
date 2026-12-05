@@ -1,5 +1,5 @@
-# Copyright (c) 2009-2024, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -50,7 +50,7 @@ cc_binary(
         "//src/google/protobuf/io:printer",
         "//upb/mem",
         "//upb/port",
-        "//upb/reflection",
+        "//upb/reflection:reflection_cc",
         "//upb/util:def_to_proto",
         "//upb_generator:common",
         "//upb_generator:file_layout",

@@ -1,17 +1,16 @@
-load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag", "string_list_flag")
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("//bazel/private:compat_flag.bzl", "compat_bool_flag", "compat_label_flag", "compat_string_list_flag")
 
 package(
     default_applicable_licenses = ["//:license"],
     default_visibility = ["//visibility:public"],
-)
-
-bzl_library(
-    name = "flags_bzl",
-    srcs = ["flags.bzl"],
-    deps = [
-        "@bazel_skylib//rules:common_settings",
-    ],
 )
 
 filegroup(
@@ -19,26 +18,29 @@ filegroup(
     testonly = True,
     srcs = [
         "BUILD",
-        "flags.bzl",
         "//bazel/flags/cc:BUILD",
         "//bazel/flags/java:BUILD",
     ],
 )
 
-bool_flag(
+compat_bool_flag(
     name = "experimental_proto_descriptor_sets_include_source_info",
     build_setting_default = False,
+    fragment_field = "experimental_proto_descriptorsets_include_source_info",
     scope = "universal",
 )
 
-label_flag(
+compat_label_flag(
     name = "proto_compiler",
     build_setting_default = "@bazel_tools//tools/proto:protoc",
+    executable = True,
+    fragment_field = "proto_compiler",
 )
 
-string_list_flag(
+compat_string_list_flag(
     name = "protocopt",
     build_setting_default = [],
+    fragment_field = "experimental_protoc_opts",
     scope = "universal",
 )
 
@@ -74,40 +76,38 @@ config_setting(
     visibility = ["//bazel/private/oss/toolchains/prebuilt:__pkg__"],
 )
 
-# TODO: deprecate this flag.
-string_flag(
-    name = "strict_proto_deps",
-    build_setting_default = "error",
-    scope = "universal",
-    values = [
-        "off",
-        "OFF",
-        "warn",
-        "WARN",
-        "error",
-        "ERROR",
-        "strict",
-        "STRICT",
-        "default",
-        "DEFAULT",
-    ],
+# Internal-only flag used by CI to assert that prebuilt protoc is used and
+# that protoc is never built from source. Users must not depend on this flag.
+bool_flag(
+    name = "internal_do_not_use_require_prebuilt_protoc",
+    build_setting_default = False,
+    scope = "universal",  # propagate from host to exec configuration
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "internal_do_not_use_require_prebuilt_protoc.flag_set",
+    flag_values = {":internal_do_not_use_require_prebuilt_protoc": "true"},
+    visibility = ["//src/google/protobuf/compiler:__pkg__"],
 )
 
 # TODO: deprecate this flag.
-string_flag(
+compat_bool_flag(
     name = "strict_public_imports",
-    build_setting_default = "off",
+    build_setting_default = True,
     scope = "universal",
-    values = [
-        "off",
-        "OFF",
-        "warn",
-        "WARN",
-        "error",
-        "ERROR",
-        "strict",
-        "STRICT",
-        "default",
-        "DEFAULT",
-    ],
+    values = {
+        False: [
+            "off",
+            "OFF",
+        ],
+        True: [
+            "warn",
+            "WARN",
+            "error",
+            "ERROR",
+            "strict",
+            "STRICT",
+        ],
+    },
 )

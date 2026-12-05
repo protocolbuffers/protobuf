@@ -54,11 +54,11 @@ class TimestampTest(unittest.TestCase):
   def test_timestamp_datetime(self):
     naive_utc_epoch = datetime.datetime(1970, 1, 1)
     message = well_known_types_test_pb2.WKTMessage()
-    message.optional_timestamp = naive_utc_epoch
-    self.assertEqual(0, message.optional_timestamp.seconds)  # pytype: disable=attribute-error
-    self.assertEqual(0, message.optional_timestamp.nanos)  # pytype: disable=attribute-error
+    message.optional_timestamp = naive_utc_epoch  # pyrefly: ignore[bad-assignment]
+    self.assertEqual(0, message.optional_timestamp.seconds)
+    self.assertEqual(0, message.optional_timestamp.nanos)
     self.assertEqual(
-        naive_utc_epoch, timestamp.to_datetime(message.optional_timestamp)  # pytype: disable=wrong-arg-types
+        naive_utc_epoch, timestamp.to_datetime(message.optional_timestamp)
     )
 
   def test_timstamp_construction(self):
@@ -112,7 +112,7 @@ class TimestampTest(unittest.TestCase):
   def test_assign_duration_to_timestamp(self):
     message = well_known_types_test_pb2.WKTMessage()
     with self.assertRaises((TypeError)):
-      message.optional_timestamp = datetime.timedelta(microseconds=123)
+      message.optional_timestamp = datetime.timedelta(microseconds=123)  # pyrefly: ignore[bad-assignment]
 
 
 if __name__ == '__main__':

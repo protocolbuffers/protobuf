@@ -1,3 +1,10 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 #include "google/protobuf/reflection_visit_fields.h"
 
 #include <cstddef>
@@ -12,21 +19,28 @@
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/descriptor.h"
+#include "google/protobuf/extension_set.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/map_test_util.h"
 #include "google/protobuf/map_unittest.pb.h"
+#include "google/protobuf/message.h"
+#include "google/protobuf/message_lite.h"
 #include "google/protobuf/test_util.h"
 #include "google/protobuf/unittest.pb.h"
+#include "google/protobuf/unittest_lite.pb.h"
 #include "google/protobuf/unittest_mset.pb.h"
 #include "google/protobuf/unittest_mset_wire_format.pb.h"
 #include "google/protobuf/wire_format.h"
 #include "google/protobuf/wire_format_lite.h"
+
 
 namespace google {
 namespace protobuf {
 namespace internal {
 namespace {
 
+using ::proto2_unittest::ForeignMessageLite;
 using ::proto2_unittest::NestedTestAllTypes;
 using ::proto2_unittest::TestAllExtensions;
 using ::proto2_unittest::TestAllTypes;
@@ -463,6 +477,63 @@ TEST(ReflectionVisitTest, VisitMapAfterMutableRepeated) {
                                  testing::Pair(0, 200), testing::Pair(1, 200)));
 }
 
+
+TEST(ReflectionVisitTest, SkipsMessageLiteExtensions) {
+  const ExtensionIdentifier<TestAllExtensions,
+                            MessageTypeTraits<ForeignMessageLite>,
+                            WireFormatLite::TYPE_MESSAGE, false>
+      lite_singular_msg(900001, MessageGlobalsBase::FromDefaultInstance(
+                                    &ForeignMessageLite::default_instance()));
+  const ExtensionIdentifier<TestAllExtensions,
+                            MessageTypeTraits<ForeignMessageLite>,
+                            WireFormatLite::TYPE_GROUP, false>
+      lite_singular_group(900002, MessageGlobalsBase::FromDefaultInstance(
+                                      &ForeignMessageLite::default_instance()));
+  const ExtensionIdentifier<TestAllExtensions,
+                            RepeatedMessageTypeTraits<ForeignMessageLite>,
+                            WireFormatLite::TYPE_MESSAGE, false>
+      lite_repeated_msg(900003, &ForeignMessageLite::default_instance());
+  const ExtensionIdentifier<TestAllExtensions,
+                            RepeatedMessageTypeTraits<ForeignMessageLite>,
+                            WireFormatLite::TYPE_GROUP, false>
+      lite_repeated_group(900004, &ForeignMessageLite::default_instance());
+
+  TestAllExtensions message;
+  // Full (Message-derived) message and group extensions must be visited.
+  message.MutableExtension(proto2_unittest::optional_foreign_message_extension)
+      ->set_c(1);
+  message.MutableExtension(proto2_unittest::optionalgroup_extension)->set_a(2);
+  message.AddExtension(proto2_unittest::repeated_foreign_message_extension)
+      ->set_c(3);
+  message.AddExtension(proto2_unittest::repeatedgroup_extension)->set_a(4);
+  // MessageLite extensions (both length-prefixed and group-encoded) must be
+  // skipped because they do not inherit from Message.
+  message.MutableExtension(lite_singular_msg)->set_c(5);
+  message.MutableExtension(lite_singular_group)->set_c(6);
+  message.AddExtension(lite_repeated_msg)->set_c(7);
+  message.AddExtension(lite_repeated_group)->set_c(8);
+
+  std::vector<const Descriptor*> visited;
+  VisitMessageFields(message, [&](const Message& sub) {
+    visited.push_back(sub.GetDescriptor());
+  });
+  EXPECT_THAT(visited,
+              testing::UnorderedElementsAre(
+                  proto2_unittest::ForeignMessage::descriptor(),
+                  proto2_unittest::ForeignMessage::descriptor(),
+                  proto2_unittest::OptionalGroup_extension::descriptor(),
+                  proto2_unittest::RepeatedGroup_extension::descriptor()));
+
+  visited.clear();
+  VisitMutableMessageFields(
+      message, [&](Message& sub) { visited.push_back(sub.GetDescriptor()); });
+  EXPECT_THAT(visited,
+              testing::UnorderedElementsAre(
+                  proto2_unittest::ForeignMessage::descriptor(),
+                  proto2_unittest::ForeignMessage::descriptor(),
+                  proto2_unittest::OptionalGroup_extension::descriptor(),
+                  proto2_unittest::RepeatedGroup_extension::descriptor()));
+}
 }  // namespace
 }  // namespace internal
 }  // namespace protobuf

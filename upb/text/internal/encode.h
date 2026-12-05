@@ -16,6 +16,7 @@
 #include "upb/message/array.h"
 #include "upb/message/internal/map_sorter.h"
 #include "upb/message/message.h"
+#include "upb/mini_table/internal/message.h"
 #include "upb/port/vsnprintf_compat.h"
 #include "upb/text/options.h"
 #include "upb/wire/eps_copy_input_stream.h"
@@ -183,7 +184,7 @@ UPB_INLINE void UPB_PRIVATE(_upb_HardenedPrintString)(txtenc* e,
   // If in the future we have a guaranteed invariant that invalid UTF-8 will
   // never be present, we could avoid the UTF-8 check here.
   UPB_PRIVATE(_upb_TextEncode_PutStr)(e, "\"");
-  const char* end = ptr + len;
+  const char* end = UPB_PTRADD(ptr, len);
   while (ptr < end) {
     size_t n = UPB_PRIVATE(_SkipPassthroughBytes)(ptr, end - ptr);
     if (n != 0) {
@@ -203,7 +204,7 @@ UPB_INLINE void UPB_PRIVATE(_upb_HardenedPrintString)(txtenc* e,
 UPB_INLINE void UPB_PRIVATE(_upb_TextEncode_Bytes)(txtenc* e,
                                                    upb_StringView data) {
   const char* ptr = data.data;
-  const char* end = ptr + data.size;
+  const char* end = UPB_PTRADD(ptr, data.size);
   UPB_PRIVATE(_upb_TextEncode_PutStr)(e, "\"");
   for (; ptr < end; ptr++) {
     unsigned char uc = *ptr;
@@ -234,6 +235,9 @@ const char* UPB_PRIVATE(_upb_TextEncode_Unknown)(txtenc* e, const char* ptr,
 
 void UPB_PRIVATE(_upb_TextEncode_ParseUnknown)(txtenc* e,
                                                const upb_Message* msg);
+
+void UPB_PRIVATE(_upb_MessageDebugString)(txtenc* e, const upb_Message* msg,
+                                          const struct upb_MiniTable* mt);
 
 // Must not be called for ctype = kUpb_CType_Enum, as they require different
 // handling depending on whether or not we're doing reflection-based encoding.

@@ -27,6 +27,7 @@
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
@@ -159,30 +160,28 @@ class PROTOBUF_EXPORT UnknownFieldSet {
   // Similar to above, but this function will destroy the contents of other.
   void MergeFromAndDestroy(UnknownFieldSet* other);
 
+#if !defined(PROTOBUF_FUTURE_DELETE_UFS_MERGE_TO_MESSAGE)
   // Merge the contents an UnknownFieldSet with the UnknownFieldSet in
   // *metadata, if there is one.  If *metadata doesn't have an UnknownFieldSet
   // then add one to it and make it be a copy of the first arg.
-  static void MergeToInternalMetadata(const UnknownFieldSet& other,
-                                      internal::InternalMetadata* metadata);
+  [[deprecated]] static void MergeToInternalMetadata(
+      MessageLite& message, const UnknownFieldSet& other);
+#endif
 
   // Swaps the contents of some other UnknownFieldSet with this one.
-  inline void Swap(UnknownFieldSet* x);
+  void Swap(UnknownFieldSet* x);
 
   // Computes (an estimate of) the total number of bytes currently used for
   // storing the unknown fields in memory. Does NOT include
   // sizeof(*this) in the calculation.
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD size_t SpaceUsedExcludingSelfLong() const;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD int SpaceUsedExcludingSelf() const {
-    return internal::ToIntSize(SpaceUsedExcludingSelfLong());
-  }
+  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD int SpaceUsedExcludingSelf() const;
 
   // Version of SpaceUsed() including sizeof(*this).
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD size_t SpaceUsedLong() const;
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD int SpaceUsed() const {
-    return internal::ToIntSize(SpaceUsedLong());
-  }
+  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD int SpaceUsed() const;
 
   // Returns the number of fields present in the UnknownFieldSet.
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD inline int field_count() const;
@@ -232,10 +231,8 @@ class PROTOBUF_EXPORT UnknownFieldSet {
       io::ZeroCopyInputStream* input);
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool ParseFromArray(const void* data,
                                                           int size);
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD inline bool ParseFromString(
-      const absl::string_view data) {
-    return ParseFromArray(data.data(), static_cast<int>(data.size()));
-  }
+  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool ParseFromString(
+      absl::string_view data);
 
   // Merges this message's unknown field data (if any).  This works whether
   // the message is a lite or full proto (for legacy reasons, lite and full
@@ -347,15 +344,6 @@ inline void UnknownFieldSet::Clear() {
 
 inline bool UnknownFieldSet::empty() const { return fields().empty(); }
 
-inline void UnknownFieldSet::Swap(UnknownFieldSet* x) {
-  if (arena() == x->arena()) {
-    fields().Swap(&x->fields());
-  } else {
-    // We might need to do a deep copy, so use Merge instead
-    SwapSlow(x);
-  }
-}
-
 inline int UnknownFieldSet::field_count() const {
   return static_cast<int>(fields().size());
 }
@@ -445,17 +433,26 @@ namespace internal {
 
 // Add specialization of InternalMetadata::Container to provide arena support.
 template <>
-struct InternalMetadata::Container<UnknownFieldSet>
+struct alignas(InternalMetadata::kContainerAlignment)
+    InternalMetadata::Container<UnknownFieldSet>
     : public InternalMetadata::ContainerBase {
   UnknownFieldSet unknown_fields;
 
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  Container(Arena* input_arena, const ClassData* input_class_data)
+      : ContainerBase(input_class_data),
+        unknown_fields(InternalVisibility{}, input_arena) {}
+#else
   explicit Container(Arena* input_arena)
-      : unknown_fields(InternalVisibility{}, input_arena) {}
+      : ContainerBase(input_arena),
+        unknown_fields(InternalVisibility{}, input_arena) {}
+#endif
 
   using InternalArenaConstructable_ = void;
   using DestructorSkippable_ = void;
 };
 }  // namespace internal
+
 
 }  // namespace protobuf
 }  // namespace google

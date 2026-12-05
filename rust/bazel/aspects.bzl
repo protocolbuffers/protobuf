@@ -26,7 +26,6 @@ load(
 )
 
 visibility([
-    "//net/proto2/compiler/stubby/...",
     "//rust/...",
     "//third_party/crubit/rs_bindings_from_cc/...",
 ])
@@ -165,9 +164,9 @@ def _generate_rust_gencode(
     annotate_code = False
 
     additional_args.add(
-        "--rust_opt=experimental-codegen=enabled,kernel={},crate_mapping={},generated_entry_point_rs_file_name={},forced_lite_runtime={}{}".format(
+        crate_mapping,
+        format = "--rust_opt=experimental-codegen=enabled,kernel={},crate_mapping=%s,generated_entry_point_rs_file_name={},forced_lite_runtime={}{}".format(
             "upb" if is_upb else "cpp",
-            crate_mapping.path,
             entry_point_rs_output.basename,
             "true" if forced_lite_runtime else "false",
             ",annotate_code=true" if annotate_code else "",
@@ -224,8 +223,12 @@ def _compile_cc(
     """
     cc_info = cc_common.merge_cc_infos(direct_cc_infos = cc_infos)
 
+    # For external-repo targets, src.short_path starts with "../<repo>/", which
+    # fails Label.same_package_label(name) inside rules_cc.
+    name = src.short_path.removeprefix("../")
+
     (compilation_context, compilation_outputs) = cc_common.compile(
-        name = src.short_path,
+        name = name,
         actions = ctx.actions,
         feature_configuration = feature_configuration,
         cc_toolchain = cc_toolchain,
@@ -235,7 +238,7 @@ def _compile_cc(
     )
 
     (linking_context, _) = cc_common.create_linking_context_from_compilation_outputs(
-        name = src.short_path,
+        name = name,
         actions = ctx.actions,
         feature_configuration = feature_configuration,
         cc_toolchain = cc_toolchain,
@@ -505,11 +508,13 @@ def _make_proto_library_aspect(is_upb):
         implementation = (_rust_upb_proto_aspect_impl if is_upb else _rust_cc_proto_aspect_impl),
         attr_aspects = ["deps", "exports"],
         requires = ([] if is_upb else [cc_proto_aspect]),
+        required_providers = [ProtoInfo],
         attrs = {
             "_cpp_thunks_deps": attr.label_list(
                 default = [
                     Label("//rust:cpp_api"),
                     Label("//src/google/protobuf"),
+                    Label("//src/google/protobuf:port"),
                     Label("//src/google/protobuf:protobuf_lite"),
                 ],
             ),

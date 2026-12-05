@@ -289,6 +289,8 @@ class MessageReflection {
     /**
      * Parse the input stream into a sub field message defined based on either FieldDescriptor or
      * the default instance.
+     *
+     * <p>Unlike {@link #parseLengthPrefixedMessageField}, this method requires the unbounded input.
      */
     Object parseMessage(
         CodedInputStream input,
@@ -298,12 +300,13 @@ class MessageReflection {
         throws IOException;
 
     /**
-     * Parse from a ByteString into a sub field message defined based on either FieldDescriptor or
-     * the default instance. There isn't a varint indicating the length of the message at the
-     * beginning of the input ByteString.
+     * Parse the input stream into a sub field message defined based on either FieldDescriptor or
+     * the default instance.
+     *
+     * <p>Unlike {@link #parseMessage}, this method requires the input to be length-prefixed.
      */
-    Object parseMessageFromBytes(
-        ByteString bytes,
+    Object parseLengthPrefixedMessageField(
+        CodedInputStream input,
         ExtensionRegistryLite registry,
         Descriptors.FieldDescriptor descriptor,
         Message defaultInstance)
@@ -336,6 +339,19 @@ class MessageReflection {
         FieldDescriptor field,
         Message defaultInstance)
         throws IOException;
+
+    /**
+     * Stores the given bytes of a message field lazily, merging them into the existing value
+     * without parsing either if that is also lazy. Returns false, without storing them, if the
+     * field holds a parsed value or the target doesn't support lazy fields.
+     */
+    default boolean mergeLazyField(
+        FieldDescriptor field,
+        Message defaultInstance,
+        ExtensionRegistryLite extensionRegistry,
+        ByteString bytes) {
+      return false;
+    }
 
     /** Returns the UTF8 validation level for the field. */
     WireFormat.Utf8Validation getUtf8Validation(Descriptors.FieldDescriptor descriptor);
@@ -489,6 +505,35 @@ class MessageReflection {
       return subBuilder.buildPartial();
     }
 
+    private Object parseMessageImpl(
+        CodedInputStream input,
+        ExtensionRegistryLite extensionRegistry,
+        Descriptors.FieldDescriptor field,
+        Message defaultInstance,
+        boolean isLengthPrefixed)
+        throws IOException {
+      Message.Builder subBuilder;
+      // When default instance is not null. The field is an extension field.
+      if (defaultInstance != null) {
+        subBuilder = defaultInstance.newBuilderForType();
+      } else {
+        subBuilder = builder.newBuilderForField(field);
+      }
+      if (!field.isRepeated()) {
+        Message originalMessage = (Message) getField(field);
+        if (originalMessage != null) {
+          subBuilder.mergeFrom(originalMessage);
+        }
+      }
+      if (isLengthPrefixed) {
+        input.readMessage(subBuilder, extensionRegistry);
+      } else {
+        subBuilder.mergeFrom(input, extensionRegistry);
+        input.checkLastTagWas(0);
+      }
+      return subBuilder.buildPartial();
+    }
+
     @Override
     public Object parseMessage(
         CodedInputStream input,
@@ -496,45 +541,19 @@ class MessageReflection {
         Descriptors.FieldDescriptor field,
         Message defaultInstance)
         throws IOException {
-      Message.Builder subBuilder;
-      // When default instance is not null. The field is an extension field.
-      if (defaultInstance != null) {
-        subBuilder = defaultInstance.newBuilderForType();
-      } else {
-        subBuilder = builder.newBuilderForField(field);
-      }
-      if (!field.isRepeated()) {
-        Message originalMessage = (Message) getField(field);
-        if (originalMessage != null) {
-          subBuilder.mergeFrom(originalMessage);
-        }
-      }
-      input.readMessage(subBuilder, extensionRegistry);
-      return subBuilder.buildPartial();
+      return parseMessageImpl(
+          input, extensionRegistry, field, defaultInstance, /* isLengthPrefixed= */ false);
     }
 
     @Override
-    public Object parseMessageFromBytes(
-        ByteString bytes,
+    public Object parseLengthPrefixedMessageField(
+        CodedInputStream input,
         ExtensionRegistryLite extensionRegistry,
         Descriptors.FieldDescriptor field,
         Message defaultInstance)
         throws IOException {
-      Message.Builder subBuilder;
-      // When default instance is not null. The field is an extension field.
-      if (defaultInstance != null) {
-        subBuilder = defaultInstance.newBuilderForType();
-      } else {
-        subBuilder = builder.newBuilderForField(field);
-      }
-      if (!field.isRepeated()) {
-        Message originalMessage = (Message) getField(field);
-        if (originalMessage != null) {
-          subBuilder.mergeFrom(originalMessage);
-        }
-      }
-      subBuilder.mergeFrom(bytes, extensionRegistry);
-      return subBuilder.buildPartial();
+      return parseMessageImpl(
+          input, extensionRegistry, field, defaultInstance, /* isLengthPrefixed= */ true);
     }
 
     @Override
@@ -575,8 +594,20 @@ class MessageReflection {
         Message defaultInstance)
         throws IOException {
       if (!field.isRepeated()) {
+        boolean isLazyField =
+            extensionRegistry.lazyExtensionEnabled()
+                && field.isExtension()
+                && !field.getContainingType().isDescriptorProtoType();
         Message.Builder subBuilder;
         if (hasField(field)) {
+          FieldSet.Builder<FieldDescriptor> extensions =
+              field.isExtension() ? getExtensions() : null;
+          InternalLazyField lazyField = extensions != null ? extensions.getLazyField(field) : null;
+          if ((isLazyField || isMessageSetExtension(field)) && lazyField != null) {
+            Object unused =
+                setField(field, InternalLazyField.mergeFrom(lazyField, input, extensionRegistry));
+            return;
+          }
           subBuilder = getFieldBuilder(field);
           if (subBuilder != null) {
             input.readMessage(subBuilder, extensionRegistry);
@@ -595,6 +626,29 @@ class MessageReflection {
         input.readMessage(subBuilder, extensionRegistry);
         Object unused = addRepeatedField(field, subBuilder.buildPartial());
       }
+    }
+
+    @Override
+    public boolean mergeLazyField(
+        FieldDescriptor field,
+        Message defaultInstance,
+        ExtensionRegistryLite extensionRegistry,
+        ByteString bytes) {
+      FieldSet.Builder<FieldDescriptor> extensions = getExtensions();
+      return extensions != null
+          && extensions.mergeLazyField(field, defaultInstance, extensionRegistry, bytes);
+    }
+
+    /** Returns the field set storing the extensions of the builder, or null if it is unknown. */
+    @SuppressWarnings("PatternMatchingInstanceof") // Java 8 compatibility.
+    private FieldSet.Builder<FieldDescriptor> getExtensions() {
+      if (builder instanceof DynamicMessage.Builder) {
+        return ((DynamicMessage.Builder) builder).fields;
+      }
+      if (builder instanceof GeneratedMessage.ExtendableBuilder) {
+        return ((GeneratedMessage.ExtendableBuilder<?, ?>) builder).internalGetMutableExtensions();
+      }
+      return null;
     }
 
     private Message.Builder newMessageFieldInstance(
@@ -757,12 +811,12 @@ class MessageReflection {
       return subBuilder.buildPartial();
     }
 
-    @Override
-    public Object parseMessage(
+    private Object parseMessageImpl(
         CodedInputStream input,
         ExtensionRegistryLite registry,
         Descriptors.FieldDescriptor field,
-        Message defaultInstance)
+        Message defaultInstance,
+        boolean isLengthPrefixed)
         throws IOException {
       Message.Builder subBuilder = defaultInstance.newBuilderForType();
       if (!field.isRepeated()) {
@@ -771,8 +825,35 @@ class MessageReflection {
           subBuilder.mergeFrom(originalMessage);
         }
       }
-      input.readMessage(subBuilder, registry);
+      if (isLengthPrefixed) {
+        input.readMessage(subBuilder, registry);
+      } else {
+        subBuilder.mergeFrom(input, registry);
+        input.checkLastTagWas(0);
+      }
       return subBuilder.buildPartial();
+    }
+
+    @Override
+    public Object parseMessage(
+        CodedInputStream input,
+        ExtensionRegistryLite registry,
+        Descriptors.FieldDescriptor field,
+        Message defaultInstance)
+        throws IOException {
+      return parseMessageImpl(
+          input, registry, field, defaultInstance, /* isLengthPrefixed= */ true);
+    }
+
+    @Override
+    public Object parseLengthPrefixedMessageField(
+        CodedInputStream input,
+        ExtensionRegistryLite registry,
+        Descriptors.FieldDescriptor field,
+        Message defaultInstance)
+        throws IOException {
+      return parseMessageImpl(
+          input, registry, field, defaultInstance, /* isLengthPrefixed= */ false);
     }
 
     @Override
@@ -821,24 +902,6 @@ class MessageReflection {
         input.readMessage(subBuilder, extensionRegistry);
         Object unused = addRepeatedField(field, subBuilder.buildPartial());
       }
-    }
-
-    @Override
-    public Object parseMessageFromBytes(
-        ByteString bytes,
-        ExtensionRegistryLite registry,
-        Descriptors.FieldDescriptor field,
-        Message defaultInstance)
-        throws IOException {
-      Message.Builder subBuilder = defaultInstance.newBuilderForType();
-      if (!field.isRepeated()) {
-        Message originalMessage = (Message) getField(field);
-        if (originalMessage != null) {
-          subBuilder.mergeFrom(originalMessage);
-        }
-      }
-      subBuilder.mergeFrom(bytes, registry);
-      return subBuilder.buildPartial();
     }
 
     @Override
@@ -972,12 +1035,12 @@ class MessageReflection {
       return subBuilder.buildPartial();
     }
 
-    @Override
-    public Object parseMessage(
+    private Object parseMessageImpl(
         CodedInputStream input,
         ExtensionRegistryLite registry,
         Descriptors.FieldDescriptor field,
-        Message defaultInstance)
+        Message defaultInstance,
+        boolean isLengthPrefixed)
         throws IOException {
       Message.Builder subBuilder = defaultInstance.newBuilderForType();
       if (!field.isRepeated()) {
@@ -986,8 +1049,35 @@ class MessageReflection {
           subBuilder.mergeFrom(originalMessage);
         }
       }
-      input.readMessage(subBuilder, registry);
+      if (isLengthPrefixed) {
+        input.readMessage(subBuilder, registry);
+      } else {
+        subBuilder.mergeFrom(input, registry);
+        input.checkLastTagWas(0);
+      }
       return subBuilder.buildPartial();
+    }
+
+    @Override
+    public Object parseMessage(
+        CodedInputStream input,
+        ExtensionRegistryLite registry,
+        Descriptors.FieldDescriptor field,
+        Message defaultInstance)
+        throws IOException {
+      return parseMessageImpl(
+          input, registry, field, defaultInstance, /* isLengthPrefixed= */ false);
+    }
+
+    @Override
+    public Object parseLengthPrefixedMessageField(
+        CodedInputStream input,
+        ExtensionRegistryLite registry,
+        Descriptors.FieldDescriptor field,
+        Message defaultInstance)
+        throws IOException {
+      return parseMessageImpl(
+          input, registry, field, defaultInstance, /* isLengthPrefixed= */ true);
     }
 
     @Override
@@ -1028,10 +1118,13 @@ class MessageReflection {
         Message defaultInstance)
         throws IOException {
       if (!field.isRepeated()) {
-        boolean isLazyField = ExtensionRegistryLite.lazyExtensionEnabled() && field.isExtension();
+        boolean isLazyField =
+            extensionRegistry.lazyExtensionEnabled()
+                && field.isExtension()
+                && !field.getContainingType().isDescriptorProtoType();
         if (hasField(field)) {
           InternalLazyField lazyField = extensions.getLazyField(field);
-          if (isLazyField && lazyField != null) {
+          if ((isLazyField || isMessageSetExtension(field)) && lazyField != null) {
             Object unused =
                 setField(field, InternalLazyField.mergeFrom(lazyField, input, extensionRegistry));
             return;
@@ -1068,21 +1161,12 @@ class MessageReflection {
     }
 
     @Override
-    public Object parseMessageFromBytes(
-        ByteString bytes,
-        ExtensionRegistryLite registry,
-        Descriptors.FieldDescriptor field,
-        Message defaultInstance)
-        throws IOException {
-      Message.Builder subBuilder = defaultInstance.newBuilderForType();
-      if (!field.isRepeated()) {
-        Message originalMessage = (Message) getField(field);
-        if (originalMessage != null) {
-          subBuilder.mergeFrom(originalMessage);
-        }
-      }
-      subBuilder.mergeFrom(bytes, registry);
-      return subBuilder.buildPartial();
+    public boolean mergeLazyField(
+        FieldDescriptor field,
+        Message defaultInstance,
+        ExtensionRegistryLite extensionRegistry,
+        ByteString bytes) {
+      return extensions.mergeLazyField(field, defaultInstance, extensionRegistry, bytes);
     }
 
     @Override
@@ -1366,10 +1450,11 @@ class MessageReflection {
     }
     input.checkLastTagWas(WireFormat.MESSAGE_SET_ITEM_END_TAG);
 
-    // Process the raw bytes.
-    if (rawBytes != null && typeId != 0) { // Zero is not a valid type ID.
+    // Process the raw bytes. Zero is not a valid type ID, nor are uint32 values above
+    // Integer.MAX_VALUE, which readUInt32() returns as negative ints.
+    if (rawBytes != null && typeId > 0) {
       if (extension != null) { // We known the type
-        mergeMessageSetExtensionFromBytes(rawBytes, extension, extensionRegistry, target);
+        mergeMessageSetExtensionFromBytes(rawBytes, extension, extensionRegistry, target, input);
       } else { // We don't know how to parse this. Ignore it.
         if (rawBytes != null && unknownFields != null) {
           unknownFields.mergeField(
@@ -1383,24 +1468,35 @@ class MessageReflection {
       ByteString rawBytes,
       ExtensionRegistry.ExtensionInfo extension,
       ExtensionRegistryLite extensionRegistry,
-      MergeTarget target)
+      MergeTarget target,
+      CodedInputStream input)
       throws IOException {
 
     Descriptors.FieldDescriptor field = extension.descriptor;
-    boolean hasOriginalValue = target.hasField(field);
 
-    if (hasOriginalValue || ExtensionRegistryLite.isEagerlyParseMessageSets()) {
-      // If the field already exists, we just parse the field.
+    // Store the item lazily if possible, merging it into an existing lazy field without parsing it,
+    // so that lazy fields are only parsed when they are accessed.
+    if (ExtensionRegistryLite.isEagerlyParseMessageSets()
+        || !target.mergeLazyField(field, extension.defaultInstance, extensionRegistry, rawBytes)) {
+      // Otherwise, parse the item, merging it into the existing value if any.
+      int remainingInputRecursionLimit = input.getRemainingRecursionDepth();
+      if (--remainingInputRecursionLimit < 0) {
+        throw InvalidProtocolBufferException.recursionLimitExceeded();
+      }
+      CodedInputStream subInput = rawBytes.newCodedInput();
+      subInput.setRecursionLimit(remainingInputRecursionLimit);
       Object value =
-          target.parseMessageFromBytes(
-              rawBytes, extensionRegistry, field, extension.defaultInstance);
+          target.parseMessage(subInput, extensionRegistry, field, extension.defaultInstance);
       target.setField(field, value);
-    } else {
-      // Use InternalLazyField to load MessageSet lazily.
-      InternalLazyField lazyField =
-          new InternalLazyField(extension.defaultInstance, extensionRegistry, rawBytes);
-      target.setField(field, lazyField);
     }
+  }
+
+  /**
+   * Returns whether the given field is a MessageSet extension, which is stored lazily regardless of
+   * the lazy extension mode.
+   */
+  private static boolean isMessageSetExtension(FieldDescriptor field) {
+    return field.isExtension() && field.getContainingType().getOptions().getMessageSetWireFormat();
   }
 
   private static void eagerlyMergeMessageSetExtension(
@@ -1410,7 +1506,9 @@ class MessageReflection {
       MergeTarget target)
       throws IOException {
     Descriptors.FieldDescriptor field = extension.descriptor;
-    Object value = target.parseMessage(input, extensionRegistry, field, extension.defaultInstance);
+    Object value =
+        target.parseLengthPrefixedMessageField(
+            input, extensionRegistry, field, extension.defaultInstance);
     target.setField(field, value);
   }
 }

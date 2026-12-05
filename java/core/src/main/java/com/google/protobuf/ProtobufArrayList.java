@@ -9,13 +9,16 @@ package com.google.protobuf;
 
 import static java.lang.Math.max;
 
-import com.google.protobuf.Internal.ProtobufList;
+import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.RandomAccess;
 
 /** Implements {@link ProtobufList} for non-primitive and {@link String} types. */
-final class ProtobufArrayList<E> extends AbstractProtobufList<E> implements RandomAccess {
+final class ProtobufArrayList<E> extends AbstractProtobufList<E>
+    implements RandomAccess
+{
 
   private static final Object[] EMPTY_ARRAY = new Object[0];
 
@@ -59,7 +62,7 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E> implements Rand
     ensureIsMutable();
 
     if (size == array.length) {
-      int length = growSize(array.length);
+      int length = growSize(array.length, /* minCapacity= */ 0);
       E[] newArray = Arrays.copyOf(array, length);
 
       array = newArray;
@@ -71,24 +74,19 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E> implements Rand
     return true;
   }
 
-  private static int growSize(int previousSize) {
-    // Resize to 1.5x the size, rounding up to DEFAULT_CAPACITY.
-    return max(((previousSize * 3) / 2) + 1, DEFAULT_CAPACITY);
-  }
-
   @Override
   public void add(int index, E element) {
     ensureIsMutable();
 
     if (index < 0 || index > size) {
-      throw new IndexOutOfBoundsException(makeOutOfBoundsExceptionMessage(index));
+      throwIndexOutOfBoundsException(index);
     }
 
     if (size < array.length) {
       // Shift everything over to make room
       System.arraycopy(array, index, array, index + 1, size - index);
     } else {
-      int length = growSize(array.length);
+      int length = growSize(array.length, /* minCapacity= */ 0);
       E[] newArray = createArray(length);
 
       // Copy the first part directly
@@ -197,8 +195,10 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E> implements Rand
   }
 
   /** Ensures the backing array can fit at least minCapacity elements. */
+  @Override
   @SuppressWarnings("unchecked") // Casting an Object[] with no values inside to E[] is safe.
   void ensureCapacity(int minCapacity) {
+    ensureIsMutable();
     if (minCapacity <= array.length) {
       return;
     }
@@ -206,14 +206,9 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E> implements Rand
       array = (E[]) new Object[max(minCapacity, DEFAULT_CAPACITY)];
       return;
     }
-    // To avoid quadratic copying when calling .addAllFoo(List) in a loop, we must not size to
-    // exactly the requested capacity, but must exponentially grow instead. This is similar
-    // behaviour to ArrayList.
-    int n = array.length;
-    while (n < minCapacity) {
-      n = growSize(n);
-    }
-    array = Arrays.copyOf(array, n);
+    // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x
+    // (or directly to minCapacity if larger), similar to ArrayList.
+    array = Arrays.copyOf(array, growSize(array.length, minCapacity));
   }
 
   @SuppressWarnings("unchecked")
@@ -223,8 +218,13 @@ final class ProtobufArrayList<E> extends AbstractProtobufList<E> implements Rand
 
   private void ensureIndexInRange(int index) {
     if (index < 0 || index >= size) {
-      throw new IndexOutOfBoundsException(makeOutOfBoundsExceptionMessage(index));
+      throwIndexOutOfBoundsException(index);
     }
+  }
+
+  @DoNotInline
+  private void throwIndexOutOfBoundsException(int index) {
+    throw new IndexOutOfBoundsException(makeOutOfBoundsExceptionMessage(index));
   }
 
   private String makeOutOfBoundsExceptionMessage(int index) {

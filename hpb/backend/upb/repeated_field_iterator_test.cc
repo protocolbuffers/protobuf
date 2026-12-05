@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <numeric>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -245,7 +247,8 @@ upb_Array* MakeStringArray(hpb::Arena& arena,
     upb_MessageValue message_value;
     message_value.str_val =
         upb_StringView_FromDataAndSize(CloneString(arena, str), str.size());
-    upb_Array_Append(arr, message_value, hpb::interop::upb::UnwrapArena(arena));
+    EXPECT_TRUE(upb_Array_Append(arr, message_value,
+                                 hpb::interop::upb::UnwrapArena(arena)));
   }
   return arr;
 }

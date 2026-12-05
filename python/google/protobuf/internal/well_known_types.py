@@ -19,6 +19,7 @@ __author__ = 'jieluo@google.com (Jie Luo)'
 import calendar
 import collections.abc
 import datetime
+import math
 from typing import Union
 import warnings
 from google.protobuf.internal import field_mask
@@ -208,33 +209,35 @@ class Timestamp(object):
 
   def FromNanoseconds(self, nanos):
     """Converts nanoseconds since epoch to Timestamp."""
-    seconds = nanos // _NANOS_PER_SECOND
-    nanos = nanos % _NANOS_PER_SECOND
+    seconds, nanos = _SplitIntoSecondsAndNanos(nanos, _NANOS_PER_SECOND)
     _CheckTimestampValid(seconds, nanos)
     self.seconds = seconds
     self.nanos = nanos
 
   def FromMicroseconds(self, micros):
     """Converts microseconds since epoch to Timestamp."""
-    seconds = micros // _MICROS_PER_SECOND
-    nanos = (micros % _MICROS_PER_SECOND) * _NANOS_PER_MICROSECOND
+    seconds, nanos = _SplitIntoSecondsAndNanos(micros, _MICROS_PER_SECOND)
     _CheckTimestampValid(seconds, nanos)
     self.seconds = seconds
     self.nanos = nanos
 
   def FromMilliseconds(self, millis):
     """Converts milliseconds since epoch to Timestamp."""
-    seconds = millis // _MILLIS_PER_SECOND
-    nanos = (millis % _MILLIS_PER_SECOND) * _NANOS_PER_MILLISECOND
+    seconds, nanos = _SplitIntoSecondsAndNanos(millis, _MILLIS_PER_SECOND)
     _CheckTimestampValid(seconds, nanos)
     self.seconds = seconds
     self.nanos = nanos
 
   def FromSeconds(self, seconds):
     """Converts seconds since epoch to Timestamp."""
-    _CheckTimestampValid(seconds, 0)
+    # Non-floats are assigned unchanged, so types that only support __index__
+    # keep working.
+    nanos = 0
+    if isinstance(seconds, float):
+      seconds, nanos = _SplitIntoSecondsAndNanos(seconds, 1)
+    _CheckTimestampValid(seconds, nanos)
     self.seconds = seconds
-    self.nanos = 0
+    self.nanos = nanos
 
   def ToDatetime(self, tzinfo=None):
     """Converts Timestamp to a datetime.
@@ -420,27 +423,29 @@ class Duration(object):
   def FromNanoseconds(self, nanos):
     """Converts nanoseconds to Duration."""
     self._NormalizeDuration(
-        nanos // _NANOS_PER_SECOND, nanos % _NANOS_PER_SECOND
+        *_SplitIntoSecondsAndNanos(nanos, _NANOS_PER_SECOND)
     )
 
   def FromMicroseconds(self, micros):
     """Converts microseconds to Duration."""
     self._NormalizeDuration(
-        micros // _MICROS_PER_SECOND,
-        (micros % _MICROS_PER_SECOND) * _NANOS_PER_MICROSECOND,
+        *_SplitIntoSecondsAndNanos(micros, _MICROS_PER_SECOND)
     )
 
   def FromMilliseconds(self, millis):
     """Converts milliseconds to Duration."""
     self._NormalizeDuration(
-        millis // _MILLIS_PER_SECOND,
-        (millis % _MILLIS_PER_SECOND) * _NANOS_PER_MILLISECOND,
+        *_SplitIntoSecondsAndNanos(millis, _MILLIS_PER_SECOND)
     )
 
   def FromSeconds(self, seconds):
     """Converts seconds to Duration."""
-    self.seconds = seconds
-    self.nanos = 0
+    # Non-floats are assigned unchanged; see Timestamp.FromSeconds.
+    if isinstance(seconds, float):
+      self._NormalizeDuration(*_SplitIntoSecondsAndNanos(seconds, 1))
+    else:
+      self.seconds = seconds
+      self.nanos = 0
 
   def ToTimedelta(self) -> datetime.timedelta:
     """Converts Duration to timedelta."""
@@ -510,6 +515,28 @@ def _CheckDurationValid(seconds, nanos):
     raise ValueError('Duration is not valid: Sign mismatch.')
 
 
+def _SplitIntoSecondsAndNanos(value, units_per_second):
+  """Splits a count of time units into whole seconds and nanos in [0, 1e9).
+
+  A float is rounded to the nearest nanosecond, ties to even; NaN or infinity
+  raises ValueError. units_per_second must divide 1e9.
+  """
+  nanos_per_unit = _NANOS_PER_SECOND // units_per_second
+  if not isinstance(value, float):
+    return (
+        value // units_per_second,
+        (value % units_per_second) * nanos_per_unit,
+    )
+  if not math.isfinite(value):
+    raise ValueError('Time value must be finite, got {0}.'.format(value))
+  seconds, remainder = divmod(value, units_per_second)
+  nanos = round(remainder * nanos_per_unit)
+  if nanos == _NANOS_PER_SECOND:
+    seconds += 1
+    nanos = 0
+  return int(seconds), nanos
+
+
 def _RoundTowardZero(value, divider):
   """Truncates the remainder part after division."""
   # For some languages, the sign of the remainder is implementation
@@ -525,7 +552,19 @@ def _RoundTowardZero(value, divider):
     return result
 
 
-def _SetStructValue(struct_value, value):
+_STRUCT_MAX_RECURSION_DEPTH = 100
+
+
+def _CheckStructDepth(depth):
+  if depth > _STRUCT_MAX_RECURSION_DEPTH:
+    raise ValueError(
+        'Struct/ListValue nesting exceeds max recursion depth of %d'
+        % _STRUCT_MAX_RECURSION_DEPTH
+    )
+
+
+def _SetStructValue(struct_value, value, depth=1):
+  """Sets a protobuf Value message from a Python value up to max depth."""
   if value is None:
     struct_value.null_value = 0
   elif isinstance(value, bool):
@@ -537,13 +576,60 @@ def _SetStructValue(struct_value, value):
   elif isinstance(value, (int, float)):
     struct_value.number_value = value
   elif isinstance(value, (dict, Struct)):
+    _CheckStructDepth(depth + 1)
     struct_value.struct_value.Clear()
-    struct_value.struct_value.update(value)
+    _UpdateStruct(struct_value.struct_value, value, depth + 1)
   elif isinstance(value, (list, tuple, ListValue)):
+    _CheckStructDepth(depth + 1)
     struct_value.list_value.Clear()
-    struct_value.list_value.extend(value)
+    _ExtendListValue(struct_value.list_value, value, depth + 1)
   else:
     raise ValueError('Unexpected type')
+
+
+def _UpdateStruct(struct, dictionary, depth=1):
+  for key, value in dictionary.items():
+    _SetStructValue(struct.fields[key], value, depth)
+
+
+def _ExtendListValue(list_value, elem_seq, depth=1):
+  for value in elem_seq:
+    _SetStructValue(list_value.values.add(), value, depth)
+
+
+def _CompareStructValue(value, other_value, depth):
+  if isinstance(other_value, dict):
+    return isinstance(value, Struct) and _CompareStruct(
+        value, other_value, depth + 1
+    )
+  if isinstance(other_value, list):
+    return isinstance(value, ListValue) and _CompareListValue(
+        value, other_value, depth + 1
+    )
+  return value == other_value
+
+
+def _CompareStruct(struct, other, depth=1):
+  _CheckStructDepth(depth)
+  if len(struct) != len(other):
+    return False
+  for key, value in struct.items():
+    if key not in other:
+      return False
+    if not _CompareStructValue(value, other[key], depth):
+      return False
+  return True
+
+
+def _CompareListValue(list_value, other, depth=1):
+  _CheckStructDepth(depth)
+  size = len(list_value)
+  if size != len(other):
+    return False
+  for i in range(size):
+    if not _CompareStructValue(list_value[i], other[i], depth):
+      return False
+  return True
 
 
 def _GetStructValue(struct_value):
@@ -589,18 +675,7 @@ class Struct(object):
     self.update(dictionary)
 
   def _internal_compare(self, other):
-    size = len(self)
-    if size != len(other):
-      return False
-    for key, value in self.items():
-      if key not in other:
-        return False
-      if isinstance(other[key], (dict, list)):
-        if not value._internal_compare(other[key]):
-          return False
-      elif value != other[key]:
-        return False
-    return True
+    return _CompareStruct(self, other)
 
   def keys(self):  # pylint: disable=invalid-name
     return self.fields.keys()
@@ -626,8 +701,7 @@ class Struct(object):
     return self.fields[key].struct_value
 
   def update(self, dictionary):  # pylint: disable=invalid-name
-    for key, value in dictionary.items():
-      _SetStructValue(self.fields[key], value)
+    _UpdateStruct(self, dictionary)
 
 
 collections.abc.MutableMapping.register(Struct)
@@ -645,8 +719,7 @@ class ListValue(object):
     _SetStructValue(self.values.add(), value)
 
   def extend(self, elem_seq):
-    for value in elem_seq:
-      self.append(value)
+    _ExtendListValue(self, elem_seq)
 
   def __getitem__(self, index):
     """Retrieves item by the specified index."""
@@ -663,16 +736,7 @@ class ListValue(object):
     self.extend(elem_seq)
 
   def _internal_compare(self, other):
-    size = len(self)
-    if size != len(other):
-      return False
-    for i in range(size):
-      if isinstance(other[i], (dict, list)):
-        if not self[i]._internal_compare(other[i]):
-          return False
-      elif self[i] != other[i]:
-        return False
-    return True
+    return _CompareListValue(self, other)
 
   def items(self):
     for i in range(len(self)):
@@ -704,4 +768,4 @@ WKTBASES = {
     'google.protobuf.Struct': Struct,
     'google.protobuf.Timestamp': Timestamp,
 }
-# LINT.ThenChange(//depot/google.protobuf/compiler/python/pyi_generator.cc:wktbases)
+# LINT.ThenChange(src/google/protobuf/compiler/python/pyi_generator.cc:wktbases)

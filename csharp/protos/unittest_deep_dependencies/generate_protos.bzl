@@ -1,9 +1,18 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 """
 Macro to generate exponential dependency proto structure for both cached and notcached variants.
 Generates proto files into separate subdirectories without duplication.
 """
 
 load("//bazel:proto_library.bzl", "proto_library")
+
+_STRIP_IMPORT_PREFIX = "/csharp/protos/unittest_deep_dependencies"
 
 def _pad(n):
     """Zero-pad a number to 2 digits."""
@@ -57,7 +66,7 @@ def _generate_variant(variant, width, depth, package):
     proto_library(
         name = variant + "_file_00_00_proto",
         srcs = [":" + package + "/file_00_00.proto"],
-        strip_import_prefix = "/third_party/protobuf/csharp/protos/unittest_deep_dependencies",
+        strip_import_prefix = _STRIP_IMPORT_PREFIX,
     )
 
     # Level 1: WIDTH proto_library targets
@@ -66,8 +75,9 @@ def _generate_variant(variant, width, depth, package):
         proto_library(
             name = variant + "_file_01_" + i_pad + "_proto",
             srcs = [":" + package + "/file_01_" + i_pad + ".proto"],
-            strip_import_prefix = "/third_party/protobuf/csharp/protos/unittest_deep_dependencies",
+            strip_import_prefix = _STRIP_IMPORT_PREFIX,
             deps = [":" + variant + "_file_00_00_proto"],
+            exports = [":" + variant + "_file_00_00_proto"],
         )
 
     # Levels 2 through DEPTH
@@ -86,16 +96,18 @@ def _generate_variant(variant, width, depth, package):
             proto_library(
                 name = variant + "_file_" + level_pad + "_" + idx_pad + "_proto",
                 srcs = [":" + package + "/file_" + level_pad + "_" + idx_pad + ".proto"],
-                strip_import_prefix = "/third_party/protobuf/csharp/protos/unittest_deep_dependencies",
+                strip_import_prefix = _STRIP_IMPORT_PREFIX,
                 deps = deps,
+                exports = deps,
             )
 
     # Entry point proto_library
     proto_library(
         name = variant + "_entry_proto",
         srcs = [":" + package + "/file_entry.proto"],
-        strip_import_prefix = "/third_party/protobuf/csharp/protos/unittest_deep_dependencies",
+        strip_import_prefix = _STRIP_IMPORT_PREFIX,
         deps = [":" + variant + "_file_" + _pad(depth) + "_00_proto"],
+        exports = [":" + variant + "_file_" + _pad(depth) + "_00_proto"],
     )
 
     # Generate C# source code (.pb.cs) from these generated .proto files
@@ -139,7 +151,7 @@ syntax = "proto3";
 
 package %s;
 
-import "%s/file_00_00.proto";
+import public "%s/file_00_00.proto";
 
 message Level01Message%s {
   Level00Message field = 1;
@@ -166,7 +178,7 @@ syntax = "proto3";
 
 package %s;
 
-import "%s/file_00_00.proto";
+import public "%s/file_00_00.proto";
 EOFPROTO
 """ % (package, i_pad, package, package))
 
@@ -181,7 +193,7 @@ EOFPROTO
 
             import_lines = []
             for prev_idx in range(width):
-                import_lines.append('import "%s/file_%s_%s.proto";' % (package, level_prev_pad, _pad(prev_idx)))
+                import_lines.append('import public "%s/file_%s_%s.proto";' % (package, level_prev_pad, _pad(prev_idx)))
             imports_str = "\n".join(import_lines)
 
             cmd_parts.append("""
@@ -206,7 +218,7 @@ syntax = "proto3";
 
 package %s;
 
-import "%s/file_%s_00.proto";
+import public "%s/file_%s_00.proto";
 
 message %s {
   string test_field = 1;
@@ -244,13 +256,13 @@ def _generate_csharp_sources(name, variant, all_files):
         srcs = [":" + f for f in all_files],
         outs = csharp_outputs,
         cmd = (
-            "$(location //net/proto2/compiler/public:protocol_compiler) " +
+            "$(location //:protoc) " +
             "--csharp_out=$(RULEDIR)/" + variant + "_cs " +
             "--csharp_opt=file_extension=.pb.cs " +
             "--csharp_opt=base_namespace=" + base_namespace + " " +
             "-I$$(dirname $$(dirname $(location :" + all_files[0] + "))) " +
             "$(SRCS)"
         ),
-        tools = ["//net/proto2/compiler/public:protocol_compiler"],
+        tools = ["//:protoc"],
         visibility = ["//src/google/protobuf/csharp:__subpackages__"],
     )

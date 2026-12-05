@@ -84,46 +84,121 @@ struct upb_MessageDef {
   google_protobuf_SymbolVisibility visibility;
 };
 
+static bool has_wkt_field(const upb_MessageDef* m, uint32_t num,
+                          upb_Label label, upb_FieldType type) {
+  const upb_FieldDef* f = upb_MessageDef_FindFieldByNumber(m, num);
+  return f != NULL && upb_FieldDef_Label(f) == label &&
+         upb_FieldDef_Type(f) == type;
+}
+
+static bool has_wkt_submsg(const upb_FieldDef* f, const char* full_name) {
+  if (upb_FieldDef_Type(f) != kUpb_FieldType_Message) return false;
+  const upb_MessageDef* sub = upb_FieldDef_MessageSubDef(f);
+  return sub->containing_type == NULL && !upb_MessageDef_IsMapEntry(sub) &&
+         strcmp(sub->full_name, full_name) == 0;
+}
+
+static bool check_wkt1(const upb_MessageDef* m, upb_Label label,
+                       upb_FieldType type) {
+  return m->field_count == 1 && m->real_oneof_count == 0 &&
+         has_wkt_field(m, 1, label, type);
+}
+
+static bool check_wkt2(const upb_MessageDef* m, upb_FieldType t1,
+                       upb_FieldType t2) {
+  return m->field_count == 2 && m->real_oneof_count == 0 &&
+         has_wkt_field(m, 1, kUpb_Label_Optional, t1) &&
+         has_wkt_field(m, 2, kUpb_Label_Optional, t2);
+}
+
 static void assign_msg_wellknowntype(upb_MessageDef* m) {
-  const char* name = m->full_name;
-  if (name == NULL) {
-    m->well_known_type = kUpb_WellKnown_Unspecified;
+  m->well_known_type = kUpb_WellKnown_Unspecified;
+  if (m->full_name == NULL || m->containing_type != NULL ||
+      upb_MessageDef_IsMapEntry(m)) {
     return;
   }
-  if (!strcmp(name, "google.protobuf.Any")) {
-    m->well_known_type = kUpb_WellKnown_Any;
-  } else if (!strcmp(name, "google.protobuf.FieldMask")) {
-    m->well_known_type = kUpb_WellKnown_FieldMask;
-  } else if (!strcmp(name, "google.protobuf.Duration")) {
-    m->well_known_type = kUpb_WellKnown_Duration;
-  } else if (!strcmp(name, "google.protobuf.Timestamp")) {
-    m->well_known_type = kUpb_WellKnown_Timestamp;
-  } else if (!strcmp(name, "google.protobuf.DoubleValue")) {
-    m->well_known_type = kUpb_WellKnown_DoubleValue;
-  } else if (!strcmp(name, "google.protobuf.FloatValue")) {
-    m->well_known_type = kUpb_WellKnown_FloatValue;
-  } else if (!strcmp(name, "google.protobuf.Int64Value")) {
-    m->well_known_type = kUpb_WellKnown_Int64Value;
-  } else if (!strcmp(name, "google.protobuf.UInt64Value")) {
-    m->well_known_type = kUpb_WellKnown_UInt64Value;
-  } else if (!strcmp(name, "google.protobuf.Int32Value")) {
-    m->well_known_type = kUpb_WellKnown_Int32Value;
-  } else if (!strcmp(name, "google.protobuf.UInt32Value")) {
-    m->well_known_type = kUpb_WellKnown_UInt32Value;
-  } else if (!strcmp(name, "google.protobuf.BoolValue")) {
-    m->well_known_type = kUpb_WellKnown_BoolValue;
-  } else if (!strcmp(name, "google.protobuf.StringValue")) {
-    m->well_known_type = kUpb_WellKnown_StringValue;
-  } else if (!strcmp(name, "google.protobuf.BytesValue")) {
-    m->well_known_type = kUpb_WellKnown_BytesValue;
-  } else if (!strcmp(name, "google.protobuf.Value")) {
-    m->well_known_type = kUpb_WellKnown_Value;
-  } else if (!strcmp(name, "google.protobuf.ListValue")) {
-    m->well_known_type = kUpb_WellKnown_ListValue;
-  } else if (!strcmp(name, "google.protobuf.Struct")) {
-    m->well_known_type = kUpb_WellKnown_Struct;
+  static const char kPrefix[] = "google.protobuf.";
+  if (strncmp(m->full_name, kPrefix, sizeof(kPrefix) - 1) != 0) return;
+  const char* name = m->full_name + (sizeof(kPrefix) - 1);
+
+  if (!strcmp(name, "Any")) {
+    if (check_wkt2(m, kUpb_FieldType_String, kUpb_FieldType_Bytes)) {
+      m->well_known_type = kUpb_WellKnown_Any;
+    }
+  } else if (!strcmp(name, "FieldMask")) {
+    if (check_wkt1(m, kUpb_Label_Repeated, kUpb_FieldType_String)) {
+      m->well_known_type = kUpb_WellKnown_FieldMask;
+    }
+  } else if (!strcmp(name, "Duration")) {
+    if (check_wkt2(m, kUpb_FieldType_Int64, kUpb_FieldType_Int32)) {
+      m->well_known_type = kUpb_WellKnown_Duration;
+    }
+  } else if (!strcmp(name, "Timestamp")) {
+    if (check_wkt2(m, kUpb_FieldType_Int64, kUpb_FieldType_Int32)) {
+      m->well_known_type = kUpb_WellKnown_Timestamp;
+    }
+  } else if (!strcmp(name, "ListValue")) {
+    if (check_wkt1(m, kUpb_Label_Repeated, kUpb_FieldType_Message) &&
+        has_wkt_submsg(upb_MessageDef_Field(m, 0), "google.protobuf.Value")) {
+      m->well_known_type = kUpb_WellKnown_ListValue;
+    }
+  } else if (!strcmp(name, "Struct")) {
+    const upb_FieldDef* f = upb_MessageDef_FindFieldByNumber(m, 1);
+    if (m->field_count == 1 && m->real_oneof_count == 0 && f != NULL &&
+        upb_FieldDef_IsMap(f) &&
+        upb_FieldDef_Type(f) == kUpb_FieldType_Message &&
+        strcmp(upb_FieldDef_Name(f), "fields") == 0) {
+      const upb_MessageDef* entry = upb_FieldDef_MessageSubDef(f);
+      if (entry->containing_type == m &&
+          upb_FieldDef_Type(upb_MessageDef_Field(entry, 0)) ==
+              kUpb_FieldType_String &&
+          has_wkt_submsg(upb_MessageDef_Field(entry, 1),
+                         "google.protobuf.Value")) {
+        m->well_known_type = kUpb_WellKnown_Struct;
+      }
+    }
+  } else if (!strcmp(name, "Value")) {
+    static const upb_FieldType kTypes[6] = {
+        kUpb_FieldType_Enum, kUpb_FieldType_Double,  kUpb_FieldType_String,
+        kUpb_FieldType_Bool, kUpb_FieldType_Message, kUpb_FieldType_Message,
+    };
+    if (m->field_count == 6 && m->oneof_count == 1 &&
+        m->real_oneof_count == 1 &&
+        upb_OneofDef_FieldCount(upb_MessageDef_Oneof(m, 0)) == 6) {
+      for (int i = 0; i < 6; i++) {
+        if (!has_wkt_field(m, i + 1, kUpb_Label_Optional, kTypes[i])) return;
+      }
+      if (has_wkt_submsg(upb_MessageDef_FindFieldByNumber(m, 5),
+                         "google.protobuf.Struct") &&
+          has_wkt_submsg(upb_MessageDef_FindFieldByNumber(m, 6),
+                         "google.protobuf.ListValue")) {
+        m->well_known_type = kUpb_WellKnown_Value;
+      }
+    }
   } else {
-    m->well_known_type = kUpb_WellKnown_Unspecified;
+    static const struct {
+      const char* name;
+      upb_FieldType type;
+      upb_WellKnown wkt;
+    } kWrappers[] = {
+        {"DoubleValue", kUpb_FieldType_Double, kUpb_WellKnown_DoubleValue},
+        {"FloatValue", kUpb_FieldType_Float, kUpb_WellKnown_FloatValue},
+        {"Int64Value", kUpb_FieldType_Int64, kUpb_WellKnown_Int64Value},
+        {"UInt64Value", kUpb_FieldType_UInt64, kUpb_WellKnown_UInt64Value},
+        {"Int32Value", kUpb_FieldType_Int32, kUpb_WellKnown_Int32Value},
+        {"UInt32Value", kUpb_FieldType_UInt32, kUpb_WellKnown_UInt32Value},
+        {"BoolValue", kUpb_FieldType_Bool, kUpb_WellKnown_BoolValue},
+        {"StringValue", kUpb_FieldType_String, kUpb_WellKnown_StringValue},
+        {"BytesValue", kUpb_FieldType_Bytes, kUpb_WellKnown_BytesValue},
+    };
+    for (size_t i = 0; i < sizeof(kWrappers) / sizeof(kWrappers[0]); i++) {
+      if (!strcmp(name, kWrappers[i].name)) {
+        if (check_wkt1(m, kUpb_Label_Optional, kWrappers[i].type)) {
+          m->well_known_type = kWrappers[i].wkt;
+        }
+        return;
+      }
+    }
   }
 }
 
@@ -369,10 +444,85 @@ static upb_MiniTable* _upb_MessageDef_MakeMiniTable(upb_DefBuilder* ctx,
   return ret;
 }
 
+static bool is_valid_map_key_type(upb_FieldType type) {
+  switch (type) {
+    case kUpb_FieldType_Double:
+    case kUpb_FieldType_Float:
+    case kUpb_FieldType_Group:
+    case kUpb_FieldType_Message:
+    case kUpb_FieldType_Bytes:
+    case kUpb_FieldType_Enum:
+      return false;
+    default:
+      return true;
+  }
+}
+
+static void validate_map_entry(upb_DefBuilder* ctx, const upb_MessageDef* m) {
+  if (m->nested_ext_count != 0 || m->ext_range_count != 0 ||
+      m->nested_msg_count != 0 || m->nested_enum_count != 0 ||
+      m->oneof_count != 0) {
+    _upb_DefBuilder_Errf(ctx,
+                         "map entry (%s) cannot contain extensions, extension "
+                         "ranges, nested types, or oneofs",
+                         m->full_name);
+  }
+
+  if (m->field_count != 2) {
+    _upb_DefBuilder_Errf(ctx, "map entry (%s) must have exactly 2 fields",
+                         m->full_name);
+  }
+
+  const upb_FieldDef* key = upb_MessageDef_Field(m, 0);
+  if (upb_FieldDef_Label(key) != kUpb_Label_Optional ||
+      upb_FieldDef_Number(key) != kUpb_MapEntry_KeyFieldNumber ||
+      strcmp(upb_FieldDef_Name(key), "key") != 0) {
+    _upb_DefBuilder_Errf(ctx,
+                         "map entry (%s) first field must be optional key = 1",
+                         m->full_name);
+  }
+
+  const upb_FieldDef* val = upb_MessageDef_Field(m, 1);
+  if (upb_FieldDef_Label(val) != kUpb_Label_Optional ||
+      upb_FieldDef_Number(val) != kUpb_MapEntry_ValueFieldNumber ||
+      strcmp(upb_FieldDef_Name(val), "value") != 0) {
+    _upb_DefBuilder_Errf(
+        ctx, "map entry (%s) second field must be optional value = 2",
+        m->full_name);
+  }
+
+  if (!is_valid_map_key_type(upb_FieldDef_Type(key))) {
+    _upb_DefBuilder_Errf(ctx, "invalid key type for map entry (%s)",
+                         m->full_name);
+  }
+
+  const upb_FieldType val_type = upb_FieldDef_Type(val);
+  if (val_type == kUpb_FieldType_Group) {
+    _upb_DefBuilder_Errf(ctx, "map entry (%s) value cannot be a group",
+                         m->full_name);
+  } else if (val_type == kUpb_FieldType_Message) {
+    if (upb_MessageDef_IsMapEntry(upb_FieldDef_MessageSubDef(val))) {
+      _upb_DefBuilder_Errf(ctx,
+                           "map entry (%s) value cannot be another map entry",
+                           m->full_name);
+    }
+  } else if (val_type == kUpb_FieldType_Enum) {
+    if (upb_EnumDef_Default(upb_FieldDef_EnumSubDef(val)) != 0) {
+      _upb_DefBuilder_Errf(
+          ctx, "enum value in map entry (%s) must define 0 as the first value",
+          m->full_name);
+    }
+  }
+}
+
 void _upb_MessageDef_Resolve(upb_DefBuilder* ctx, upb_MessageDef* m) {
   for (int i = 0; i < m->field_count; i++) {
     upb_FieldDef* f = (upb_FieldDef*)upb_MessageDef_Field(m, i);
     _upb_FieldDef_Resolve(ctx, m->full_name, f);
+  }
+
+  if (upb_MessageDef_IsMapEntry(m)) {
+    validate_map_entry(ctx, m);
   }
 
   m->in_message_set = false;
@@ -392,6 +542,8 @@ void _upb_MessageDef_Resolve(upb_DefBuilder* ctx, upb_MessageDef* m) {
     upb_MessageDef* n = (upb_MessageDef*)upb_MessageDef_NestedMessage(m, i);
     _upb_MessageDef_Resolve(ctx, n);
   }
+
+  assign_msg_wellknowntype(m);
 }
 
 void _upb_MessageDef_InsertField(upb_DefBuilder* ctx, upb_MessageDef* m,
@@ -406,10 +558,7 @@ void _upb_MessageDef_InsertField(upb_DefBuilder* ctx, upb_MessageDef* m,
   const char* shortname = upb_FieldDef_Name(f);
   const size_t shortnamelen = strlen(shortname);
 
-  upb_value v = upb_value_constptr(f);
-
-  upb_value existing_v;
-  if (upb_strtable_lookup(&m->ntof, shortname, &existing_v)) {
+  if (upb_strtable_lookup(&m->ntof, shortname, NULL)) {
     _upb_DefBuilder_Errf(ctx, "duplicate field name (%s)", shortname);
   }
 
@@ -424,13 +573,13 @@ void _upb_MessageDef_InsertField(upb_DefBuilder* ctx, upb_MessageDef* m,
   if (!skip_json_conflicts && strcmp(shortname, json_name) != 0 &&
       google_protobuf_FeatureSet_json_format(m->resolved_features) ==
           google_protobuf_FeatureSet_ALLOW &&
-      upb_strtable_lookup(&m->ntof, json_name, &v)) {
+      upb_strtable_lookup(&m->ntof, json_name, NULL)) {
     _upb_DefBuilder_Errf(
         ctx, "duplicate json_name for (%s) with original field name (%s)",
         shortname, json_name);
   }
 
-  if (upb_strtable_lookup(&m->jtof, json_name, &v)) {
+  if (upb_strtable_lookup(&m->jtof, json_name, NULL)) {
     if (!skip_json_conflicts) {
       _upb_DefBuilder_Errf(ctx, "duplicate json_name (%s)", json_name);
     }
@@ -445,7 +594,8 @@ void _upb_MessageDef_InsertField(upb_DefBuilder* ctx, upb_MessageDef* m,
     _upb_DefBuilder_Errf(ctx, "duplicate field number (%u)", field_number);
   }
 
-  ok = upb_inttable_insert(&m->itof, field_number, v, ctx->arena);
+  ok = upb_inttable_insert(&m->itof, field_number, upb_value_constptr(f),
+                           ctx->arena);
   if (!ok) _upb_DefBuilder_OomErr(ctx);
 }
 
@@ -512,10 +662,13 @@ void _upb_MessageDef_LinkMiniTable(upb_DefBuilder* ctx,
     UPB_ASSERT(layout_index < upb_MiniTable_FieldCount(m->layout));
     const upb_MiniTableField* mt_f =
         &m->layout->UPB_PRIVATE(fields)[layout_index];
+    UPB_ASSERT(upb_FieldDef_Number(f) == upb_MiniTableField_Number(mt_f));
     UPB_ASSERT(upb_FieldDef_Type(f) == upb_MiniTableField_Type(mt_f));
     UPB_ASSERT(upb_FieldDef_CType(f) == upb_MiniTableField_CType(mt_f));
     UPB_ASSERT(upb_FieldDef_HasPresence(f) ==
                upb_MiniTableField_HasPresence(mt_f));
+    UPB_ASSERT((upb_FieldDef_RealContainingOneof(f) != NULL) ==
+               upb_MiniTableField_IsInOneof(mt_f));
   }
 #endif
 }
@@ -744,7 +897,7 @@ static void create_msgdef(upb_DefBuilder* ctx, const char* prefix,
   const size_t synthetic_count = _upb_OneofDefs_Finalize(ctx, m);
   m->real_oneof_count = m->oneof_count - synthetic_count;
 
-  assign_msg_wellknowntype(m);
+  m->well_known_type = kUpb_WellKnown_Unspecified;
 
   const google_protobuf_EnumDescriptorProto* const* enums =
       google_protobuf_DescriptorProto_enum_type(msg_proto, &n_enum);

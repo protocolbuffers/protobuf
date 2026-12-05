@@ -10,6 +10,9 @@
 #include <Zend/zend_interfaces.h>
 #include <php.h>
 
+// This is not self-contained: it must be after other Zend includes.
+#include <Zend/zend_exceptions.h>
+
 #include "arena.h"
 #include "array.h"
 #include "convert.h"
@@ -188,6 +191,11 @@ void Descriptors_Add(zend_object* desc) {
   zend_hash_next_index_insert(&PROTOBUF_G(descriptors), &zv);
 }
 
+void* OutOfMemory(void) {
+  zend_throw_exception_ex(NULL, 0, "Out of memory");
+  return NULL;
+}
+
 void ObjCache_Add(const void* upb_obj, zend_object* php_obj) {
   zend_ulong k = (zend_ulong)upb_obj;
   zend_hash_index_add_ptr(&PROTOBUF_G(object_cache), k, php_obj);
@@ -220,22 +228,25 @@ bool ObjCache_Get(const void* upb_obj, zval* val) {
 
 void NameMap_AddMessage(const upb_MessageDef* m) {
   for (int i = 0; i < 2; ++i) {
-    char* k = GetPhpClassname(upb_MessageDef_File(m),
-                              upb_MessageDef_FullName(m), (bool)i);
-    zend_hash_str_add_ptr(&PROTOBUF_G(name_msg_cache), k, strlen(k), (void*)m);
-    if (!IsPreviouslyUnreservedClassName(k)) {
-      free(k);
+    zend_string* k = GetPhpClassname(upb_MessageDef_File(m),
+                                     upb_MessageDef_FullName(m), (bool)i);
+    zend_hash_str_add_ptr(&PROTOBUF_G(name_msg_cache), ZSTR_VAL(k), ZSTR_LEN(k),
+                          (void*)m);
+    bool is_previously_unreserved =
+        IsPreviouslyUnreservedClassName(ZSTR_VAL(k));
+    zend_string_release(k);
+    if (!is_previously_unreserved) {
       return;
     }
-    free(k);
   }
 }
 
 void NameMap_AddEnum(const upb_EnumDef* e) {
-  char* k =
+  zend_string* k =
       GetPhpClassname(upb_EnumDef_File(e), upb_EnumDef_FullName(e), false);
-  zend_hash_str_add_ptr(&PROTOBUF_G(name_enum_cache), k, strlen(k), (void*)e);
-  free(k);
+  zend_hash_str_add_ptr(&PROTOBUF_G(name_enum_cache), ZSTR_VAL(k), ZSTR_LEN(k),
+                        (void*)e);
+  zend_string_release(k);
 }
 
 const upb_MessageDef* NameMap_GetMessage(zend_class_entry* ce) {
@@ -274,7 +285,33 @@ void NameMap_ExitConstructor(zend_class_entry* ce) {
 // Module init.
 // -----------------------------------------------------------------------------
 
-zend_function_entry protobuf_functions[] = {ZEND_FE_END};
+PHP_FUNCTION(allocation_count_is_available) {
+  RETURN_BOOL(upb_AllocationCount_IsAvailable());
+}
+
+PHP_FUNCTION(allocation_count_get) {
+  RETURN_LONG((zend_long)upb_AllocationCount_Get());
+}
+
+PHP_FUNCTION(allocation_count_reset) { upb_AllocationCount_Reset(); }
+
+PHP_FUNCTION(allocation_count_fail_on) {
+  zend_long n;
+  if (zend_parse_parameters(ZEND_NUM_ARGS(), "l", &n) == FAILURE) {
+    return;
+  }
+  upb_AllocationCount_FailOn((size_t)n);
+}
+
+zend_function_entry protobuf_functions[] = {
+    ZEND_NS_FE("Google\\Protobuf\\Internal", allocation_count_is_available,
+               arginfo_void)
+    ZEND_NS_FE("Google\\Protobuf\\Internal", allocation_count_get, arginfo_void)
+    ZEND_NS_FE("Google\\Protobuf\\Internal", allocation_count_reset,
+               arginfo_void)
+    ZEND_NS_FE("Google\\Protobuf\\Internal", allocation_count_fail_on,
+               arginfo_setter)
+    ZEND_FE_END};
 
 static const zend_module_dep protobuf_deps[] = {ZEND_MOD_OPTIONAL("date")
                                                     ZEND_MOD_END};

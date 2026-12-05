@@ -11,6 +11,7 @@
 #include "google/protobuf/pyext/extension_dict.h"
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -19,6 +20,7 @@
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/message.h"
+#include "google/protobuf/pyext/container_base.h"
 #include "google/protobuf/pyext/descriptor.h"
 #include "google/protobuf/pyext/descriptor_pool.h"
 #include "google/protobuf/pyext/message.h"
@@ -44,15 +46,16 @@ namespace extension_dict {
 static Py_ssize_t len(ExtensionDict* self) {
   Py_ssize_t size = 0;
   std::vector<const FieldDescriptor*> fields;
-  self->parent->message->GetReflection()->ListFields(*self->parent->message,
-                                                     &fields);
+  self->parent->DeprecatedUnguardedMessage()->GetReflection()->ListFields(
+      *self->parent->DeprecatedUnguardedMessage(), &fields);
 
   for (size_t i = 0; i < fields.size(); ++i) {
     if (fields[i]->is_extension()) {
       // When using the default descriptor pool, avoid exposing extensions that
       // happened to be linked in from C++ but not imported via Python.  This is
       // for consistency with the pure Python implementation.
-      if (fields[i]->file()->pool() == GetDefaultDescriptorPool()->pool &&
+      if (fields[i]->file()->pool() ==
+              GetDefaultDescriptorPool()->pool->get() &&
           fields[i]->message_type() != nullptr &&
           message_factory::GetMessageClass(
               cmessage::GetFactoryForMessage(self->parent),
@@ -92,8 +95,8 @@ PyObject* GetIter(PyObject* _self) {
   // std::vector<...> fields will be called.
   new (iter) ExtensionIterator;
 
-  self->parent->message->GetReflection()->ListFields(*self->parent->message,
-                                                     &iter->fields);
+  self->parent->DeprecatedUnguardedMessage()->GetReflection()->ListFields(
+      *self->parent->DeprecatedUnguardedMessage(), &iter->fields);
   iter->index = 0;
   Py_INCREF(self);
   iter->extension_dict = self;
@@ -115,13 +118,14 @@ PyObject* subscript(ExtensionDict* self, PyObject* key) {
   if (descriptor == nullptr) {
     return nullptr;
   }
-  if (!CheckFieldBelongsToMessage(descriptor, self->parent->message)) {
+  if (!CheckFieldBelongsToMessage(descriptor, self->parent)) {
     return nullptr;
   }
 
   if (!descriptor->is_repeated() &&
       descriptor->cpp_type() != FieldDescriptor::CPPTYPE_MESSAGE) {
-    return cmessage::InternalGetScalar(self->parent->message, descriptor);
+    return cmessage::InternalGetScalar(
+        self->parent->DeprecatedUnguardedMessage(), descriptor);
   }
 
   CMessage::CompositeFieldsMap* parent_fields =
@@ -133,8 +137,7 @@ PyObject* subscript(ExtensionDict* self, PyObject* key) {
   if (!descriptor->is_repeated() &&
       descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
     // TODO: consider building the class on the fly!
-    ContainerBase* sub_message =
-        cmessage::InternalGetSubMessage(self->parent, descriptor);
+    ContainerBase* sub_message = self->parent->GetSubMessage(descriptor);
     if (sub_message == nullptr) {
       return nullptr;
     }
@@ -191,7 +194,7 @@ int ass_subscript(ExtensionDict* self, PyObject* key, PyObject* value) {
   if (descriptor == nullptr) {
     return -1;
   }
-  if (!CheckFieldBelongsToMessage(descriptor, self->parent->message)) {
+  if (!CheckFieldBelongsToMessage(descriptor, self->parent)) {
     return -1;
   }
 
@@ -238,11 +241,13 @@ PyObject* _FindExtensionByName(ExtensionDict* self, PyObject* arg) {
 
   PyDescriptorPool* pool = cmessage::GetFactoryForMessage(self->parent)->pool;
   const FieldDescriptor* message_extension =
-      pool->pool->FindExtensionByName(absl::string_view(name, name_size));
+      pool->pool->get()->FindExtensionByName(
+          absl::string_view(name, name_size));
   if (message_extension == nullptr) {
     // Is is the name of a message set extension?
     const Descriptor* message_descriptor =
-        pool->pool->FindMessageTypeByName(absl::string_view(name, name_size));
+        pool->pool->get()->FindMessageTypeByName(
+            absl::string_view(name, name_size));
     if (message_descriptor) {
       message_extension = FindMessageSetExtension(message_descriptor);
     }
@@ -255,14 +260,23 @@ PyObject* _FindExtensionByName(ExtensionDict* self, PyObject* arg) {
 }
 
 PyObject* _FindExtensionByNumber(ExtensionDict* self, PyObject* arg) {
-  int64_t number = PyLong_AsLong(arg);
+  // Not PyLong_AsLong(): long is only 32 bits on some platforms (e.g. Windows),
+  // and out-of-range numbers should return None rather than raise.
+  int overflow;
+  int64_t number = PyLong_AsLongLongAndOverflow(arg, &overflow);
   if (number == -1 && PyErr_Occurred()) {
     return nullptr;
   }
+  // No extension can have a number outside the range of int.
+  if (overflow != 0 || number < std::numeric_limits<int>::min() ||
+      number > std::numeric_limits<int>::max()) {
+    Py_RETURN_NONE;
+  }
 
   PyDescriptorPool* pool = cmessage::GetFactoryForMessage(self->parent)->pool;
-  const FieldDescriptor* message_extension = pool->pool->FindExtensionByNumber(
-      self->parent->message->GetDescriptor(), number);
+  const FieldDescriptor* message_extension =
+      pool->pool->get()->FindExtensionByNumber(self->parent->GetDescriptor(),
+                                               static_cast<int>(number));
   if (message_extension == nullptr) {
     Py_RETURN_NONE;
   }
@@ -284,7 +298,7 @@ static int Contains(PyObject* _self, PyObject* key) {
     return -1;
   }
 
-  const Message* message = self->parent->message;
+  const Message* message = self->parent->DeprecatedUnguardedMessage();
   const Reflection* reflection = message->GetReflection();
   if (field_descriptor->is_repeated()) {
     if (reflection->FieldSize(*message, field_descriptor) > 0) {
@@ -416,7 +430,7 @@ PyObject* IterNext(PyObject* _self) {
       // happened to be linked in from C++ but not imported via Python.  This is
       // for consistency with the pure Python implementation.
       if (self->fields[index]->file()->pool() ==
-              GetDefaultDescriptorPool()->pool &&
+              GetDefaultDescriptorPool()->pool->get() &&
           self->fields[index]->message_type() != nullptr &&
           message_factory::GetMessageClass(
               cmessage::GetFactoryForMessage(self->extension_dict->parent),

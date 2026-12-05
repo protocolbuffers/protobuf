@@ -23,6 +23,11 @@
 #include "defs.h"
 #include "ruby-upb.h"
 
+#ifndef HAVE_RB_LEN_T
+typedef long rb_len_t;
+#define NUM2LEN NUM2LONG
+#endif
+
 // These operate on a map field (i.e., a repeated field of submessages whose
 // submessage type is a map-entry msgdef).
 const upb_FieldDef* map_field_key(const upb_FieldDef* field);
@@ -39,6 +44,7 @@ const upb_FieldDef* map_field_value(const upb_FieldDef* field);
 
 VALUE Arena_new();
 upb_Arena* Arena_get(VALUE arena);
+void Arena_raise_oom(void);
 
 // Fuses this arena to another, throwing a Ruby exception if this is not
 // possible.
@@ -68,10 +74,10 @@ VALUE ObjectCache_Get(const void* key);
 struct StringBuilder;
 typedef struct StringBuilder StringBuilder;
 
-StringBuilder* StringBuilder_New();
-void StringBuilder_Free(StringBuilder* b);
+typedef void (*StringBuilder_Callback)(StringBuilder* b, void* arg);
+
+VALUE StringBuilder_BuildRubyString(StringBuilder_Callback cb, void* arg);
 void StringBuilder_Printf(StringBuilder* b, const char* fmt, ...);
-VALUE StringBuilder_ToRubyString(StringBuilder* b);
 
 void StringBuilder_PrintMsgval(StringBuilder* b, upb_MessageValue val,
                                TypeInfo info);

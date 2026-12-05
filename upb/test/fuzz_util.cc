@@ -19,6 +19,7 @@
 #include "upb/mini_table/extension.h"
 #include "upb/mini_table/extension_registry.h"
 #include "upb/mini_table/field.h"
+#include "upb/mini_table/internal/extension.h"
 #include "upb/mini_table/internal/field.h"
 #include "upb/mini_table/message.h"
 #include "upb/mini_table/sub.h"
@@ -38,8 +39,17 @@ class Builder {
 
   const upb_MiniTable* Build(upb_ExtensionRegistry** exts) {
     BuildMessages();
+    if (mini_tables_.size() < input_->mini_descriptors.size()) {
+      return nullptr;
+    }
     BuildEnums();
+    if (enum_tables_.size() < input_->enum_mini_descriptors.size()) {
+      return nullptr;
+    }
     BuildExtensions(exts);
+    if (!input_->extensions.empty() && (!exts || !*exts)) {
+      return nullptr;
+    }
     if (!LinkMessages()) return nullptr;
     return mini_tables_.empty() ? nullptr : mini_tables_.front();
   }
@@ -100,13 +110,11 @@ bool Builder::LinkExtension(upb_MiniTableExtension* ext) {
   upb_MiniTableField* field = &ext->UPB_PRIVATE(field);
   if (upb_MiniTableField_CType(field) == kUpb_CType_Message) {
     auto mt = NextMiniTable();
-    if (!mt) field->UPB_PRIVATE(descriptortype) = kUpb_FieldType_Int32;
-    ext->UPB_PRIVATE(sub) = upb_MiniTableSub_FromMessage(mt);
+    if (!mt || !upb_MiniTableExtension_SetSubMessage(ext, mt)) return false;
   }
   if (upb_MiniTableField_IsClosedEnum(field)) {
     auto et = NextEnumTable();
-    if (!et) return false;
-    ext->UPB_PRIVATE(sub) = upb_MiniTableSub_FromEnum(et);
+    if (!et || !upb_MiniTableExtension_SetSubEnum(ext, et)) return false;
   }
   return true;
 }
@@ -117,18 +125,26 @@ void Builder::BuildExtensions(upb_ExtensionRegistry** exts) {
     *exts = nullptr;
   } else {
     *exts = upb_ExtensionRegistry_New(arena_);
+    if (!*exts) return;
     const char* ptr = input_->extensions.data();
     const char* end = ptr + input_->extensions.size();
     // Iterate through the buffer, building extensions as long as we can.
     while (ptr < end) {
       upb_MiniTableExtension* ext = reinterpret_cast<upb_MiniTableExtension*>(
-          upb_Arena_Malloc(arena_, sizeof(*ext)));
-      upb_MiniTableSub sub;
+          upb_Arena_Malloc(arena_, sizeof(upb_MiniTableExtensionWithSub)));
+      if (!ext) {
+        *exts = nullptr;
+        return;
+      }
+      upb_MiniTableSub sub = upb_MiniTableSub_FromMessage(nullptr);
       const upb_MiniTable* extendee = NextMiniTable();
       if (!extendee) break;
       ptr = upb_MiniTableExtension_Init(ptr, end - ptr, ext, extendee, sub,
                                         status.ptr());
-      if (!ptr) break;
+      if (!ptr) {
+        *exts = nullptr;
+        return;
+      }
       if (!LinkExtension(ext)) continue;
       if (upb_MiniTable_FindFieldByNumber(
               extendee, upb_MiniTableExtension_Number(ext)) != nullptr) {
@@ -137,8 +153,12 @@ void Builder::BuildExtensions(upb_ExtensionRegistry** exts) {
       if (upb_ExtensionRegistry_Lookup(*exts, ext->UPB_PRIVATE(extendee),
                                        upb_MiniTableExtension_Number(ext)))
         continue;
-      upb_ExtensionRegistry_AddArray(
+      auto status = upb_ExtensionRegistry_AddArray(
           *exts, const_cast<const upb_MiniTableExtension**>(&ext), 1);
+      if (status != kUpb_ExtensionRegistryStatus_Ok) {
+        *exts = nullptr;
+        return;
+      }
     }
   }
 }

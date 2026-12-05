@@ -1,3 +1,10 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 # Tests specific to cpp kernel.
 #
 # Only add tests that are cpp kernel specific and it is not possible to make them work for upb (
@@ -48,6 +55,7 @@ rust_cc_proto_library(
 rust_test(
     name = "debug_test",
     srcs = ["debug_test.rs"],
+    edition = "2024",
     deps = [
         ":debug_cpp_rust_proto",
         ":optimize_for_lite_cpp_rust_proto",

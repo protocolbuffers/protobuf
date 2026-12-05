@@ -11,10 +11,12 @@ __author__ = 'jieluo@google.com (Jie Luo)'
 
 import collections.abc as collections_abc
 import datetime
+import fractions
 import unittest
 
 from google.protobuf import json_format
 from google.protobuf import text_format
+from google.protobuf.internal import api_implementation
 from google.protobuf.internal import more_messages_pb2
 from google.protobuf.internal import testing_refleaks
 from google.protobuf.internal import well_known_types
@@ -31,12 +33,14 @@ try:
   # New module in Python 3.9:
   import zoneinfo  # pylint:disable=g-import-not-at-top
 
-  _TZ_JAPAN = zoneinfo.ZoneInfo('Japan')
-  _TZ_PACIFIC = zoneinfo.ZoneInfo('US/Pacific')
+  _TZ_JAPAN = zoneinfo.ZoneInfo('Asia/Tokyo')
+  _TZ_PACIFIC = zoneinfo.ZoneInfo('America/Los_Angeles')
   has_zoneinfo = True
 except ImportError:
-  _TZ_JAPAN = datetime.timezone(datetime.timedelta(hours=9), 'Japan')
-  _TZ_PACIFIC = datetime.timezone(datetime.timedelta(hours=-8), 'US/Pacific')
+  _TZ_JAPAN = datetime.timezone(datetime.timedelta(hours=9), 'Asia/Tokyo')
+  _TZ_PACIFIC = datetime.timezone(
+      datetime.timedelta(hours=-8), 'America/Los_Angeles'
+  )
   has_zoneinfo = False
 
 
@@ -619,6 +623,93 @@ class TimeUtilTest(TimeUtilTestBase):
       123 - msg.optional_duration
 
   @parameterized.named_parameters(
+      ('SecondsWhole', 'FromSeconds', 1.0, 1, 0),
+      ('Seconds', 'FromSeconds', 123.45, 123, 450000000),
+      ('SecondsEpoch', 'FromSeconds', 1700000000.25, 1700000000, 250000000),
+      # 1700000000.1 is stored as 1700000000.09999990463..., and the nanos
+      # are rounded from that exact value.
+      (
+          'SecondsEpochInexact',
+          'FromSeconds',
+          1700000000.1,
+          1700000000,
+          99999905,
+      ),
+      ('SecondsNegative', 'FromSeconds', -1.5, -2, 500000000),
+      ('SecondsCarry', 'FromSeconds', 0.9999999999, 1, 0),
+      # divmod(-1e-20, 1) == (-1.0, 1.0): the remainder equals the divisor.
+      ('SecondsTinyNegativeCarry', 'FromSeconds', -1e-20, 0, 0),
+      ('Milliseconds', 'FromMilliseconds', 1.5, 0, 1500000),
+      ('MicrosecondsNegative', 'FromMicroseconds', -1.5, -1, 999998500),
+      ('NanosecondsRounded', 'FromNanoseconds', 1.4, 0, 1),
+      ('NanosecondsTieToEvenUp', 'FromNanoseconds', 1.5, 0, 2),
+      ('NanosecondsTieToEvenDown', 'FromNanoseconds', 2.5, 0, 2),
+  )
+  def testTimestampFromFloat(self, method, value, seconds, nanos):
+    message = timestamp_pb2.Timestamp()
+    getattr(message, method)(value)
+    self.assertEqual(seconds, message.seconds)
+    self.assertEqual(nanos, message.nanos)
+
+  @parameterized.named_parameters(
+      ('SecondsWhole', 'FromSeconds', 1.0, 1, 0),
+      ('Seconds', 'FromSeconds', 123.45, 123, 450000000),
+      ('SecondsNegative', 'FromSeconds', -1.5, -1, -500000000),
+      ('SecondsNegativeNoCarry', 'FromSeconds', -0.9999999999, -1, 0),
+      ('SecondsCarry', 'FromSeconds', 1.9999999999, 2, 0),
+      ('SecondsNegativeCarry', 'FromSeconds', -1e-10, 0, 0),
+      ('MillisecondsNegative', 'FromMilliseconds', -1.5, 0, -1500000),
+      ('Microseconds', 'FromMicroseconds', 1.5, 0, 1500),
+      ('NanosecondsNegativeRounded', 'FromNanoseconds', -1.6, 0, -2),
+  )
+  def testDurationFromFloat(self, method, value, seconds, nanos):
+    message = duration_pb2.Duration()
+    getattr(message, method)(value)
+    self.assertEqual(seconds, message.seconds)
+    self.assertEqual(nanos, message.nanos)
+
+  @parameterized.product(
+      message_class=[timestamp_pb2.Timestamp, duration_pb2.Duration],
+      method=[
+          'FromSeconds',
+          'FromMilliseconds',
+          'FromMicroseconds',
+          'FromNanoseconds',
+      ],
+      value=[float('nan'), float('inf'), float('-inf')],
+  )
+  def testFromNonFiniteFloat(self, message_class, method, value):
+    message = message_class()
+    with self.assertRaisesRegex(ValueError, 'must be finite'):
+      getattr(message, method)(value)
+
+  @parameterized.parameters(timestamp_pb2.Timestamp, duration_pb2.Duration)
+  def testFromSecondsNonFloatRealNumber(self, message_class):
+    message = message_class()
+    with self.assertRaises(TypeError):
+      message.FromSeconds(fractions.Fraction(3, 2))
+
+  @parameterized.parameters(timestamp_pb2.Timestamp, duration_pb2.Duration)
+  def testFromSecondsIndexOnlyInteger(self, message_class):
+
+    # Converts to int and compares, but has no arithmetic.
+    class IndexOnly:
+
+      def __index__(self):
+        return 5
+
+      def __lt__(self, other):
+        return 5 < other
+
+      def __gt__(self, other):
+        return 5 > other
+
+    message = message_class()
+    message.FromSeconds(IndexOnly())
+    self.assertEqual(5, message.seconds)
+    self.assertEqual(0, message.nanos)
+
+  @parameterized.named_parameters(
       ('test1', -1999999, -1, -999999000), ('test2', 1999999, 1, 999999000)
   )
   def testDurationAssignment(self, microseconds, expected_sec, expected_nano):
@@ -704,6 +795,20 @@ class TimeUtilTest(TimeUtilTestBase):
     msg.optional_timestamp = old_time - msg.optional_duration
     self.assertEqual(expected_sec, msg.optional_timestamp.seconds)
     self.assertEqual(expected_nano, msg.optional_timestamp.nanos)
+
+
+def _MakeNestedDict(depth):
+  result = {'leaf': 1}
+  for _ in range(depth - 1):
+    result = {'n': result}
+  return result
+
+
+def _MakeNestedList(depth):
+  result = [1]
+  for _ in range(depth - 1):
+    result = [result]
+  return result
 
 
 @testing_refleaks.TestCase
@@ -1021,6 +1126,79 @@ class StructTest(unittest.TestCase):
     self.assertEqual(False, struct['key5'][0][0])
     self.assertEqual(5, struct['key5'][0][1])
 
+  def testStructAtRecursionLimit(self):
+    nested_dict = _MakeNestedDict(100)
+    struct = struct_pb2.Struct()
+    struct.update(nested_dict)
+    self.assertEqual(struct, nested_dict)
+
+  def testListValueAtRecursionLimit(self):
+    nested_list = _MakeNestedList(100)
+    list_value = struct_pb2.ListValue()
+    list_value.extend(nested_list)
+    self.assertEqual(list_value, nested_list)
+
+  def testStructExceedsRecursionLimit(self):
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.Struct().update(_MakeNestedDict(101))
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.Struct()['k'] = _MakeNestedDict(100)
+
+  def testListValueExceedsRecursionLimit(self):
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.ListValue().extend(_MakeNestedList(101))
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.ListValue().append(_MakeNestedList(100))
+
+  def testCyclicContainersRaiseValueError(self):
+    cyclic_dict = {}
+    cyclic_dict['self'] = cyclic_dict
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.Struct().update(cyclic_dict)
+
+    cyclic_list = []
+    cyclic_list.append(cyclic_list)
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.ListValue().extend(cyclic_list)
+
+  def testCompareExceedsRecursionLimit(self):
+    deep_struct = struct_pb2.Struct()
+    current = deep_struct
+    for _ in range(100):
+      current = current.fields['n'].struct_value
+    current.fields['leaf'].number_value = 1
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      _ = deep_struct == _MakeNestedDict(101)
+
+  def testSharedNonCyclicContainers(self):
+    shared_dict = {'x': 1}
+    shared_list = [1, 2]
+    struct = struct_pb2.Struct()
+    struct.update({
+        'a': shared_dict,
+        'b': shared_dict,
+        'c': [shared_list, shared_list],
+    })
+    self.assertEqual(
+        struct,
+        {'a': {'x': 1}, 'b': {'x': 1}, 'c': [[1, 2], [1, 2]]},
+    )
+
+  def testCompareTypeMismatch(self):
+    # pylint: disable=g-generic-assert
+    struct = struct_pb2.Struct()
+    struct.update({'num': 1, 'lst': [1], 'obj': {'a': 1}})
+    self.assertFalse(struct == {'num': {'a': 1}, 'lst': [1], 'obj': {'a': 1}})
+    self.assertFalse(struct == {'num': 1, 'lst': {'a': 1}, 'obj': {'a': 1}})
+    self.assertFalse(struct == {'num': 1, 'lst': [1], 'obj': [1]})
+
+    list_value = struct_pb2.ListValue()
+    list_value.extend([1, [2], {'a': 3}])
+    self.assertFalse(list_value == [{'a': 1}, [2], {'a': 3}])
+    self.assertFalse(list_value == [1, {'a': 2}, {'a': 3}])
+    self.assertFalse(list_value == [1, [2], [3]])
+    # pylint: enable=g-generic-assert
+
 
 @testing_refleaks.TestCase
 class AnyTest(unittest.TestCase):
@@ -1114,6 +1292,51 @@ class AnyTest(unittest.TestCase):
         b'\x0e\x1a\x05\n\x018\x10\x10\x1a\x05\n\x019\x10\x12'
     )
     self.assertEqual(golden, serialized)
+
+  def testAnyEqualsDoesNotUnpack(self):
+    # Any messages are compared by their raw type_url and value fields, so two
+    # different encodings of the same logical payload are not equal.
+    any1 = any_pb2.Any(
+        type_url='type.googleapis.com/google.protobuf.internal.TestAny',
+        value=b'\x10\x01',
+    )
+    any2 = any_pb2.Any(
+        type_url='type.googleapis.com/google.protobuf.internal.TestAny',
+        value=b'\x10\x00\x10\x01',
+    )
+    # Also test with google.protobuf.Any itself, which is registered in the
+    # C++ generated descriptor pool.
+    nested_any1 = any_pb2.Any(
+        type_url='type.googleapis.com/google.protobuf.Any',
+        value=b'\x0a\x01a',
+    )
+    nested_any2 = any_pb2.Any(
+        type_url='type.googleapis.com/google.protobuf.Any',
+        value=b'\x0a\x01b\x0a\x01a',
+    )
+    self.assertNotEqual(any1, any2)
+    self.assertNotEqual(nested_any1, nested_any2)
+    self.assertNotEqual(
+        well_known_types_test_pb2.TestAny(value=nested_any1),
+        well_known_types_test_pb2.TestAny(value=nested_any2),
+    )
+
+  def testDeeplyNestedAnyEquals(self):
+    # Comparing deeply nested Any-in-Any chains compares raw type_url and value
+    # fields without unpacking nested payloads.
+    leaf = any_pb2.Any()
+    leaf.Pack(well_known_types_test_pb2.TestAny(int_value=42))
+    payload = leaf.SerializeToString()
+    for _ in range(5000):
+      payload = any_pb2.Any(
+          type_url='type.googleapis.com/google.protobuf.Any',
+          value=payload,
+      ).SerializeToString()
+    nested1 = any_pb2.Any()
+    nested1.ParseFromString(payload)
+    nested2 = any_pb2.Any()
+    nested2.ParseFromString(payload)
+    self.assertEqual(nested1, nested2)
 
   def testJsonStruct(self):
     value = struct_pb2.Value(struct_value=struct_pb2.Struct())

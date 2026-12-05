@@ -22,6 +22,7 @@
 
 #include <gtest/gtest.h>
 #include "absl/log/absl_check.h"
+#include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/edition_unittest.pb.h"
@@ -29,6 +30,7 @@
 #include "google/protobuf/generated_message_tctable_decl.h"
 #include "google/protobuf/generated_message_util.h"
 #include "google/protobuf/has_bits.h"
+#include "google/protobuf/inlined_string_field.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/micro_string.h"
@@ -57,25 +59,13 @@ namespace internal {
 namespace {
 
 
-template <typename T>
-static const TcParseTableBase* GetTableIfAvailable(...) {
-  return nullptr;
-}
-
-template <typename T>
-static const TcParseTableBase* GetTableIfAvailable(
-    decltype(TcParser::GetTable<T>())) {
-  return TcParser::GetTable<T>();
-}
-
 TEST(EditionMessageTest,
      TestRegressionInlinedStringAuxIdxMismatchOnFastParser) {
   using Proto = UNITTEST::InlinedStringIdxRegressionProto;
 
-  auto* table = GetTableIfAvailable<Proto>(nullptr);
-  // Only test when TDP is on, and we have these fields inlined.
-  if (table != nullptr &&
-      table->fast_entry(1)->target() == TcParser::FastBiS1) {
+  auto* table = MessageTraits<Proto>::class_data()->GetTcParseTable();
+  // Only test when we have these fields inlined.
+  if (table->fast_entry(1)->target() == TcParser::FastBiS1) {
     // optional string str1 = 1;
     // The aux_idx points to the inlined_string_idx and not the actual aux_idx.
     EXPECT_EQ(table->fast_entry(1)->bits.aux_idx(), 1);

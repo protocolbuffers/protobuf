@@ -41,11 +41,11 @@
 #include "absl/log/absl_check.h"
 #include "absl/strings/cord.h"
 #include "google/protobuf/arena.h"
-#include "google/protobuf/arena_align.h"
 #include "google/protobuf/field_with_arena.h"
 #include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/internal_metadata_locator.h"
 #include "google/protobuf/internal_visibility.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/repeated_ptr_field.h"
@@ -123,6 +123,7 @@ class alignas(8) HeapRep {
   ~HeapRep() = delete;
 
   uint32_t capacity() const { return capacity_; }
+  void set_capacity(uint32_t c) { capacity_ = c; }
 
   template <typename Element>
   const Element* elements() const {
@@ -159,7 +160,7 @@ class alignas(8) HeapRep {
 // Note that SOO is disabled on 32-bit platforms due to alignment limitations.
 
 // SOO data is stored in the same space as the size/capacity ints.
-enum { kSooCapacityBytes = 2 * sizeof(int) };
+inline constexpr size_t kSooCapacityBytes = 2 * sizeof(int);
 
 inline constexpr uint32_t kNotSooBit = 0x1;
 // The number of bits at the start of the `InternalMetadataResolver` offset to
@@ -207,7 +208,7 @@ class SooRep {
     return res;
   }
   void set_size(int size) {
-    ABSL_DCHECK(!is_soo() || size <= kSooCapacityBytes);
+    ABSL_DCHECK(!is_soo() || size <= static_cast<int64_t>(kSooCapacityBytes));
     size_ = size;
   }
   int capacity() const {
@@ -268,6 +269,9 @@ class SooRep {
 
 // The untyped common base class for `RepeatedField`.
 class RepeatedFieldBase {
+ public:
+  bool empty() const { return soo_rep_.size() == 0; }
+
  protected:
   constexpr RepeatedFieldBase() = default;
   constexpr explicit RepeatedFieldBase(internal::InternalMetadataOffset offset)
@@ -301,21 +305,21 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
   static_assert(
       alignof(Arena) >= alignof(Element),
       "We only support types that have an alignment smaller than Arena");
-  static_assert(!std::is_const<Element>::value,
+  static_assert(!std::is_const_v<Element>,
                 "We do not support const value types.");
-  static_assert(!std::is_volatile<Element>::value,
+  static_assert(!std::is_volatile_v<Element>,
                 "We do not support volatile value types.");
-  static_assert(!std::is_pointer<Element>::value,
+  static_assert(!std::is_pointer_v<Element>,
                 "We do not support pointer value types.");
-  static_assert(!std::is_reference<Element>::value,
+  static_assert(!std::is_reference_v<Element>,
                 "We do not support reference value types.");
   static constexpr PROTOBUF_ALWAYS_INLINE void StaticValidityCheck() {
     static_assert(
-        std::disjunction<internal::is_supported_integral_type<Element>,
-                         internal::is_supported_floating_point_type<Element>,
-                         std::is_same<absl::Cord, Element>,
-                         std::is_same<UnknownField, Element>,
-                         is_proto_enum<Element>>::value,
+        std::disjunction_v<internal::is_supported_integral_type<Element>,
+                           internal::is_supported_floating_point_type<Element>,
+                           std::is_same<absl::Cord, Element>,
+                           std::is_same<UnknownField, Element>,
+                           is_proto_enum<Element>>,
         "We only support non-string scalars in RepeatedField.");
   }
 
@@ -334,11 +338,11 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
 
   constexpr RepeatedField();
   RepeatedField(const RepeatedField& rhs)
-      : RepeatedField(internal::InternalMetadataOffset(), rhs) {}
+      : RepeatedField(internal::InternalMetadataOffset(), /*arena=*/nullptr,
+                      rhs) {}
 
-  template <typename Iter,
-            typename = typename std::enable_if<std::is_constructible<
-                Element, decltype(*std::declval<Iter>())>::value>::type>
+  template <typename Iter, typename = std::enable_if_t<std::is_constructible_v<
+                               Element, decltype(*std::declval<Iter>())>>>
   RepeatedField(Iter begin, Iter end);
 
   // Arena enabled constructors: for internal use only.
@@ -346,41 +350,39 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
                           internal::InternalMetadataOffset offset)
       : RepeatedField(offset) {}
   RepeatedField(internal::InternalVisibility,
-                internal::InternalMetadataOffset offset,
+                internal::InternalMetadataOffset offset, Arena* arena,
                 const RepeatedField& rhs)
-      : RepeatedField(offset, rhs) {}
+      : RepeatedField(offset, arena, rhs) {}
 
   RepeatedField& operator=(const RepeatedField& other)
       ABSL_ATTRIBUTE_LIFETIME_BOUND;
 
   RepeatedField(RepeatedField&& rhs) noexcept
-      : RepeatedField(internal::InternalMetadataOffset(), std::move(rhs)) {}
+      : RepeatedField(internal::InternalMetadataOffset(), /*arena=*/nullptr,
+                      std::move(rhs)) {}
   RepeatedField& operator=(RepeatedField&& other) noexcept
       ABSL_ATTRIBUTE_LIFETIME_BOUND;
 
   ~RepeatedField();
 
-  PROTOBUF_FUTURE_ADD_NODISCARD bool empty() const;
-  PROTOBUF_FUTURE_ADD_NODISCARD int size() const;
+  [[nodiscard]] bool empty() const;
+  [[nodiscard]] int size() const;
 
-  PROTOBUF_FUTURE_ADD_NODISCARD const_reference
-  Get(int index) const ABSL_ATTRIBUTE_LIFETIME_BOUND;
-  PROTOBUF_FUTURE_ADD_NODISCARD pointer Mutable(int index)
+  [[nodiscard]] const_reference Get(int index) const
       ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] pointer Mutable(int index) ABSL_ATTRIBUTE_LIFETIME_BOUND;
 
-  PROTOBUF_FUTURE_ADD_NODISCARD const_reference
-  operator[](int index) const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  [[nodiscard]] const_reference operator[](int index) const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
     return Get(index);
   }
-  PROTOBUF_FUTURE_ADD_NODISCARD reference operator[](int index)
-      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  [[nodiscard]] reference operator[](int index) ABSL_ATTRIBUTE_LIFETIME_BOUND {
     return *Mutable(index);
   }
 
-  PROTOBUF_FUTURE_ADD_NODISCARD const_reference
-  at(int index) const ABSL_ATTRIBUTE_LIFETIME_BOUND;
-  PROTOBUF_FUTURE_ADD_NODISCARD reference at(int index)
+  [[nodiscard]] const_reference at(int index) const
       ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] reference at(int index) ABSL_ATTRIBUTE_LIFETIME_BOUND;
 
   void Set(int index, const Element& value);
   void Add(Element value);
@@ -433,7 +435,7 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
   void Truncate(int new_size);
 
   void AddAlreadyReserved(Element value);
-  PROTOBUF_FUTURE_ADD_NODISCARD int Capacity() const;
+  [[nodiscard]] int Capacity() const;
 
   // Adds `n` elements to this instance asserting there is enough capacity.
   // The added elements are uninitialized if `Element` is trivial.
@@ -451,10 +453,8 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
 
   // Gets the underlying array.  This pointer is possibly invalidated by
   // any add or remove operation.
-  PROTOBUF_FUTURE_ADD_NODISCARD pointer mutable_data()
-      ABSL_ATTRIBUTE_LIFETIME_BOUND;
-  PROTOBUF_FUTURE_ADD_NODISCARD const_pointer
-  data() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] pointer mutable_data() ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] const_pointer data() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
 
   // Swaps entire contents with "other". If they are separate arenas, then
   // copies data between each other.
@@ -463,40 +463,34 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
   // Swaps two elements.
   void SwapElements(int index1, int index2);
 
-  PROTOBUF_FUTURE_ADD_NODISCARD iterator begin() ABSL_ATTRIBUTE_LIFETIME_BOUND;
-  PROTOBUF_FUTURE_ADD_NODISCARD const_iterator
-  begin() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
-  PROTOBUF_FUTURE_ADD_NODISCARD const_iterator
-  cbegin() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
-  PROTOBUF_FUTURE_ADD_NODISCARD iterator end() ABSL_ATTRIBUTE_LIFETIME_BOUND;
-  PROTOBUF_FUTURE_ADD_NODISCARD const_iterator
-  end() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
-  PROTOBUF_FUTURE_ADD_NODISCARD const_iterator
-  cend() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] iterator begin() ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] const_iterator begin() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] const_iterator cbegin() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] iterator end() ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] const_iterator end() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
+  [[nodiscard]] const_iterator cend() const ABSL_ATTRIBUTE_LIFETIME_BOUND;
 
   // Reverse iterator support
-  PROTOBUF_FUTURE_ADD_NODISCARD reverse_iterator rbegin()
-      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  [[nodiscard]] reverse_iterator rbegin() ABSL_ATTRIBUTE_LIFETIME_BOUND {
     return reverse_iterator(end());
   }
-  PROTOBUF_FUTURE_ADD_NODISCARD const_reverse_iterator
-  rbegin() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  [[nodiscard]] const_reverse_iterator rbegin() const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
     return const_reverse_iterator(end());
   }
-  PROTOBUF_FUTURE_ADD_NODISCARD reverse_iterator rend()
-      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  [[nodiscard]] reverse_iterator rend() ABSL_ATTRIBUTE_LIFETIME_BOUND {
     return reverse_iterator(begin());
   }
-  PROTOBUF_FUTURE_ADD_NODISCARD const_reverse_iterator
-  rend() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  [[nodiscard]] const_reverse_iterator rend() const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
     return const_reverse_iterator(begin());
   }
 
   // Returns the number of bytes used by the repeated field, excluding
   // sizeof(*this)
-  PROTOBUF_FUTURE_ADD_NODISCARD size_t SpaceUsedExcludingSelfLong() const;
+  [[nodiscard]] size_t SpaceUsedExcludingSelfLong() const;
 
-  PROTOBUF_FUTURE_ADD_NODISCARD int SpaceUsedExcludingSelf() const {
+  [[nodiscard]] int SpaceUsedExcludingSelf() const {
     return internal::ToIntSize(SpaceUsedExcludingSelfLong());
   }
 
@@ -517,7 +511,7 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
                  const_iterator last) ABSL_ATTRIBUTE_LIFETIME_BOUND;
 
   // Gets the Arena on which this RepeatedField stores its elements.
-  PROTOBUF_FUTURE_ADD_NODISCARD inline Arena* GetArena() {
+  [[nodiscard]] inline Arena* GetArena() {
     // Note: we make this function non-const to force callers to call the
     // `mutable_*` accessor on the repeated field before calling `GetArena()`,
     // which initializes the field if it is split. If this method were const,
@@ -565,9 +559,10 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
       internal::HeapRep::SizeOf<Element>();
 
   explicit constexpr RepeatedField(internal::InternalMetadataOffset offset);
-  RepeatedField(internal::InternalMetadataOffset offset,
+  RepeatedField(internal::InternalMetadataOffset offset, Arena* arena,
                 const RepeatedField& rhs);
-  RepeatedField(internal::InternalMetadataOffset offset, RepeatedField&& rhs);
+  RepeatedField(internal::InternalMetadataOffset offset, Arena* arena,
+                RepeatedField&& rhs);
 
   template <typename Init>
   void ResizeImpl(int new_size, Init init);
@@ -596,9 +591,8 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
 
   template <typename ArenaProvider>
   void ReserveWithArena(ArenaProvider arena_provider, int new_size);
-  void GrowByWithArena(Arena* arena, int grow_by) {
-    ReserveWithArena(arena, size() + grow_by);
-  }
+
+  void TryShrinkToFit(internal::SerialArena* arena);
 
   template <typename ArenaProvider>
   void* AddUninitializedWithArena(ArenaProvider arena_provider);
@@ -629,16 +623,16 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
   // This function is identical to `std::uninitialized_copy_n(src, n, dst)`
   // except that we explicit declare the memory to not be aliased, which will
   // result in `memcpy` code generation instead of `memmove` for trivial types.
-  static inline void UninitializedCopyN(const Element* PROTOBUF_RESTRICT src,
-                                        int n, Element* PROTOBUF_RESTRICT dst) {
+  static void UninitializedCopyN(const Element* PROTOBUF_RESTRICT src, int n,
+                                 Element* PROTOBUF_RESTRICT dst) {
     std::uninitialized_copy_n(src, n, dst);
   }
 
   // Copy constructs `[begin, end)` instances in place into the array `dst`.
   // See above `UninitializedCopyN()` function comments for more information.
   template <typename Iter>
-  static inline void UninitializedCopy(Iter begin, Iter end,
-                                       Element* PROTOBUF_RESTRICT dst) {
+  static void UninitializedCopy(Iter begin, Iter end,
+                                Element* PROTOBUF_RESTRICT dst) {
     std::uninitialized_copy(begin, end, dst);
   }
 
@@ -646,7 +640,7 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
   // This function does nothing if `Element` is trivial.
   static void Destroy([[maybe_unused]] const Element* begin,
                       [[maybe_unused]] const Element* end) {
-    if constexpr (!std::is_trivially_destructible<Element>::value) {
+    if constexpr (!std::is_trivially_destructible_v<Element>) {
       std::for_each(begin, end, [&](const Element& e) { e.~Element(); });
     }
   }
@@ -694,7 +688,7 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
   // size. This function is intended to be the only place where
   // size is modified, with the exception of `AddInputIterator()`
   // where the size of added items is not known in advance.
-  inline int ExchangeCurrentSize(int new_size) {
+  int ExchangeCurrentSize(int new_size) {
     const int prev_size = size();
     AnnotateSize(prev_size, new_size);
     set_size(new_size);
@@ -734,7 +728,8 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
   void InternalDeallocate(ArenaProvider arena_provider) {
     ABSL_DCHECK(!is_soo());
     ABSL_DCHECK_EQ(ResolveArena(arena_provider), GetSerialArena());
-    const size_t bytes = Capacity(false) * sizeof(Element) + kHeapRepHeaderSize;
+    const size_t bytes =
+        Capacity(/*is_soo=*/false) * sizeof(Element) + kHeapRepHeaderSize;
     if constexpr (in_destructor &&
                   Arena::is_destructor_skippable<RepeatedField>::value) {
       // Repeated fields with destructor-skippable elements are never destroyed
@@ -811,14 +806,16 @@ constexpr RepeatedField<Element>::RepeatedField(
 
 template <typename Element>
 inline RepeatedField<Element>::RepeatedField(
-    internal::InternalMetadataOffset offset, const RepeatedField& rhs)
+    internal::InternalMetadataOffset offset, Arena* arena,
+    const RepeatedField& rhs)
     : RepeatedField(offset) {
   StaticValidityCheck();
+  ABSL_DCHECK_EQ(arena, GetArena());
   AnnotateSize(kSooCapacityElements, 0);
   if (auto size = rhs.size()) {
     bool is_soo = true;
     if (size > kSooCapacityElements) {
-      Grow(SelfArena{}, is_soo, 0, size);
+      Grow(arena, is_soo, 0, size);
       is_soo = false;
     }
     ExchangeCurrentSize(size);
@@ -866,9 +863,9 @@ inline RepeatedField<Element>& RepeatedField<Element>::operator=(
 
 template <typename Element>
 inline RepeatedField<Element>::RepeatedField(
-    internal::InternalMetadataOffset offset, RepeatedField&& rhs)
+    internal::InternalMetadataOffset offset, Arena* arena, RepeatedField&& rhs)
     : RepeatedField(offset) {
-  Arena* arena = GetArena();
+  ABSL_DCHECK_EQ(arena, GetArena());
   if (internal::CanMoveWithInternalSwap(arena, rhs.GetArena())) {
     InternalSwap(&rhs);
   } else {
@@ -895,7 +892,7 @@ inline RepeatedField<Element>& RepeatedField<Element>::operator=(
 
 template <typename Element>
 inline bool RepeatedField<Element>::empty() const {
-  return size() == 0;
+  return RepeatedFieldBase::empty();
 }
 
 template <typename Element>
@@ -1033,7 +1030,7 @@ inline void* RepeatedField<Element>::AddUninitializedWithArena(
   bool is_soo = this->is_soo();
   const int old_size = size();
   if (ABSL_PREDICT_FALSE(old_size == Capacity(is_soo))) {
-    Grow(arena_provider, is_soo, old_size, old_size + 1);
+    Grow(arena_provider, is_soo, old_size, internal::CheckedAdd(old_size, 1));
     is_soo = false;
   }
   return unsafe_elements(is_soo) + ExchangeCurrentSize(old_size + 1);
@@ -1062,7 +1059,7 @@ inline auto RepeatedField<Element>::AddWithArena(ArenaProvider arena_provider,
   int capacity = Capacity(is_soo);
   Element* elem = unsafe_elements(is_soo);
   if (ABSL_PREDICT_FALSE(old_size == capacity)) {
-    Grow(arena_provider, is_soo, old_size, old_size + 1);
+    Grow(arena_provider, is_soo, old_size, internal::CheckedAdd(old_size, 1));
     is_soo = false;
     capacity = Capacity(is_soo);
     elem = unsafe_elements(is_soo);
@@ -1120,10 +1117,8 @@ inline void RepeatedField<Element>::AddForwardIterator(
   ABSL_CHECK_LE(distance, static_cast<size_t>(std::numeric_limits<int>::max()))
       << "Input too large";
   // Check again for signed overflow.
-  const int delta = static_cast<int>(distance);
-  ABSL_CHECK_LE(old_size, std::numeric_limits<int>::max() - delta)
-      << "Input too large";
-  const int new_size = old_size + delta;
+  const int new_size =
+      internal::CheckedAdd(old_size, static_cast<int>(distance));
   if (ABSL_PREDICT_FALSE(new_size > capacity)) {
     Grow(arena_provider, is_soo, old_size, new_size);
     is_soo = false;
@@ -1161,7 +1156,8 @@ inline void RepeatedField<Element>::AddInputIterator(
   while (begin != end) {
     if (ABSL_PREDICT_FALSE(first == last)) {
       size = first - elem;
-      GrowNoAnnotate(arena_provider, is_soo, size, size + 1);
+      GrowNoAnnotate(arena_provider, is_soo, size,
+                     internal::CheckedAdd(size, 1));
       is_soo = false;
       elem = unsafe_elements(is_soo);
       capacity = Capacity(is_soo);
@@ -1188,9 +1184,9 @@ template <typename Element>
 template <typename ArenaProvider, typename Iter>
 inline void RepeatedField<Element>::AddWithArena(ArenaProvider arena_provider,
                                                  Iter begin, Iter end) {
-  if (std::is_base_of<
+  if (std::is_base_of_v<
           std::forward_iterator_tag,
-          typename std::iterator_traits<Iter>::iterator_category>::value) {
+          typename std::iterator_traits<Iter>::iterator_category>) {
     AddForwardIterator(arena_provider, begin, end);
   } else {
     AddInputIterator(arena_provider, begin, end);
@@ -1217,11 +1213,12 @@ inline void RepeatedField<Element>::RemoveLast() {
 template <typename Element>
 void RepeatedField<Element>::ExtractSubrange(int start, int num,
                                              Element* elements) {
-  ABSL_DCHECK_GE(start, 0);
-  ABSL_DCHECK_GE(num, 0);
+  internal::RuntimeAssertInBoundsGE(start, 0);
+  internal::RuntimeAssertInBoundsGE(num, 0);
   const bool is_soo = this->is_soo();
   const int old_size = size();
-  ABSL_DCHECK_LE(start + num, old_size);
+  internal::RuntimeAssertInBoundsLE(static_cast<int64_t>(start) + num,
+                                    old_size);
   Element* elem = unsafe_elements(is_soo);
 
   // Save the values of the removed elements if requested.
@@ -1253,10 +1250,10 @@ inline void RepeatedField<Element>::MergeFrom(const RepeatedField& other) {
   const bool other_is_soo = other.is_soo();
   if (auto other_size = other.size()) {
     const int old_size = size();
-    Reserve(old_size + other_size);
+    const int new_size = internal::CheckedAdd(old_size, other_size);
+    Reserve(new_size);
     const bool is_soo = this->is_soo();
-    Element* dst =
-        elements(is_soo) + ExchangeCurrentSize(old_size + other_size);
+    Element* dst = elements(is_soo) + ExchangeCurrentSize(new_size);
     UninitializedCopyN(other.elements(other_is_soo), other_size, dst);
   }
 }
@@ -1408,13 +1405,13 @@ RepeatedField<Element>::cend() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
 
 template <typename Element>
 inline size_t RepeatedField<Element>::SpaceUsedExcludingSelfLong() const {
-  const int capacity = Capacity();
-  return capacity > kSooCapacityElements
-             ? capacity * sizeof(Element) + kHeapRepHeaderSize
-             : 0;
+  return is_soo() ? 0
+                  : Capacity(/*is_soo=*/false) * sizeof(Element) +
+                        kHeapRepHeaderSize;
 }
 
-// Like C++20's std::erase_if, for RepeatedField
+// Like C++20's std::erase_if, for RepeatedField. The order of calls to the
+// predicate is not specified.
 template <typename T, typename Pred>
 size_t erase_if(RepeatedField<T>& cont, Pred pred) {
   // Intentionally decay `elem` to avoid exposing a reference to elements of the
@@ -1531,6 +1528,31 @@ inline void RepeatedField<Element>::Reserve(int new_size) {
 }
 
 template <typename Element>
+void RepeatedField<Element>::TryShrinkToFit(internal::SerialArena* arena) {
+  if (arena == nullptr || is_soo()) return;
+
+  internal::HeapRep* rep = heap_rep();
+  Element* tail = rep->elements<Element>() + rep->capacity();
+
+  // Array memory returned to the arena via ReturnArrayMemory has the invariant
+  // that it has to be at least kMinimumReturnedArraySize bytes. If we resize
+  // ourselves too small here and then we grow again we might end up returning
+  // an invalid block to the arena on reallocation.
+  const int size_to_use = std::max<int>(
+      size(),
+      (internal::SerialArena::kMinimumReturnedArraySize - kHeapRepHeaderSize) /
+          sizeof(Element));
+
+  // We must Ceil to make sure the new tail is properly aligned.
+  Element* new_tail = internal::ArenaAlignDefault{}.Ceil(
+      rep->elements<Element>() + size_to_use);
+
+  if (arena->TryTrimTail(tail, new_tail)) {
+    rep->set_capacity(new_tail - rep->elements<Element>());
+  }
+}
+
+template <typename Element>
 template <typename ArenaProvider>
 void RepeatedField<Element>::ReserveWithArena(ArenaProvider arena_provider,
                                               int new_size) {
@@ -1572,20 +1594,34 @@ PROTOBUF_NOINLINE void RepeatedField<Element>::GrowNoAnnotate(
     new_size = static_cast<int>(num_available);
     new_rep = new (res.p) internal::HeapRep(new_size);
   } else {
-    if constexpr (internal::ArenaAlignDefault::Ceil(sizeof(Element)) !=
+    if constexpr (internal::ArenaAlignDefault{}.Ceil(sizeof(Element)) !=
                   sizeof(Element)) {
       // We need to manually align the allocation.
-      bytes = internal::ArenaAlignDefault::Ceil(bytes);
+      bytes = internal::ArenaAlignDefault{}.Ceil(bytes);
+      new_size = (bytes - kHeapRepHeaderSize) / sizeof(Element);
     }
+
+    // Try grow in place if the arena allows it.
+    if (!was_soo) {
+      internal::HeapRep* rep = soo_rep_.heap_rep();
+      const size_t old_bytes =
+          kHeapRepHeaderSize + sizeof(Element) * old_capacity;
+      if (arena->TryGrowTail(rep->elements<Element>() + old_capacity,
+                             bytes - old_bytes)) {
+        rep->set_capacity(new_size);
+        return;
+      }
+    }
+
     new_rep =
-        new (arena->AllocateAligned<internal::AllocationClient::kArray>(bytes))
-            internal::HeapRep(new_size);
+        new (arena->AllocateDefaultAligned<internal::AllocationClient::kArray>(
+            bytes)) internal::HeapRep(new_size);
   }
 
   if (old_size > 0) {
     Element* pnew = new_rep->elements<Element>();
     Element* pold = elements(was_soo);
-    if constexpr (std::is_trivially_copyable<Element>::value ||
+    if constexpr (std::is_trivially_copyable_v<Element> ||
                   absl::is_trivially_relocatable<Element>::value) {
       memcpy(static_cast<void*>(pnew), pold, old_size * sizeof(Element));
     } else {
@@ -1653,8 +1689,7 @@ namespace internal {
 template <typename Element>
 class RepeatedIterator {
  private:
-  using traits =
-      std::iterator_traits<typename std::remove_const<Element>::type*>;
+  using traits = std::iterator_traits<std::remove_const_t<Element>*>;
 
  public:
   // Note: value_type is never cv-qualified.
@@ -1677,12 +1712,8 @@ class RepeatedIterator {
       : it_(other.it_) {}
 
   // dereferenceable
-  PROTOBUF_FUTURE_ADD_NODISCARD constexpr reference operator*() const noexcept {
-    return *it_;
-  }
-  PROTOBUF_FUTURE_ADD_NODISCARD constexpr pointer operator->() const noexcept {
-    return it_;
-  }
+  [[nodiscard]] constexpr reference operator*() const noexcept { return *it_; }
+  [[nodiscard]] constexpr pointer operator->() const noexcept { return it_; }
 
  private:
   // Helper alias to hide the internal type.
@@ -1751,7 +1782,7 @@ class RepeatedIterator {
   }
 
   // indexable
-  PROTOBUF_FUTURE_ADD_NODISCARD constexpr reference operator[](
+  [[nodiscard]] constexpr reference operator[](
       difference_type d) const noexcept {
     return it_[d];
   }

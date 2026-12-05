@@ -10,17 +10,19 @@
 
 #include "google/protobuf/pyext/repeated_composite_container.h"
 
-#include <memory>
+#include <utility>
 
 #include "google/protobuf/descriptor.h"
-#include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/reflection.h"
-#include "google/protobuf/pyext/descriptor.h"
 #include "google/protobuf/pyext/descriptor_pool.h"
 #include "google/protobuf/pyext/message.h"
 #include "google/protobuf/pyext/message_factory.h"
+#include "google/protobuf/pyext/message_tree.h"
 #include "google/protobuf/pyext/scoped_pyobject_ptr.h"
+
+// Must include last.
+#include "google/protobuf/port_def.inc"
 
 namespace google {
 namespace protobuf {
@@ -28,9 +30,6 @@ namespace python {
 
 namespace repeated_composite_container {
 
-static PyObject* SetContainerFrozenError() {
-  return SetFrozenError("Container is immutable");
-}
 
 // ---------------------------------------------------------------------
 // len()
@@ -39,7 +38,7 @@ static Py_ssize_t Length(PyObject* pself) {
   RepeatedCompositeContainer* self =
       reinterpret_cast<RepeatedCompositeContainer*>(pself);
 
-  const Message* message = self->parent->message;
+  const Message* message = self->parent->DeprecatedUnguardedMessage();
   return message->GetReflection()->FieldSize(*message,
                                              self->parent_field_descriptor);
 }
@@ -47,25 +46,25 @@ static Py_ssize_t Length(PyObject* pself) {
 // ---------------------------------------------------------------------
 // add()
 
-PyObject* Add(RepeatedCompositeContainer* self, PyObject* args,
-              PyObject* kwargs) {
-  Message* message = cmessage::AssureWritable(self->parent);
-  if (message == nullptr) return nullptr;
-
-  Message* sub_message = message->GetReflection()->AddMessage(
-      message, self->parent_field_descriptor,
-      self->child_message_class->py_message_factory->message_factory);
-  CMessage* cmsg = self->parent->BuildSubMessageFromPointer(
-      self->parent_field_descriptor, sub_message, self->child_message_class);
-
-  if (cmessage::InitAttributes(cmsg, args, kwargs) < 0) {
-    message->GetReflection()->RemoveLast(message,
-                                         self->parent_field_descriptor);
-    Py_DECREF(cmsg);
+static PyObject* AttachQuiescentMessage(RepeatedCompositeContainer* self,
+                                        ScopedPyObjectPtr child) {
+  CMessage* cmsg = reinterpret_cast<CMessage*>(child.get());
+  if (!self->parent->AttachQuiescentChild(self->parent_field_descriptor,
+                                          cmsg)) {
     return nullptr;
   }
+  return child.release();
+}
 
-  return cmsg->AsPyObject();
+PyObject* Add(RepeatedCompositeContainer* self, PyObject* args,
+              PyObject* kwargs) {
+  CMessage* cmsg = cmessage::NewCMessage(self->child_message_class);
+  if (cmsg == nullptr) return nullptr;
+  ScopedPyObjectPtr child(cmsg->AsPyObject());
+  if (cmessage::InitAttributes(cmsg, args, kwargs) < 0) {
+    return nullptr;
+  }
+  return AttachQuiescentMessage(self, std::move(child));
 }
 
 static PyObject* AddMethod(PyObject* self, PyObject* args, PyObject* kwargs) {
@@ -76,19 +75,13 @@ static PyObject* AddMethod(PyObject* self, PyObject* args, PyObject* kwargs) {
 // append()
 
 static PyObject* AddMessage(RepeatedCompositeContainer* self, PyObject* value) {
-  Message* message = cmessage::AssureWritable(self->parent);
-  if (message == nullptr) return nullptr;
-  PyObject* py_cmsg;
-  const Reflection* reflection = message->GetReflection();
-  py_cmsg = Add(self, nullptr, nullptr);
-  if (py_cmsg == nullptr) return nullptr;
-  CMessage* cmsg = reinterpret_cast<CMessage*>(py_cmsg);
+  CMessage* cmsg = cmessage::NewCMessage(self->child_message_class);
+  if (cmsg == nullptr) return nullptr;
+  ScopedPyObjectPtr child(cmsg->AsPyObject());
   if (ScopedPyObjectPtr(cmessage::MergeFrom(cmsg, value)) == nullptr) {
-    reflection->RemoveLast(message, self->parent_field_descriptor);
-    Py_DECREF(cmsg);
     return nullptr;
   }
-  return py_cmsg;
+  return AttachQuiescentMessage(self, std::move(child));
 }
 
 static PyObject* AppendMethod(PyObject* pself, PyObject* value) {
@@ -139,7 +132,23 @@ static PyObject* Insert(PyObject* pself, PyObject* args) {
 // extend()
 
 PyObject* Extend(RepeatedCompositeContainer* self, PyObject* value) {
-  if (cmessage::AssureWritable(self->parent) == nullptr) return nullptr;
+  Message* message = cmessage::AssureWritable(self->parent);
+  if (message == nullptr) return nullptr;
+  if (value == reinterpret_cast<PyObject*>(self)) {
+    // Append copies of the elements that were there to begin with, so that the
+    // new elements are not visited.
+    const Reflection* reflection = message->GetReflection();
+    const FieldDescriptor* field = self->parent_field_descriptor;
+    MessageFactory* factory =
+        cmessage::GetFactoryForMessage(self->parent)->message_factory;
+    const int size = reflection->FieldSize(*message, field);
+    for (int i = 0; i < size; ++i) {
+      const Message& element =
+          reflection->GetRepeatedMessage(*message, field, i);
+      reflection->AddMessage(message, field, factory)->CopyFrom(element);
+    }
+    Py_RETURN_NONE;
+  }
   ScopedPyObjectPtr iter(PyObject_GetIter(value));
   if (iter == nullptr) {
     PyErr_SetString(PyExc_TypeError, "Value must be iterable");
@@ -151,13 +160,8 @@ PyObject* Extend(RepeatedCompositeContainer* self, PyObject* value) {
       PyErr_SetString(PyExc_TypeError, "Not a cmessage");
       return nullptr;
     }
-    ScopedPyObjectPtr new_message(Add(self, nullptr, nullptr));
+    ScopedPyObjectPtr new_message(AddMessage(self, next.get()));
     if (new_message == nullptr) {
-      return nullptr;
-    }
-    CMessage* new_cmessage = reinterpret_cast<CMessage*>(new_message.get());
-    if (ScopedPyObjectPtr(cmessage::MergeFrom(new_cmessage, next.get())) ==
-        nullptr) {
       return nullptr;
     }
   }
@@ -172,6 +176,13 @@ static PyObject* ExtendMethod(PyObject* self, PyObject* value) {
 }
 
 PyObject* MergeFrom(RepeatedCompositeContainer* self, PyObject* other) {
+  if (cmessage::AssureWritable(self->parent) == nullptr) return nullptr;
+  if (other == reinterpret_cast<PyObject*>(self)) {
+    // Self-merge is not supported, as for messages and maps.
+    PyErr_SetString(PyExc_AssertionError,
+                    "Cannot merge a repeated field into itself.");
+    return nullptr;
+  }
   return Extend(self, other);
 }
 
@@ -182,38 +193,33 @@ static PyObject* MergeFromMethod(PyObject* self, PyObject* other) {
 // This function does not check the bounds.
 static PyObject* GetItem(RepeatedCompositeContainer* self, Py_ssize_t index,
                          Py_ssize_t length = -1) {
+  const Message* message = self->parent->DeprecatedUnguardedMessage();
+  const Reflection* reflection = message->GetReflection();
   if (length == -1) {
-    const Message* message = self->parent->message;
-    const Reflection* reflection = message->GetReflection();
     length = reflection->FieldSize(*message, self->parent_field_descriptor);
   }
   if (index < 0 || index >= length) {
     PyErr_Format(PyExc_IndexError, "list index (%zd) out of range", index);
     return nullptr;
   }
-  const Message* message = self->parent->message;
-  const Reflection* reflection = message->GetReflection();
-  const Message* sub_message = nullptr;
   const int int_index = static_cast<int>(index);
-  if (self->parent->state == python::MESSAGE_FROZEN) {
-    sub_message = &reflection->GetRepeatedMessage(
-        *message, self->parent_field_descriptor, int_index);
-  } else {
-    Message* mutable_parent = cmessage::AssureWritable(self->parent);
-    if (mutable_parent == nullptr) {
-      return nullptr;
-    }
-    sub_message = mutable_parent->GetReflection()->MutableRepeatedMessage(
-        mutable_parent, self->parent_field_descriptor, int_index);
-  }
+  const Message* sub_message = &reflection->GetRepeatedMessage(
+      *message, self->parent_field_descriptor, int_index);
+  // Wrap the const message as MESSAGE_UNPROMOTED so that:
+  // 1. Subscript read is a const, thread-safe operation in free-threaded Python
+  //    without mutating parent state.
+  // 2. Any subsequent write on the child triggers AssureWritable, which
+  //    promotes the entire parent hierarchy (e.g., marking LazyField ancestors
+  //    dirty).
   return self->parent
       ->BuildSubMessageFromPointer(self->parent_field_descriptor, sub_message,
-                                   self->child_message_class)
+                                   self->child_message_class,
+                                   MESSAGE_UNPROMOTED)
       ->AsPyObject();
 }
 
 PyObject* Subscript(RepeatedCompositeContainer* self, PyObject* item) {
-  const Message* message = self->parent->message;
+  const Message* message = self->parent->DeprecatedUnguardedMessage();
   const Reflection* reflection = message->GetReflection();
   Py_ssize_t length =
       reflection->FieldSize(*message, self->parent_field_descriptor);
@@ -285,8 +291,8 @@ static PyObject* Remove(PyObject* pself, PyObject* value) {
   RepeatedCompositeContainer* self =
       reinterpret_cast<RepeatedCompositeContainer*>(pself);
 
-  if (self->parent->state == python::MESSAGE_FROZEN) {
-    return SetContainerFrozenError();
+  if (CheckFrozen(self->parent, "Container is immutable") < 0) {
+    return nullptr;
   }
 
   Py_ssize_t len = Length(reinterpret_cast<PyObject*>(self));
@@ -378,10 +384,12 @@ static void ReorderAttached(RepeatedCompositeContainer* self,
   for (Py_ssize_t i = 0; i < length; ++i) {
     CMessage* child_cmsg =
         reinterpret_cast<CMessage*>(PyList_GET_ITEM(child_list, i));
-    Message* child_message = cmessage::AssureWritable(child_cmsg);
-    if (child_message == nullptr) return;
-    reflection->UnsafeArenaAddAllocatedMessage(message, descriptor,
-                                               child_message);
+    // const_cast is safe because each child_cmsg originated from this mutable
+    // parent's repeated field (released above) and is already an allocated,
+    // mutable Message object in memory.
+    reflection->UnsafeArenaAddAllocatedMessage(
+        message, descriptor,
+        const_cast<Message*>(child_cmsg->DeprecatedUnguardedMessage()));
   }
 }
 
@@ -406,8 +414,8 @@ static PyObject* Sort(PyObject* pself, PyObject* args, PyObject* kwds) {
   RepeatedCompositeContainer* self =
       reinterpret_cast<RepeatedCompositeContainer*>(pself);
 
-  if (self->parent->state == python::MESSAGE_FROZEN) {
-    return SetContainerFrozenError();
+  if (CheckFrozen(self->parent, "Container is immutable") < 0) {
+    return nullptr;
   }
 
   // Support the old sort_function argument for backwards
@@ -436,27 +444,12 @@ static PyObject* Sort(PyObject* pself, PyObject* args, PyObject* kwds) {
 // ---------------------------------------------------------------------
 // reverse()
 
-// Returns 0 if successful; returns -1 and sets an exception if
-// unsuccessful.
-static int ReversePythonMessages(RepeatedCompositeContainer* self) {
-  ScopedPyObjectPtr child_list(
-      PySequence_List(reinterpret_cast<PyObject*>(self)));
-  if (child_list == nullptr) {
-    return -1;
-  }
-  if (ScopedPyObjectPtr(
-          PyObject_CallMethod(child_list.get(), "reverse", nullptr)) == nullptr)
-    return -1;
-  ReorderAttached(self, child_list.get());
-  return 0;
-}
-
 static PyObject* Reverse(PyObject* pself) {
   RepeatedCompositeContainer* self =
       reinterpret_cast<RepeatedCompositeContainer*>(pself);
 
-  if (self->parent->state == python::MESSAGE_FROZEN) {
-    return SetContainerFrozenError();
+  if (CheckFrozen(self->parent, "Container is immutable") < 0) {
+    return nullptr;
   }
 
   // TODO: b/517235198 - Reify even for empty sequences.
@@ -464,8 +457,13 @@ static PyObject* Reverse(PyObject* pself) {
     Py_RETURN_NONE;
   }
 
-  if (ReversePythonMessages(self) < 0) {
-    return nullptr;
+  Message* message = cmessage::AssureWritable(self->parent);
+  if (message == nullptr) return nullptr;
+  const Reflection* reflection = message->GetReflection();
+  const FieldDescriptor* descriptor = self->parent_field_descriptor;
+  Py_ssize_t length = reflection->FieldSize(*message, descriptor);
+  for (Py_ssize_t i = 0; i < length / 2; ++i) {
+    reflection->SwapElements(message, descriptor, i, length - 1 - i);
   }
   Py_RETURN_NONE;
 }
@@ -499,8 +497,8 @@ static PyObject* Pop(PyObject* pself, PyObject* args) {
   RepeatedCompositeContainer* self =
       reinterpret_cast<RepeatedCompositeContainer*>(pself);
 
-  if (self->parent->state == python::MESSAGE_FROZEN) {
-    return SetContainerFrozenError();
+  if (CheckFrozen(self->parent, "Container is immutable") < 0) {
+    return nullptr;
   }
 
   Py_ssize_t index = -1;
@@ -528,7 +526,7 @@ PyObject* DeepCopy(PyObject* pself, PyObject* arg) {
 RepeatedCompositeContainer* NewContainer(
     CMessage* parent, const FieldDescriptor* parent_field_descriptor,
     CMessageClass* child_message_class) {
-  if (!CheckFieldBelongsToMessage(parent_field_descriptor, parent->message)) {
+  if (!CheckFieldBelongsToMessage(parent_field_descriptor, parent)) {
     return nullptr;
   }
 
@@ -539,6 +537,7 @@ RepeatedCompositeContainer* NewContainer(
     return nullptr;
   }
 
+  self->SetTree(parent->GetTree());
   Py_INCREF(parent);
   self->parent = parent;
   self->parent_field_descriptor = parent_field_descriptor;
@@ -602,7 +601,7 @@ PyTypeObject RepeatedCompositeContainer_Type = {
 #if PY_VERSION_HEX >= 0x03080000
     0,  //  tp_vectorcall_offset
 #else
-    nullptr,             //  tp_print
+    nullptr,  //  tp_print
 #endif
     nullptr,                                   //  tp_getattr
     nullptr,                                   //  tp_setattr
@@ -640,6 +639,27 @@ PyTypeObject RepeatedCompositeContainer_Type = {
     nullptr,                                    //  tp_init
 };
 
+Message* PromoteConstRepeatedMessage(Message* parent_message,
+                                     const FieldDescriptor* field,
+                                     const Message* message) {
+  // -----------------------------------------------------------------------
+  // NOTE: THIS IS AN IMPLEMENTATION DETAIL.
+  // This is not part of the public contract but we can take advantage of it
+  // here for performance.
+  // -----------------------------------------------------------------------
+  // Elements in repeated fields already point to stable allocated Message
+  // objects in the parent's container. We mark the repeated field dirty, but
+  // we don't need mark the individual message dirty.
+  // -----------------------------------------------------------------------
+  PROTOBUF_IGNORE_DEPRECATION_START
+  parent_message->GetReflection()->MutableRepeatedPtrField<Message>(
+      parent_message, field);
+  PROTOBUF_IGNORE_DEPRECATION_STOP
+  return const_cast<Message*>(message);
+}
+
 }  // namespace python
 }  // namespace protobuf
 }  // namespace google
+
+#include "google/protobuf/port_undef.inc"

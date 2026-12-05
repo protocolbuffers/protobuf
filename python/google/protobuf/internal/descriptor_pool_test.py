@@ -10,6 +10,7 @@
 __author__ = 'matthewtoia@google.com (Matt Toia)'
 
 import copy
+import sys
 import timeit
 import unittest
 import warnings
@@ -767,7 +768,9 @@ class DescriptorPoolTestBase(object):
     conflict_fd = copy.deepcopy(unittest_fd)
     conflict_fd.name = 'other_file'
     if api_implementation.Type() != 'python':
-        pass
+      with self.assertRaises(TypeError):
+        self.pool.Add(unittest_fd)
+        self.pool.Add(conflict_fd)
     else:
       pool = copy.deepcopy(self.pool)
       file_descriptor = unittest_pb2.DESCRIPTOR
@@ -1984,6 +1987,233 @@ class DescriptorPoolParaTest(parameterized.TestCase):
     with self.assertRaises(KeyError) as exc:
       descriptor_pool.Default().FindFileContainingSymbol(malicious_name)
     self.assertIn('Tail.Content', str(exc.exception))
+
+  @parameterized.named_parameters(
+      ('MaxLength', 'a' * 511),
+      ('MaxPeriods', '.'.join(['a'] * 65)),
+  )
+  @unittest.skipIf(
+      api_implementation.Type() != 'python',
+      'Pure-Python package name limit checks',
+  )
+  def testValidPackageNameLimits(self, pkg):
+    file_proto = descriptor_pb2.FileDescriptorProto(
+        name='valid_pkg.proto', package=pkg
+    )
+    pool = descriptor_pool.DescriptorPool()
+    pool.Add(file_proto)
+    self.assertEqual(pkg, pool.FindFileByName(file_proto.name).package)
+    pool2 = descriptor_pool.DescriptorPool()
+    self.assertEqual(
+        pkg, pool2.AddSerializedFile(file_proto.SerializeToString()).package
+    )
+
+  @parameterized.named_parameters(
+      ('TooLong', 'a' * 512, 'maximum length of 511 characters'),
+      ('TooManyPeriods', '.'.join(['a'] * 66), 'maximum of 64 periods'),
+  )
+  @unittest.skipIf(
+      api_implementation.Type() != 'python',
+      'Pure-Python package name limit checks',
+  )
+  def testInvalidPackageNameLimits(self, pkg, expected_pattern):
+    file_proto = descriptor_pb2.FileDescriptorProto(
+        name='invalid_pkg.proto', package=pkg
+    )
+    pool = descriptor_pool.DescriptorPool()
+    with self.assertRaisesRegex(TypeError, expected_pattern):
+      pool.Add(file_proto)
+    with self.assertRaisesRegex(TypeError, expected_pattern):
+      pool.AddSerializedFile(file_proto.SerializeToString())
+    db = descriptor_database.DescriptorDatabase()
+    db.Add(file_proto)
+    db_pool = descriptor_pool.DescriptorPool(db)
+    with self.assertRaisesRegex(TypeError, expected_pattern):
+      db_pool.FindFileByName(file_proto.name)
+
+
+def _AddDependencyChain(db, depth):
+  leaf = descriptor_pb2.FileDescriptorProto(name='f0.proto')
+  leaf.message_type.add(name='Leaf')
+  db.Add(leaf)
+  for i in range(1, depth):
+    db.Add(
+        descriptor_pb2.FileDescriptorProto(
+            name='f%d.proto' % i,
+            dependency=['f%d.proto' % (i - 1)],
+        )
+    )
+
+
+@testing_refleaks.TestCase
+class DescriptorPoolDependencyLoadingTest(unittest.TestCase):
+
+  def testCyclicDependencies(self):
+    db = descriptor_database.DescriptorDatabase()
+    self_import = descriptor_pb2.FileDescriptorProto(
+        name='self.proto', dependency=['self.proto']
+    )
+    db.Add(self_import)
+    db.Add(
+        descriptor_pb2.FileDescriptorProto(
+            name='a.proto', dependency=['b.proto']
+        )
+    )
+    db.Add(
+        descriptor_pb2.FileDescriptorProto(
+            name='b.proto', dependency=['a.proto']
+        )
+    )
+    db.Add(descriptor_pb2.FileDescriptorProto(name='valid.proto'))
+
+    pool = descriptor_pool.DescriptorPool(db)
+    with self.assertRaisesRegex(KeyError, 'recursively imports itself'):
+      pool.FindFileByName('self.proto')
+    with self.assertRaisesRegex(KeyError, 'recursively imports itself'):
+      pool.FindFileByName('a.proto')
+    # Failed cyclic lookups must not prevent subsequent valid loads.
+    self.assertEqual('valid.proto', pool.FindFileByName('valid.proto').name)
+
+    if api_implementation.Type() == 'python':
+      internal_pool = descriptor_pool.DescriptorPool()
+      internal_pool.Add(self_import)
+      with self.assertRaisesRegex(KeyError, 'recursively imports itself'):
+        internal_pool.FindFileByName('self.proto')
+      with self.assertRaisesRegex(KeyError, 'recursively imports itself'):
+        descriptor_pool.DescriptorPool().AddSerializedFile(
+            self_import.SerializeToString()
+        )
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'cpp',
+      'C++ DescriptorPool tracks proto names rather than requested filenames',
+  )
+  def testMismatchedNameCyclicDependency(self):
+    class MismatchedDB(object):
+
+      def __init__(self):
+        self.count = 0
+
+      def FindFileByName(self, name):
+        self.count += 1
+        return descriptor_pb2.FileDescriptorProto(
+            name='actual_%d.proto' % self.count,
+            dependency=[name],
+        )
+
+    pool = descriptor_pool.DescriptorPool(MismatchedDB())
+    with self.assertRaisesRegex(KeyError, 'recursively imports itself'):
+      pool.FindFileByName('dep.proto')
+
+    # Also verify cycle detection and cleanup on proto.name != requested name.
+    files = {
+        'alias.proto': descriptor_pb2.FileDescriptorProto(
+            name='actual.proto', dependency=['actual.proto']
+        ),
+    }
+
+    class AliasDB(object):
+
+      def FindFileByName(self, name):
+        return files[name]
+
+    alias_pool = descriptor_pool.DescriptorPool(AliasDB())
+    with self.assertRaisesRegex(KeyError, 'recursively imports itself'):
+      alias_pool.FindFileByName('alias.proto')
+    files['actual.proto'] = descriptor_pb2.FileDescriptorProto(
+        name='actual.proto'
+    )
+    self.assertEqual(
+        'actual.proto', alias_pool.FindFileByName('actual.proto').name
+    )
+
+  def testDependencyChainAtDepthLimit(self):
+    depth = 100
+    db = descriptor_database.DescriptorDatabase()
+    _AddDependencyChain(db, depth)
+
+    pool = descriptor_pool.DescriptorPool(db)
+    top = pool.FindFileByName('f%d.proto' % (depth - 1))
+    self.assertEqual('f%d.proto' % (depth - 1), top.name)
+    self.assertEqual('f0.proto', pool.FindFileByName('f0.proto').name)
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'cpp',
+      'C++ DescriptorPool does not enforce a dependency depth limit',
+  )
+  def testDependencyChainExceedsDepthLimit(self):
+    depth = 101
+    db = descriptor_database.DescriptorDatabase()
+    _AddDependencyChain(db, depth)
+    db.Add(descriptor_pb2.FileDescriptorProto(name='valid.proto'))
+
+    pool = descriptor_pool.DescriptorPool(db)
+    with self.assertRaisesRegex(TypeError, 'dependency depth exceeds maximum'):
+      pool.FindFileByName('f%d.proto' % (depth - 1))
+    # Depth accounting must unwind cleanly after a limit error.
+    self.assertEqual('valid.proto', pool.FindFileByName('valid.proto').name)
+
+  def testDeepPublicDependencyChain(self):
+    depth = 200
+    pool = descriptor_pool.DescriptorPool()
+    leaf = descriptor_pb2.FileDescriptorProto(name='p0.proto')
+    leaf.message_type.add(name='Leaf')
+    old_limit = sys.getrecursionlimit()
+    try:
+      sys.setrecursionlimit(150)
+      pool.AddSerializedFile(leaf.SerializeToString())
+      for i in range(1, depth):
+        file_proto = descriptor_pb2.FileDescriptorProto(
+            name='p%d.proto' % i,
+            dependency=['p%d.proto' % (i - 1)],
+            public_dependency=[0],
+        )
+        pool.AddSerializedFile(file_proto.SerializeToString())
+      top = pool.FindFileByName('p%d.proto' % (depth - 1))
+    finally:
+      sys.setrecursionlimit(old_limit)
+    self.assertEqual('p%d.proto' % (depth - 1), top.name)
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'python',
+      '_GetDeps is specific to the pure-Python DescriptorPool',
+  )
+  def testGetDepsOrder(self):
+    pool = descriptor_pool.DescriptorPool()
+    for name in ('pub1.proto', 'pub2.proto', 'dep2.proto'):
+      pool.AddSerializedFile(
+          descriptor_pb2.FileDescriptorProto(name=name).SerializeToString()
+      )
+    pool.AddSerializedFile(
+        descriptor_pb2.FileDescriptorProto(
+            name='dep1.proto',
+            dependency=['pub1.proto', 'pub2.proto'],
+            public_dependency=[0, 1],
+        ).SerializeToString()
+    )
+    self.assertEqual(
+        ['dep1.proto', 'pub1.proto', 'pub2.proto', 'dep2.proto'],
+        [d.name for d in pool._GetDeps(['dep1.proto', 'dep2.proto'])],
+    )
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'cpp',
+      'C++ DescriptorPool does not support re-entrant database lookups',
+  )
+  def testReentrantDescriptorDatabase(self):
+    class ReentrantDB(object):
+
+      def __init__(self):
+        self.pool = None
+
+      def FindFileByName(self, name):
+        return self.pool.FindFileByName(name)
+
+    db = ReentrantDB()
+    pool = descriptor_pool.DescriptorPool(db)
+    db.pool = pool
+    with self.assertRaises((RecursionError, KeyError, TypeError)):
+      pool.FindFileByName('reentrant.proto')
 
 
 if __name__ == '__main__':

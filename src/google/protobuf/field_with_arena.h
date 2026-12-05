@@ -1,13 +1,20 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 #ifndef GOOGLE_PROTOBUF_FIELD_WITH_ARENA_H__
 #define GOOGLE_PROTOBUF_FIELD_WITH_ARENA_H__
 
 #include <cstddef>
+#include <type_traits>
 
 #include "absl/log/absl_check.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/internal_metadata_locator.h"
 #include "google/protobuf/internal_visibility.h"
-#include "google/protobuf/metadata_lite.h"
 
 // Must be included last.
 #include "google/protobuf/port_def.inc"
@@ -15,6 +22,18 @@
 namespace google {
 namespace protobuf {
 namespace internal {
+
+// Checks whether `T` has a constructor that takes an internal metadata offset
+// and an arena pointer. Some constructors won't take the arena pointer if they
+// don't need it.
+//
+// We check for both `InternalVisibility` constructors and normal constructors,
+// as `std::is_constructible` can only see public constructors.
+template <typename T, typename... Args>
+inline constexpr bool kOffsetConstructorTakesArenaPointer =
+    std::is_constructible_v<T, InternalVisibility, InternalMetadataOffset,
+                            Arena*, Args...> ||
+    std::is_constructible_v<T, InternalMetadataOffset, Arena*, Args...>;
 
 // A container that holds a `T` and an arena pointer, where `T` has an
 // `InternalMetadataResolver` member. This is used for both directly
@@ -33,15 +52,18 @@ class FieldWithArena : public ContainerDestructorSkippableBase<T> {
  public:
   using InternalArenaConstructable_ = void;
 
-  constexpr FieldWithArena() : field_() {}
+  constexpr FieldWithArena() : field_(), arena_(nullptr) {}
 
   template <typename... Args>
-  explicit FieldWithArena(Arena* arena, Args&&... args)
-      : _internal_metadata_(arena) {
+  explicit FieldWithArena(Arena* arena, Args&&... args) : arena_(arena) {
     StaticallyVerifyLayout();
     // Construct `T` after setting `_internal_metadata_` so that `T` can safely
     // call ResolveArena().
-    new (&field_) T(BuildOffset(), std::forward<Args>(args)...);
+    if constexpr (kOffsetConstructorTakesArenaPointer<T, Args...>) {
+      new (&field_) T(BuildOffset(), arena, std::forward<Args>(args)...);
+    } else {
+      new (&field_) T(BuildOffset(), std::forward<Args>(args)...);
+    }
   }
 
   ~FieldWithArena() {
@@ -58,7 +80,7 @@ class FieldWithArena : public ContainerDestructorSkippableBase<T> {
 
   // Returns the arena that the field is allocated on. This is cheaper than
   // calling `field().GetArena()`.
-  Arena* GetArena() const { return _internal_metadata_.arena(); }
+  Arena* GetArena() const { return arena_; }
 
  private:
   friend InternalMetadataOffset;
@@ -79,15 +101,12 @@ class FieldWithArena : public ContainerDestructorSkippableBase<T> {
     T field_;
   };
 
-  // Note that the name of this field must be `_internal_metadata_`, as
-  // `InternalMetadataOffset` expects a field with this name.
-  const InternalMetadata _internal_metadata_;
+  Arena* const arena_;
 };
 
 template <typename T>
 constexpr InternalMetadataOffset FieldWithArena<T>::BuildOffset() {
-  return InternalMetadataOffset::Build<FieldWithArena,
-                                       offsetof(FieldWithArena, field_)>();
+  return InternalMetadataOffset::BuildForFieldWithArena<FieldWithArena>();
 }
 
 template <typename Element>

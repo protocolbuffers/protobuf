@@ -64,11 +64,13 @@ _INTEGER_CHECKERS = (
 _FLOAT_INFINITY = re.compile('-?inf(?:inity)?f?$', re.IGNORECASE)
 _FLOAT_NAN = re.compile('nanf?$', re.IGNORECASE)
 _FLOAT_OCTAL_PREFIX = re.compile('-?0[0-9]+')
+_DEFAULT_MAX_RECURSION_DEPTH = 100
 _PERCENT_ENCODING = re.compile(r'^%[\da-fA-F][\da-fA-F]$')
 _TYPE_NAME = re.compile(r'^[^\d\W]\w*(\.[^\d\W]\w*)*$')
 _QUOTES = frozenset(("'", '"'))
 _ANY_FULL_TYPE_NAME = 'google.protobuf.Any'
 _DEBUG_STRING_SILENT_MARKER = '\t '
+_UNKNOWN_FIELD_RECURSION_LIMIT = 10
 
 _as_utf8_default = True
 
@@ -498,7 +500,9 @@ class _Printer(object):
     if self.print_unknown_fields:
       self._PrintUnknownFields(unknown_fields.UnknownFieldSet(message))
 
-  def _PrintUnknownFields(self, unknown_field_set):
+  def _PrintUnknownFields(
+      self, unknown_field_set, recursion_budget=_UNKNOWN_FIELD_RECURSION_LIMIT
+  ):
     """Print unknown fields."""
     out = self.out
     for field in unknown_field_set:
@@ -511,7 +515,7 @@ class _Printer(object):
           out.write(' {\n')
           self.indent += 2
 
-        self._PrintUnknownFields(field.data)
+        self._PrintUnknownFields(field.data, max(0, recursion_budget - 1))
 
         if self.as_one_line:
           out.write('} ')
@@ -519,24 +523,29 @@ class _Printer(object):
           self.indent -= 2
           out.write(' ' * self.indent + '}\n')
       elif field.wire_type == WIRETYPE_LENGTH_DELIMITED:
-        try:
-          # If this field is parseable as a Message, it is probably
-          # an embedded message.
-          # pylint: disable=protected-access
-          embedded_unknown_message, pos = decoder._DecodeUnknownFieldSet(
-              memoryview(field.data), 0, len(field.data)
-          )
-        except Exception:  # pylint: disable=broad-except
-          pos = 0
+        embedded_unknown_message = None
+        pos = 0
+        if recursion_budget > 0:
+          try:
+            # If this field is parseable as a Message, it is probably
+            # an embedded message.
+            # pylint: disable=protected-access
+            embedded_unknown_message, pos = decoder._DecodeUnknownFieldSet(
+                memoryview(field.data), 0, len(field.data)
+            )
+          except Exception:  # pylint: disable=broad-except
+            pos = 0
 
-        if pos == len(field.data):
+        if embedded_unknown_message is not None and pos == len(field.data):
           if self.as_one_line:
             out.write(' { ')
           else:
             out.write(' {\n')
             self.indent += 2
 
-          self._PrintUnknownFields(embedded_unknown_message)
+          self._PrintUnknownFields(
+              embedded_unknown_message, recursion_budget - 1
+          )
 
           if self.as_one_line:
             out.write('} ')
@@ -544,7 +553,8 @@ class _Printer(object):
             self.indent -= 2
             out.write(' ' * self.indent + '}\n')
         else:
-          # A string or bytes field. self.as_utf8 may not work.
+          # A string or bytes field, or recursion budget exhausted.
+          # self.as_utf8 may not work.
           out.write(': "')
           out.write(text_encoding.CEscape(field.data, False))
           out.write('" ' if self.as_one_line else '"\n')
@@ -678,7 +688,7 @@ def Parse(
     allow_field_number=False,
     descriptor_pool=None,
     allow_unknown_field=False,
-    max_recursion_depth=None,
+    max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
 ):
   """Parses a text representation of a protocol message into a message.
 
@@ -718,14 +728,9 @@ def Parse(
       Avoid to use this option if possible. It may hide some errors (e.g.
       spelling error on field name)
     max_recursion_depth: Optional maximum recursion depth of the message to be
-      parsed: Text Format inputs over this depth will fail to parse. ``None``
-        means no additional limit (the Python runtime will enforce some limit
-        due to call stack limits). As Text Format is primarily intended to be
-        used on trusted configuration inputs, and to maintain backwards
-        compatibility, the default of ``None`` (unbounded) is intentional. For
-        better consistency with what messages will successfully round trip
-        through binary wire format, or for the discouraged case of processing
-        untrusted Text Format inputs, setting a limit of 100 is recommended.
+      parsed: Text Format inputs over this depth will fail to parse. Defaults
+      to 100 (matching binary wire format and ProtoJSON). ``None`` disables
+      the limit (the Python runtime will still enforce call stack limits).
 
   Returns:
     Message: The same message passed as argument.
@@ -751,7 +756,7 @@ def Merge(
     allow_field_number=False,
     descriptor_pool=None,
     allow_unknown_field=False,
-    max_recursion_depth=None,
+    max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
 ):
   """Parses a text representation of a protocol message into a message.
 
@@ -770,14 +775,9 @@ def Merge(
       Avoid to use this option if possible. It may hide some errors (e.g.
       spelling error on field name)
     max_recursion_depth: Optional maximum recursion depth of the message to be
-      parsed: Text Format inputs over this depth will fail to parse. ``None``
-        means no additional limit (the Python runtime will enforce some limit
-        due to call stack limits). As Text Format is primarily intended to be
-        used on trusted configuration inputs, and to maintain backwards
-        compatibility, the default of ``None`` (unbounded) is intentional. For
-        better consistency with what messages will successfully round trip
-        through binary wire format, or for the discouraged case of processing
-        untrusted Text Format inputs, setting a limit of 100 is recommended.
+      parsed: Text Format inputs over this depth will fail to parse. Defaults
+      to 100 (matching binary wire format and ProtoJSON). ``None`` disables
+      the limit (the Python runtime will still enforce call stack limits).
 
   Returns:
     Message: The same message passed as argument.
@@ -803,7 +803,7 @@ def ParseLines(
     allow_field_number=False,
     descriptor_pool=None,
     allow_unknown_field=False,
-    max_recursion_depth=None,
+    max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
 ):
   """Parses a text representation of a protocol message into a message.
 
@@ -820,14 +820,9 @@ def ParseLines(
       Avoid to use this option if possible. It may hide some errors (e.g.
       spelling error on field name)
     max_recursion_depth: Optional maximum recursion depth of the message to be
-      parsed: Text Format inputs over this depth will fail to parse. ``None``
-        means no additional limit (the Python runtime will enforce some limit
-        due to call stack limits). As Text Format is primarily intended to be
-        used on trusted configuration inputs, and to maintain backwards
-        compatibility, the default of ``None`` (unbounded) is intentional. For
-        better consistency with what messages will successfully round trip
-        through binary wire format, or for the discouraged case of processing
-        untrusted Text Format inputs, setting a limit of 100 is recommended.
+      parsed: Text Format inputs over this depth will fail to parse. Defaults
+      to 100 (matching binary wire format and ProtoJSON). ``None`` disables
+      the limit (the Python runtime will still enforce call stack limits).
 
   Returns:
     The same message passed as argument.
@@ -852,7 +847,7 @@ def MergeLines(
     allow_field_number=False,
     descriptor_pool=None,
     allow_unknown_field=False,
-    max_recursion_depth=None,
+    max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
 ):
   """Parses a text representation of a protocol message into a message.
 
@@ -869,14 +864,9 @@ def MergeLines(
       Avoid to use this option if possible. It may hide some errors (e.g.
       spelling error on field name)
     max_recursion_depth: Optional maximum recursion depth of the message to be
-      parsed: Text Format inputs over this depth will fail to parse. ``None``
-        means no additional limit (the Python runtime will enforce some limit
-        due to call stack limits). As Text Format is primarily intended to be
-        used on trusted configuration inputs, and to maintain backwards
-        compatibility, the default of ``None`` (unbounded) is intentional. For
-        better consistency with what messages will successfully round trip
-        through binary wire format, or for the discouraged case of processing
-        untrusted Text Format inputs, setting a limit of 100 is recommended.
+      parsed: Text Format inputs over this depth will fail to parse. Defaults
+      to 100 (matching binary wire format and ProtoJSON). ``None`` disables
+      the limit (the Python runtime will still enforce call stack limits).
 
   Returns:
     The same message passed as argument.
@@ -903,7 +893,7 @@ class _Parser(object):
       allow_field_number=False,
       descriptor_pool=None,
       allow_unknown_field=False,
-      max_recursion_depth=None,
+      max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
   ):
     self.allow_unknown_extension = allow_unknown_extension
     self.allow_field_number = allow_field_number
@@ -940,7 +930,9 @@ class _Parser(object):
           line if isinstance(line, str) else line.decode('utf-8')
           for line in lines
       )
-      tokenizer = Tokenizer(str_lines)
+      tokenizer = Tokenizer(
+          str_lines,
+      )
     except UnicodeDecodeError as e:
       raise ParseError from e
     if message:
@@ -1420,10 +1412,22 @@ class _Parser(object):
       tokenizer.Consume('{')
       delimiter = '}'
 
-    while not tokenizer.LookingAt('>') and not tokenizer.LookingAt('}'):
-      self._SkipField(tokenizer, immediate_message_type)
-
-    tokenizer.Consume(delimiter)
+    self.recursion_depth += 1
+    try:
+      if (
+          self.max_recursion_depth is not None
+          and self.recursion_depth > self.max_recursion_depth
+      ):
+        raise ParseError(
+            'Message too deep. Max recursion depth is {0}'.format(
+                self.max_recursion_depth
+            )
+        )
+      while not tokenizer.LookingAt('>') and not tokenizer.LookingAt('}'):
+        self._SkipField(tokenizer, immediate_message_type)
+      tokenizer.Consume(delimiter)
+    finally:
+      self.recursion_depth -= 1
 
   def _SkipFieldValue(self, tokenizer):
     """Skips over a field value.
@@ -1494,7 +1498,11 @@ class Tokenizer(object):
   # Accepted URL characters (excluding "/")
   _URL_CHARS = re.compile(r'^[0-9a-zA-Z-.~_ !$&()*+,;=%]+$')
 
-  def __init__(self, lines, skip_comments=True):
+  def __init__(
+      self,
+      lines,
+      skip_comments=True,
+  ):
     self._position = 0
     self._line = -1
     self._column = 0

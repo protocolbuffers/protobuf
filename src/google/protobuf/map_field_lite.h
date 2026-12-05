@@ -46,7 +46,7 @@ class MapFieldLite {
 
   constexpr MapFieldLite(InternalVisibility, InternalMetadataOffset offset)
       : map_(offset) {}
-  MapFieldLite(InternalVisibility, InternalMetadataOffset offset,
+  MapFieldLite(InternalVisibility, InternalMetadataOffset offset, Arena* arena,
                const MapFieldLite& from)
       : map_(offset) {
     MergeFrom(from);
@@ -86,7 +86,8 @@ class MapFieldLite {
   void InternalSwap(MapFieldLite* other) { map_.InternalSwap(&other->map_); }
 
  private:
-  typedef void DestructorSkippable_;
+  using InternalArenaConstructable_ = void;
+  using DestructorSkippable_ = void;
 
   // map_ is inside an anonymous union so we can explicitly control its
   // destruction

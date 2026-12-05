@@ -470,9 +470,11 @@ bool LimitingInputStream::ReadCord(absl::Cord* cord, int count) {
     limit_ -= count;
     return true;
   }
-  // TODO: Remove this suppression.
-  (void)input_->ReadCord(cord, limit_);
-  limit_ = 0;
+  if (limit_ > 0) {
+    // TODO: Remove this suppression.
+    (void)input_->ReadCord(cord, limit_);
+    limit_ = 0;
+  }
   return false;
 }
 
@@ -512,9 +514,11 @@ bool CordInputStream::NextChunk(size_t skip) {
 bool CordInputStream::Next(const void** data, int* size) {
   if (available_ > 0 || NextChunk(0)) {
     *data = data_ + size_ - available_;
-    *size = available_;
-    bytes_remaining_ -= available_;
-    available_ = 0;
+    size_t consumed =
+        std::min(available_, size_t{std::numeric_limits<int>::max()});
+    *size = consumed;
+    bytes_remaining_ -= consumed;
+    available_ -= consumed;
     return true;
   }
   return false;
@@ -551,6 +555,7 @@ int64_t CordInputStream::ByteCount() const {
 }
 
 bool CordInputStream::ReadCord(absl::Cord* cord, int count) {
+  if (count <= 0) return true;
   // Advance the iterator to the current position
   const size_t used = size_ - available_;
   absl::Cord::Advance(&it_, used);

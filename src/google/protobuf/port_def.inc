@@ -128,13 +128,9 @@
 // Owner: shaod@, gberg@
 #define PROTOBUF_FUTURE_DESCRIPTOR_EXTENSION_DECL 1
 
-// Marks several logically constant operations on Repeated*Field as nodiscard.
-// Owner: ckennelly@, mkruskal@
-#define PROTOBUF_FUTURE_ADD_NODISCARD [[nodiscard]]
-
-#else
-
-#define PROTOBUF_FUTURE_ADD_NODISCARD
+// Deletes UnknownFieldSet::MergeToInternalMetadata.
+// Owner: cknittel@
+#define PROTOBUF_FUTURE_DELETE_UFS_MERGE_TO_MESSAGE 1
 
 #endif
 
@@ -169,8 +165,8 @@
 // This is useful for lambdas where it is not easy to specify ALWAYS_INLINE.
 // Use like:
 //   PROTOBUF_ALWAYS_INLINE_CALL res = SomeFunc(args...);
-#if defined(__clang__) && !defined(PROTOBUF_NO_INLINE_CALL) && \
-    ABSL_HAVE_CPP_ATTRIBUTE(clang::always_inline)
+#if ABSL_HAVE_CPP_ATTRIBUTE(clang::always_inline) && defined(__clang__) && \
+    !defined(PROTOBUF_NO_INLINE_CALL)
 #define PROTOBUF_ALWAYS_INLINE_CALL [[clang::always_inline]]
 #else
 #define PROTOBUF_ALWAYS_INLINE_CALL
@@ -374,39 +370,6 @@
 #define PROTOBUF_RESTRICT
 #endif
 
-// Specify memory alignment for structs, classes, etc.
-// Use like:
-//   class PROTOBUF_ALIGNAS(16) MyClass { ... }
-//   PROTOBUF_ALIGNAS(16) int array[4];
-//
-// In most places you can use the C++11 keyword "alignas", which is preferred.
-//
-// But compilers have trouble mixing __attribute__((...)) syntax with
-// alignas(...) syntax.
-//
-// Doesn't work in clang or gcc:
-//   struct alignas(16) __attribute__((packed)) S { char c; };
-// Works in clang but not gcc:
-//   struct __attribute__((packed)) alignas(16) S2 { char c; };
-// Works in clang and gcc:
-//   struct alignas(16) S3 { char c; } __attribute__((packed));
-//
-// There are also some attributes that must be specified *before* a class
-// definition: visibility (used for exporting functions/classes) is one of
-// these attributes. This means that it is not possible to use alignas() with a
-// class that is marked as exported.
-#ifdef PROTOBUF_ALIGNAS
-#error PROTOBUF_ALIGNAS was previously defined
-#endif
-#if defined(_MSC_VER)
-#define PROTOBUF_ALIGNAS(byte_alignment) __declspec(align(byte_alignment))
-#elif defined(__GNUC__)
-#define PROTOBUF_ALIGNAS(byte_alignment) \
-  __attribute__((aligned(byte_alignment)))
-#else
-#define PROTOBUF_ALIGNAS(byte_alignment) alignas(byte_alignment)
-#endif
-
 #ifdef PROTOBUF_THREAD_LOCAL
 #error PROTOBUF_THREAD_LOCAL was previously defined
 #endif
@@ -581,9 +544,14 @@
 #define PROTOBUF_DESCRIPTOR_WEAK_MESSAGES_ALLOWED
 #endif
 
-// TODO: Enable the feature by default and remove this flag.
-#ifdef PROTOBUF_PREFETCH_PARSE_TABLE
-#error PROTOBUF_PREFETCH_PARSE_TABLE was previously defined
+#ifdef PROTOBUF_CLEAR_NO_REUSE
+#error PROTOBUF_CLEAR_NO_REUSE was previously defined
+#endif
+#if !defined(PROTOBUF_INTERNAL_CLEAR_NO_REUSE_OPTOUT) && \
+    !defined(PROTOBUF_ENABLE_STABLE_EXPERIMENTS)
+// When defined, Clear() drops memory/objects instead of retaining them for
+// reuse.
+#define PROTOBUF_CLEAR_NO_REUSE 1
 #endif
 
 #ifdef PROTOBUF_PREFETCH_WITH_OFFSET
@@ -813,19 +781,10 @@ namespace internal {
 #ifdef PROTOBUF_MESSAGE_GLOBALS
 #error PROTOBUF_MESSAGE_GLOBALS was previously defined
 #endif
-#if defined(PROTOBUF_ENABLE_MESSAGE_GLOBALS) || \
-    defined(PROTOBUF_ENABLE_STABLE_EXPERIMENTS)
+// TODO: Clean up these macros
 #define PROTOBUF_MESSAGE_GLOBALS
 
-#define PROTOBUF_MESSAGE_GLOBALS_CONST const
-// PowerPC tools complain about section type mismatch.
-#if !defined(__powerpc__)
-#define PROTOBUF_MESSAGE_GLOBALS_SECTION(x) ABSL_ATTRIBUTE_SECTION_VARIABLE(x)
-#else  // defined(__powerpc__)
-#define PROTOBUF_MESSAGE_GLOBALS_SECTION(x)
-#endif  // defined(__powerpc__)
-#else
-#define PROTOBUF_MESSAGE_GLOBALS_CONST
+#if !defined(PROTOBUF_MESSAGE_GLOBALS_SECTION)
 #define PROTOBUF_MESSAGE_GLOBALS_SECTION(x)
 #endif
 

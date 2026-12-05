@@ -1,34 +1,9 @@
-/*
- * Protocol Buffers - Google's data interchange format
- * Copyright 2014 Google Inc.  All rights reserved.
- * https://developers.google.com/protocol-buffers/
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are
- * met:
- *
- *     * Redistributions of source code must retain the above copyright
- * notice, this list of conditions and the following disclaimer.
- *     * Redistributions in binary form must reproduce the above
- * copyright notice, this list of conditions and the following disclaimer
- * in the documentation and/or other materials provided with the
- * distribution.
- *     * Neither the name of Google Inc. nor the names of its
- * contributors may be used to endorse or promote products derived from
- * this software without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
- * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
- * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
- * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
- * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Protocol Buffers - Google's data interchange format
+// Copyright 2014 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
 
 package com.google.protobuf.jruby;
 
@@ -39,6 +14,7 @@ import com.google.protobuf.Descriptors.EnumDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.FileDescriptor;
 import com.google.protobuf.Descriptors.ServiceDescriptor;
+import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.ExtensionRegistry;
 import com.google.protobuf.InvalidProtocolBufferException;
 import java.util.ArrayList;
@@ -83,6 +59,7 @@ public class RubyDescriptorPool extends RubyObject {
     super(runtime, klazz);
     this.fileDescriptors = new ArrayList<>();
     this.symtab = new HashMap<IRubyObject, IRubyObject>();
+    this.extensions = new HashMap<FieldDescriptor, RubyFieldDescriptor>();
   }
 
   @JRubyMethod
@@ -108,6 +85,14 @@ public class RubyDescriptorPool extends RubyObject {
   @JRubyMethod
   public IRubyObject lookup(ThreadContext context, IRubyObject name) {
     return Helpers.nullToNil(symtab.get(name), context.nil);
+  }
+
+  /**
+   * Returns the {@link RubyFieldDescriptor} registered in this pool for the extension {@code
+   * descriptor}, or null if the extension is not registered in this pool.
+   */
+  protected RubyFieldDescriptor lookupExtension(FieldDescriptor descriptor) {
+    return extensions.get(descriptor);
   }
 
   /*
@@ -194,7 +179,7 @@ public class RubyDescriptorPool extends RubyObject {
   private void registerExtension(
       ThreadContext context, FieldDescriptor descriptor, String parentPath) {
     if (descriptor.getJavaType() == FieldDescriptor.JavaType.MESSAGE) {
-      registry.add(descriptor, descriptor.toProto());
+      registry.add(descriptor, DynamicMessage.getDefaultInstance(descriptor.getMessageType()));
     } else {
       registry.add(descriptor);
     }
@@ -203,6 +188,7 @@ public class RubyDescriptorPool extends RubyObject {
         (RubyFieldDescriptor) cFieldDescriptor.newInstance(context, Block.NULL_BLOCK);
     des.setName(name);
     des.setDescriptor(context, descriptor, this);
+    extensions.put(descriptor, des);
     // For MessageSet extensions, there is the possibility of a name conflict. Prefer the Message.
     symtab.putIfAbsent(name, des);
   }
@@ -242,5 +228,7 @@ public class RubyDescriptorPool extends RubyObject {
 
   private List<FileDescriptor> fileDescriptors;
   private Map<IRubyObject, IRubyObject> symtab;
+  // Keyed by descriptor, not name: extension names can collide with messages in symtab.
+  private Map<FieldDescriptor, RubyFieldDescriptor> extensions;
   protected static final ExtensionRegistry registry = ExtensionRegistry.newInstance();
 }

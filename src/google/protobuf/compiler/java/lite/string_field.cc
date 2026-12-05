@@ -14,10 +14,12 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/absl_check.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "google/protobuf/compiler/code_generator_lite.h"
 #include "google/protobuf/compiler/java/context.h"
 #include "google/protobuf/compiler/java/doc_comment.h"
@@ -25,6 +27,7 @@
 #include "google/protobuf/compiler/java/helpers.h"
 #include "google/protobuf/compiler/java/internal_helpers.h"
 #include "google/protobuf/compiler/java/name_resolver.h"
+#include "google/protobuf/io/printer.h"
 #include "google/protobuf/wire_format.h"
 
 namespace google {
@@ -216,10 +219,9 @@ void ImmutableStringFieldLiteGenerator::GenerateMembers(
                                context_->options(), /* builder */ false,
                                /* kdoc */ false, /* is_private */ true);
   printer->Print(variables_,
-                 "@java.lang.SuppressWarnings(\"ReturnValueIgnored\")\n"
                  "private void set$capitalized_name$(\n"
                  "    java.lang.String value) {\n"
-                 "  value.getClass();  // minimal bytecode null check\n"
+                 "  java.util.Objects.requireNonNull(value);\n"
                  "  $set_has_field_bit_message$\n"
                  "  $name$_ = value;\n"
                  "}\n");
@@ -399,10 +401,9 @@ void ImmutableStringOneofFieldLiteGenerator::GenerateMembers(
                                context_->options(), /* builder */ false,
                                /* kdoc */ false, /* is_private */ true);
   printer->Print(variables_,
-                 "@java.lang.SuppressWarnings(\"ReturnValueIgnored\")\n"
                  "private void ${$set$capitalized_name$$}$(\n"
                  "    java.lang.String value) {\n"
-                 "  value.getClass();  // minimal bytecode null check\n"
+                 "  java.util.Objects.requireNonNull(value);\n"
                  "  $set_oneof_case_message$;\n"
                  "  $oneof_name$_ = value;\n"
                  "}\n");
@@ -621,10 +622,9 @@ void RepeatedImmutableStringFieldLiteGenerator::GenerateMembers(
                                context_->options(), /* builder */ false,
                                /* kdoc */ false, /* is_private */ true);
   printer->Print(variables_,
-                 "@java.lang.SuppressWarnings(\"ReturnValueIgnored\")\n"
                  "private void set$capitalized_name$(\n"
                  "    int index, java.lang.String value) {\n"
-                 "  value.getClass();  // minimal bytecode null check\n"
+                 "  java.util.Objects.requireNonNull(value);\n"
                  "  ensure$capitalized_name$IsMutable();\n"
                  "  $name$_.set(index, value);\n"
                  "}\n");
@@ -632,10 +632,9 @@ void RepeatedImmutableStringFieldLiteGenerator::GenerateMembers(
                                context_->options(), /* builder */ false,
                                /* kdoc */ false, /* is_private */ true);
   printer->Print(variables_,
-                 "@java.lang.SuppressWarnings(\"ReturnValueIgnored\")\n"
                  "private void add$capitalized_name$(\n"
                  "    java.lang.String value) {\n"
-                 "  value.getClass();  // minimal bytecode null check\n"
+                 "  java.util.Objects.requireNonNull(value);\n"
                  "  ensure$capitalized_name$IsMutable();\n"
                  "  $name$_.add(value);\n"
                  "}\n");

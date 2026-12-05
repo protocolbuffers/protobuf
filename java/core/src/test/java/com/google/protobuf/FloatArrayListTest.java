@@ -10,6 +10,7 @@ package com.google.protobuf;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.Internal.FloatList;
 import java.util.Collections;
@@ -399,7 +400,7 @@ public class FloatArrayListTest {
     assertThat(toRemove).isEmpty();
   }
 
-  private void assertImmutable(FloatList list) {
+  private void assertImmutable(FloatArrayList list) {
     if (list.contains(1F)) {
       throw new RuntimeException("Cannot test the immutability of lists that contain 1.");
     }
@@ -550,6 +551,24 @@ public class FloatArrayListTest {
     } catch (UnsupportedOperationException e) {
       // expected
     }
+
+    assertThrows(UnsupportedOperationException.class, () -> list.ensureCapacity(100));
+  }
+
+  @Test
+  public void ensureCapacity_preservesElements() {
+    list.addFloat(1.0f);
+    list.ensureCapacity(-1);
+    list.ensureCapacity(100);
+    list.addFloat(2.0f);
+    assertThat(list).containsExactly(1.0f, 2.0f).inOrder();
+  }
+
+  @Test
+  public void ensureCapacity_largeMinCapacity_throwsOutOfMemoryErrorWithoutHanging() {
+    list.addFloat(1.0f);
+    assertThrows(OutOfMemoryError.class, () -> list.ensureCapacity(Integer.MAX_VALUE));
+    assertThat(list).containsExactly(1.0f);
   }
 
   private static FloatArrayList newImmutableFloatArrayList(float... elements) {

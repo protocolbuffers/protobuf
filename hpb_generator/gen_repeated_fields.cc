@@ -8,16 +8,11 @@
 #include "hpb_generator/gen_repeated_fields.h"
 
 #include <string>
-#include <vector>
 
 #include "google/protobuf/descriptor.pb.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "hpb_generator/context.h"
-#include "hpb_generator/gen_accessors.h"
-#include "hpb_generator/gen_enums.h"
-#include "hpb_generator/gen_extensions.h"
-#include "hpb_generator/gen_utils.h"
 #include "hpb_generator/names.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/io/printer.h"
@@ -282,7 +277,7 @@ void WriteRepeatedStringAccessor(const google::protobuf::Descriptor* desc,
       R"cc(
         $cpp_const_type$ $class_name$::$field_name$(size_t index) const {
           size_t len;
-          auto* ptr = $upb_msg_name$_mutable_$upbc_name$(msg_, &len);
+          auto* ptr = $upb_msg_name$_$upbc_name$(msg_, &len);
           assert(index < len);
           return hpb::interop::upb::FromUpbStringView(*(ptr + index));
         }
@@ -367,7 +362,7 @@ void WriteRepeatedScalarAccessor(const google::protobuf::Descriptor* desc,
       R"cc(
         $cpp_const_type$ $class_name$::$field_name$(size_t index) const {
           size_t len;
-          auto* ptr = $upb_msg_name$_mutable_$upbc_name$(msg_, &len);
+          auto* ptr = $upb_msg_name$_$upbc_name$(msg_, &len);
           assert(index < len);
           return *(ptr + index);
         }

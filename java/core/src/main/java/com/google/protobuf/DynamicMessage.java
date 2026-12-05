@@ -24,6 +24,11 @@ import java.util.Map;
  * An implementation of {@link Message} that can represent arbitrary types, given a {@link
  * Descriptors.Descriptor}.
  *
+ * <p>Caution: There are inherent denial of service risks to using {@code DynamicMessage} with
+ * untrusted descriptors. See <a
+ * href="https://github.com/protocolbuffers/protobuf/security/policy#dynamicmessage-on-untrusted-descriptors">the
+ * Protobuf security policy</a> for details.
+ *
  * @author kenton@google.com Kenton Varda
  */
 public final class DynamicMessage extends AbstractMessage {
@@ -321,7 +326,7 @@ public final class DynamicMessage extends AbstractMessage {
   /** Builder for {@link DynamicMessage}s. */
   public static final class Builder extends AbstractMessage.Builder<Builder> {
     private final Descriptor type;
-    private FieldSet.Builder<FieldDescriptor> fields;
+    FieldSet.Builder<FieldDescriptor> fields; // Package-private for MessageReflection.
     private final FieldDescriptor[] oneofCases;
     private UnknownFieldSet unknownFields;
 
@@ -340,6 +345,7 @@ public final class DynamicMessage extends AbstractMessage {
     public Builder clear() {
       fields = FieldSet.newBuilder();
       unknownFields = UnknownFieldSet.getDefaultInstance();
+      Arrays.fill(oneofCases, null);
       return this;
     }
 

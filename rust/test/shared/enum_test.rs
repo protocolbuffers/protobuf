@@ -15,6 +15,7 @@ use protos::*;
 use enums_rust_proto::*;
 use googletest::prelude::*;
 use protobuf::Enum;
+use protobuf::EnumValueNames;
 use unittest_rust_proto::*;
 
 #[gtest]
@@ -23,6 +24,125 @@ fn test_nested_enum_values() {
     assert_that!(i32::from(test_all_types::NestedEnum::Bar), eq(2));
     assert_that!(i32::from(test_all_types::NestedEnum::Baz), eq(3));
     assert_that!(i32::from(test_all_types::NestedEnum::Neg), eq(-1));
+}
+
+#[gtest]
+fn test_enum_value_is_const_evaluable() {
+    // `const` bindings are evaluated at compile time, so this test stops
+    // building -- not merely stops passing -- if `number()` loses `const`.
+    const FOO: i32 = test_all_types::NestedEnum::Foo.number();
+    const NEG: i32 = test_all_types::NestedEnum::Neg.number();
+    const SPARSE_D: i32 = TestSparseEnum::SparseD.number();
+
+    assert_that!(FOO, eq(1));
+    assert_that!(NEG, eq(-1));
+    assert_that!(SPARSE_D, eq(-15));
+
+    // `number()` and the `Into<i32>` impl agree.
+    assert_that!(FOO, eq(i32::from(test_all_types::NestedEnum::Foo)));
+}
+
+// Forcing the lite runtime omits value names (see `protobuf::EnumValueNames`).
+#[gtest]
+fn test_enum_name() {
+    assert_that!(test_all_types::NestedEnum::Foo.name(), some(eq("FOO")));
+    assert_that!(test_all_types::NestedEnum::Neg.name(), some(eq("NEG")));
+    assert_that!(TestSparseEnum::SparseD.name(), some(eq("SPARSE_D")));
+
+    // The .proto name, not the prefix-stripped Rust constant name.
+    assert_that!(
+        TestEnumWithNumericNames::_2021.name(),
+        some(eq("TEST_ENUM_WITH_NUMERIC_NAMES_2021"))
+    );
+
+    // Aliases: the first declared name.
+    assert_that!(TestEnumWithDupValue::Foo2.name(), some(eq("FOO1")));
+    assert_that!(
+        TestEnumWithDuplicateStrippedPrefixNames::Bar.name(),
+        some(eq("TestEnumWithDuplicateStrippedPrefixNamesBAR"))
+    );
+
+    // An open enum's unknown value has no name.
+    assert_that!(TestEnumWithDuplicateStrippedPrefixNames::from(99).name(), none());
+
+    // `name()` is a `const fn`.
+    const NAME: Option<&str> = test_all_types::NestedEnum::Bar.name();
+    assert_that!(NAME, some(eq("BAR")));
+}
+
+#[gtest]
+fn test_enum_from_name() {
+    assert_that!(
+        test_all_types::NestedEnum::from_name("BAZ"),
+        some(eq(test_all_types::NestedEnum::Baz))
+    );
+    assert_that!(TestSparseEnum::from_name("SPARSE_E"), some(eq(TestSparseEnum::SparseE)));
+
+    // Every alias is accepted.
+    assert_that!(TestEnumWithDupValue::from_name("FOO1"), some(eq(TestEnumWithDupValue::Foo1)));
+    assert_that!(TestEnumWithDupValue::from_name("FOO2"), some(eq(TestEnumWithDupValue::Foo1)));
+    assert_that!(
+        TestEnumWithDuplicateStrippedPrefixNames::from_name(
+            "TEST_ENUM_WITH_DUPLICATE_STRIPPED_PREFIX_NAMES_DIFFERENT_NAME_ALIAS"
+        ),
+        some(eq(TestEnumWithDuplicateStrippedPrefixNames::Bar))
+    );
+
+    // Only .proto names, matched exactly.
+    assert_that!(test_all_types::NestedEnum::from_name("Foo"), none());
+    assert_that!(test_all_types::NestedEnum::from_name("foo"), none());
+    assert_that!(test_all_types::NestedEnum::from_name(""), none());
+}
+
+#[gtest]
+fn test_enum_from_name_finds_every_name() {
+    // `from_name()` binary-searches a table sorted by name at codegen time.
+    // These names are declared out of order and mix cases, so every one is
+    // found only if the generator sorts them the way `str` compares.
+    type E = TestEnumWithDuplicateStrippedPrefixNames;
+    for (name, value) in [
+        ("UNKNOWN", E::Unknown),
+        ("TestEnumWithDuplicateStrippedPrefixNamesUNRECOGNIZED", E::Unknown),
+        ("TestEnumWithDuplicateStrippedPrefixNames_FOO", E::Foo),
+        ("TEST_ENUM_WITH_DUPLICATE_STRIPPED_PREFIX_NAMES_FOO", E::Foo),
+        ("FOO", E::Foo),
+        ("TestEnumWithDuplicateStrippedPrefixNamesBAR", E::Bar),
+        ("TEST_ENUM_WITH_DUPLICATE_STRIPPED_PREFIX_NAMESBar", E::Bar),
+        ("BAR", E::Bar),
+        ("TEST_ENUM_WITH_DUPLICATE_STRIPPED_PREFIX_NAMES_DIFFERENT_NAME_ALIAS", E::Bar),
+    ] {
+        assert_that!(E::from_name(name), some(eq(value)), "{name}");
+    }
+
+    // Names that would sort between, before, and after the table's entries.
+    assert_that!(E::from_name("BAZ"), none());
+    assert_that!(E::from_name("A"), none());
+    assert_that!(E::from_name("zzz"), none());
+}
+
+#[gtest]
+fn test_enum_name_round_trips() {
+    for value in [TestSparseEnum::SparseA, TestSparseEnum::SparseD, TestSparseEnum::SparseF] {
+        assert_that!(value.name().and_then(TestSparseEnum::from_name), some(eq(value)));
+    }
+}
+
+#[gtest]
+fn test_enum_trait_names() {
+    // Generic code reaches the same conversions through `EnumValueNames`.
+    fn name_of<E: EnumValueNames>(value: E) -> Option<&'static str> {
+        value.name()
+    }
+    fn parse<E: EnumValueNames>(name: &str) -> Option<E> {
+        E::from_name(name)
+    }
+
+    assert_that!(name_of(TestSparseEnum::SparseD), some(eq("SPARSE_D")));
+    assert_that!(name_of(TestEnumWithDupValue::Foo2), some(eq("FOO1")));
+    assert_that!(name_of(TestEnumWithDuplicateStrippedPrefixNames::from(99)), none());
+    assert_that!(parse::<TestSparseEnum>("SPARSE_E"), some(eq(TestSparseEnum::SparseE)));
+    assert_that!(parse::<TestEnumWithDupValue>("FOO2"), some(eq(TestEnumWithDupValue::Foo1)));
+    assert_that!(parse::<test_all_types::NestedEnum>("Foo"), none());
 }
 
 #[gtest]
@@ -242,4 +362,25 @@ fn test_enum_in_btree() {
     assert_that!(s.pop_first(), some(eq((NestedEnum::Bar, 2))));
     assert_that!(s.pop_first(), some(eq((NestedEnum::Baz, 1))));
     assert_that!(s.pop_first(), none());
+}
+
+#[gtest]
+fn test_closed_enum_colliding_names() {
+    type E = TestClosedEnumWithCollidingNames;
+    for (n, constant) in [
+        (0, E::CollidingZero),
+        (1, E::V1A),
+        (2, E::V1A_2),
+        (3, E::Self_),
+        (-1, E::V1Neg1A),
+        (-2, E::V1Neg1A_Neg2),
+        (-2147483647, E::V1Min1A),
+        (i32::MIN, E::V1Min1A_Neg2147483648),
+    ] {
+        expect_that!(E::is_known(n), eq(true), "n={n}");
+        expect_that!(E::try_from(n), ok(eq(&constant)), "n={n}");
+        expect_that!(constant.number(), eq(n), "n={n}");
+    }
+    expect_that!(E::is_known(4), eq(false));
+    expect_that!(format!("{:?}", E::V1A_2), eq("TestClosedEnumWithCollidingNames::V1A_2"));
 }

@@ -26,6 +26,7 @@
 #include "upb/mini_table/file.h"
 #include "upb/mini_table/generated_registry.h"
 #include "upb/mini_table/message.h"
+#include "upb/port/overflow.h"
 #include "upb/reflection/def.h"
 #include "upb/reflection/def_type.h"
 #include "upb/reflection/file_def.h"
@@ -367,6 +368,16 @@ const upb_FileDef* upb_DefPool_FindFileContainingSymbol(const upb_DefPool* s,
 }
 
 static void remove_filedef(upb_DefPool* s, upb_FileDef* file) {
+  intptr_t ext_iter = UPB_INTTABLE_BEGIN;
+  uintptr_t ext_key;
+  upb_value ext_val;
+  while (upb_inttable_next(&s->exts, &ext_key, &ext_val, &ext_iter)) {
+    const upb_FieldDef* ext = upb_value_getconstptr(ext_val);
+    if (upb_FieldDef_File(ext) == file) {
+      upb_inttable_removeiter(&s->exts, &ext_iter);
+    }
+  }
+
   intptr_t iter = UPB_INTTABLE_BEGIN;
   upb_StringView key;
   upb_value val;
@@ -415,10 +426,13 @@ static const upb_FileDef* upb_DefBuilder_AddFileToPool(
     _upb_DefBuilder_OomErr(builder);
   } else {
     _upb_FileDef_Create(builder, file_proto);
-    upb_strtable_insert(&s->files, name.data, name.size,
-                        upb_value_constptr(builder->file), builder->arena);
+    bool ok =
+        upb_strtable_insert(&s->files, name.data, name.size,
+                            upb_value_constptr(builder->file), builder->arena);
+    UPB_ASSERT(ok);
     UPB_ASSERT(upb_Status_IsOk(status));
-    upb_Arena_Fuse(s->arena, builder->arena);
+    ok = upb_Arena_Fuse(s->arena, builder->arena);
+    UPB_ASSERT(ok);
   }
 
   if (builder->arena) upb_Arena_Free(builder->arena);
@@ -460,61 +474,142 @@ static const upb_FileDef* _upb_DefPool_AddFile(
   return upb_DefBuilder_AddFileToPool(&ctx, s, file_proto, name, status);
 }
 
+static const size_t kUpb_MaxPackageNameLength = 511;
+static const size_t kUpb_MaxPackagePeriods = 64;
+
 const upb_FileDef* upb_DefPool_AddFile(
     upb_DefPool* s, const google_protobuf_FileDescriptorProto* file_proto,
     upb_Status* status) {
+  const upb_StringView package = google_protobuf_FileDescriptorProto_package(file_proto);
+  if (package.size > kUpb_MaxPackageNameLength) {
+    upb_Status_SetErrorFormat(
+        status, "Package name is too long (exceeds limit of %zu characters)",
+        kUpb_MaxPackageNameLength);
+    return NULL;
+  }
+  size_t dots = 0;
+  for (size_t i = 0; i < package.size; i++) {
+    if (package.data[i] == '.' && ++dots > kUpb_MaxPackagePeriods) {
+      upb_Status_SetErrorFormat(
+          status,
+          "Package name has too many components (exceeds limit of %zu "
+          "periods)",
+          kUpb_MaxPackagePeriods);
+      return NULL;
+    }
+  }
   return _upb_DefPool_AddFile(s, file_proto, NULL, status);
+}
+
+typedef struct {
+  // Current init
+  const _upb_DefPool_Init* init;
+  // A list of deps of the current init
+  _upb_DefPool_Init** next_dep;
+} upb_LoadDefInitFrame;
+
+// Loads a single def init node into the def pool. This should only be called
+// internally by _upb_DefPool_LoadDefInitEx.
+static bool load_def_init_node(upb_DefPool* s, const _upb_DefPool_Init* init,
+                               bool rebuild_minitable, upb_Status* status) {
+  upb_Arena* arena = upb_Arena_New();
+  if (!arena) {
+    upb_Status_SetErrorMessage(status, "out of memory");
+    return false;
+  }
+  google_protobuf_FileDescriptorProto* file = google_protobuf_FileDescriptorProto_parse_ex(
+      init->descriptor.data, init->descriptor.size, NULL,
+      kUpb_DecodeOption_AliasString, arena);
+  s->bytes_loaded += init->descriptor.size;
+  bool ok = false;
+  if (!file) {
+    upb_Status_SetErrorFormat(
+        status,
+        "Failed to parse compiled-in descriptor for file '%s'. This should "
+        "never happen.",
+        init->filename);
+  } else {
+    const upb_MiniTableFile* mt = rebuild_minitable ? NULL : init->layout;
+    ok = _upb_DefPool_AddFile(s, file, mt, status) != NULL;
+  }
+  upb_Arena_Free(arena);
+  return ok;
 }
 
 bool _upb_DefPool_LoadDefInitEx(upb_DefPool* s, const _upb_DefPool_Init* init,
                                 bool rebuild_minitable) {
   /* Since this function should never fail (it would indicate a bug in upb) we
    * print errors to stderr instead of returning error status to the user. */
-  _upb_DefPool_Init** deps = init->deps;
-  google_protobuf_FileDescriptorProto* file;
-  upb_Arena* arena;
-  upb_Status status;
-
-  upb_Status_Clear(&status);
-
   if (upb_DefPool_FindFileByName(s, init->filename)) {
     return true;
   }
 
-  arena = upb_Arena_New();
+  upb_Status status;
+  upb_Status_Clear(&status);
+  const char* err_file = init->filename;
 
-  for (; *deps; deps++) {
-    if (!_upb_DefPool_LoadDefInitEx(s, *deps, rebuild_minitable)) goto err;
-  }
-
-  file = google_protobuf_FileDescriptorProto_parse_ex(
-      init->descriptor.data, init->descriptor.size, NULL,
-      kUpb_DecodeOption_AliasString, arena);
-  s->bytes_loaded += init->descriptor.size;
-
-  if (!file) {
-    upb_Status_SetErrorFormat(
-        &status,
-        "Failed to parse compiled-in descriptor for file '%s'. This should "
-        "never happen.",
-        init->filename);
+  size_t cap = 16;
+  size_t len = 0;
+  upb_LoadDefInitFrame* stack = upb_gmalloc(cap * sizeof(*stack));
+  if (!stack) {
+    upb_Status_SetErrorMessage(&status, "out of memory");
     goto err;
   }
 
-  const upb_MiniTableFile* mt = rebuild_minitable ? NULL : init->layout;
-  if (!_upb_DefPool_AddFile(s, file, mt, &status)) {
-    goto err;
+  stack[len++] = (upb_LoadDefInitFrame){init, init->deps};
+
+  while (len > 0) {
+    // Post-order traversal requires popping the last frame on the stack.
+    upb_LoadDefInitFrame* top = &stack[len - 1];
+
+    if (top->next_dep != NULL && *top->next_dep != NULL) {
+      // There are more deps to process.
+      const _upb_DefPool_Init* dep = *top->next_dep++;
+      if (upb_DefPool_FindFileByName(s, dep->filename)) continue;
+
+      // Grow stack if necessary.
+      if (len == cap) {
+        size_t new_cap, old_bytes, new_bytes;
+        if (upb_MulOverflow(cap, (size_t)2, &new_cap) ||
+            upb_MulOverflow(cap, sizeof(*stack), &old_bytes) ||
+            upb_MulOverflow(new_cap, sizeof(*stack), &new_bytes)) {
+          err_file = dep->filename;
+          upb_Status_SetErrorMessage(&status, "out of memory");
+          goto err;
+        }
+        upb_LoadDefInitFrame* new_stack =
+            upb_grealloc(stack, old_bytes, new_bytes);
+        if (!new_stack) {
+          err_file = dep->filename;
+          upb_Status_SetErrorMessage(&status, "out of memory");
+          goto err;
+        }
+        stack = new_stack;
+        cap = new_cap;
+      }
+
+      stack[len++] = (upb_LoadDefInitFrame){dep, dep->deps};
+    } else {
+      // Current init has no more deps.
+      const _upb_DefPool_Init* cur = top->init;
+      len--;
+      // Load the current init into the def pool.
+      if (!load_def_init_node(s, cur, rebuild_minitable, &status)) {
+        err_file = cur->filename;
+        goto err;
+      }
+    }
   }
 
-  upb_Arena_Free(arena);
+  upb_gfree(stack);
   return true;
 
 err:
   fprintf(stderr,
           "Error loading compiled-in descriptor for file '%s' (this should "
           "never happen): %s\n",
-          init->filename, upb_Status_ErrorMessage(&status));
-  upb_Arena_Free(arena);
+          err_file, upb_Status_ErrorMessage(&status));
+  if (stack) upb_gfree(stack);
   return false;
 }
 

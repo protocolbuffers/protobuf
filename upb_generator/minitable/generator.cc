@@ -1,4 +1,4 @@
-// Protocol Buffers - Google's data interrdchange format
+// Protocol Buffers - Google's data interchange format
 // Copyright 2023 Google LLC.  All rights reserved.
 //
 // Use of this source code is governed by a BSD-style
@@ -31,6 +31,7 @@
 #include "upb_generator/common.h"
 #include "upb_generator/common/names.h"
 #include "upb_generator/file_layout.h"
+#include "upb_generator/minitable/layout_comment.h"
 #include "upb_generator/minitable/names.h"
 #include "upb_generator/minitable/names_internal.h"
 
@@ -193,6 +194,11 @@ void WriteMessage(upb::MessageDefPtr message, const DefPoolPair& pools,
 
   std::string struct_name = MessageVarName(message) + "_Fields";
 
+  if (!options.bootstrap && !options.strip_nonfunctional_codegen &&
+      !message.mapentry()) {
+    output("$0\n", MessageLayoutComment(pools, message));
+  }
+
   if (field_count > 0) {
     // Create a custom struct for the fields/subs, with arrays that are
     // precisely the right size
@@ -224,13 +230,30 @@ void WriteMessage(upb::MessageDefPtr message, const DefPoolPair& pools,
     output("}};\n\n");
   }
 
+  // The fasttable is only used on 64-bit platforms, so it is built from the
+  // 64-bit MiniTable. That table is only linked when the generator runs on a
+  // 64-bit host, so map fields are identified from the defs instead.
+  std::vector<const upb_MiniTable*> map_entries(field_count, nullptr);
+  for (int i = 0; i < field_count; i++) {
+    upb::FieldDefPtr field = message.FindFieldByNumber(
+        upb_MiniTableField_Number(&mt_64->UPB_PRIVATE(fields)[i]));
+    if (field.IsMap()) {
+      map_entries[i] = pools.GetMiniTable64(field.message_type());
+    }
+  }
   upb_DecodeFast_TableEntry table_entries[32];
-  int table_size = upb_DecodeFast_BuildTable(mt_64, table_entries);
+  int table_size =
+      upb_DecodeFast_BuildTable(mt_64, map_entries.data(), table_entries);
   uint8_t table_mask = upb_DecodeFast_GetTableMask(table_size);
 
   std::string msgext = "kUpb_ExtMode_NonExtendable";
 
-  if (message.extension_range_count()) {
+  if (message.mapentry()) {
+    // Map entries cannot be extended. Tag them the same way the MiniDescriptor
+    // decoder does (upb_MtDecoder_ParseMap), so generated and runtime-built
+    // map entry MiniTables are indistinguishable.
+    msgext = "kUpb_ExtMode_IsMapEntry";
+  } else if (message.extension_range_count()) {
     if (google_protobuf_MessageOptions_message_set_wire_format(message.options())) {
       msgext = "kUpb_ExtMode_IsMessageSet";
     } else {
@@ -292,24 +315,58 @@ void WriteEnum(upb::EnumDefPtr e, Output& output) {
   output("\n");
 }
 
+// Returns true if the extension has trailing sub storage (i.e. it is a
+// sub-message or closed enum). We derive this from the MiniTable so that it
+// always agrees with `submsg_ofs`.
+bool ExtensionHasSub(const DefPoolPair& pools, upb::FieldDefPtr ext) {
+  return pools.GetField64(ext)->UPB_PRIVATE(submsg_ofs) != kUpb_NoSub;
+}
+
+// Returns the C type of the `<ext>_obj` variable.
+absl::string_view ExtensionObjType(const DefPoolPair& pools,
+                                   upb::FieldDefPtr ext) {
+  return ExtensionHasSub(pools, ext) ? "upb_MiniTableExtensionWithSub"
+                                     : "upb_MiniTableExtension";
+}
+
 void WriteExtension(const DefPoolPair& pools, upb::FieldDefPtr ext,
                     const MiniTableOptions& options, Output& output) {
+  bool has_sub = ExtensionHasSub(pools, ext);
+  if (has_sub) {
+    // Guard against `submsg_ofs` disagreeing with the actual struct layout on
+    // any platform.
+    output(
+        "UPB_STATIC_ASSERT(offsetof(upb_MiniTableExtensionWithSub, "
+        "UPB_PRIVATE(sub)) == $0,\n"
+        "                  \"extension sub offset mismatch\");\n",
+        ArchDependentSize(pools.GetField32(ext)->UPB_PRIVATE(submsg_ofs) *
+                              kUpb_SubmsgOffsetBytes,
+                          pools.GetField64(ext)->UPB_PRIVATE(submsg_ofs) *
+                              kUpb_SubmsgOffsetBytes));
+  }
   if (!options.one_output_per_message) {
     output("static ");
   }
-  output("const upb_MiniTableExtension $0_obj = {\n  ", ExtensionVarName(ext));
-  output("$0,\n", FieldInitializer(pools, ext));
-  output("  $0,\n", GetSub(ext, true, options));
-  output("  &$0,\n", MessageVarName(ext.containing_type()));
-  output("\n};\n");
-  output("UPB_LINKARR_APPEND(upb_AllExts)\n");
-  output("const upb_MiniTableExtension* $0 = &$0_obj;\n  ",
+  output("const $0 $1_obj = {\n", ExtensionObjType(pools, ext),
          ExtensionVarName(ext));
+  if (has_sub) output("  {\n");
+  output("  $0,\n", FieldInitializer(pools, ext));
+  output("  &$0,\n", MessageVarName(ext.containing_type()));
+  if (has_sub) {
+    output("  },\n");
+    output("  $0,\n", GetSub(ext, true, options));
+  }
+  output("};\n");
+  output("UPB_LINKARR_APPEND(upb_AllExts)\n");
+  output(
+      "const upb_MiniTableExtension* $0 = "
+      "(const upb_MiniTableExtension*)&$0_obj;\n  ",
+      ExtensionVarName(ext));
 }
 
 void RegisterExtensions(Output& output, absl::string_view unique_name) {
   output("UPB_LINKARR_DECLARE(upb_AllExts, const upb_MiniTableExtension*);\n");
-  output("UPB_CONSTRUCTOR(upb_GeneratedRegistry_Constructor, $0) {\n",
+  output("UPB_CONSTRUCTOR(upb_GeneratedRegistry_Constructor, $0, {\n",
          unique_name);
   // TODO Although we define this function as weak and only one
   // copy will ever exist in any binary, every instance will get registered as a
@@ -326,7 +383,7 @@ void RegisterExtensions(Output& output, absl::string_view unique_name) {
   output("  UPB_ASSERT(entry.next == NULL);\n");
   output("  entry.next = UPB_PRIVATE(upb_generated_extension_list);\n");
   output("  UPB_PRIVATE(upb_generated_extension_list) = &entry;\n");
-  output("}\n");
+  output("})\n");
 }
 
 }  // namespace
@@ -443,7 +500,7 @@ void WriteMiniTableSource(const DefPoolPair& pools, upb::FileDefPtr file,
     for (const auto ext : extensions) {
       output("extern const upb_MiniTableExtension* $0;\n",
              ExtensionVarName(ext));
-      output("extern const upb_MiniTableExtension $0_obj;\n",
+      output("extern const $0 $1_obj;\n", ExtensionObjType(pools, ext),
              ExtensionVarName(ext));
     }
   } else {
@@ -458,9 +515,15 @@ void WriteMiniTableSource(const DefPoolPair& pools, upb::FileDefPtr file,
     }
   }
 
+  std::string messages_layout =
+      absl::StrCat("messages_layout_", FileVarName(file));
+  std::string enums_layout = absl::StrCat("enums_layout_", FileVarName(file));
+  std::string extensions_layout =
+      absl::StrCat("extensions_layout_", FileVarName(file));
+
   // Messages.
   if (!messages.empty()) {
-    output("static const upb_MiniTable *$0[$1] = {\n", kMessagesInit,
+    output("static const upb_MiniTable *$0[$1] = {\n", messages_layout,
            messages.size());
     for (auto message : messages) {
       output("  &$0,\n", MessageVarName(message));
@@ -471,7 +534,7 @@ void WriteMiniTableSource(const DefPoolPair& pools, upb::FileDefPtr file,
 
   // Enums.
   if (!enums.empty()) {
-    output("static const upb_MiniTableEnum *$0[$1] = {\n", kEnumsInit,
+    output("static const upb_MiniTableEnum *$0[$1] = {\n", enums_layout,
            enums.size());
     for (const auto e : enums) {
       output("  &$0,\n", EnumVarName(e));
@@ -485,10 +548,11 @@ void WriteMiniTableSource(const DefPoolPair& pools, upb::FileDefPtr file,
     output(
         "\n"
         "static const upb_MiniTableExtension *$0[$1] = {\n",
-        kExtensionsInit, extensions.size());
+        extensions_layout, extensions.size());
 
     for (auto ext : extensions) {
-      output("  &$0_obj,\n", ExtensionVarName(ext));
+      output("  (const upb_MiniTableExtension*)&$0_obj,\n",
+             ExtensionVarName(ext));
     }
 
     output(
@@ -503,9 +567,9 @@ void WriteMiniTableSource(const DefPoolPair& pools, upb::FileDefPtr file,
   }
 
   output("const upb_MiniTableFile $0 = {\n", FileVarName(file));
-  output("  $0,\n", messages.empty() ? "NULL" : kMessagesInit);
-  output("  $0,\n", enums.empty() ? "NULL" : kEnumsInit);
-  output("  $0,\n", extensions.empty() ? "NULL" : kExtensionsInit);
+  output("  $0,\n", messages.empty() ? "NULL" : messages_layout);
+  output("  $0,\n", enums.empty() ? "NULL" : enums_layout);
+  output("  $0,\n", extensions.empty() ? "NULL" : extensions_layout);
   output("  $0,\n", messages.size());
   output("  $0,\n", enums.size());
   output("  $0,\n", extensions.size());

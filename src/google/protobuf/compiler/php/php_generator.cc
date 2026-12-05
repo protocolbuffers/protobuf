@@ -8,19 +8,28 @@
 #include "google/protobuf/compiler/php/php_generator.h"
 
 #include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
 #include "absl/strings/ascii.h"
+#include "absl/strings/charset.h"
 #include "absl/strings/escaping.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_replace.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/optional.h"
 #include "google/protobuf/compiler/code_generator.h"
 #include "google/protobuf/compiler/php/names.h"
 #include "google/protobuf/compiler/retention.h"
@@ -28,9 +37,12 @@
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/io/printer.h"
 #include "google/protobuf/io/zero_copy_stream.h"
+#include "google/protobuf/json_enumvalue_options.pb.h"
+#include "google/protobuf/repeated_ptr_field.h"
 
 constexpr absl::string_view kDescriptorFile =
     "google/protobuf/descriptor.proto";
+
 constexpr absl::string_view kEmptyFile = "google/protobuf/empty.proto";
 constexpr absl::string_view kEmptyMetadataFile =
     "GPBMetadata/Google/Protobuf/GPBEmpty.php";
@@ -38,10 +50,18 @@ constexpr absl::string_view kDescriptorMetadataFile =
     "GPBMetadata/Google/Protobuf/Internal/Descriptor.php";
 constexpr absl::string_view kDescriptorPackageName =
     "Google\\Protobuf\\Internal";
+// This is for backwards compatibility. New values added to kReservedNames in
+// names.c should be added here to prevent unnecessary breaking changes, as
+// constants do not need the PB prefix.
+// @TODO: allow ALL names for constants except for "class"
+// BEGIN VALID CONSTANT NAMES
+// @see php/update_reserved_words.sh - DO NOT MODIFY THIS LIST MANUALLY
 constexpr absl::string_view kValidConstantNames[] = {
-    "int",      "float",  "bool", "string",   "true",   "false", "null", "void",
-    "iterable", "parent", "self", "readonly", "object", "mixed", "never"};
+    "bool",     "false", "float",  "int",    "iterable",
+    "mixed",    "never", "null",   "object", "parent",
+    "readonly", "self",  "string", "true",   "void"};
 const int kValidConstantNamesSize = 15;
+// END VALID CONSTANT NAMES
 const int kFieldSetter = 1;
 const int kFieldGetter = 2;
 const int kFieldProperty = 3;
@@ -59,6 +79,28 @@ struct Options {
 };
 
 namespace {
+
+// Characters that could enable code injection in generated PHP code.
+constexpr absl::CharSet kBannedPhpNamespaceChars =
+    absl::CharSet(";{}()'\"`$#=<>|&[]/\n\r!?*~^%@,") |
+    absl::CharSet::Char('\0');
+
+// Validates that a PHP namespace/metadata namespace/class prefix option does
+// not contain characters that could allow code injection into generated PHP
+// code.
+bool IsValidPhpOption(absl::string_view value, absl::string_view option_name,
+                      std::string* error) {
+  for (char c : value) {
+    if (kBannedPhpNamespaceChars.contains(c)) {
+      *error = absl::StrCat(
+          "Invalid character in PHP option ", option_name, ": character '",
+          std::string(1, c),
+          "' is not allowed because it could enable code injection.");
+      return false;
+    }
+  }
+  return true;
+}
 
 // Forward decls.
 std::string PhpName(absl::string_view full_name, const Options& options);
@@ -630,7 +672,7 @@ void Outdent(io::Printer* printer) {
   printer->Outdent();
 }
 
-std::string BinaryToPhpString(const std::string& src) {
+std::string BinaryToPhpString(absl::string_view src) {
   std::string dest;
   size_t i;
   unsigned char symbol[16] = {
@@ -890,11 +932,26 @@ void GenerateFieldAccessor(const FieldDescriptor* field, const Options& options,
         "public function set^camel_name^Unwrapped($var)\n"
         "{\n"
         "    $this->writeWrapperValue(\"^field_name^\", $var);\n"
-        "    return $this;"
+        "    return $this;\n"
         "}\n\n",
         "camel_name", UnderscoresToCamelCase(field->name(), true), "field_name",
         field->name());
   }
+}
+
+absl::optional<absl::string_view> GetCustomEnumJsonName(
+    const EnumValueDescriptor* value) {
+  const EnumValueOptions& options = value->options();
+  if (&options == &EnumValueOptions::default_instance() ||
+      !options.HasExtension(pb::enumvalue::json)) {
+    return absl::nullopt;
+  }
+  const pb::enumvalue::JsonEnumValueOptions& ext =
+      options.GetExtension(pb::enumvalue::json);
+  if (!ext.has_string()) {
+    return absl::nullopt;
+  }
+  return ext.string();
 }
 
 void GenerateEnumToPool(const EnumDescriptor* en, io::Printer* printer) {
@@ -906,10 +963,18 @@ void GenerateEnumToPool(const EnumDescriptor* en, io::Printer* printer) {
 
   for (int i = 0; i < en->value_count(); i++) {
     const EnumValueDescriptor* value = en->value(i);
+    std::string custom_json_name;
+    if (absl::optional<absl::string_view> json_name =
+            GetCustomEnumJsonName(value);
+        json_name.has_value()) {
+      custom_json_name =
+          absl::StrCat(", \"", BinaryToPhpString(*json_name), "\"");
+    }
     printer->Print(
-        "->value(\"^name^\", ^number^)\n", "name",
+        "->value(\"^name^\", ^number^^custom_json_name^)\n", "name",
         absl::StrCat(ConstantNamePrefix(value->name()), value->name()),
-        "number", IntToString(value->number()));
+        "number", IntToString(value->number()), "custom_json_name",
+        custom_json_name);
   }
   printer->Print("->finalizeToPool();\n\n");
   Outdent(printer);
@@ -990,6 +1055,43 @@ void GenerateMessageToPool(absl::string_view name_prefix,
   }
 }
 
+void CollectCustomEnumJsonNames(
+    const EnumDescriptor* en,
+    std::vector<std::pair<std::string, std::string>>* custom_names) {
+  for (int i = 0; i < en->value_count(); ++i) {
+    const EnumValueDescriptor* value = en->value(i);
+    if (absl::optional<absl::string_view> json_name =
+            GetCustomEnumJsonName(value);
+        json_name.has_value()) {
+      custom_names->emplace_back(
+          absl::StrCat(en->full_name(), ".", value->name()),
+          std::string(*json_name));
+    }
+  }
+}
+
+void CollectCustomEnumJsonNames(
+    const Descriptor* message,
+    std::vector<std::pair<std::string, std::string>>* custom_names) {
+  for (int i = 0; i < message->enum_type_count(); ++i) {
+    CollectCustomEnumJsonNames(message->enum_type(i), custom_names);
+  }
+  for (int i = 0; i < message->nested_type_count(); ++i) {
+    CollectCustomEnumJsonNames(message->nested_type(i), custom_names);
+  }
+}
+
+void CollectCustomEnumJsonNames(
+    const FileDescriptor* file,
+    std::vector<std::pair<std::string, std::string>>* custom_names) {
+  for (int i = 0; i < file->enum_type_count(); ++i) {
+    CollectCustomEnumJsonNames(file->enum_type(i), custom_names);
+  }
+  for (int i = 0; i < file->message_type_count(); ++i) {
+    CollectCustomEnumJsonNames(file->message_type(i), custom_names);
+  }
+}
+
 void GenerateAddFileToPool(const FileDescriptor* file, const Options& options,
                            io::Printer* printer) {
   printer->Print(
@@ -1066,11 +1168,25 @@ void GenerateAddFileToPool(const FileDescriptor* file, const Options& options,
       std::string files_data;
       ABSL_CHECK(files.SerializeToString(&files_data));
 
+      std::vector<std::pair<std::string, std::string>> custom_json_names;
+      CollectCustomEnumJsonNames(file, &custom_json_names);
+
       printer->Print("$pool->internalAddGeneratedFile(\n");
       Indent(printer);
       printer->Print("\"^data^\"\n", "data", BinaryToPhpString(files_data));
       Outdent(printer);
-      printer->Print(", true);\n\n");
+      if (custom_json_names.empty()) {
+        printer->Print(", true);\n\n");
+      } else {
+        printer->Print(", true, [\n");
+        Indent(printer);
+        for (const auto& [fqn, custom_name] : custom_json_names) {
+          printer->Print("\"^fqn^\" => \"^custom_name^\",\n", "fqn", fqn,
+                         "custom_name", BinaryToPhpString(custom_name));
+        }
+        Outdent(printer);
+        printer->Print("]);\n\n");
+      }
     }
     printer->Print("static::$is_initialized = true;\n");
   }
@@ -1146,6 +1262,7 @@ void GenerateAddFilesToPool(const FileDescriptor* file, const Options& options,
   absl::flat_hash_map<const FileDescriptor*, int> dependency_count;
   absl::flat_hash_set<const FileDescriptor*> nodes_without_dependency;
   FileDescriptorSet sorted_file_set;
+  std::vector<const FileDescriptor*> aggregated_files;
 
   AnalyzeDependencyForFile(file, &nodes_without_dependency, &deps,
                            &dependency_count);
@@ -1165,6 +1282,7 @@ void GenerateAddFilesToPool(const FileDescriptor* file, const Options& options,
     bool needs_aggregate = NeedsUnwrapping(file_node, options);
 
     if (needs_aggregate) {
+      aggregated_files.push_back(file_node);
       auto file_proto = sorted_file_set.add_file();
       *file_proto = StripSourceRetentionOptions(*file_node);
 
@@ -1205,11 +1323,27 @@ void GenerateAddFilesToPool(const FileDescriptor* file, const Options& options,
   std::string files_data;
   ABSL_CHECK(sorted_file_set.SerializeToString(&files_data));
 
+  std::vector<std::pair<std::string, std::string>> custom_json_names;
+  for (const auto* file_node : aggregated_files) {
+    CollectCustomEnumJsonNames(file_node, &custom_json_names);
+  }
+
   printer->Print("$pool->internalAddGeneratedFile(\n");
   Indent(printer);
   printer->Print("\"^data^\"\n", "data", BinaryToPhpString(files_data));
   Outdent(printer);
-  printer->Print(", true);\n");
+  if (custom_json_names.empty()) {
+    printer->Print(", true);\n");
+  } else {
+    printer->Print(", true, [\n");
+    Indent(printer);
+    for (const auto& [fqn, custom_name] : custom_json_names) {
+      printer->Print("\"^fqn^\" => \"^custom_name^\",\n", "fqn", fqn,
+                     "custom_name", BinaryToPhpString(custom_name));
+    }
+    Outdent(printer);
+    printer->Print("]);\n");
+  }
 
   printer->Print("static::$is_initialized = true;\n");
 }
@@ -1482,7 +1616,7 @@ bool GenerateMessageFile(const FileDescriptor* file, const Descriptor* message,
   printer.Print("\n");
 
   GenerateMessageConstructorDocComment(&printer, message, options);
-  printer.Print("public function __construct($data = NULL) {\n");
+  printer.Print("public function __construct($data = null)\n{\n");
   Indent(&printer);
 
   std::string metadata_filename = GeneratedMetadataFileName(file, options);
@@ -1534,6 +1668,25 @@ bool GenerateMessageFile(const FileDescriptor* file, const Descriptor* message,
 
 bool GenerateFile(const FileDescriptor* file, const Options& options,
                   GeneratorContext* generator_context, std::string* error) {
+  if (file->options().has_php_namespace()) {
+    if (!IsValidPhpOption(file->options().php_namespace(), "php_namespace",
+                          error)) {
+      return false;
+    }
+  }
+  if (file->options().has_php_metadata_namespace()) {
+    if (!IsValidPhpOption(file->options().php_metadata_namespace(),
+                          "php_metadata_namespace", error)) {
+      return false;
+    }
+  }
+  if (file->options().has_php_class_prefix()) {
+    if (!IsValidPhpOption(file->options().php_class_prefix(),
+                          "php_class_prefix", error)) {
+      return false;
+    }
+  }
+
   GenerateMetadataFile(file, options, generator_context);
 
   for (int i = 0; i < file->message_type_count(); i++) {

@@ -12,6 +12,9 @@ use Google\Protobuf\Internal\GPBUtil;
 use Google\Protobuf\RepeatedField;
 
 /**
+ * Container message for scoping `DefaultSymbolVisibility` enum values.
+ * See https://protobuf.dev/editions/features/#symbol-vis
+ *
  * Generated from protobuf message <code>google.protobuf.FeatureSet.VisibilityFeature</code>
  */
 class VisibilityFeature extends \Google\Protobuf\Internal\Message
@@ -25,7 +28,8 @@ class VisibilityFeature extends \Google\Protobuf\Internal\Message
      *
      * }
      */
-    public function __construct($data = NULL) {
+    public function __construct($data = null)
+    {
         \GPBMetadata\Google\Protobuf\Internal\Descriptor::initOnce();
         parent::__construct($data);
     }

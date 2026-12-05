@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <list>
@@ -31,6 +32,7 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include "absl/container/flat_hash_set.h"
 #include "absl/log/absl_check.h"
 #include "absl/numeric/bits.h"
 #include "absl/strings/cord.h"
@@ -39,10 +41,12 @@
 #include "absl/strings/str_format.h"
 #include "absl/types/span.h"
 #include "google/protobuf/arena_test_util.h"
+#include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/parse_context.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/test_protos/repeated_ptr_field_test.pb.h"
 // TODO: Remove.
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/unittest.pb.h"
@@ -61,6 +65,7 @@ using ::testing::AnyOf;
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
 using ::testing::Ge;
+using ::testing::HasSubstr;
 using ::testing::Le;
 using ::testing::Lt;
 
@@ -162,6 +167,169 @@ TEST(RepeatedField, Small) {
 }
 
 
+class RepeatedFieldIsFullTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    if (internal::GetBoundsCheckMode() != internal::BoundsCheckMode::kAbort) {
+      GTEST_SKIP() << "Preemtive abort is not enabled.";
+    }
+  }
+
+  template <typename T>
+  static void SetFakeCapacityAndSize(RepeatedField<T>& field, int capacity,
+                                     int size) {
+    field.Reserve(10);
+    auto& base = reinterpret_cast<internal::RepeatedFieldBase&>(field);
+    struct Robber : internal::RepeatedFieldBase {
+      using internal::RepeatedFieldBase::soo_rep_;
+    };
+    auto& soo_rep = (base.*&Robber::soo_rep_);
+    auto* rep = soo_rep.heap_rep();
+    rep->set_capacity(capacity);
+    soo_rep.set_size(size);
+  }
+
+  // Returns a container that looks as if it is at maximum size/capacity.
+  // For performance reasons the buffer does not actually contain that capacity
+  // and the elements were not actually written to. They should not be read.
+  RepeatedField<bool> MakeFakeFullField() {
+    RepeatedField<bool> field;
+    SetFakeCapacityAndSize(field, std::numeric_limits<int>::max(),
+                           std::numeric_limits<int>::max());
+    return field;
+  }
+};
+
+TEST_F(RepeatedFieldIsFullTest, AddAbortOnFull) {
+  EXPECT_DEATH(MakeFakeFullField().Add(),
+               HasSubstr("Integer overflow in CheckedAdd: 2147483647 + 1"));
+}
+
+TEST_F(RepeatedFieldIsFullTest, AddValueAbortOnFull) {
+  EXPECT_DEATH(MakeFakeFullField().Add(0),
+               HasSubstr("Integer overflow in CheckedAdd: 2147483647 + 1"));
+}
+
+TEST_F(RepeatedFieldIsFullTest, AddFwdIterAbortOnFull) {
+  int i = 2;
+  EXPECT_DEATH(MakeFakeFullField().Add(&i, &i + 1),
+               HasSubstr("Integer overflow in CheckedAdd: 2147483647 + 1"));
+}
+
+TEST_F(RepeatedFieldIsFullTest, AddInputIterAbortOnFull) {
+  std::istringstream test_data("1 2 3 4 5");
+  EXPECT_DEATH(MakeFakeFullField().Add(std::istream_iterator<int>(test_data),
+                                       std::istream_iterator<int>()),
+               HasSubstr("Integer overflow in CheckedAdd: 2147483647 + 1"));
+}
+
+TEST_F(RepeatedFieldIsFullTest, MergeFromAbortOnFull) {
+  RepeatedField<bool> f2;
+  f2.Add(true);
+  EXPECT_DEATH(
+      {
+        RepeatedField<bool> f1 = MakeFakeFullField();
+        f1.MergeFrom(f2);
+      },
+      HasSubstr("Integer overflow in CheckedAdd: 2147483647 + 1"));
+}
+
+TEST_F(RepeatedFieldIsFullTest, ExtractSubrangeOverflow) {
+  EXPECT_DEATH(MakeFakeFullField().ExtractSubrange(2147483640, 10, nullptr),
+               HasSubstr("Value (2147483650) must be less than or equal to "
+                         "limit (2147483647)"));
+}
+TEST_F(RepeatedFieldIsFullTest, ExtractSubrangeNegativeStart) {
+  RepeatedField<int> field;
+  EXPECT_DEATH(
+      field.ExtractSubrange(-1, 0, nullptr),
+      HasSubstr("Value (-1) must be greater than or equal to limit (0)"));
+}
+
+TEST_F(RepeatedFieldIsFullTest, ExtractSubrangeNegativeNum) {
+  RepeatedField<int> field;
+  EXPECT_DEATH(
+      field.ExtractSubrange(0, -1, nullptr),
+      HasSubstr("Value (-1) must be greater than or equal to limit (0)"));
+}
+
+TEST_F(RepeatedFieldIsFullTest, ParsedPackedOverflow) {
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
+  }
+  proto2_unittest::TestPackedTypes msg;
+  msg.mutable_packed_bool()->resize(10);
+  std::string str10 = msg.SerializeAsString();
+  // We use a different path for larger inputs.
+  msg.mutable_packed_bool()->resize(32);
+  std::string str32 = msg.SerializeAsString();
+
+  EXPECT_DEATH(
+      {
+        msg.mutable_packed_bool()->resize(std::numeric_limits<int>::max() - 4);
+        (void)msg.MergeFromString(str10);
+      },
+      HasSubstr("Integer overflow in CheckedAdd: "));
+  EXPECT_DEATH(
+      {
+        msg.mutable_packed_bool()->resize(std::numeric_limits<int>::max() - 4);
+        (void)msg.MergeFromString(str32);
+      },
+      HasSubstr("Integer overflow in CheckedAdd: "));
+}
+
+TEST_F(RepeatedFieldIsFullTest, ParsedPackedFixedOverflow) {
+  // Exercises the packed *fixed-size* parsing path (ReadPackedFixed) rather
+  // than the varint path covered by ParsedPackedOverflow above. We fake a full
+  // RepeatedField instead of allocating INT_MAX elements, so this needs no
+  // large memory: the CheckedAdd(old_entries, num) overflow fires before any
+  // element is reserved or written, so the fake (undersized) buffer is never
+  // touched.
+  proto2_unittest::TestPackedTypes payload32;
+  for (int i = 0; i < 4; ++i) payload32.add_packed_fixed32(i);
+  const std::string fixed32_bytes = payload32.SerializeAsString();
+
+  EXPECT_DEATH(
+      {
+        proto2_unittest::TestPackedTypes msg;
+        SetFakeCapacityAndSize(*msg.mutable_packed_fixed32(),
+                               std::numeric_limits<int>::max(),
+                               std::numeric_limits<int>::max());
+        (void)msg.MergeFromString(fixed32_bytes);
+      },
+      HasSubstr("Integer overflow in CheckedAdd: "));
+
+  proto2_unittest::TestPackedTypes payload64;
+  for (int i = 0; i < 4; ++i) payload64.add_packed_fixed64(i);
+  const std::string fixed64_bytes = payload64.SerializeAsString();
+
+  EXPECT_DEATH(
+      {
+        proto2_unittest::TestPackedTypes msg;
+        SetFakeCapacityAndSize(*msg.mutable_packed_fixed64(),
+                               std::numeric_limits<int>::max(),
+                               std::numeric_limits<int>::max());
+        (void)msg.MergeFromString(fixed64_bytes);
+      },
+      HasSubstr("Integer overflow in CheckedAdd: "));
+}
+
+TEST_F(RepeatedFieldIsFullTest, RepeatedVarintOverflow) {
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
+  }
+  proto2_unittest::RepFieldWithBoolForFastOverflow msg;
+  msg.mutable_b()->resize(10);
+  std::string str10 = msg.SerializeAsString();
+
+  EXPECT_DEATH(
+      {
+        msg.mutable_b()->resize(std::numeric_limits<int>::max() - 4);
+        (void)msg.MergeFromString(str10);
+      },
+      HasSubstr("Integer overflow in CheckedAdd: "));
+}
+
 // Test operations on a RepeatedField which is large enough to allocate a
 // separate array.
 TEST(RepeatedField, Large) {
@@ -180,22 +348,6 @@ TEST(RepeatedField, Large) {
 
   int expected_usage = 16 * sizeof(int);
   EXPECT_GE(field.SpaceUsedExcludingSelf(), expected_usage);
-}
-
-TEST(RepeatedField, AddRangeThatOverflowsFailsWithATermination) {
-  if (sizeof(void*) < 8) {
-    GTEST_SKIP() << "Disabled on 32-bit builds due to insufficient memory";
-  }
-  RepeatedField<bool> field;
-
-  std::vector<bool> input;
-  // Overflows into "negative" ints.
-  input.resize(size_t{std::numeric_limits<int32_t>::max()} + 1);
-  EXPECT_DEATH(field.Add(input.begin(), input.end()), "Input too large");
-
-  // Overflows the ints completely.
-  input.resize(size_t{std::numeric_limits<uint32_t>::max()} + 1);
-  EXPECT_DEATH(field.Add(input.begin(), input.end()), "Input too large");
 }
 
 template <typename Rep>
@@ -246,24 +398,79 @@ TEST(RepeatedField, ArenaAllocationSizesMatchExpectedValues) {
   EXPECT_NO_FATAL_FAILURE(CheckAllocationSizes<RepeatedField<absl::Cord>>());
 }
 
-TEST(RepeatedField, NaturalGrowthOnArenasReuseBlocks) {
+TEST(RepeatedField, NaturalGrowthOnArenasGrowsTheTail) {
   Arena arena;
   std::vector<RepeatedField<int>*> values;
 
   static constexpr int kNumFields = 100;
   static constexpr int kNumElems = 1000;
+  size_t total_pointers_seen = 0;
+
   for (int i = 0; i < kNumFields; ++i) {
     values.push_back(Arena::Create<RepeatedField<int>>(&arena));
+    absl::flat_hash_set<const void*> pointers_seen;
+    absl::flat_hash_set<size_t> capacities_seen;
     auto& field = *values.back();
     for (int j = 0; j < kNumElems; ++j) {
       field.Add(j);
+      capacities_seen.insert(field.Capacity());
+      pointers_seen.insert(field.data());
     }
+
+    total_pointers_seen += pointers_seen.size();
+    // Remove the SOO pointer.
+    if (internal::SooCapacityElements<int>() != 0) {
+      --total_pointers_seen;
+    }
+
+    // We should still see the capacities grow naturally. The in-place
+    // growth is an implementation detail.
+    ASSERT_THAT(capacities_seen.size(), AllOf(Ge(8), Le(11)));
+  }
+
+  // We should have seen close to 1 pointer per container on average.
+  // Sometimes we get more because we can't grow in place in the remaining space
+  // in the block.
+  EXPECT_THAT(static_cast<double>(total_pointers_seen) / kNumFields,
+              AllOf(Ge(1.0), Le(1.5)));
+
+  size_t expected = values.size() * values[0]->Capacity() * sizeof(int);
+  // Verify that we used the expected, plus some overhead.
+  EXPECT_THAT(arena.SpaceUsed(), AllOf(Ge(expected), Le(1.1 * expected)));
+}
+
+TEST(RepeatedField, NaturalGrowthOnArenasReuseBlocksIfItCantGrowTheTail) {
+  Arena arena;
+  std::vector<RepeatedField<int>*> values;
+
+  static constexpr int kNumFields = 100;
+  static constexpr int kNumElems = 1000;
+  size_t dummy_alloc = 0;
+  for (int i = 0; i < kNumFields; ++i) {
+    values.push_back(Arena::Create<RepeatedField<int>>(&arena));
+    absl::flat_hash_set<const void*> pointers_seen;
+    auto& field = *values.back();
+    for (int j = 0; j < kNumElems; ++j) {
+      field.Add(j);
+      pointers_seen.insert(field.data());
+
+      // We need to force dummy allocations to exist between Add calls so that
+      // we disable the fastpath that grows the array in place.
+      (void)Arena::Create<int64_t>(&arena);
+      dummy_alloc += 8;
+    }
+
+    // We should have seen more or less log2(kNumElems) different pointers while
+    // growing.
+    ASSERT_THAT(pointers_seen.size(), AllOf(Ge(8), Le(11)));
   }
 
   size_t expected = values.size() * values[0]->Capacity() * sizeof(int);
-  // Use a 2% slack for other overhead. If we were not reusing the blocks, the
-  // actual value would be ~2x the expected.
-  EXPECT_THAT(arena.SpaceUsed(), AllOf(Ge(expected), Le(1.02 * expected)));
+  // Verify that we used the expected, plus some overhead.
+  // If we were not reusing the blocks, the actual value would be ~2x the
+  // expected.
+  EXPECT_THAT(arena.SpaceUsed() - dummy_alloc,
+              AllOf(Ge(expected), Le(1.1 * expected)));
 }
 
 // Test swapping between various types of RepeatedFields.
@@ -371,7 +578,18 @@ TEST(Memswap, VerifyWithSmallAndLargeSizes) {
   // Arbitrary sizes
   TestMemswap<0>();
   TestMemswap<1>();
+  TestMemswap<2>();
+  TestMemswap<3>();
+  TestMemswap<4>();
+  TestMemswap<7>();
   TestMemswap<10>();
+  TestMemswap<12>();
+  TestMemswap<15>();
+  TestMemswap<16>();
+  TestMemswap<63>();
+  TestMemswap<64>();
+  TestMemswap<65>();
+  TestMemswap<71>();
   TestMemswap<100>();
   TestMemswap<1000>();
   TestMemswap<10000>();
@@ -710,7 +928,7 @@ TEST(RepeatedField, AddRange7) {
   int ints[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
   absl::Span<const int> span(ints);
   auto p = span.begin();
-  static_assert(std::is_convertible<decltype(p), const int*>::value, "");
+  static_assert(std::is_convertible_v<decltype(p), const int*>, "");
   RepeatedField<int> me;
   me.Add(span.begin(), span.end());
 
@@ -1645,6 +1863,91 @@ TEST(RepeatedFieldIsFullTest, DISABLED_MergeFromPacked) {
 
   EXPECT_FALSE(msg.MergeFromString(serialized));
   EXPECT_EQ(msg.packed_bool_size(), std::numeric_limits<int>::max());
+}
+
+// Test for signed integer overflow protection in MergeFrom.
+// Verifies the fix for https://github.com/protocolbuffers/protobuf/pull/28190
+// which adds CheckedAdd() to prevent integer overflow when merging fields
+// whose combined size would exceed INT_MAX.
+TEST(RepeatedField, MergeFromWithLargeSize) {
+  RepeatedField<int> source, destination;
+
+  // Add enough elements to verify that normal merging works correctly
+  // with reasonably large sizes (but well below INT_MAX to avoid
+  // impractical memory requirements in tests).
+  const int large_size = 10000;
+  for (int i = 0; i < large_size; i++) {
+    destination.Add(i);
+  }
+  for (int i = 0; i < large_size; i++) {
+    source.Add(large_size + i);
+  }
+
+  // Combined size is 20000, well below INT_MAX - should work fine
+  destination.MergeFrom(source);
+
+  EXPECT_EQ(2 * large_size, destination.size());
+  EXPECT_EQ(0, destination.Get(0));
+  EXPECT_EQ(large_size - 1, destination.Get(large_size - 1));
+  EXPECT_EQ(large_size, destination.Get(large_size));
+  EXPECT_EQ(2 * large_size - 1, destination.Get(2 * large_size - 1));
+}
+
+// Test that MergeFrom with empty source is a no-op
+TEST(RepeatedField, MergeFromEmptySource) {
+  RepeatedField<int> source, destination;
+  destination.Add(1);
+  destination.Add(2);
+
+  destination.MergeFrom(source);
+
+  EXPECT_EQ(2, destination.size());
+  EXPECT_EQ(1, destination.Get(0));
+  EXPECT_EQ(2, destination.Get(1));
+}
+
+// Test multiple consecutive MergeFrom calls
+TEST(RepeatedField, MultipleMergeFromCalls) {
+  RepeatedField<int> source1, source2, destination;
+
+  source1.Add(1);
+  source1.Add(2);
+  source2.Add(3);
+  source2.Add(4);
+
+  destination.MergeFrom(source1);
+  EXPECT_EQ(2, destination.size());
+
+  destination.MergeFrom(source2);
+  EXPECT_EQ(4, destination.size());
+
+  EXPECT_EQ(1, destination.Get(0));
+  EXPECT_EQ(2, destination.Get(1));
+  EXPECT_EQ(3, destination.Get(2));
+  EXPECT_EQ(4, destination.Get(3));
+}
+
+// Verifying CheckedAdd safe termination on overflow)
+TEST(RepeatedFieldTest, CheckedAddOverflowSafetyBoundary) {
+  // 1. Verify boundary addition (maximum/minimum values that do not overflow)
+  EXPECT_EQ(internal::CheckedAdd(std::numeric_limits<int>::max(), 0),
+            std::numeric_limits<int>::max());
+  EXPECT_EQ(internal::CheckedAdd(std::numeric_limits<int>::min(), 0),
+            std::numeric_limits<int>::min());
+
+  // 2. Verify overflow scenarios: under environments supporting death tests,
+  // overflow must safely and deterministically terminate the program (e.g., via
+  // ABSL_LOG(FATAL)).
+#if defined(PROTOBUF_HAS_DEATH_TEST)
+  // Positive overflow death tests
+  EXPECT_DEATH(internal::CheckedAdd(std::numeric_limits<int>::max(), 1), ".*");
+  EXPECT_DEATH(internal::CheckedAdd(std::numeric_limits<int>::max(),
+                                    std::numeric_limits<int>::max()),
+               ".*");
+
+  // Negative overflow death tests
+  EXPECT_DEATH(internal::CheckedAdd(std::numeric_limits<int>::min(), -1), ".*");
+#endif
 }
 
 }  // namespace

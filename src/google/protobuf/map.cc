@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "absl/base/no_destructor.h"
 #include "absl/base/optimization.h"
@@ -19,8 +20,11 @@
 #include "absl/log/absl_check.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/field_with_arena.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/private_access.h"
 
 
 // Must be included last.
@@ -33,41 +37,42 @@ namespace internal {
 std::atomic<MapFieldBaseForParse::SyncFunc>
     MapFieldBaseForParse::sync_map_with_repeated{};
 
-NodeBase* const kGlobalEmptyTable[kGlobalEmptyTableSize] = {};
-
 void UntypedMapBase::UntypedMergeFrom(Arena* arena,
                                       const UntypedMapBase& other) {
+  // Both maps must have the same layout, since we are using `other`'s
+  // `ClassData` to populate this map's message-valued nodes.
+  ABSL_CHECK(type_info_ == other.type_info_)
+      << "Merging maps with different layouts.";
+  MergeFromImpl(arena, other, [&](void* out, const MessageLite& in) {
+    GetClassData(in)->PlacementNew(out, arena)->CheckTypeAndMergeFrom(in);
+  });
+}
+
+void UntypedMapBase::MergeFromImpl(Arena* arena, const UntypedMapBase& other,
+                                   InitMessageValueFn init_value) {
   ABSL_DCHECK_EQ(arena, this->arena());
   if (other.empty()) return;
 
   // Do the merging in steps to avoid Key*Value number of instantiations and
   // reduce code duplication per instantation.
-  NodeBase* nodes = nullptr;
 
   // First, allocate all the nodes without types.
+  std::vector<NodeBase*> nodes;
+  nodes.reserve(other.num_elements_);
   for (size_t i = 0; i < other.num_elements_; ++i) {
-    NodeBase* new_node = AllocNode(arena);
-    new_node->next = nodes;
-    nodes = new_node;
+    nodes.push_back(AllocNode(arena));
   }
 
   // Then, copy the values.
+  size_t i = 0;
   VisitValueType([&](auto value_type) {
     using Value = typename decltype(value_type)::type;
-    NodeBase* out_node = nodes;
-
-    // Get the ClassData once to avoid redundant virtual function calls.
-    const internal::ClassData* class_data =
-        std::is_same_v<MessageLite, Value>
-            ? GetClassData(*other.GetValue<MessageLite>(other.begin().node_))
-            : nullptr;
 
     for (auto it = other.begin(); !it.Equals(EndIterator()); it.PlusPlus()) {
-      Value* out = GetValue<Value>(out_node);
-      out_node = out_node->next;
+      Value* out = GetValue<Value>(nodes[i++]);
       auto& in = *other.GetValue<Value>(it.node_);
       if constexpr (std::is_same_v<MessageLite, Value>) {
-        class_data->PlacementNew(out, arena)->CheckTypeAndMergeFrom(in);
+        init_value(out, in);
       } else {
         Arena::CreateInArenaStorage(out, arena, in);
       }
@@ -75,16 +80,14 @@ void UntypedMapBase::UntypedMergeFrom(Arena* arena,
   });
 
   // Finally, copy the keys and insert the nodes.
+  i = 0;
   VisitKeyType([&](auto key_type) {
     using Key = typename decltype(key_type)::type;
     for (auto it = other.begin(); !it.Equals(EndIterator()); it.PlusPlus()) {
-      NodeBase* node = nodes;
-      nodes = nodes->next;
+      NodeBase* node = nodes[i++];
       const Key& in = *other.GetKey<Key>(it.node_);
       Key* out = GetKey<Key>(node);
-      if (!internal::InitializeMapKey(out, in, arena)) {
-        Arena::CreateInArenaStorage(out, arena, in);
-      }
+      InitializeKey(out, in, arena);
 
       static_cast<KeyMapBase<Key>*>(this)->InsertOrReplaceNode(
           arena, static_cast<typename KeyMapBase<Key>::KeyNode*>(node));
@@ -140,12 +143,12 @@ void UntypedMapBase::DeleteList(NodeBase* list) {
 }
 
 void UntypedMapBase::ClearTableImpl(Arena* arena, bool reset) {
-  ABSL_DCHECK_NE(num_buckets_, kGlobalEmptyTableSize);
   ABSL_DCHECK_EQ(arena, this->arena());
 
+  NodeBase** table = buckets();
+  ABSL_DCHECK_NE(table, nullptr);
   if (arena == nullptr) {
-    const auto loop = [this](auto destroy_node) {
-      NodeBase** table = table_;
+    const auto loop = [this, table](auto destroy_node) {
       for (map_index_t b = 0, end = num_buckets_; b < end; ++b) {
         for (NodeBase* node = table[b]; node != nullptr;) {
           NodeBase* next = node->next;
@@ -186,17 +189,17 @@ void UntypedMapBase::ClearTableImpl(Arena* arena, bool reset) {
   }
 
   if (reset) {
-    std::fill(table_, table_ + num_buckets_, nullptr);
+    std::fill(table, table + num_buckets_, nullptr);
     num_elements_ = 0;
-  } else {
-    DeleteTable(arena, table_, num_buckets_);
+  } else if (!is_single_bucket()) {
+    DeleteTable(arena, table, num_buckets_);
   }
 }
 
 size_t UntypedMapBase::SpaceUsedExcludingSelfLong() const {
   size_t size = 0;
   // The size of the table.
-  size += sizeof(void*) * num_buckets_;
+  if (!is_single_bucket()) size += sizeof(void*) * num_buckets_;
   // All the nodes.
   size += type_info_.node_size * num_elements_;
   VisitAllNodes([&](auto* key, auto* value) {
@@ -207,8 +210,7 @@ size_t UntypedMapBase::SpaceUsedExcludingSelfLong() const {
         [&](const MessageLite* msg) -> size_t {
           const auto* class_data = GetClassData(*msg);
           if (class_data->is_lite) return 0;
-          return class_data->full().descriptor_methods()->space_used_long(
-                     *msg) -
+          return class_data->descriptor_methods()->space_used_long(*msg) -
                  class_data->allocation_size();
         },
         [](const void*) -> size_t { return 0; }};
@@ -220,7 +222,7 @@ size_t UntypedMapBase::SpaceUsedExcludingSelfLong() const {
 
 static size_t AlignTo(size_t v, size_t alignment, size_t& max_align) {
   max_align = std::max<size_t>(max_align, alignment);
-  return (v + alignment - 1) / alignment * alignment;
+  return MemoryAlign{alignment}.Ceil(v);
 }
 
 struct Offsets {
@@ -251,19 +253,14 @@ static Offsets AlignAndAddSizeDynamic(
     case UntypedMapBase::TypeKind::kString:
       return AlignAndAddSize<std::string>(v, max_align);
     case UntypedMapBase::TypeKind::kMessage: {
-      auto* class_data = GetClassData(*value_prototype_if_message);
+      auto* class_data =
+          PrivateAccess::GetClassDataPrefix(*value_prototype_if_message);
       v = AlignTo(v, class_data->alignment(), max_align);
       return {v, v + class_data->allocation_size()};
     }
     default:
       Unreachable();
   }
-}
-
-template <typename T, typename U>
-T Narrow(U value) {
-  ABSL_CHECK_EQ(value, static_cast<T>(value));
-  return static_cast<T>(value);
 }
 
 UntypedMapBase::TypeInfo UntypedMapBase::GetTypeInfoDynamic(
@@ -275,9 +272,9 @@ UntypedMapBase::TypeInfo UntypedMapBase::GetTypeInfoDynamic(
   const auto value_offsets = AlignAndAddSizeDynamic(
       key_offsets.end, value_type, value_prototype_if_message, max_align);
   return TypeInfo{
-      Narrow<uint16_t>(AlignTo(value_offsets.end, max_align, max_align)),
-      Narrow<uint8_t>(value_offsets.start), static_cast<uint8_t>(key_type),
-      static_cast<uint8_t>(value_type)};
+      CheckedNarrow<uint16_t>(AlignTo(value_offsets.end, max_align, max_align)),
+      CheckedNarrow<uint8_t>(value_offsets.start),
+      static_cast<uint8_t>(key_type), static_cast<uint8_t>(value_type)};
 }
 
 void UntypedMapBase::InsertOrReplaceNodes(Arena* arena, NodeBase* list,

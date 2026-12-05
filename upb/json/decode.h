@@ -22,7 +22,13 @@
 extern "C" {
 #endif
 
-enum { upb_JsonDecode_IgnoreUnknown = 1 };
+enum {
+  upb_JsonDecode_IgnoreUnknown = 1 << 0,
+
+  // Disables UTF-8 validation on the JSON input. By default, decoding will
+  // fail with a decode error if the provided input is not well-formed UTF-8.
+  upb_JsonDecode_ValidateUtf8_Disable = 1 << 1,
+};
 
 enum {
   kUpb_JsonDecodeResult_Ok = 0,

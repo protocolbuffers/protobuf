@@ -1,3 +1,10 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 # Protobuf Rust runtime packages.
 
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
@@ -7,6 +14,11 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 load("//bazel/toolchains:proto_lang_toolchain.bzl", "proto_lang_toolchain")
 
 licenses(["notice"])
+
+exports_files([
+    "Cargo.Bazel.lock",
+    "Cargo.lock",
+])
 
 package_group(
     name = "protobuf_internal",
@@ -32,6 +44,19 @@ package_group(
 rust_library(
     name = "protobuf",
     srcs = ["protobuf.rs"],
+    edition = "2024",
+    rustc_flags = select({
+        ":use_upb_kernel": ["--cfg=upb_kernel"],
+        "//conditions:default": ["--cfg=cpp_kernel"],
+    }),
+    visibility = ["//visibility:public"],
+    deps = [":protobuf_lite"],
+)
+
+rust_library(
+    name = "protobuf_lite",
+    srcs = ["protobuf_lite.rs"],
+    edition = "2024",
     rustc_flags = select({
         ":use_upb_kernel": ["--cfg=upb_kernel"],
         "//conditions:default": ["--cfg=cpp_kernel"],
@@ -77,18 +102,22 @@ ALL_RUST_SRCS = PROTOBUF_SHARED + [
     "cpp_kernel/message.rs",
     "cpp_kernel/mod.rs",
     "cpp_kernel/raw.rs",
+    "cpp_kernel/reflection.rs",
     "cpp_kernel/repeated.rs",
     "cpp_kernel/string.rs",
     "gtest_matchers.rs",
     "gtest_matchers_impl.rs",
     "protobuf.rs",
+    "protobuf_lite.rs",
     "upb_kernel/conversions.rs",
+    "upb_kernel/def_pool.rs",
     "upb_kernel/extension.rs",
     "upb_kernel/interop.rs",
     "upb_kernel/map.rs",
     "upb_kernel/message.rs",
     "upb_kernel/minitable.rs",
     "upb_kernel/mod.rs",
+    "upb_kernel/reflection.rs",
     "upb_kernel/repeated.rs",
     "upb_kernel/string.rs",
     # go/keep-sorted end
@@ -103,16 +132,19 @@ rust_library(
     name = "protobuf_upb",
     srcs = PROTOBUF_SHARED + [
         "upb_kernel/conversions.rs",
+        "upb_kernel/def_pool.rs",
         "upb_kernel/extension.rs",
         "upb_kernel/interop.rs",
         "upb_kernel/map.rs",
         "upb_kernel/message.rs",
         "upb_kernel/minitable.rs",
         "upb_kernel/mod.rs",
+        "upb_kernel/reflection.rs",
         "upb_kernel/repeated.rs",
         "upb_kernel/string.rs",
     ],
     crate_root = "shared.rs",
+    edition = "2024",
     proc_macro_deps = [
         "//rust/protobuf_macros",
         "@crate_index//:paste",
@@ -124,6 +156,7 @@ rust_library(
     visibility = [":protobuf_internal"],
     deps = [
         "//rust/upb",
+        "//rust/upb:reflection",
         "@crate_index//:linkme",
     ],
 )
@@ -131,7 +164,7 @@ rust_library(
 rust_test(
     name = "protobuf_upb_test",
     crate = ":protobuf_upb",
-    edition = "2021",
+    edition = "2024",
     rustc_flags = [
         "--cfg=upb_kernel",
         "--cfg=bzl",
@@ -144,12 +177,24 @@ rust_test(
 # This provides an identical set of re-exports as `:protobuf` with `:use_upb_kernel` active.
 # This is only used for tests shared between runtimes.
 rust_library(
+    name = "protobuf_upb_lite_export",
+    testonly = True,
+    srcs = ["protobuf_lite.rs"],
+    edition = "2024",
+    rustc_flags = ["--cfg=upb_kernel"],
+    visibility = ["//visibility:private"],
+    deps = [":protobuf_upb"],
+)
+
+rust_library(
     name = "protobuf_upb_export",
     testonly = True,
     srcs = ["protobuf.rs"],
+    aliases = {"//rust:protobuf_upb_lite_export": "protobuf_lite"},
+    edition = "2024",
     rustc_flags = ["--cfg=upb_kernel"],
     visibility = [":protobuf_internal"],
-    deps = [":protobuf_upb"],
+    deps = [":protobuf_upb_lite_export"],
 )
 
 # The Rust Protobuf runtime using the cpp kernel.
@@ -166,10 +211,12 @@ rust_library(
         "cpp_kernel/message.rs",
         "cpp_kernel/mod.rs",
         "cpp_kernel/raw.rs",
+        "cpp_kernel/reflection.rs",
         "cpp_kernel/repeated.rs",
         "cpp_kernel/string.rs",
     ],
     crate_root = "shared.rs",
+    edition = "2024",
     proc_macro_deps = [
         "//rust/protobuf_macros",
         "@crate_index//:paste",
@@ -187,6 +234,7 @@ rust_library(
 rust_test(
     name = "protobuf_cpp_test",
     crate = ":protobuf_cpp",
+    edition = "2024",
     rustc_flags = [
         "--cfg=cpp_kernel",
         "--cfg=bzl",
@@ -199,12 +247,24 @@ rust_test(
 # This provides an identical set of re-exports as `:protobuf` with `:use_upb_kernel` inactive.
 # This is only used for tests shared between runtimes.
 rust_library(
+    name = "protobuf_cpp_lite_export",
+    testonly = True,
+    srcs = ["protobuf_lite.rs"],
+    edition = "2024",
+    rustc_flags = ["--cfg=cpp_kernel"],
+    visibility = ["//visibility:private"],
+    deps = [":protobuf_cpp"],
+)
+
+rust_library(
     name = "protobuf_cpp_export",
     testonly = True,
     srcs = ["protobuf.rs"],
+    aliases = {"//rust:protobuf_cpp_lite_export": "protobuf_lite"},
+    edition = "2024",
     rustc_flags = ["--cfg=cpp_kernel"],
     visibility = [":protobuf_internal"],
-    deps = [":protobuf_cpp"],
+    deps = [":protobuf_cpp_lite_export"],
 )
 
 cc_library(
@@ -232,8 +292,11 @@ cc_library(
     deps = [
         ":rust_alloc_for_cpp_api",  # buildcleaner: keep
         "//src/google/protobuf",
+        "//src/google/protobuf:arena",
+        "//src/google/protobuf:message_traits",
         "//src/google/protobuf:protobuf_lite",
         "//src/google/protobuf/io",
+        "//src/google/protobuf/util:differencer",
         "@abseil-cpp//absl/functional:overload",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/log:absl_log",
@@ -242,9 +305,30 @@ cc_library(
     ],
 )
 
+# The part of the C++ FFI implementation that needs the full C++ runtime.
+# buildifier: disable=no-hdrs-no-alwayslink
+cc_library(
+    name = "cpp_api_reflection",
+    srcs = [
+        "cpp_kernel/reflection.cc",
+    ],
+    visibility = [
+        "//rust:__subpackages__",
+        "//src/google/protobuf:__subpackages__",
+    ],
+    deps = [
+        ":cpp_api",
+        "//src/google/protobuf",
+        "//src/google/protobuf:protobuf_lite",
+        "@abseil-cpp//absl/log:absl_check",
+    ],
+    alwayslink = 1,
+)
+
 rust_library(
     name = "rust_alloc_for_cpp_api",
     srcs = ["cpp_kernel/rust_alloc_for_cpp_api.rs"],
+    edition = "2024",
     visibility = [
         "//rust:__subpackages__",
     ],
@@ -258,6 +342,7 @@ rust_library(
         ":use_upb_kernel": {"//rust:protobuf_gtest_matchers_upb": "protobuf_gtest_matchers_impl"},
         "//conditions:default": {"//rust:protobuf_gtest_matchers_cpp": "protobuf_gtest_matchers_impl"},
     }),
+    edition = "2024",
     visibility = ["//visibility:public"],
     deps = select({
         ":use_upb_kernel": [":protobuf_gtest_matchers_upb"],
@@ -272,6 +357,7 @@ rust_library(
     aliases = {
         "//rust:protobuf_cpp": "protobuf",
     },
+    edition = "2024",
     visibility = [":protobuf_internal"],
     deps = [
         ":protobuf_cpp",
@@ -286,6 +372,7 @@ rust_library(
     aliases = {
         "//rust:protobuf_upb": "protobuf",
     },
+    edition = "2024",
     visibility = [":protobuf_internal"],
     deps = [
         ":protobuf_upb",
@@ -297,8 +384,6 @@ proto_lang_toolchain(
     name = "proto_rust_upb_toolchain",
     command_line = "--rust_out=$(OUT)",
     output_files = "multiple",
-    plugin = "//src/google/protobuf/compiler/rust:protoc-gen-rust",
-    plugin_format_flag = "--plugin=protoc-gen-rust=%s",
     progress_message = "Generating Rust proto_library %{label}",
     runtime = ":protobuf_upb",
     visibility = ["//visibility:public"],
@@ -308,8 +393,6 @@ proto_lang_toolchain(
     name = "proto_rust_cpp_toolchain",
     command_line = "--rust_out=$(OUT)",
     output_files = "multiple",
-    plugin = "//src/google/protobuf/compiler/rust:protoc-gen-rust",
-    plugin_format_flag = "--plugin=protoc-gen-rust=%s",
     progress_message = "Generating Rust proto_library %{label}",
     runtime = ":protobuf_cpp",
     visibility = ["//visibility:public"],
@@ -317,7 +400,9 @@ proto_lang_toolchain(
 
 package_group(
     name = "rust_proto_library_allowed_in_different_package",
-    packages = ["//rust/test"],  # for unittest proto_libraries
+    packages = [
+        "//rust/test",  # for unittest proto_libraries
+    ],
 )
 
 # This flag controls what kernel all Rust Protobufs are using in the current build.

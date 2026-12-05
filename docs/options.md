@@ -47,7 +47,7 @@ about your project (name and website) so we can add an entry for you.
 
 1.  Unix Domain RPC code generator plugin
 
-    *   Website: http://go/udrpc
+    *   Website: ???
     *   Extensions: 1006
 
 1.  Object-C generator plugin (Plausible Labs)
@@ -459,11 +459,6 @@ about your project (name and website) so we can add an entry for you.
     *   Website: https://github.com/Neakxs/protocel
     *   Extension: 1177-1178
 
-1.  Cybozu
-
-    *   Website: https://github.com/cybozu/protobuf
-    *   Extension: 1179
-
 1.  EngFlow
 
     *   Website: https://github.com/EngFlow/engflowapis
@@ -568,3 +563,64 @@ about your project (name and website) so we can add an entry for you.
 
     *   Website: https://github.com/benwebber/protosearch
     *   Extensions: 1306
+
+1.  proto2type
+
+    *   Website: https://github.com/protocgen/proto2type
+    *   Extensions: 1307
+
+1.  protoc-gen-openapi
+
+    *   Website: https://github.com/engine-public/protoc-gen-openapi
+    *   Extensions: 1308
+
+1.  Motif
+
+    *   Website: https://motif.io
+    *   Extensions: 1309
+
+1.  Teleport
+
+    *   Website: https://goteleport.com
+    *   Extensions: 1310
+
+1.  proto2mcp
+
+    *   Website: https://github.com/protocgen/proto2mcp
+    *   Extensions: 1311-1313
+
+1.  ProtoWire
+
+    *   Website: https://protowire.org
+    *   Extensions: 1314-1363
+
+1.  Flyte
+
+    *   Website: https://github.com/flyteorg/flyte
+    *   Extensions: 1364-1373
+
+1.  durable
+
+    *   Website: https://github.com/dangra/durable
+    *   Extensions: 1374-1375
+
+1.  firestore-proto-codec
+
+    *   Website: https://github.com/willbinge/firestore-proto-codec
+    *   Extensions: 1376-1380
+
+1.  buffa
+
+    *   Website: https://github.com/anthropics/buffa
+    *   Extensions: 1381-1390
+
+1.  protoc-gen-go-tag
+
+    *   Website:
+        https://github.com/searKing/golang/tree/master/tools/protoc-gen-go-tag
+    *   Extensions: 1391
+
+1.  Cybozu
+
+    *   Website: https://github.com/cybozu/protobuf
+    *   Extensions: 1392-1393

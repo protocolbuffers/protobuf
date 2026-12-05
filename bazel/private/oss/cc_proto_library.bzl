@@ -7,12 +7,11 @@
 #
 """Bazel's implementation of cc_proto_library"""
 
-load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//bazel/common:proto_common.bzl", "proto_common")
 load("//bazel/common:proto_info.bzl", "ProtoInfo")
-load("//bazel/flags:flags.bzl", "get_flag_value")
-load("//bazel/private:cc_proto_support.bzl", "cc_proto_compile_and_link")
+load("//bazel/private:cc_proto_support.bzl", "cc_proto_compile_and_link", "use_cc_proto_compile_and_link_toolchains")
 load("//bazel/private:toolchain_helpers.bzl", "toolchains")
 
 _CC_PROTO_TOOLCHAIN = Label("//bazel/private:cc_toolchain_type")
@@ -30,7 +29,6 @@ def _get_output_files(actions, proto_info, suffixes):
         ))
     return result
 
-# TODO: Make this code actually work.
 def _get_strip_include_prefix(ctx, proto_info):
     proto_root = proto_info.proto_source_root
     if proto_root == "." or proto_root == ctx.label.workspace_root:
@@ -59,9 +57,8 @@ def _aspect_impl(target, ctx):
 
     if should_generate_code:
         if len(proto_info.direct_sources) != 0:
-            source_suffixes = get_flag_value(ctx, "cc_proto_library_source_suffixes")
-            header_suffixes = get_flag_value(ctx, "cc_proto_library_header_suffixes")
-            sources = _get_output_files(ctx.actions, proto_info, source_suffixes)
+            header_suffixes = ctx.attr._cc_proto_library_header_suffixes[BuildSettingInfo].value
+            sources = _get_output_files(ctx.actions, proto_info, [".pb.cc"])
             headers = _get_output_files(ctx.actions, proto_info, header_suffixes)
             header_provider = _ProtoCcHeaderInfo(headers = depset(headers))
         else:
@@ -120,16 +117,13 @@ cc_proto_aspect = aspect(
                 "_cc_proto_library_header_suffixes": attr.label(
                     default = "//bazel/flags/cc:cc_proto_library_header_suffixes",
                 ),
-                "_cc_proto_library_source_suffixes": attr.label(
-                    default = "//bazel/flags/cc:cc_proto_library_source_suffixes",
-                ),
             } |
             toolchains.if_legacy_toolchain({
                 "_proto_toolchain_for_cc": attr.label(
                     default = Label("//bazel/flags/cc:proto_toolchain_for_cc"),
                 ),
             }),
-    toolchains = use_cc_toolchain() + toolchains.use_toolchain(_CC_PROTO_TOOLCHAIN),
+    toolchains = use_cc_proto_compile_and_link_toolchains() + toolchains.use_toolchain(_CC_PROTO_TOOLCHAIN),
 )
 
 def _cc_proto_library_impl(ctx):
@@ -194,7 +188,7 @@ rules to generate C++ code for.""",
         ),
     } | toolchains.if_legacy_toolchain({
         "_proto_toolchain_for_cc": attr.label(
-            default = "//bazel/flags/cc:proto_toolchain_for_cc",
+            default = Label("//bazel/flags/cc:proto_toolchain_for_cc"),
         ),
     }),
     provides = [CcInfo],

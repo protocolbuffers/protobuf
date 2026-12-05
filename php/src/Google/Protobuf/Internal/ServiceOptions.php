@@ -18,6 +18,7 @@ class ServiceOptions extends \Google\Protobuf\Internal\Message
 {
     /**
      * Any features defined in the specific edition.
+     * See https://protobuf.dev/editions/features/
      * WARNING: This field should only be used by protobuf plugins or special
      * cases like the proto compiler. Other uses are discouraged and
      * developers should rely on the protoreflect APIs for their client language.
@@ -49,6 +50,7 @@ class ServiceOptions extends \Google\Protobuf\Internal\Message
      *
      *     @type \Google\Protobuf\Internal\FeatureSet $features
      *           Any features defined in the specific edition.
+     *           See https://protobuf.dev/editions/features/
      *           WARNING: This field should only be used by protobuf plugins or special
      *           cases like the proto compiler. Other uses are discouraged and
      *           developers should rely on the protoreflect APIs for their client language.
@@ -61,13 +63,15 @@ class ServiceOptions extends \Google\Protobuf\Internal\Message
      *           The parser stores options it doesn't recognize here. See above.
      * }
      */
-    public function __construct($data = NULL) {
+    public function __construct($data = null)
+    {
         \GPBMetadata\Google\Protobuf\Internal\Descriptor::initOnce();
         parent::__construct($data);
     }
 
     /**
      * Any features defined in the specific edition.
+     * See https://protobuf.dev/editions/features/
      * WARNING: This field should only be used by protobuf plugins or special
      * cases like the proto compiler. Other uses are discouraged and
      * developers should rely on the protoreflect APIs for their client language.
@@ -92,6 +96,7 @@ class ServiceOptions extends \Google\Protobuf\Internal\Message
 
     /**
      * Any features defined in the specific edition.
+     * See https://protobuf.dev/editions/features/
      * WARNING: This field should only be used by protobuf plugins or special
      * cases like the proto compiler. Other uses are discouraged and
      * developers should rely on the protoreflect APIs for their client language.

@@ -25,6 +25,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/descriptor_lite.h"
 #include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
@@ -168,7 +169,7 @@ class LiteTest : public ::testing::Test {};
 struct TypedTestName {
   template <typename T>
   static std::string GetName(int /*i*/) {
-    return std::is_same<T, absl::Cord>::value ? "Cord" : "String";
+    return std::is_same_v<T, absl::Cord> ? "Cord" : "String";
   }
 };
 
@@ -212,7 +213,7 @@ TYPED_TEST(LiteTest, AllLite2) {
 }
 
 TYPED_TEST(LiteTest, AllLite3) {
-  TypeParam data, packed_data;
+  TypeParam packed_data;
 
   {
     proto2_unittest::TestPackedTypesLite message, message2, message3;
@@ -249,8 +250,6 @@ TYPED_TEST(LiteTest, AllLite3) {
 }
 
 TYPED_TEST(LiteTest, AllLite5) {
-  TypeParam data;
-
   {
     // Test that if an optional or required message/group field appears multiple
     // times in the input, they need to be merged.
@@ -789,7 +788,7 @@ TYPED_TEST(LiteTest, AllLite34) {
 }
 
 TYPED_TEST(LiteTest, AllLite35) {
-  std::string data;
+  [[maybe_unused]] std::string data;
 
   {
     // DuplicatedKeyWireFormat
@@ -805,7 +804,7 @@ TYPED_TEST(LiteTest, AllLite35) {
 }
 
 TYPED_TEST(LiteTest, AllLite36) {
-  std::string data;
+  [[maybe_unused]] std::string data;
 
   {
     // DuplicatedValueWireFormat
@@ -837,7 +836,7 @@ TYPED_TEST(LiteTest, AllLite37) {
 }
 
 TYPED_TEST(LiteTest, AllLite38) {
-  std::string data;
+  [[maybe_unused]] std::string data;
 
   {
     // MissedValueWireFormat
@@ -1420,6 +1419,38 @@ TEST(LiteTest, DynamicCastMessageInvalidReferenceType) {
 #endif
 }
 
+TEST(MESSAGE_TEST_NAME, DynamicCastMessageBetweenBaseClasses) {
+  CastType1 test_type_1;
+
+  // Tests MessageLite -> MessageLite casts.
+  {
+    MessageLite* message_lite_ptr = &test_type_1;
+    EXPECT_EQ(DynamicCastMessage<MessageLite>(message_lite_ptr),
+              message_lite_ptr);
+
+    const MessageLite* message_lite_const_ptr = &test_type_1;
+    EXPECT_EQ(DynamicCastMessage<MessageLite>(message_lite_const_ptr),
+              message_lite_ptr);
+
+    MessageLite& message_lite_ref = test_type_1;
+    EXPECT_EQ(&DynamicCastMessage<MessageLite>(message_lite_ref),
+              message_lite_ptr);
+
+    const MessageLite& message_lite_const_ref = test_type_1;
+    EXPECT_EQ(&DynamicCastMessage<MessageLite>(message_lite_const_ref),
+              message_lite_ptr);
+  }
+
+  // Tests MessageLite -> Message casts fail.
+  {
+    MessageLite* message_lite_ptr = &test_type_1;
+    EXPECT_EQ(DynamicCastMessage<Message>(message_lite_ptr), nullptr);
+
+    const MessageLite* message_lite_const_ptr = &test_type_1;
+    EXPECT_EQ(DynamicCastMessage<Message>(message_lite_const_ptr), nullptr);
+  }
+}
+
 TEST(LiteTest, DownCastMessageValidType) {
   CastType1 test_type_1;
 
@@ -1439,6 +1470,28 @@ TEST(LiteTest, DownCastMessageValidType) {
   const MessageLite& test_type_1_pointer_const_ref = test_type_1;
   EXPECT_EQ(&test_type_1,
             &DownCastMessage<CastType1>(test_type_1_pointer_const_ref));
+}
+
+TEST(MESSAGE_TEST_NAME, DownCastMessageBetweenBaseClasses) {
+  CastType1 test_type_1;
+
+  // Tests MessageLite -> MessageLite casts.
+  {
+    MessageLite* message_lite_ptr = &test_type_1;
+    EXPECT_EQ(DownCastMessage<MessageLite>(message_lite_ptr), message_lite_ptr);
+
+    const MessageLite* message_lite_const_ptr = &test_type_1;
+    EXPECT_EQ(DownCastMessage<MessageLite>(message_lite_const_ptr),
+              message_lite_ptr);
+
+    MessageLite& message_lite_ref = test_type_1;
+    EXPECT_EQ(&DownCastMessage<MessageLite>(message_lite_ref),
+              message_lite_ptr);
+
+    const MessageLite& message_lite_const_ref = test_type_1;
+    EXPECT_EQ(&DownCastMessage<MessageLite>(message_lite_const_ref),
+              message_lite_ptr);
+  }
 }
 
 #if GTEST_HAS_DEATH_TEST
@@ -1463,7 +1516,73 @@ TEST(LiteTest, DownCastMessageInvalidReferenceType) {
       absl::StrCat("Cannot downcast ", test_type_1.GetTypeName(), " to ",
                    CastType2::default_instance().GetTypeName()));
 }
+
+TEST(LiteTest, DynamicCastMessageLiteReferenceToFullFails) {
+  CastType1 test_type_1;
+
+  MessageLite& test_type_1_ref = test_type_1;
+
+#if defined(ABSL_HAVE_EXCEPTIONS)
+  EXPECT_THROW((void)DynamicCastMessage<Message>(test_type_1_ref),
+               std::bad_cast);
+#else
+  ASSERT_DEATH((void)DynamicCastMessage<Message>(test_type_1_ref),
+               absl::StrCat("Cannot downcast ", test_type_1.GetTypeName(),
+                            " to Message"));
+#endif
+}
+
+TEST(LiteTest, DownCastMessageLiteToFullFails) {
+  CastType1 test_type_1;
+
+  MessageLite& test_type_1_ref = test_type_1;
+
+  ASSERT_DEBUG_DEATH((void)DownCastMessage<Message>(test_type_1_ref),
+                     absl::StrCat("Cannot downcast ", test_type_1.GetTypeName(),
+                                  " to Message"));
+}
 #endif  // GTEST_HAS_DEATH_TEST
+
+TEST(LiteTest, ParseFromArrayNegativeSizeFails) {
+  unittest::TestAllTypesLite message;
+  const uint8_t buf[1] = {0};
+  const void* data = buf;
+  const void* null_data = nullptr;
+  constexpr int kIntMin = std::numeric_limits<int>::min();
+  constexpr int kIntMinPlus15 = std::numeric_limits<int>::min() + 15;
+
+  EXPECT_FALSE(message.ParseFromArray(data, -1));
+  EXPECT_FALSE(message.ParseFromArray(data, kIntMin));
+  EXPECT_FALSE(message.ParseFromArray(data, kIntMinPlus15));
+  EXPECT_FALSE(message.ParseFromArray(null_data, -1));
+  EXPECT_FALSE(message.ParseFromArray(null_data, kIntMin));
+
+  EXPECT_FALSE(message.ParsePartialFromArray(data, -1));
+  EXPECT_FALSE(message.ParsePartialFromArray(data, kIntMin));
+  EXPECT_FALSE(message.ParsePartialFromArray(data, kIntMinPlus15));
+  EXPECT_FALSE(message.ParsePartialFromArray(null_data, -1));
+
+}
+
+TEST(LiteTest, ParseFromArrayZeroSizeSucceeds) {
+  const uint8_t buf[1] = {0};
+  const void* data = buf;
+  const void* null_data = nullptr;
+
+  unittest::TestAllTypesLite message;
+  message.set_optional_int32(123);
+  EXPECT_TRUE(message.ParseFromArray(data, 0));
+  EXPECT_FALSE(message.has_optional_int32());
+
+  message.set_optional_int32(123);
+  EXPECT_TRUE(message.ParseFromArray(null_data, 0));
+  EXPECT_FALSE(message.has_optional_int32());
+
+  message.set_optional_int32(123);
+  EXPECT_TRUE(message.ParsePartialFromArray(null_data, 0));
+  EXPECT_FALSE(message.has_optional_int32());
+
+}
 
 TEST(LiteTest, FileWithOnlyAnEnumGeneratesProperValidationHooks) {
   EXPECT_TRUE(proto2_unittest::OnlyOneEnum_IsValid(0));
@@ -1478,13 +1597,7 @@ TEST(LiteTest, FileWithOnlyAnEnumGeneratesProperValidationHooks) {
   EXPECT_FALSE(internal::ValidateEnum(6, data));
 }
 
-
-// Regression tests for ReadPackedFixed() when a fixed-width packed field
-// starts near the end of an input buffer. Each 4-byte first block contains the
-// two-byte tag, one-byte length, and only one payload byte. ReadPackedFixed()
-// therefore enters its while-loop with nbytes == 1 and num == 0. Each parse
-// starts with an unbacked RepeatedField, exercising the exact path protected by
-// the num > 0 guard.
+// Exercise parsing packed fixed-width fields from a stream with small blocks.
 TEST(LiteTest, PackedFixedFieldsCrossInputBufferBeforeFirstElement) {
   {
     const std::string data =

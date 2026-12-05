@@ -32,8 +32,11 @@
 #define GOOGLE_PROTOBUF_DESCRIPTOR_H__
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -49,11 +52,12 @@
 #include "absl/functional/function_ref.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
-#include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor_lite.h"  // IWYU pragma: export
 #include "google/protobuf/extension_set.h"
+#include "google/protobuf/offset_ptr.h"
 #include "google/protobuf/port.h"
 
 // Must be included last.
@@ -121,10 +125,13 @@ class MessageLite;
 class Message;
 class Reflection;
 
-// Defined in descriptor.cc
+namespace internal {
+// Defined in descriptor_builder.h
 class DescriptorBuilder;
+// Defined in option_interpreter.cc
+class AggregateOptionFinder;
+}
 class FileDescriptorTables;
-class Symbol;
 
 // Defined in unknown_field_set.h.
 class UnknownField;
@@ -157,6 +164,10 @@ class FeaturesTest;
 class ValidationErrorTest;
 }  // namespace descriptor_unittest
 
+namespace json_internal {
+struct Proto2Descriptor;
+}  // namespace json_internal
+
 // Defined in printer.h
 namespace io {
 class Printer;
@@ -164,6 +175,7 @@ class Printer;
 
 namespace internal {
 class InternalFeatureHelper;
+class Symbol;
 }  // namespace internal
 
 namespace internal {
@@ -242,33 +254,33 @@ namespace internal {
 //  (2)/(3) `lowercase` offset/size. The data bytes could be shared.
 //  (4)/(5) `camelcase` offset/size. The data bytes could be shared.
 //  (6)/(7) `json_name` offset/size. The data bytes could be shared.
-//
-//  NOTE ABOUT NULL TERMINATION:
-//  The name accessors were migrated from `std::string` to `absl::string_view`,
-//  which caused valid code to break. In particular, there are previously
-//  correct callers calling `foo.name().data()` and using it as a NULL
-//  terminated C-string.
-//  To prevent further breakage we are adding null termination on all these
-//  names even though it is outside the contract for `absl::string_view`.
-//  This might change in the future.
 class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorNames {
  public:
   // Uninitialized, to support `= default` of descriptor types.
   DescriptorNames() = default;
-  explicit DescriptorNames(const char* payload) : payload_(payload) {}
+
+  // We can't construct temporaries because of the offset_ptr, so avoid this.
+#ifndef SWIG
+  DescriptorNames(const DescriptorNames&) = delete;
+  DescriptorNames& operator=(const DescriptorNames&) = delete;
+#endif
+
+  struct Input {
+    const char* value;
+  };
+
+  void SetPayload(Input value) { payload_ = value.value; }
 
   // The full name is just before `payload_`, and the name is the suffix of it.
   // We don't need a special offset for them.
-  // NOTE: the sizes don't include the null terminator, so add +1 to the offset.
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD absl::string_view name() const {
-    return get(get_size(0) + 1, get_size(0));
+    return get(get_size(0), get_size(0));
   }
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD absl::string_view full_name() const {
-    return get(get_size(1) + 1, get_size(1));
+    return get(get_size(1), get_size(1));
   }
 
   // Only available for `FieldDescriptor`. This is not checked at runtime.
-  // NOTE: The offsets here already take into account the null terminator.
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD absl::string_view lowercase_name() const {
     return get(get_size(2), get_size(3));
   }
@@ -281,7 +293,7 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorNames {
 
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD static constexpr size_t
   AllocationSizeForSimpleNames(size_t full_name_size) {
-    return full_name_size + /* \0 */ 1 + 2 * sizeof(uint16_t);
+    return full_name_size + 2 * sizeof(uint16_t);
   }
 
  private:
@@ -297,7 +309,7 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorNames {
     return absl::string_view(payload_ - offset, size);
   }
 
-  const char* payload_;
+  internal::NonnullOffsetPtr<const char> payload_;
 };
 
 class FlatAllocator;
@@ -343,7 +355,7 @@ class PROTOBUF_EXPORT LazyDescriptor {
 
 class PROTOBUF_EXPORT SymbolBase {
  private:
-  friend class google::protobuf::Symbol;
+  friend class Symbol;
   uint8_t symbol_type_;
 };
 
@@ -371,7 +383,7 @@ struct NameLimits {
 // Provide an Abseil formatter for edition names.
 template <typename Sink>
 void AbslStringify(Sink& sink, Edition edition) {
-  absl::Format(&sink, "%v", internal::ShortEditionName(edition));
+  sink.Append(internal::ShortEditionName(edition));
 }
 
 // Describes a type of protocol message, or a particular group within a
@@ -437,7 +449,7 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
   // Allows formatting with absl and gtest.
   template <typename Sink>
   friend void AbslStringify(Sink& sink, const Descriptor& d) {
-    absl::Format(&sink, "%s", d.DebugString());
+    sink.Append(d.DebugString());
   }
 
   // Returns true if this is a placeholder for an unknown type. This will
@@ -637,7 +649,7 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
 
     friend class Descriptor;
     friend class DescriptorPool;
-    friend class DescriptorBuilder;
+    friend class internal::DescriptorBuilder;
     friend class SymbolChecker;
   };
 
@@ -754,7 +766,7 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const FieldDescriptor* map_value() const;
 
  private:
-  friend class Symbol;
+  friend class internal::Symbol;
   typedef MessageOptions OptionsType;
 
   // Allows tests to test CopyTo(proto, true).
@@ -810,25 +822,20 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
   // sequentially numbered fields in a message.
   uint16_t sequential_field_limit_;
 
-  int field_count_;
-
   internal::DescriptorNames all_names_;
-  const FileDescriptor* file_;
-  const Descriptor* containing_type_;
-  const MessageOptions* options_;
-  const FeatureSet* proto_features_;
-  const FeatureSet* merged_features_;
+  internal::NonnullOffsetPtr<const FileDescriptor> file_;
+  internal::NullableOffsetPtr<const Descriptor> containing_type_;
+  internal::OffsetProtoPtr<const MessageOptions> options_;
+  internal::NonnullOffsetPtr<FieldDescriptor> fields_;
+  internal::NonnullOffsetPtr<OneofDescriptor> oneof_decls_;
+  internal::NonnullOffsetPtr<Descriptor> nested_types_;
+  internal::NonnullOffsetPtr<EnumDescriptor> enum_types_;
+  internal::NonnullOffsetPtr<ExtensionRange> extension_ranges_;
+  internal::NonnullOffsetPtr<FieldDescriptor> extensions_;
+  internal::NonnullOffsetPtr<ReservedRange> reserved_ranges_;
+  internal::NonnullOffsetPtr<const std::string*> reserved_names_;
 
-  // These arrays are separated from their sizes to minimize padding on 64-bit.
-  FieldDescriptor* fields_;
-  OneofDescriptor* oneof_decls_;
-  Descriptor* nested_types_;
-  EnumDescriptor* enum_types_;
-  ExtensionRange* extension_ranges_;
-  FieldDescriptor* extensions_;
-  ReservedRange* reserved_ranges_;
-  const std::string** reserved_names_;
-
+  int field_count_;
   int oneof_decl_count_;
   int real_oneof_decl_count_;
   int nested_type_count_;
@@ -838,13 +845,16 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
   int reserved_range_count_;
   int reserved_name_count_;
 
+  const FeatureSet* proto_features_;
+  const FeatureSet* merged_features_;
+
   // IMPORTANT:  If you add a new field, make sure to search for all instances
   // of Allocate<Descriptor>() and AllocateArray<Descriptor>() in descriptor.cc
   // and update them to initialize the field.
 
   // Must be constructed using DescriptorPool.
   Descriptor();
-  friend class DescriptorBuilder;
+  friend class internal::DescriptorBuilder;
   friend class DescriptorPool;
   friend class EnumDescriptor;
   friend class FieldDescriptor;
@@ -855,7 +865,8 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
   friend class SymbolChecker;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(Descriptor, 160);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(Descriptor, 112);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(Descriptor::ExtensionRange, 40);
 
 // Describes a single field of a message.  To get the descriptor for a given
 // field, first get the Descriptor for the message in which it is defined,
@@ -942,7 +953,7 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
   // };
 
   // Valid field numbers are positive integers up to kMaxNumber.
-  static const int kMaxNumber = (1 << 29) - 1;
+  static const int kMaxNumber = internal::FieldDescriptorLite::kMaxNumber;
 
   // First field number reserved for the protocol buffer library implementation.
   // Users may not declare fields that use reserved numbers.
@@ -1155,7 +1166,7 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
   // Allows formatting with absl and gtest.
   template <typename Sink>
   friend void AbslStringify(Sink& sink, const FieldDescriptor& d) {
-    absl::Format(&sink, "%s", d.DebugString());
+    sink.Append(d.DebugString());
   }
 
   // Helper method to get the CppType for a particular Type.
@@ -1198,7 +1209,7 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
       SourceLocation* out_location) const;
 
  private:
-  friend class Symbol;
+  friend class internal::Symbol;
   typedef FieldOptions OptionsType;
 
   // For access to CalculateCppRepeatedType.
@@ -1261,6 +1272,9 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
 
   CppRepeatedType CalculateCppRepeatedType() const;
 
+  static void TypeOnceInit(const FieldDescriptor* to_init);
+  void InternalTypeOnceInit() const;
+
   bool has_default_value_ : 1;
   bool proto3_optional_ : 1;
   // Whether the user has specified the json_name field option in the .proto
@@ -1296,25 +1310,32 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
   // and its indices above.
   int number_;
   internal::DescriptorNames all_names_;
-  const FileDescriptor* file_;
+  internal::NonnullOffsetPtr<const FileDescriptor> file_;
+
+  union {
+    internal::NonnullOffsetPtr<const OneofDescriptor> containing_oneof;
+    internal::NullableOffsetPtr<const Descriptor> extension_scope;
+  } scope_;
+
+  internal::OffsetProtoPtr<const FieldOptions> options_;
 
   // The once_flag is followed by a NUL terminated string for the type name and
   // enum default value (or empty string if no default enum).
+  // Allocated separately, so no OffsetPtr.
   absl::once_flag* type_once_;
-  static void TypeOnceInit(const FieldDescriptor* to_init);
-  void InternalTypeOnceInit() const;
+
+  // Extensions' containing type can be from a different file, so no OffsetPtr.
   const Descriptor* containing_type_;
+
   union {
-    const OneofDescriptor* containing_oneof;
-    const Descriptor* extension_scope;
-  } scope_;
-  union {
+    // Types can be from different files so no OffsetPtr.
     mutable const Descriptor* message_type;
     mutable const EnumDescriptor* enum_type;
   } type_descriptor_;
-  const FieldOptions* options_;
+
   const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
+
   // IMPORTANT:  If you add a new field, make sure to search for all instances
   // of Allocate<FieldDescriptor>() and AllocateArray<FieldDescriptor>() in
   // descriptor.cc and update them to initialize the field.
@@ -1330,7 +1351,7 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
 
     mutable const EnumValueDescriptor* default_value_enum_;
     const std::string* default_value_string_;
-    mutable std::atomic<const Message*> default_generated_instance_;
+    mutable std::atomic<const internal::ClassData*> generated_class_data_;
   };
 
   static const CppType kTypeToCppTypeMap[MAX_TYPE + 1];
@@ -1343,13 +1364,14 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
 
   // Must be constructed using DescriptorPool.
   FieldDescriptor();
-  friend class DescriptorBuilder;
+  friend class internal::DescriptorBuilder;
+  friend class internal::AggregateOptionFinder;
   friend class FileDescriptor;
   friend class Descriptor;
   friend class OneofDescriptor;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(FieldDescriptor, 88);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(FieldDescriptor, 72);
 
 // Describes a oneof defined in a message type.
 class PROTOBUF_EXPORT OneofDescriptor : private internal::SymbolBase {
@@ -1396,7 +1418,7 @@ class PROTOBUF_EXPORT OneofDescriptor : private internal::SymbolBase {
   // Allows formatting with absl and gtest.
   template <typename Sink>
   friend void AbslStringify(Sink& sink, const OneofDescriptor& d) {
-    absl::Format(&sink, "%s", d.DebugString());
+    sink.Append(d.DebugString());
   }
 
   // Source Location ---------------------------------------------------
@@ -1408,7 +1430,7 @@ class PROTOBUF_EXPORT OneofDescriptor : private internal::SymbolBase {
       SourceLocation* out_location) const;
 
  private:
-  friend class Symbol;
+  friend class internal::Symbol;
   typedef OneofOptions OptionsType;
 
   // Allows access to GetLocationPath for annotations.
@@ -1438,11 +1460,12 @@ class PROTOBUF_EXPORT OneofDescriptor : private internal::SymbolBase {
   int field_count_;
 
   internal::DescriptorNames all_names_;
-  const Descriptor* containing_type_;
-  const OneofOptions* options_;
+  internal::NonnullOffsetPtr<const Descriptor> containing_type_;
+  internal::OffsetProtoPtr<const OneofOptions> options_;
+  internal::NonnullOffsetPtr<const FieldDescriptor> fields_;
+
   const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
-  const FieldDescriptor* fields_;
 
   // IMPORTANT:  If you add a new field, make sure to search for all instances
   // of Allocate<OneofDescriptor>() and AllocateArray<OneofDescriptor>()
@@ -1450,13 +1473,13 @@ class PROTOBUF_EXPORT OneofDescriptor : private internal::SymbolBase {
 
   // Must be constructed using DescriptorPool.
   OneofDescriptor();
-  friend class DescriptorBuilder;
+  friend class internal::DescriptorBuilder;
   friend class Descriptor;
   friend class FieldDescriptor;
   friend class Reflection;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(OneofDescriptor, 56);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(OneofDescriptor, 40);
 
 // Describes an enum type defined in a .proto file.  To get the EnumDescriptor
 // for a generated enum type, call TypeName_descriptor().  Use DescriptorPool
@@ -1522,7 +1545,7 @@ class PROTOBUF_EXPORT EnumDescriptor : private internal::SymbolBase {
   // Allows formatting with absl and gtest.
   template <typename Sink>
   friend void AbslStringify(Sink& sink, const EnumDescriptor& d) {
-    absl::Format(&sink, "%s", d.DebugString());
+    sink.Append(d.DebugString());
   }
 
   // Returns true if this is a placeholder for an unknown enum. This will
@@ -1592,7 +1615,7 @@ class PROTOBUF_EXPORT EnumDescriptor : private internal::SymbolBase {
       SourceLocation* out_location) const;
 
  private:
-  friend class Symbol;
+  friend class internal::Symbol;
   friend bool internal::IsEnumFullySequential(const EnumDescriptor* enum_desc);
   friend class SymbolChecker;
   typedef EnumOptions OptionsType;
@@ -1610,6 +1633,9 @@ class PROTOBUF_EXPORT EnumDescriptor : private internal::SymbolBase {
   // any backend-specific extensions to it.
   const FeatureSet& features() const { return *merged_features_; }
   friend class internal::InternalFeatureHelper;
+
+  // Returns the enum validation data used by `internal::ValidateEnum`.
+  const uint32_t* GetEnumValidationData() const;
 
   // Looks up a value by number.  If the value does not exist, dynamically
   // creates a new EnumValueDescriptor for that value, assuming that it was
@@ -1650,20 +1676,20 @@ class PROTOBUF_EXPORT EnumDescriptor : private internal::SymbolBase {
   // sequentially numbered labels in an enum.
   int16_t sequential_value_limit_;
 
-  int value_count_;
-
   internal::DescriptorNames all_names_;
-  const FileDescriptor* file_;
-  const Descriptor* containing_type_;
-  const EnumOptions* options_;
-  const FeatureSet* proto_features_;
-  const FeatureSet* merged_features_;
-  EnumValueDescriptor* values_;
+  internal::NonnullOffsetPtr<const FileDescriptor> file_;
+  internal::NullableOffsetPtr<const Descriptor> containing_type_;
+  internal::OffsetProtoPtr<const EnumOptions> options_;
+  internal::NonnullOffsetPtr<EnumValueDescriptor> values_;
+  internal::NonnullOffsetPtr<EnumDescriptor::ReservedRange> reserved_ranges_;
+  internal::NonnullOffsetPtr<const std::string*> reserved_names_;
 
+  int value_count_;
   int reserved_range_count_;
   int reserved_name_count_;
-  EnumDescriptor::ReservedRange* reserved_ranges_;
-  const std::string** reserved_names_;
+
+  const FeatureSet* proto_features_;
+  const FeatureSet* merged_features_;
 
   // IMPORTANT:  If you add a new field, make sure to search for all instances
   // of Allocate<EnumDescriptor>() and AllocateArray<EnumDescriptor>() in
@@ -1671,7 +1697,7 @@ class PROTOBUF_EXPORT EnumDescriptor : private internal::SymbolBase {
 
   // Must be constructed using DescriptorPool.
   EnumDescriptor();
-  friend class DescriptorBuilder;
+  friend class internal::DescriptorBuilder;
   friend class Descriptor;
   friend class FieldDescriptor;
   friend class FileDescriptorTables;
@@ -1679,9 +1705,10 @@ class PROTOBUF_EXPORT EnumDescriptor : private internal::SymbolBase {
   friend class FileDescriptor;
   friend class DescriptorPool;
   friend class Reflection;
+  friend internal::DescriptorPoolExtensionFinder;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(EnumDescriptor, 88);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(EnumDescriptor, 64);
 
 // Describes an individual enum constant of a particular type.  To get the
 // EnumValueDescriptor for a given enum value, first get the EnumDescriptor
@@ -1736,7 +1763,7 @@ class PROTOBUF_EXPORT EnumValueDescriptor : private internal::SymbolBaseN<0>,
   // Allows formatting with absl and gtest.
   template <typename Sink>
   friend void AbslStringify(Sink& sink, const EnumValueDescriptor& d) {
-    absl::Format(&sink, "%s", d.DebugString());
+    sink.Append(d.DebugString());
   }
 
   // Source Location ---------------------------------------------------
@@ -1748,7 +1775,7 @@ class PROTOBUF_EXPORT EnumValueDescriptor : private internal::SymbolBaseN<0>,
       SourceLocation* out_location) const;
 
  private:
-  friend class Symbol;
+  friend class internal::Symbol;
   typedef EnumValueOptions OptionsType;
 
   // Allows access to GetLocationPath for annotations.
@@ -1776,9 +1803,11 @@ class PROTOBUF_EXPORT EnumValueDescriptor : private internal::SymbolBaseN<0>,
   // We keep the old-style std::string payload to support `NameOfEnumAsString`
   // Once we start migrating Enum_Name functions to string_view we can switch
   // this too.
-  const std::string* all_names_;
+  internal::NonnullOffsetPtr<const std::string> all_names_;
+  internal::OffsetProtoPtr<const EnumValueOptions> options_;
+  // Type can be from a different allocation when creating enums via
+  // `FindEnumValueByNumberCreatingIfUnknown`.
   const EnumDescriptor* type_;
-  const EnumValueOptions* options_;
   const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
   // IMPORTANT:  If you add a new field, make sure to search for all instances
@@ -1787,14 +1816,14 @@ class PROTOBUF_EXPORT EnumValueDescriptor : private internal::SymbolBaseN<0>,
 
   // Must be constructed using DescriptorPool.
   EnumValueDescriptor();
-  friend class DescriptorBuilder;
+  friend class internal::DescriptorBuilder;
   friend class EnumDescriptor;
   friend class DescriptorPool;
   friend class FileDescriptorTables;
   friend class Reflection;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(EnumValueDescriptor, 48);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(EnumValueDescriptor, 40);
 
 // Describes an RPC service. Use DescriptorPool to construct your own
 // descriptors.
@@ -1847,7 +1876,7 @@ class PROTOBUF_EXPORT ServiceDescriptor : private internal::SymbolBase {
   // Allows formatting with absl and gtest.
   template <typename Sink>
   friend void AbslStringify(Sink& sink, const ServiceDescriptor& d) {
-    absl::Format(&sink, "%s", d.DebugString());
+    sink.Append(d.DebugString());
   }
 
   // Source Location ---------------------------------------------------
@@ -1859,7 +1888,7 @@ class PROTOBUF_EXPORT ServiceDescriptor : private internal::SymbolBase {
       SourceLocation* out_location) const;
 
  private:
-  friend class Symbol;
+  friend class internal::Symbol;
   typedef ServiceOptions OptionsType;
 
   // Allows access to GetLocationPath for annotations.
@@ -1884,24 +1913,26 @@ class PROTOBUF_EXPORT ServiceDescriptor : private internal::SymbolBase {
   void GetLocationPath(std::vector<int>* output) const;
 
   internal::DescriptorNames all_names_;
-  const FileDescriptor* file_;
-  const ServiceOptions* options_;
+  internal::NonnullOffsetPtr<const FileDescriptor> file_;
+  internal::OffsetProtoPtr<const ServiceOptions> options_;
+  internal::NonnullOffsetPtr<MethodDescriptor> methods_;
+  int method_count_;
+
   const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
-  MethodDescriptor* methods_;
-  int method_count_;
+
   // IMPORTANT:  If you add a new field, make sure to search for all instances
   // of Allocate<ServiceDescriptor>() and AllocateArray<ServiceDescriptor>() in
   // descriptor.cc and update them to initialize the field.
 
   // Must be constructed using DescriptorPool.
   ServiceDescriptor();
-  friend class DescriptorBuilder;
+  friend class internal::DescriptorBuilder;
   friend class FileDescriptor;
   friend class MethodDescriptor;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(ServiceDescriptor, 64);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(ServiceDescriptor, 40);
 
 // Describes an individual service method.  To obtain a MethodDescriptor given
 // a service, first get its ServiceDescriptor, then call
@@ -1957,7 +1988,7 @@ class PROTOBUF_EXPORT MethodDescriptor : private internal::SymbolBase {
   // Allows formatting with absl and gtest.
   template <typename Sink>
   friend void AbslStringify(Sink& sink, const MethodDescriptor& d) {
-    absl::Format(&sink, "%s", d.DebugString());
+    sink.Append(d.DebugString());
   }
 
   // Source Location ---------------------------------------------------
@@ -1969,7 +2000,7 @@ class PROTOBUF_EXPORT MethodDescriptor : private internal::SymbolBase {
       SourceLocation* out_location) const;
 
  private:
-  friend class Symbol;
+  friend class internal::Symbol;
   typedef MethodOptions OptionsType;
 
   // Allows access to GetLocationPath for annotations.
@@ -1994,10 +2025,13 @@ class PROTOBUF_EXPORT MethodDescriptor : private internal::SymbolBase {
   bool client_streaming_;
   bool server_streaming_;
   internal::DescriptorNames all_names_;
-  const ServiceDescriptor* service_;
+  internal::NonnullOffsetPtr<const ServiceDescriptor> service_;
+
+  internal::OffsetProtoPtr<const MethodOptions> options_;
+
   mutable internal::LazyDescriptor input_type_;
   mutable internal::LazyDescriptor output_type_;
-  const MethodOptions* options_;
+
   const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
   // IMPORTANT:  If you add a new field, make sure to search for all instances
@@ -2006,11 +2040,11 @@ class PROTOBUF_EXPORT MethodDescriptor : private internal::SymbolBase {
 
   // Must be constructed using DescriptorPool.
   MethodDescriptor();
-  friend class DescriptorBuilder;
+  friend class internal::DescriptorBuilder;
   friend class ServiceDescriptor;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(MethodDescriptor, 80);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(MethodDescriptor, 64);
 
 // Describes a whole .proto file.  To get the FileDescriptor for a compiled-in
 // file, get the descriptor for something defined in that file and call
@@ -2050,6 +2084,14 @@ class PROTOBUF_EXPORT FileDescriptor : private internal::SymbolBase {
   // These are returned in the order they were defined in the .proto file.
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const FileDescriptor* public_dependency(
       int index) const;
+  // Returns this file together with every file it re-exports via
+  // `import public`, directly or transitively, each appearing once. Plain
+  // (non-public), weak, and option imports are not followed.
+  //
+  // Files are ordered so that each file's public dependencies (visited in
+  // declaration order, recursively) precede the file itself, with `this` last.
+  [[nodiscard]] std::vector<const FileDescriptor*> GetPublicImportClosure()
+      const;
 
   // The number of files that are imported for weak fields.
   // The weak dependency list is a subset of the dependency list.
@@ -2159,7 +2201,7 @@ class PROTOBUF_EXPORT FileDescriptor : private internal::SymbolBase {
   // Allows formatting with absl and gtest.
   template <typename Sink>
   friend void AbslStringify(Sink& sink, const FileDescriptor& d) {
-    absl::Format(&sink, "%s", d.DebugString());
+    sink.Append(d.DebugString());
   }
 
   // Returns true if this is a placeholder for an unknown file. This will
@@ -2181,23 +2223,10 @@ class PROTOBUF_EXPORT FileDescriptor : private internal::SymbolBase {
       const std::vector<int>& path, SourceLocation* out_location) const;
 
  private:
-  friend class Symbol;
+  friend class internal::Symbol;
   friend class SymbolChecker;
   friend class FileDescriptorLegacy;
   typedef FileOptions OptionsType;
-
-  bool is_placeholder_;
-  // Indicates the FileDescriptor is completed building. Used to verify
-  // that type accessor functions that can possibly build a dependent file
-  // aren't called during the process of building the file.
-  bool finished_building_;
-  // This one is here to fill the padding.
-  int extension_count_;
-
-  const std::string* name_;
-  const std::string* package_;
-  const DescriptorPool* pool_;
-  Edition edition_;
 
   // Returns edition of this file.  For legacy proto2/proto3 files, special
   // EDITION_PROTO2 and EDITION_PROTO3 values are used.
@@ -2210,12 +2239,16 @@ class PROTOBUF_EXPORT FileDescriptor : private internal::SymbolBase {
   const FeatureSet& features() const { return *merged_features_; }
   friend class internal::InternalFeatureHelper;
 
-  // dependencies_once_ contain a once_flag followed by N NUL terminated
-  // strings. Dependencies that do not need to be loaded will be empty. ie just
-  // {'\0'}
-  absl::once_flag* dependencies_once_;
-  static void DependenciesOnceInit(const FileDescriptor* to_init);
-  void InternalDependenciesOnceInit() const;
+  bool is_placeholder_;
+  // Indicates the FileDescriptor is completed building. Used to verify
+  // that type accessor functions that can possibly build a dependent file
+  // aren't called during the process of building the file.
+  bool finished_building_;
+  // This one is here to fill the padding.
+  int extension_count_;
+
+  internal::NonnullOffsetPtr<const std::string> name_;
+  Edition edition_;
 
   // These are arranged to minimize padding on 64-bit.
   int dependency_count_;
@@ -2226,28 +2259,41 @@ class PROTOBUF_EXPORT FileDescriptor : private internal::SymbolBase {
   int enum_type_count_;
   int service_count_;
 
-  mutable const FileDescriptor** dependencies_;
-  int* public_dependencies_;
-  int* weak_dependencies_;
-  absl::string_view* option_dependencies_;
+  internal::NonnullOffsetPtr<const FileDescriptor*> dependencies_;
+  internal::NonnullOffsetPtr<int> public_dependencies_;
+  internal::NonnullOffsetPtr<int> weak_dependencies_;
+  internal::NonnullOffsetPtr<absl::string_view> option_dependencies_;
 
-  Descriptor* message_types_;
-  EnumDescriptor* enum_types_;
-  ServiceDescriptor* services_;
-  FieldDescriptor* extensions_;
-  const FileOptions* options_;
+  internal::NonnullOffsetPtr<Descriptor> message_types_;
+  internal::NonnullOffsetPtr<EnumDescriptor> enum_types_;
+  internal::NonnullOffsetPtr<ServiceDescriptor> services_;
+  internal::NonnullOffsetPtr<FieldDescriptor> extensions_;
+  internal::OffsetProtoPtr<const FileOptions> options_;
+
+  internal::OffsetProtoPtr<const SourceCodeInfo> source_code_info_;
+
+  const std::string* package_;
+
+  // dependencies_once_ contain a once_flag followed by N NUL terminated
+  // strings. Dependencies that do not need to be loaded will be empty. ie just
+  // {'\0'}
+  absl::once_flag* dependencies_once_;
+  static void DependenciesOnceInit(const FileDescriptor* to_init);
+  void InternalDependenciesOnceInit() const;
+
+  const DescriptorPool* pool_;
+
   const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
 
   const FileDescriptorTables* tables_;
-  const SourceCodeInfo* source_code_info_;
 
   // IMPORTANT:  If you add a new field, make sure to search for all instances
   // of Allocate<FileDescriptor>() and AllocateArray<FileDescriptor>() in
   // descriptor.cc and update them to initialize the field.
 
   FileDescriptor();
-  friend class DescriptorBuilder;
+  friend class internal::DescriptorBuilder;
   friend class DescriptorPool;
   friend class Descriptor;
   friend class FieldDescriptor;
@@ -2259,7 +2305,7 @@ class PROTOBUF_EXPORT FileDescriptor : private internal::SymbolBase {
   friend class ServiceDescriptor;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(FileDescriptor, 184);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(FileDescriptor, 136);
 
 #ifndef SWIG
 enum class ExtDeclEnforcementLevel : uint8_t {
@@ -2304,6 +2350,88 @@ class PROTOBUF_EXPORT DescriptorPool {
   // Create a normal, empty DescriptorPool.
   DescriptorPool();
 
+  class ErrorCollector;
+
+  // Options for configuring a DescriptorPool.
+  struct Options {
+    // An optional database used to populate the pool on demand.
+    //
+    // If set, whenever any Find*By*() method fails to find a descriptor in this
+    // pool (or its underlay chain), the pool searches this database for the
+    // missing file and builds it dynamically. Consequently:
+    // - You may NOT call BuildFile*() directly (doing so will assert-fail);
+    //   all descriptors must be loaded on demand via Find*By*().
+    // - Calling any Find*By*() method -- or parsing a message, which looks up
+    //   extensions -- may block if the database blocks.
+    //
+    // Not owned; must outlive this pool and must NOT be mutated during the
+    // pool's lifetime.
+    DescriptorDatabase* fallback_database = nullptr;
+
+    // An optional parent pool queried as a backup whenever a file or
+    // descriptor is not found in this pool, before consulting
+    // fallback_database. If the underlay itself has an underlay, lookups
+    // proceed recursively.
+    //
+    // Files built in this pool -- either via BuildFile*() or loaded on demand
+    // from fallback_database -- may cross-link with descriptors from the
+    // underlay. For example, DescriptorPool::generated_pool() can be used as
+    // an underlay so the pool can work with both compiled-in descriptors and
+    // dynamically loaded ones.
+    //
+    // WARNING: Use of underlays can lead to many subtle gotchas. Instead, try
+    // to formulate what you want to do in terms of DescriptorDatabases when
+    // possible.
+    //
+    // Not owned; must remain valid for the lifetime of this pool.
+    const DescriptorPool* underlay = nullptr;
+
+    // An optional error collector to receive validation and error messages
+    // when files are built on demand from fallback_database. Ignored when
+    // fallback_database is nullptr (BuildFileCollectingErrors() takes its own
+    // ErrorCollector). If nullptr, errors are logged to ABSL_LOG(ERROR).
+    //
+    // Because files are loaded on demand, this ErrorCollector may be called
+    // concurrently from any thread calling Find*By*().
+    //
+    // Not owned; must remain valid for the lifetime of this pool.
+    ErrorCollector* error_collector = nullptr;
+
+    // EXPERIMENTAL: Subject to change. DO NOT USE without discussing with the
+    // protobuf team.
+    //
+    // If true, BuildFile*() may be called concurrently with other BuildFile*()
+    // and Find*By*() calls. If underlay is set, the underlay (and its
+    // underlays, transitively) must also be thread-safe (e.g. created with
+    // thread_safe = true, a standalone fallback_database pool, or
+    // DescriptorPool::generated_pool()); otherwise the constructor check-fails.
+    //
+    // Setup/configuration methods (such as AllowUnknownDependencies() or
+    // Enforce*()) are not synchronized and must still only be called before
+    // concurrent use. Any ErrorCollector shared across concurrent
+    // BuildFileCollectingErrors() or fallback_database calls must itself be
+    // thread-safe.
+    bool thread_safe = false;
+  };
+
+  // Constructs a DescriptorPool configured by options.
+  //
+  // This constructor subsumes the legacy DescriptorPool constructors:
+  // - With default Options{}, constructs a normal, empty, mutable pool that
+  //   you populate via BuildFile*().
+  // - Lookups first check descriptors built in this pool, then recursively
+  //   check options.underlay (if set), and finally load missing files on
+  //   demand from options.fallback_database (if set). Files built in this pool
+  //   (via BuildFile*() or from options.fallback_database) may cross-link
+  //   with descriptors in options.underlay.
+  // - None of the pointers in options are owned by this pool; any non-null
+  //   pointer must remain valid for the lifetime of this pool.
+  //
+  // See the field comments on Options for detailed semantics, restrictions
+  // (such as BuildFile*() prohibition when fallback_database is set and
+  // warnings about underlay), and thread-safety requirements.
+  explicit DescriptorPool(const Options& options);
+
   // Constructs a DescriptorPool that, when it can't find something among the
   // descriptors already in the pool, looks for it in the given
   // DescriptorDatabase.
@@ -2327,7 +2455,6 @@ class PROTOBUF_EXPORT DescriptorPool {
   //   the DescriptorPool. Even if the client takes care to avoid data races,
   //   changes to the content of the DescriptorDatabase may not be reflected
   //   in subsequent lookups in the DescriptorPool.
-  class ErrorCollector;
   explicit DescriptorPool(DescriptorDatabase* fallback_database,
                           ErrorCollector* error_collector = nullptr);
 
@@ -2671,6 +2798,9 @@ class PROTOBUF_EXPORT DescriptorPool {
   // Add a file to to apply more strict checks to.
   // - unused imports will log either warnings or errors.
   // - deprecated features will log warnings.
+  //
+  // Not synchronized, even when Options::thread_safe is true; must only be
+  // called before concurrent use.
   void AddDirectInputFile(absl::string_view file_name,
                           bool unused_import_is_error = false);
   void ClearDirectInputFiles();
@@ -2683,7 +2813,7 @@ class PROTOBUF_EXPORT DescriptorPool {
   friend class ServiceDescriptor;
   friend class MethodDescriptor;
   friend class FileDescriptor;
-  friend class DescriptorBuilder;
+  friend class internal::DescriptorBuilder;
   friend class FileDescriptorTables;
   friend class google::protobuf::descriptor_unittest::DescriptorPoolMemoizationTest;
   friend class google::protobuf::descriptor_unittest::ValidationErrorTest;
@@ -2691,6 +2821,7 @@ class PROTOBUF_EXPORT DescriptorPool {
   friend class TextFormat;
   friend Reflection;
   friend class ::google::protobuf::compiler::java::MemoizeProjection;
+  friend struct ::google::protobuf::json_internal::Proto2Descriptor;
 
   struct MemoBase {
     virtual ~MemoBase() = default;
@@ -2716,13 +2847,19 @@ class PROTOBUF_EXPORT DescriptorPool {
   static const auto& MemoizeProjection(const Desc* descriptor, Func func) {
     using ResultT = std::decay_t<decltype(func(descriptor))>;
     auto* pool = GetPool(descriptor);
-    static_assert(std::is_empty_v<Func> ||
-                  std::is_function_v<std::remove_pointer_t<Func>>);
-    // This static bool is unique per-Func, so its address can be used as a key.
-    static bool type_key;
-    auto key = std::pair<const void*, const void*>(descriptor, &type_key);
+    const void* secondary_key;
+    if constexpr (std::is_function_v<std::remove_pointer_t<Func>>) {
+      secondary_key = reinterpret_cast<const void*>(func);
+    } else if constexpr (std::is_empty_v<Func>) {
+      static bool type_key;
+      secondary_key = &type_key;
+    } else {
+      static_assert(sizeof(Func) == 0,
+                    "Func must be an empty functor or a function pointer.");
+    }
+    auto key = std::pair<const void*, const void*>(descriptor, secondary_key);
     {
-      absl::ReaderMutexLock lock(&pool->field_memo_table_mutex_);
+      absl::ReaderMutexLock lock(pool->field_memo_table_mutex_);
       auto it = pool->field_memo_table_->find(key);
       if (it != pool->field_memo_table_->end()) {
         return internal::DownCast<const MemoData<ResultT>&>(*it->second).value;
@@ -2731,7 +2868,7 @@ class PROTOBUF_EXPORT DescriptorPool {
     auto result = std::make_unique<MemoData<ResultT>>();
     result->value = func(descriptor);
     {
-      absl::MutexLock lock(&pool->field_memo_table_mutex_);
+      absl::MutexLock lock(pool->field_memo_table_mutex_);
       auto insert_result =
           pool->field_memo_table_->insert({key, std::move(result)});
       auto it = insert_result.first;
@@ -2751,13 +2888,21 @@ class PROTOBUF_EXPORT DescriptorPool {
   // checks that can't be done inside the database lock.  This is generally
   // reflective operations that also require the lock to do safely.
   class DeferredValidation;
-  bool TryFindFileInFallbackDatabase(
-      absl::string_view name, DeferredValidation& deferred_validation) const;
-  bool TryFindSymbolInFallbackDatabase(
-      absl::string_view name, DeferredValidation& deferred_validation) const;
-  bool TryFindExtensionInFallbackDatabase(
-      const Descriptor* containing_type, int field_number,
-      DeferredValidation& deferred_validation) const;
+  bool TryFindFileInFallbackDatabase(absl::string_view name) const;
+  bool TryFindSymbolInFallbackDatabase(absl::string_view name) const;
+  bool TryFindExtensionInFallbackDatabase(const Descriptor* containing_type,
+                                          int field_number) const;
+
+  template <typename FindInTable, typename FindInUnderlay,
+            typename TryFindInFallbackDb>
+  auto LookupWithFallback(FindInTable find_in_table,
+                          FindInUnderlay find_in_underlay,
+                          TryFindInFallbackDb try_find_in_fallback_db) const;
+
+  // Runs `fn` inside a build transaction and runs deferred validation after
+  // releasing the lock; returns false if deferred validation fails.
+  [[nodiscard]] bool WithBuildTransaction(ErrorCollector* error_collector,
+                                          absl::FunctionRef<void()> fn) const;
 
   // This internal find extension method only check with its table and underlay
   // descriptor_pool's table. It does not check with fallback DB and no
@@ -2769,16 +2914,15 @@ class PROTOBUF_EXPORT DescriptorPool {
   // fallback_database_.  Declared const because it is called by (semantically)
   // const methods.
   const FileDescriptor* BuildFileFromDatabase(
-      const FileDescriptorProto& proto,
-      DeferredValidation& deferred_validation) const;
+      const FileDescriptorProto& proto) const;
 
   // Helper for when lazily_build_dependencies_ is set, can look up a symbol
   // after the file's descriptor is built, and can build the file where that
   // symbol is defined if necessary. Will create a placeholder if the type
   // doesn't exist in the fallback database, or the file doesn't build
   // successfully.
-  Symbol CrossLinkOnDemandHelper(absl::string_view name,
-                                 bool expecting_enum) const;
+  internal::Symbol CrossLinkOnDemandHelper(absl::string_view name,
+                                           bool expecting_enum) const;
 
   // Create a placeholder FileDescriptor of the specified name
   FileDescriptor* NewPlaceholderFile(absl::string_view name) const;
@@ -2791,10 +2935,10 @@ class PROTOBUF_EXPORT DescriptorPool {
     PLACEHOLDER_EXTENDABLE_MESSAGE
   };
   // Create a placeholder Descriptor of the specified name
-  Symbol NewPlaceholder(absl::string_view name,
-                        PlaceholderType placeholder_type) const;
-  Symbol NewPlaceholderWithMutexHeld(absl::string_view name,
-                                     PlaceholderType placeholder_type) const;
+  internal::Symbol NewPlaceholder(absl::string_view name,
+                                  PlaceholderType placeholder_type) const;
+  internal::Symbol NewPlaceholderWithMutexHeld(
+      absl::string_view name, PlaceholderType placeholder_type) const;
 
 #ifndef SWIG
   mutable absl::Mutex field_memo_table_mutex_;
@@ -2806,14 +2950,17 @@ class PROTOBUF_EXPORT DescriptorPool {
                                   std::unique_ptr<MemoBase>>>();
 #endif  // SWIG
 
-  // If fallback_database_ is nullptr, this is nullptr.  Otherwise, this is a
-  // mutex which must be locked while accessing tables_.
-  absl::Mutex* mutex_;
+  // Mutex which must be locked while accessing tables_ if a fallback database
+  // is present or thread-safety is enabled.
+  absl::Mutex* mutex() const;
+
+  void AssertHeld() const;
+  void AssertReaderHeld() const;
 
   // See constructor.
-  DescriptorDatabase* fallback_database_;
-  ErrorCollector* default_error_collector_;
-  const DescriptorPool* underlay_;
+  DescriptorDatabase* fallback_database_ = nullptr;
+  ErrorCollector* default_error_collector_ = nullptr;
+  const DescriptorPool* underlay_ = nullptr;
 
 #ifndef SWIG
   // Dispatcher for recursive calls during builds.
@@ -2826,14 +2973,17 @@ class PROTOBUF_EXPORT DescriptorPool {
   class Tables;
   std::unique_ptr<Tables> tables_;
 
-  bool enforce_dependencies_;
-  bool lazily_build_dependencies_;
-  bool allow_unknown_;
-  bool enforce_weak_;
-  ExtDeclEnforcementLevel enforce_extension_declarations_;
-  bool disallow_enforce_utf8_;
-  bool deprecated_legacy_json_field_conflicts_;
-  bool enforce_naming_style_;
+  const bool thread_safe_ = false;
+
+  bool enforce_dependencies_ = true;
+  bool lazily_build_dependencies_ = false;
+  bool allow_unknown_ = false;
+  bool enforce_weak_ = false;
+  ExtDeclEnforcementLevel enforce_extension_declarations_ =
+      ExtDeclEnforcementLevel::kNoEnforcement;
+  bool disallow_enforce_utf8_ = false;
+  bool deprecated_legacy_json_field_conflicts_ = false;
+  bool enforce_naming_style_ = false;
   bool enforce_proto_limits_ = false;
   bool enforce_feature_support_validation_ = false;
   bool enforce_symbol_visibility_ = false;
@@ -2883,9 +3033,6 @@ class PROTOBUF_EXPORT DescriptorPool {
     return FIELD##s_ + index;                              \
   }
 
-#define PROTOBUF_DEFINE_OPTIONS_ACCESSOR(CLASS, TYPE) \
-  inline const TYPE& CLASS::options() const { return *options_; }
-
 PROTOBUF_DEFINE_NAME_ACCESSOR(Descriptor)
 PROTOBUF_DEFINE_ACCESSOR(Descriptor, file, const FileDescriptor*)
 PROTOBUF_DEFINE_ACCESSOR(Descriptor, containing_type, const Descriptor*)
@@ -2916,7 +3063,6 @@ PROTOBUF_DEFINE_ARRAY_ACCESSOR(Descriptor, reserved_range,
                                const Descriptor::ReservedRange*)
 PROTOBUF_DEFINE_ACCESSOR(Descriptor, reserved_name_count, int)
 
-PROTOBUF_DEFINE_OPTIONS_ACCESSOR(Descriptor, MessageOptions)
 PROTOBUF_DEFINE_ACCESSOR(Descriptor, is_placeholder, bool)
 
 PROTOBUF_DEFINE_NAME_ACCESSOR(FieldDescriptor)
@@ -2924,7 +3070,6 @@ PROTOBUF_DEFINE_ACCESSOR(FieldDescriptor, file, const FileDescriptor*)
 PROTOBUF_DEFINE_ACCESSOR(FieldDescriptor, number, int)
 PROTOBUF_DEFINE_ACCESSOR(FieldDescriptor, is_extension, bool)
 PROTOBUF_DEFINE_ACCESSOR(FieldDescriptor, containing_type, const Descriptor*)
-PROTOBUF_DEFINE_OPTIONS_ACCESSOR(FieldDescriptor, FieldOptions)
 PROTOBUF_DEFINE_ACCESSOR(FieldDescriptor, has_default_value, bool)
 PROTOBUF_DEFINE_ACCESSOR(FieldDescriptor, has_json_name, bool)
 PROTOBUF_DEFINE_ACCESSOR(FieldDescriptor, default_value_int32_t, int32_t)
@@ -2940,7 +3085,6 @@ PROTOBUF_DEFINE_NAME_ACCESSOR(OneofDescriptor)
 PROTOBUF_DEFINE_ACCESSOR(OneofDescriptor, containing_type, const Descriptor*)
 PROTOBUF_DEFINE_ACCESSOR(OneofDescriptor, field_count, int)
 PROTOBUF_DEFINE_ARRAY_ACCESSOR(OneofDescriptor, field, const FieldDescriptor*)
-PROTOBUF_DEFINE_OPTIONS_ACCESSOR(OneofDescriptor, OneofOptions)
 
 PROTOBUF_DEFINE_NAME_ACCESSOR(EnumDescriptor)
 PROTOBUF_DEFINE_ACCESSOR(EnumDescriptor, file, const FileDescriptor*)
@@ -2948,7 +3092,6 @@ PROTOBUF_DEFINE_ACCESSOR(EnumDescriptor, containing_type, const Descriptor*)
 PROTOBUF_DEFINE_ACCESSOR(EnumDescriptor, value_count, int)
 PROTOBUF_DEFINE_ARRAY_ACCESSOR(EnumDescriptor, value,
                                const EnumValueDescriptor*)
-PROTOBUF_DEFINE_OPTIONS_ACCESSOR(EnumDescriptor, EnumOptions)
 PROTOBUF_DEFINE_ACCESSOR(EnumDescriptor, is_placeholder, bool)
 PROTOBUF_DEFINE_ACCESSOR(EnumDescriptor, reserved_range_count, int)
 PROTOBUF_DEFINE_ARRAY_ACCESSOR(EnumDescriptor, reserved_range,
@@ -2963,18 +3106,15 @@ inline absl::string_view EnumValueDescriptor::full_name() const {
 }
 PROTOBUF_DEFINE_ACCESSOR(EnumValueDescriptor, number, int)
 PROTOBUF_DEFINE_ACCESSOR(EnumValueDescriptor, type, const EnumDescriptor*)
-PROTOBUF_DEFINE_OPTIONS_ACCESSOR(EnumValueDescriptor, EnumValueOptions)
 
 PROTOBUF_DEFINE_NAME_ACCESSOR(ServiceDescriptor)
 PROTOBUF_DEFINE_ACCESSOR(ServiceDescriptor, file, const FileDescriptor*)
 PROTOBUF_DEFINE_ACCESSOR(ServiceDescriptor, method_count, int)
 PROTOBUF_DEFINE_ARRAY_ACCESSOR(ServiceDescriptor, method,
                                const MethodDescriptor*)
-PROTOBUF_DEFINE_OPTIONS_ACCESSOR(ServiceDescriptor, ServiceOptions)
 
 PROTOBUF_DEFINE_NAME_ACCESSOR(MethodDescriptor)
 PROTOBUF_DEFINE_ACCESSOR(MethodDescriptor, service, const ServiceDescriptor*)
-PROTOBUF_DEFINE_OPTIONS_ACCESSOR(MethodDescriptor, MethodOptions)
 PROTOBUF_DEFINE_ACCESSOR(MethodDescriptor, client_streaming, bool)
 PROTOBUF_DEFINE_ACCESSOR(MethodDescriptor, server_streaming, bool)
 
@@ -2989,7 +3129,6 @@ PROTOBUF_DEFINE_ACCESSOR(FileDescriptor, message_type_count, int)
 PROTOBUF_DEFINE_ACCESSOR(FileDescriptor, enum_type_count, int)
 PROTOBUF_DEFINE_ACCESSOR(FileDescriptor, service_count, int)
 PROTOBUF_DEFINE_ACCESSOR(FileDescriptor, extension_count, int)
-PROTOBUF_DEFINE_OPTIONS_ACCESSOR(FileDescriptor, FileOptions)
 PROTOBUF_DEFINE_ACCESSOR(FileDescriptor, is_placeholder, bool)
 
 PROTOBUF_DEFINE_ARRAY_ACCESSOR(FileDescriptor, message_type, const Descriptor*)
@@ -3065,7 +3204,7 @@ inline absl::string_view FieldDescriptor::json_name() const {
 
 inline const OneofDescriptor* FieldDescriptor::containing_oneof() const {
   if (is_oneof_) {
-    auto* res = scope_.containing_oneof;
+    const OneofDescriptor* res = scope_.containing_oneof;
     PROTOBUF_ASSUME(res != nullptr);
     return res;
   }
@@ -3190,18 +3329,6 @@ inline FieldDescriptor::CppType FieldDescriptor::cpp_type() const {
 
 inline absl::string_view FieldDescriptor::cpp_type_name() const {
   return kCppTypeToName[kTypeToCppTypeMap[type()]];
-}
-
-inline FieldDescriptor::CppType FieldDescriptor::TypeToCppType(Type type) {
-  return kTypeToCppTypeMap[type];
-}
-
-inline absl::string_view FieldDescriptor::TypeName(Type type) {
-  return kTypeToName[type];
-}
-
-inline absl::string_view FieldDescriptor::CppTypeName(CppType cpp_type) {
-  return kCppTypeToName[cpp_type];
 }
 
 inline bool FieldDescriptor::IsTypePackable(Type field_type) {

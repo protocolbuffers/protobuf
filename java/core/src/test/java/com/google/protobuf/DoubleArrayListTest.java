@@ -10,6 +10,7 @@ package com.google.protobuf;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.Internal.DoubleList;
 import java.util.Collections;
@@ -399,7 +400,7 @@ public class DoubleArrayListTest {
     assertThat(toRemove).isEmpty();
   }
 
-  private void assertImmutable(DoubleList list) {
+  private void assertImmutable(DoubleArrayList list) {
     if (list.contains(1D)) {
       throw new RuntimeException("Cannot test the immutability of lists that contain 1.");
     }
@@ -550,6 +551,24 @@ public class DoubleArrayListTest {
     } catch (UnsupportedOperationException e) {
       // expected
     }
+
+    assertThrows(UnsupportedOperationException.class, () -> list.ensureCapacity(100));
+  }
+
+  @Test
+  public void ensureCapacity_preservesElements() {
+    list.addDouble(1.0);
+    list.ensureCapacity(-1);
+    list.ensureCapacity(100);
+    list.addDouble(2.0);
+    assertThat(list).containsExactly(1.0, 2.0).inOrder();
+  }
+
+  @Test
+  public void ensureCapacity_largeMinCapacity_throwsOutOfMemoryErrorWithoutHanging() {
+    list.addDouble(1.0);
+    assertThrows(OutOfMemoryError.class, () -> list.ensureCapacity(Integer.MAX_VALUE));
+    assertThat(list).containsExactly(1.0);
   }
 
   private static DoubleArrayList newImmutableDoubleArrayList(double... elements) {

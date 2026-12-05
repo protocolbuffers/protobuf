@@ -12,6 +12,10 @@ use Google\Protobuf\Internal\GPBUtil;
 use Google\Protobuf\RepeatedField;
 
 /**
+ * Represents the set of Protobuf Editions features that configure schema
+ * validation, wire encoding, and code generation behavior across files and
+ * individual descriptors.
+ * See https://protobuf.dev/editions/features/
  * TODO Enums in C++ gencode (and potentially other languages) are
  * not well scoped.  This means that each of the feature enums below can clash
  * with each other.  The short names we've chosen maximize call-site
@@ -24,38 +28,75 @@ use Google\Protobuf\RepeatedField;
 class FeatureSet extends \Google\Protobuf\Internal\Message
 {
     /**
+     * Controls how field presence is tracked for singular fields, replacing the
+     * `optional` and `required` labels from proto2 and proto3.
+     * See https://protobuf.dev/editions/features/#field_presence
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.FieldPresence field_presence = 1 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      */
     protected $field_presence = null;
     /**
+     * Controls how enum values outside the defined set are handled during
+     * parsing and code generation.
+     * See https://protobuf.dev/editions/features/#enum_type
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.EnumType enum_type = 2 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      */
     protected $enum_type = null;
     /**
+     * Controls wire encoding for repeated primitive fields, replacing the
+     * `packed` field option from proto2 and proto3.
+     * See https://protobuf.dev/editions/features/#repeated_field_encoding
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.RepeatedFieldEncoding repeated_field_encoding = 3 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      */
     protected $repeated_field_encoding = null;
     /**
+     * Controls whether string fields are validated for UTF-8 conformance during
+     * wire parsing, unless overridden by a language-specific feature.
+     * See https://protobuf.dev/editions/features/#utf8_validation
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.Utf8Validation utf8_validation = 4 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      */
     protected $utf8_validation = null;
     /**
+     * Controls whether message-typed fields are serialized as length-prefixed
+     * records or tag-delimited groups.
+     * See https://protobuf.dev/editions/features/#message_encoding
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.MessageEncoding message_encoding = 5 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      */
     protected $message_encoding = null;
     /**
+     * Controls JSON parsing, serialization, and schema-level JSON mapping
+     * validation.
+     * See https://protobuf.dev/editions/features/#json_format
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.JsonFormat json_format = 6 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      */
     protected $json_format = null;
     /**
+     * Controls compile-time enforcement of Protobuf naming conventions across
+     * schema declarations.
+     * See https://protobuf.dev/editions/features/#enforce_naming
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.EnforceNamingStyle enforce_naming_style = 7 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, targets = TARGET_TYPE_EXTENSION_RANGE, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_ENUM_ENTRY, targets = TARGET_TYPE_SERVICE, targets = TARGET_TYPE_METHOD, edition_defaults = {</code>
      */
     protected $enforce_naming_style = null;
     /**
+     * Controls default symbol import visibility (`export` vs `local`) for
+     * messages and enums when imported by other `.proto` files. Does not affect
+     * generated code visibility.
+     * See https://protobuf.dev/editions/features/#symbol-vis
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.VisibilityFeature.DefaultSymbolVisibility default_symbol_visibility = 8 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      */
     protected $default_symbol_visibility = null;
     /**
+     * Controls compile-time enforcement of maximum field, oneof, and enum-value
+     * counts to prevent oversized message and enum definitions.
+     * See https://protobuf.dev/editions/features/#enforce_proto_limits
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.ProtoLimitsFeature.EnforceProtoLimits enforce_proto_limits = 9 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, edition_defaults = {</code>
      */
     protected $enforce_proto_limits = null;
@@ -67,22 +108,55 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
      *     Optional. Data for populating the Message object.
      *
      *     @type int $field_presence
+     *           Controls how field presence is tracked for singular fields, replacing the
+     *           `optional` and `required` labels from proto2 and proto3.
+     *           See https://protobuf.dev/editions/features/#field_presence
      *     @type int $enum_type
+     *           Controls how enum values outside the defined set are handled during
+     *           parsing and code generation.
+     *           See https://protobuf.dev/editions/features/#enum_type
      *     @type int $repeated_field_encoding
+     *           Controls wire encoding for repeated primitive fields, replacing the
+     *           `packed` field option from proto2 and proto3.
+     *           See https://protobuf.dev/editions/features/#repeated_field_encoding
      *     @type int $utf8_validation
+     *           Controls whether string fields are validated for UTF-8 conformance during
+     *           wire parsing, unless overridden by a language-specific feature.
+     *           See https://protobuf.dev/editions/features/#utf8_validation
      *     @type int $message_encoding
+     *           Controls whether message-typed fields are serialized as length-prefixed
+     *           records or tag-delimited groups.
+     *           See https://protobuf.dev/editions/features/#message_encoding
      *     @type int $json_format
+     *           Controls JSON parsing, serialization, and schema-level JSON mapping
+     *           validation.
+     *           See https://protobuf.dev/editions/features/#json_format
      *     @type int $enforce_naming_style
+     *           Controls compile-time enforcement of Protobuf naming conventions across
+     *           schema declarations.
+     *           See https://protobuf.dev/editions/features/#enforce_naming
      *     @type int $default_symbol_visibility
+     *           Controls default symbol import visibility (`export` vs `local`) for
+     *           messages and enums when imported by other `.proto` files. Does not affect
+     *           generated code visibility.
+     *           See https://protobuf.dev/editions/features/#symbol-vis
      *     @type int $enforce_proto_limits
+     *           Controls compile-time enforcement of maximum field, oneof, and enum-value
+     *           counts to prevent oversized message and enum definitions.
+     *           See https://protobuf.dev/editions/features/#enforce_proto_limits
      * }
      */
-    public function __construct($data = NULL) {
+    public function __construct($data = null)
+    {
         \GPBMetadata\Google\Protobuf\Internal\Descriptor::initOnce();
         parent::__construct($data);
     }
 
     /**
+     * Controls how field presence is tracked for singular fields, replacing the
+     * `optional` and `required` labels from proto2 and proto3.
+     * See https://protobuf.dev/editions/features/#field_presence
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.FieldPresence field_presence = 1 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @return int one of the values in {@see \Google\Protobuf\Internal\FeatureSet\FieldPresence}
      */
@@ -102,6 +176,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls how field presence is tracked for singular fields, replacing the
+     * `optional` and `required` labels from proto2 and proto3.
+     * See https://protobuf.dev/editions/features/#field_presence
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.FieldPresence field_presence = 1 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @param int $var one of the values in {@see \Google\Protobuf\Internal\FeatureSet\FieldPresence}
      * @return $this
@@ -115,6 +193,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls how enum values outside the defined set are handled during
+     * parsing and code generation.
+     * See https://protobuf.dev/editions/features/#enum_type
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.EnumType enum_type = 2 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @return int one of the values in {@see \Google\Protobuf\Internal\FeatureSet\EnumType}
      */
@@ -134,6 +216,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls how enum values outside the defined set are handled during
+     * parsing and code generation.
+     * See https://protobuf.dev/editions/features/#enum_type
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.EnumType enum_type = 2 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @param int $var one of the values in {@see \Google\Protobuf\Internal\FeatureSet\EnumType}
      * @return $this
@@ -147,6 +233,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls wire encoding for repeated primitive fields, replacing the
+     * `packed` field option from proto2 and proto3.
+     * See https://protobuf.dev/editions/features/#repeated_field_encoding
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.RepeatedFieldEncoding repeated_field_encoding = 3 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @return int one of the values in {@see \Google\Protobuf\Internal\FeatureSet\RepeatedFieldEncoding}
      */
@@ -166,6 +256,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls wire encoding for repeated primitive fields, replacing the
+     * `packed` field option from proto2 and proto3.
+     * See https://protobuf.dev/editions/features/#repeated_field_encoding
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.RepeatedFieldEncoding repeated_field_encoding = 3 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @param int $var one of the values in {@see \Google\Protobuf\Internal\FeatureSet\RepeatedFieldEncoding}
      * @return $this
@@ -179,6 +273,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls whether string fields are validated for UTF-8 conformance during
+     * wire parsing, unless overridden by a language-specific feature.
+     * See https://protobuf.dev/editions/features/#utf8_validation
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.Utf8Validation utf8_validation = 4 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @return int one of the values in {@see \Google\Protobuf\Internal\FeatureSet\Utf8Validation}
      */
@@ -198,6 +296,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls whether string fields are validated for UTF-8 conformance during
+     * wire parsing, unless overridden by a language-specific feature.
+     * See https://protobuf.dev/editions/features/#utf8_validation
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.Utf8Validation utf8_validation = 4 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @param int $var one of the values in {@see \Google\Protobuf\Internal\FeatureSet\Utf8Validation}
      * @return $this
@@ -211,6 +313,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls whether message-typed fields are serialized as length-prefixed
+     * records or tag-delimited groups.
+     * See https://protobuf.dev/editions/features/#message_encoding
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.MessageEncoding message_encoding = 5 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @return int one of the values in {@see \Google\Protobuf\Internal\FeatureSet\MessageEncoding}
      */
@@ -230,6 +336,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls whether message-typed fields are serialized as length-prefixed
+     * records or tag-delimited groups.
+     * See https://protobuf.dev/editions/features/#message_encoding
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.MessageEncoding message_encoding = 5 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @param int $var one of the values in {@see \Google\Protobuf\Internal\FeatureSet\MessageEncoding}
      * @return $this
@@ -243,6 +353,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls JSON parsing, serialization, and schema-level JSON mapping
+     * validation.
+     * See https://protobuf.dev/editions/features/#json_format
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.JsonFormat json_format = 6 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @return int one of the values in {@see \Google\Protobuf\Internal\FeatureSet\JsonFormat}
      */
@@ -262,6 +376,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls JSON parsing, serialization, and schema-level JSON mapping
+     * validation.
+     * See https://protobuf.dev/editions/features/#json_format
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.JsonFormat json_format = 6 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @param int $var one of the values in {@see \Google\Protobuf\Internal\FeatureSet\JsonFormat}
      * @return $this
@@ -275,6 +393,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls compile-time enforcement of Protobuf naming conventions across
+     * schema declarations.
+     * See https://protobuf.dev/editions/features/#enforce_naming
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.EnforceNamingStyle enforce_naming_style = 7 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, targets = TARGET_TYPE_EXTENSION_RANGE, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_ENUM_ENTRY, targets = TARGET_TYPE_SERVICE, targets = TARGET_TYPE_METHOD, edition_defaults = {</code>
      * @return int one of the values in {@see \Google\Protobuf\Internal\FeatureSet\EnforceNamingStyle}
      */
@@ -294,6 +416,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls compile-time enforcement of Protobuf naming conventions across
+     * schema declarations.
+     * See https://protobuf.dev/editions/features/#enforce_naming
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.EnforceNamingStyle enforce_naming_style = 7 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, targets = TARGET_TYPE_EXTENSION_RANGE, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_ENUM_ENTRY, targets = TARGET_TYPE_SERVICE, targets = TARGET_TYPE_METHOD, edition_defaults = {</code>
      * @param int $var one of the values in {@see \Google\Protobuf\Internal\FeatureSet\EnforceNamingStyle}
      * @return $this
@@ -307,6 +433,11 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls default symbol import visibility (`export` vs `local`) for
+     * messages and enums when imported by other `.proto` files. Does not affect
+     * generated code visibility.
+     * See https://protobuf.dev/editions/features/#symbol-vis
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.VisibilityFeature.DefaultSymbolVisibility default_symbol_visibility = 8 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @return int one of the values in {@see \Google\Protobuf\Internal\FeatureSet\VisibilityFeature\DefaultSymbolVisibility}
      */
@@ -326,6 +457,11 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls default symbol import visibility (`export` vs `local`) for
+     * messages and enums when imported by other `.proto` files. Does not affect
+     * generated code visibility.
+     * See https://protobuf.dev/editions/features/#symbol-vis
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.VisibilityFeature.DefaultSymbolVisibility default_symbol_visibility = 8 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, edition_defaults = {</code>
      * @param int $var one of the values in {@see \Google\Protobuf\Internal\FeatureSet\VisibilityFeature\DefaultSymbolVisibility}
      * @return $this
@@ -339,6 +475,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls compile-time enforcement of maximum field, oneof, and enum-value
+     * counts to prevent oversized message and enum definitions.
+     * See https://protobuf.dev/editions/features/#enforce_proto_limits
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.ProtoLimitsFeature.EnforceProtoLimits enforce_proto_limits = 9 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, edition_defaults = {</code>
      * @return int one of the values in {@see \Google\Protobuf\Internal\FeatureSet\ProtoLimitsFeature\EnforceProtoLimits}
      */
@@ -358,6 +498,10 @@ class FeatureSet extends \Google\Protobuf\Internal\Message
     }
 
     /**
+     * Controls compile-time enforcement of maximum field, oneof, and enum-value
+     * counts to prevent oversized message and enum definitions.
+     * See https://protobuf.dev/editions/features/#enforce_proto_limits
+     *
      * Generated from protobuf field <code>optional .google.protobuf.FeatureSet.ProtoLimitsFeature.EnforceProtoLimits enforce_proto_limits = 9 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, edition_defaults = {</code>
      * @param int $var one of the values in {@see \Google\Protobuf\Internal\FeatureSet\ProtoLimitsFeature\EnforceProtoLimits}
      * @return $this

@@ -35,19 +35,27 @@ extern "C" {
 // instead of performing a deep copy. Strings and unknown fields are aliased
 // from the input message.
 //
-// Fields present in the source but not the destination will be encoded and
-// added to the destination's unknown fields (or extensions, if the extension
-// registry allows it).
+// Fields present in the source but not the destination are placed into the
+// destination's unknown fields. Fields can be converted between field form and
+// extension form (using the extensions in `extreg`) if the field number and
+// type match. These may reference the source's data and `upb_MiniTable`s
+// (including sub-message and enum tables), which must outlive the result.
 //
 // Returns a new message on success, or NULL on failure. This function may
 // return NULL even for valid inputs, if it encounters a case it does not
 // support. If the caller wishes to handle all cases, they should detect NULL
 // and fallback to serializing the source message and then decoding it using
 // the destination `upb_MiniTable`.
+//
+// `decode_options` and `encode_options` are passed to the underlying decode and
+// encode operations. Note that `kUpb_DecodeOption_AliasString` is set
+// unconditionally, so strings in decoded unknown fields are always aliased
+// regardless of `decode_options`.
 const upb_Message* upb_Message_Convert(const upb_Message* src,
                                        const upb_MiniTable* src_mt,
                                        const upb_MiniTable* dst_mt,
                                        const upb_ExtensionRegistry* extreg,
+                                       int decode_options, int encode_options,
                                        upb_Arena* arena);
 
 #ifdef __cplusplus

@@ -1,3 +1,10 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 edition = "2023";
 
 package rust_cpp_interop_test;
@@ -7,6 +14,8 @@ message InteropTestMessage {
   bytes bytes = 2;
   bool b = 3;
   int32 default_int32 = 4 [default = 41];
+  map<string, InteropTestMessage> map_string_msg = 5;
+  map<string, bytes> map_string_bytes = 6;
 
   extensions 100 to max;
 }

@@ -7,6 +7,8 @@
 
 package com.google.protobuf;
 
+import static com.google.protobuf.Internal.checkNotNull;
+
 import java.io.IOException;
 
 /**
@@ -496,12 +498,8 @@ public class LazyFieldLite {
   }
 
   private static void checkArguments(ExtensionRegistryLite extensionRegistry, ByteString bytes) {
-    if (extensionRegistry == null) {
-      throw new NullPointerException("found null ExtensionRegistry");
-    }
-    if (bytes == null) {
-      throw new NullPointerException("found null ByteString");
-    }
+    checkNotNull(extensionRegistry, "found null ExtensionRegistry");
+    checkNotNull(bytes, "found null ByteString");
   }
 
   /** Returns whether the lazy field was corrupted and replaced with an empty message. */
