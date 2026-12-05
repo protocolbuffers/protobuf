@@ -11,7 +11,7 @@ load("//rust:defs.bzl", "rust_proto_library")
 
 package(
     default_applicable_licenses = ["//:license"],
-    default_visibility = ["//rust/test/treeshaking:__pkg__"],
+    default_visibility = ["//rust/test/treeshaking:__subpackages__"],
 )
 
 proto_library(
