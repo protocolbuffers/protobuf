@@ -63,7 +63,7 @@ do
     PROTOC=$BOOTSTRAP_PROTOC
     BOOTSTRAP_PROTOC=""
   else
-    ${BAZEL:-bazel} ${BAZEL_STARTUP_FLAGS:-} build $@ //:protoc ${BAZEL_FLAGS:-}
+    ${BAZEL:-bazel} ${BAZEL_STARTUP_FLAGS:-} build "$@" //:protoc ${BAZEL_FLAGS:-}
     if test $? -ne 0; then
       echo "Failed to build protoc."
       exit 1
@@ -102,15 +102,15 @@ cd ..
 
 if test -x objectivec/generate_well_known_types.sh; then
   echo "Generating messages for objc."
-  objectivec/generate_well_known_types.sh $@
+  objectivec/generate_well_known_types.sh "$@"
 fi
 
 if test -x csharp/generate_protos.sh; then
   echo "Generating messages for C#."
-  csharp/generate_protos.sh $@
+  csharp/generate_protos.sh "$@"
 fi
 
 if test -x php/generate_descriptor_protos.sh; then
   echo "Generating messages for PHP."
-  php/generate_descriptor_protos.sh $@
+  php/generate_descriptor_protos.sh "$@"
 fi
