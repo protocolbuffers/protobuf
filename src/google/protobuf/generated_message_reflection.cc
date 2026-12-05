@@ -4081,13 +4081,14 @@ class AssignDescriptorsHelper {
       // If there is no descriptor_table in the class data, then it is not
       // interested in receiving reflection information either.
       if (class_data.descriptor_table() != nullptr) {
-        class_data.set_descriptor(descriptor);
-
         class_data.set_reflection(OnShutdownDelete(new Reflection(
             descriptor,
             ReflectionSchema::MigrationToReflectionSchema(message_globals_data_,
                                                           offsets_, *schemas_),
             DescriptorPool::internal_generated_pool(), factory_)));
+        // Release-store descriptor after reflection (paired with acquire in
+        // GetMetadataImpl).
+        class_data.set_descriptor(descriptor);
       }
     }
     for (int i = 0; i < descriptor->enum_type_count(); i++) {
@@ -4154,6 +4155,18 @@ void AssignDescriptorsImpl(const DescriptorTable* table, bool eager) {
 
   MessageFactory* factory = MessageFactory::generated_factory();
 
+  // `cc_generic_services` alone doesn't mean protoc generated services (see
+  // `allow_legacy_generic_services`), so check the table from the gencode.
+  // Any file-level state read without calling AssignDescriptors() (such as
+  // file_level_service_descriptors in Service::CallMethod) must be populated
+  // before the first message's release-store in set_descriptor(). Enum
+  // descriptors are assigned after and still require AssignDescriptors().
+  if (table->file_level_service_descriptors != nullptr) {
+    for (int i = 0; i < file->service_count(); i++) {
+      table->file_level_service_descriptors[i] = file->service(i);
+    }
+  }
+
   AssignDescriptorsHelper helper(factory, table->file_level_enum_descriptors,
                                  table->schemas, table->message_globals,
                                  table->offsets);
@@ -4164,13 +4177,6 @@ void AssignDescriptorsImpl(const DescriptorTable* table, bool eager) {
 
   for (int i = 0; i < file->enum_type_count(); i++) {
     helper.AssignEnumDescriptor(file->enum_type(i));
-  }
-  // `cc_generic_services` alone doesn't mean protoc generated services (see
-  // `allow_legacy_generic_services`), so check the table from the gencode.
-  if (table->file_level_service_descriptors != nullptr) {
-    for (int i = 0; i < file->service_count(); i++) {
-      table->file_level_service_descriptors[i] = file->service(i);
-    }
   }
 }
 
