@@ -834,11 +834,11 @@ final class UnsafeUtil {
   }
 
   private static byte getByteBigEndian(Object target, long offset) {
-    return (byte) ((getInt(target, offset & ~3) >>> ((~offset & 3) << 3)) & 0xFF);
+    return (byte) (getInt(target, offset & ~3) >>> ((~offset & 3) << 3));
   }
 
   private static byte getByteLittleEndian(Object target, long offset) {
-    return (byte) ((getInt(target, offset & ~3) >>> ((offset & 3) << 3)) & 0xFF);
+    return (byte) (getInt(target, offset & ~3) >>> ((offset & 3) << 3));
   }
 
   private static void putByteBigEndian(Object target, long offset, byte value) {
