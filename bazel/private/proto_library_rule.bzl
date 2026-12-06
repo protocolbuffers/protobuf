@@ -226,10 +226,10 @@ def _symlink_to_virtual_imports(ctx, srcs, import_prefix, strip_import_prefix):
     virtual_imports = _join("_virtual_imports", ctx.label.name)
     proto_path = _join(ctx.label.package, virtual_imports)
 
-    if ctx.label.workspace_name == "":
+    if ctx.label.repo_name == "":
         full_strip_import_prefix = strip_import_prefix
     else:
-        full_strip_import_prefix = _join("..", ctx.label.workspace_name, strip_import_prefix)
+        full_strip_import_prefix = _join("..", ctx.label.repo_name, strip_import_prefix)
     if full_strip_import_prefix:
         full_strip_import_prefix += "/"
 
