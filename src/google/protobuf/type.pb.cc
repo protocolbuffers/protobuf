@@ -949,11 +949,11 @@ const char descriptor_table_protodef_google_2fprotobuf_2ftype_2eproto[] = {
     "\027.google.protobuf.Option\";\n\006Option\022\014\n\004na"
     "me\030\001 \001(\t\022#\n\005value\030\002 \001(\0132\024.google.protobu"
     "f.Any*C\n\006Syntax\022\021\n\rSYNTAX_PROTO2\020\000\022\021\n\rSY"
-    "NTAX_PROTO3\020\001\022\023\n\017SYNTAX_EDITIONS\020\002Bx\n\023co"
+    "NTAX_PROTO3\020\001\022\023\n\017SYNTAX_EDITIONS\020\002B{\n\023co"
     "m.google.protobufB\tTypeProtoP\001Z-google.g"
-    "olang.org/protobuf/types/known/typepb\242\002\003"
-    "GPB\252\002\036Google.Protobuf.WellKnownTypesb\006pr"
-    "oto3"
+    "olang.org/protobuf/types/known/typepb\370\001\001"
+    "\242\002\003GPB\252\002\036Google.Protobuf.WellKnownTypesb"
+    "\006proto3"
 };
 static const ::_pbi::DescriptorTable* PROTOBUF_NONNULL const
     descriptor_table_google_2fprotobuf_2ftype_2eproto_deps[2] = {
@@ -964,7 +964,7 @@ static ::absl::once_flag descriptor_table_google_2fprotobuf_2ftype_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_google_2fprotobuf_2ftype_2eproto = {
     false,
     false,
-    1644,
+    1647,
     descriptor_table_protodef_google_2fprotobuf_2ftype_2eproto,
     "google/protobuf/type.proto",
     &descriptor_table_google_2fprotobuf_2ftype_2eproto_once,

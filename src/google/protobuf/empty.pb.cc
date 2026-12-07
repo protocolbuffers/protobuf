@@ -155,16 +155,16 @@ static const ::_pbi::MessageGlobalsBase* PROTOBUF_NONNULL const
 ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold)
 const char descriptor_table_protodef_google_2fprotobuf_2fempty_2eproto[] = {
     "\n\033google/protobuf/empty.proto\022\017google.pr"
-    "otobuf\"\007\n\005EmptyBz\n\023com.google.protobufB\n"
+    "otobuf\"\007\n\005EmptyB}\n\023com.google.protobufB\n"
     "EmptyProtoP\001Z.google.golang.org/protobuf"
-    "/types/known/emptypb\242\002\003GPB\252\002\036Google.Prot"
-    "obuf.WellKnownTypesb\006proto3"
+    "/types/known/emptypb\370\001\001\242\002\003GPB\252\002\036Google.P"
+    "rotobuf.WellKnownTypesb\006proto3"
 };
 static ::absl::once_flag descriptor_table_google_2fprotobuf_2fempty_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_google_2fprotobuf_2fempty_2eproto = {
     false,
     false,
-    187,
+    190,
     descriptor_table_protodef_google_2fprotobuf_2fempty_2eproto,
     "google/protobuf/empty.proto",
     &descriptor_table_google_2fprotobuf_2fempty_2eproto_once,
