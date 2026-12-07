@@ -9,7 +9,6 @@ syntax = "proto3";
 
 package google.protobuf;
 
-option cc_enable_arenas = true;
 option go_package = "google.golang.org/protobuf/types/known/structpb";
 option java_package = "com.google.protobuf";
 option java_outer_classname = "StructProto";
