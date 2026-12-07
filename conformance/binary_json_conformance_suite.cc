@@ -265,6 +265,17 @@ bool IsProto3Default(FieldDescriptor::Type type,
   }
 }
 
+bool ParseStrictJson(absl::string_view json, Json::Value& value,
+                     Json::String& err) {
+  Json::CharReaderBuilder builder;
+  // jsoncpp's defaults accept comments, trailing commas, duplicate keys and
+  // trailing garbage, none of which are valid JSON (RFC 8259).
+  Json::CharReaderBuilder::strictMode(&builder.settings_);
+  const std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+  const char* begin = json.empty() ? "" : json.data();
+  return reader->parse(begin, begin + json.size(), &value, &err);
+}
+
 }  // anonymous namespace
 
 namespace google {
@@ -544,6 +555,14 @@ void BinaryAndJsonConformanceSuite::RunEdition2026Tests() {
       [](const Json::Value& value) {
         return value["optionalForeignEnum"].asString() == "customBar";
       });
+  RunValidJsonTestWithExpectedJson<TestAllTypesEdition2026>(
+      "RepeatedEnumValueCustomJsonNameOutput", REQUIRED,
+      R"({"repeatedForeignEnum": ["FOREIGN_ENUM_EDITION2026_BAR", "FOREIGN_ENUM_EDITION2026_EMPTY", "FOREIGN_ENUM_EDITION2026_ESCAPES", "FOREIGN_ENUM_EDITION2026_ALIAS", "FOREIGN_ENUM_EDITION2026_NUMERIC"]})",
+      R"({"repeatedForeignEnum": ["customBar", "", "e\"sc\tap\ne", "customAlias", "6"]})");
+  RunValidJsonTestWithExpectedJson<TestAllTypesEdition2026>(
+      "MapEnumValueCustomJsonNameOutput", REQUIRED,
+      R"({"mapStringForeignEnum": {"a": "FOREIGN_ENUM_EDITION2026_BAR", "b": "FOREIGN_ENUM_EDITION2026_EMPTY", "c": "FOREIGN_ENUM_EDITION2026_ESCAPES", "d": "FOREIGN_ENUM_EDITION2026_ALIAS", "e": "FOREIGN_ENUM_EDITION2026_NUMERIC"}})",
+      R"({"mapStringForeignEnum": {"a": "customBar", "b": "", "c": "e\"sc\tap\ne", "d": "customAlias", "e": "6"}})");
 
   // An empty (pb.enumvalue.json) = {} submessage leaves the custom JSON string
   // unset and must behave identically to omitting the option.
@@ -1004,17 +1023,9 @@ void BinaryAndJsonConformanceSuite::ValidateJsonResponse(
     ReportFailure(test, level, request, response);
     return;
   }
-  Json::CharReaderBuilder builder;
-  // jsoncpp's defaults accept comments, trailing commas, duplicate keys and
-  // trailing garbage, none of which are valid JSON (RFC 8259).
-  Json::CharReaderBuilder::strictMode(&builder.settings_);
   Json::Value value;
   Json::String err;
-  const std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
-  if (!reader->parse(
-          response.json_payload().c_str(),
-          response.json_payload().c_str() + response.json_payload().length(),
-          &value, &err)) {
+  if (!ParseStrictJson(response.json_payload(), value, err)) {
     test.set_failure_message(
         absl::StrCat("JSON payload cannot be parsed as valid JSON: ", err));
     ReportFailure(test, level, request, response);
@@ -1037,6 +1048,21 @@ void BinaryAndJsonConformanceSuite::RunValidJsonTestWithValidator(
       level, ::conformance::JSON, ::conformance::JSON, ::conformance::JSON_TEST,
       prototype, test_name, input_json);
   ValidateJsonResponse(setting, validator);
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuite::RunValidJsonTestWithExpectedJson(
+    const std::string& test_name, ConformanceLevel level,
+    const std::string& input_json, const std::string& expected_json) {
+  Json::Value expected_value;
+  Json::String err;
+  ABSL_CHECK(ParseStrictJson(expected_json, expected_value, err))
+      << "Failed to parse expected JSON for test " << test_name << ": " << err;
+  RunValidJsonTestWithValidator<MessageType>(
+      test_name, level, input_json,
+      [expected_value = std::move(expected_value)](const Json::Value& value) {
+        return value == expected_value;
+      });
 }
 
 template <typename MessageType>

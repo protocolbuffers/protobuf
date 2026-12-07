@@ -85,6 +85,11 @@ class BinaryAndJsonConformanceSuite : public ConformanceTestSuite {
                                      ConformanceLevel level,
                                      const std::string& input_json,
                                      const Validator& validator);
+  template <typename MessageType>
+  void RunValidJsonTestWithExpectedJson(const std::string& test_name,
+                                        ConformanceLevel level,
+                                        const std::string& input_json,
+                                        const std::string& expected_json);
 
   void RunDelimitedFieldTests();
 
