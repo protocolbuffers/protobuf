@@ -22,7 +22,6 @@ import static com.google.protobuf.ArrayDecoders.decodeFloat;
 import static com.google.protobuf.ArrayDecoders.decodeFloatList;
 import static com.google.protobuf.ArrayDecoders.decodeGroupList;
 import static com.google.protobuf.ArrayDecoders.decodeLengthPrefixVarint;
-import static com.google.protobuf.ArrayDecoders.decodeMessageField;
 import static com.google.protobuf.ArrayDecoders.decodeMessageList;
 import static com.google.protobuf.ArrayDecoders.decodePackedBoolList;
 import static com.google.protobuf.ArrayDecoders.decodePackedDoubleList;
@@ -2935,15 +2934,9 @@ final class MessageSchema<T> implements Schema<T> {
     return unknownFields;
   }
 
-  /** Decodes a map entry key or value. Stores result in registers.object1. */
-  @SuppressWarnings("unchecked")
+  /** Decodes a map entry key or non-message value. Stores result in registers.object1. */
   private int decodeMapEntryValue(
-      byte[] data,
-      int position,
-      int limit,
-      WireFormat.FieldType fieldType,
-      Class<?> messageType,
-      Registers registers)
+      byte[] data, int position, WireFormat.FieldType fieldType, Registers registers)
       throws IOException {
     switch (fieldType) {
       case BOOL:
@@ -2982,16 +2975,6 @@ final class MessageSchema<T> implements Schema<T> {
         position = decodeVarint64(data, position, registers);
         registers.object1 = registers.long1;
         break;
-      case MESSAGE:
-        position =
-            decodeMessageField(
-                Protobuf.getInstance()
-                    .schemaFor((Class<? extends GeneratedMessageLite<?, ?>>) messageType),
-                data,
-                position,
-                limit,
-                registers);
-        break;
       case SINT32:
         position = decodeVarint32(data, position, registers);
         registers.object1 = CodedInputStream.decodeZigZag32(registers.int1);
@@ -3023,6 +3006,7 @@ final class MessageSchema<T> implements Schema<T> {
     final int end = position + length;
     K key = metadata.defaultKey;
     V value = metadata.defaultValue;
+    Schema valueSchema = null;
     while (position < end) {
       int tag = data[position++];
       if (tag < 0) {
@@ -3034,23 +3018,24 @@ final class MessageSchema<T> implements Schema<T> {
       switch (fieldNumber) {
         case 1:
           if (wireType == metadata.keyType.getWireType()) {
-            position =
-                decodeMapEntryValue(data, position, limit, metadata.keyType, null, registers);
+            position = decodeMapEntryValue(data, position, metadata.keyType, registers);
             key = (K) registers.object1;
             continue;
           }
           break;
         case 2:
           if (wireType == metadata.valueType.getWireType()) {
-            position =
-                decodeMapEntryValue(
-                    data,
-                    position,
-                    limit,
-                    metadata.valueType,
-                    metadata.defaultValue.getClass(),
-                    registers);
-            value = (V) registers.object1;
+            if (metadata.valueType == WireFormat.FieldType.MESSAGE) {
+              // Merge repeated message values, like a singular message field.
+              if (valueSchema == null) {
+                valueSchema = Protobuf.getInstance().schemaFor((Class) value.getClass());
+                value = (V) valueSchema.newInstance();
+              }
+              position = mergeMessageField(value, valueSchema, data, position, limit, registers);
+            } else {
+              position = decodeMapEntryValue(data, position, metadata.valueType, registers);
+              value = (V) registers.object1;
+            }
             continue;
           }
           break;
@@ -3061,6 +3046,9 @@ final class MessageSchema<T> implements Schema<T> {
     }
     if (position != end) {
       throw InvalidProtocolBufferException.parseFailure();
+    }
+    if (valueSchema != null) {
+      valueSchema.makeImmutable(value);
     }
     target.put(key, value);
     return end;

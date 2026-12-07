@@ -1268,6 +1268,7 @@ final class CodedInputStreamReader {
     final int prevLimit = input.pushLimit(size);
     K key = metadata.defaultKey;
     V value = metadata.defaultValue;
+    Schema<V> valueSchema = null;
     try {
       while (true) {
         int number = getFieldNumber();
@@ -1277,13 +1278,19 @@ final class CodedInputStreamReader {
         try {
           switch (number) {
             case 1:
-              key = (K) readField(metadata.keyType, null, null);
+              key = (K) readField(metadata.keyType);
               break;
             case 2:
-              value =
-                  (V)
-                      readField(
-                          metadata.valueType, metadata.defaultValue.getClass(), extensionRegistry);
+              if (metadata.valueType == WireFormat.FieldType.MESSAGE) {
+                // Merge repeated message values, like a singular message field.
+                if (valueSchema == null) {
+                  valueSchema = Protobuf.getInstance().schemaFor((Class) value.getClass());
+                  value = valueSchema.newInstance();
+                }
+                mergeMessageField(value, valueSchema, extensionRegistry);
+              } else {
+                value = (V) readField(metadata.valueType);
+              }
               break;
             default:
               if (!skipField()) {
@@ -1298,6 +1305,9 @@ final class CodedInputStreamReader {
           }
         }
       }
+      if (valueSchema != null) {
+        valueSchema.makeImmutable(value);
+      }
       target.put(key, value);
       if (input.getBytesUntilLimit() != 0) {
         throw InvalidProtocolBufferException.truncatedMessage();
@@ -1308,9 +1318,7 @@ final class CodedInputStreamReader {
     }
   }
 
-  private Object readField(
-      WireFormat.FieldType fieldType, Class<?> messageType, ExtensionRegistryLite extensionRegistry)
-      throws IOException {
+  private Object readField(WireFormat.FieldType fieldType) throws IOException {
     switch (fieldType) {
       case BOOL:
         return readBool();
@@ -1330,8 +1338,6 @@ final class CodedInputStreamReader {
         return readInt32();
       case INT64:
         return readInt64();
-      case MESSAGE:
-        return readMessage(messageType, extensionRegistry);
       case SFIXED32:
         return readSFixed32();
       case SFIXED64:
