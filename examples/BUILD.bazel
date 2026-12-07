@@ -27,6 +27,7 @@ load("@rules_python//python:py_binary.bzl", "py_binary")
 proto_library(
     name = "addressbook_proto",
     srcs = ["addressbook.proto"],
+    visibility = ["//rust:__pkg__"],
     deps = ["@com_google_protobuf//:timestamp_proto"],
 )
 
