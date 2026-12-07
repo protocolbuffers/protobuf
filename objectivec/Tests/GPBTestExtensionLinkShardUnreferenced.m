@@ -34,7 +34,7 @@ GPB_EXTENSION_REGISTRY_SECTION_ATTR static GPBExtensionSectionEntry
     gUnreferencedShardExtensionEntry = {
         .description = &gUnreferencedShardExtensionDescription,
         .descriptor = nil,
-    };
+};
 
 #pragma clang diagnostic pop
 

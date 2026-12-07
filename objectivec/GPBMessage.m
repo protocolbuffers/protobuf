@@ -3001,14 +3001,14 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
           dataSize = count * 8;
           break;
 #define CASE_REPEATED_POD(NAME, TYPE, ARRAY_TYPE) CASE_REPEATED_POD_EXTRA(NAME, TYPE, ARRAY_TYPE, )
-#define CASE_REPEATED_POD_EXTRA(NAME, TYPE, ARRAY_TYPE, ARRAY_ACCESSOR_NAME)           \
-  case GPBDataType##NAME: {                                                            \
-    GPB##ARRAY_TYPE##Array *array = genericArray;                                      \
-    [array enumerate##ARRAY_ACCESSOR_NAME##                                            \
-        ValuesWithBlock:^(TYPE value, __unused NSUInteger idx, __unused BOOL * stop) { \
-          dataSize += GPBCompute##NAME##SizeNoTag(value);                              \
-        }];                                                                            \
-    break;                                                                             \
+#define CASE_REPEATED_POD_EXTRA(NAME, TYPE, ARRAY_TYPE, ARRAY_ACCESSOR_NAME)                      \
+  case GPBDataType##NAME: {                                                                       \
+    GPB##ARRAY_TYPE##Array *array = genericArray;                                                 \
+    [array enumerate##ARRAY_ACCESSOR_NAME##ValuesWithBlock:^(TYPE value, __unused NSUInteger idx, \
+                                                             __unused BOOL * stop) {              \
+      dataSize += GPBCompute##NAME##SizeNoTag(value);                                             \
+    }];                                                                                           \
+    break;                                                                                        \
   }
 #define CASE_REPEATED_OBJECT(NAME)                    \
   case GPBDataType##NAME: {                           \

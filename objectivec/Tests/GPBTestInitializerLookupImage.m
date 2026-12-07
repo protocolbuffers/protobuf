@@ -52,7 +52,7 @@ GPB_EXTENSION_REGISTRY_SECTION_ATTR static GPBExtensionSectionEntry
     gInitializerImageExtensionEntry = {
         .description = &gInitializerImageExtensionDescription,
         .descriptor = nil,
-    };
+};
 
 #pragma clang diagnostic pop
 
