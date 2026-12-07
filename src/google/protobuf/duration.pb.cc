@@ -182,16 +182,16 @@ ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold)
 const char descriptor_table_protodef_google_2fprotobuf_2fduration_2eproto[] = {
     "\n\036google/protobuf/duration.proto\022\017google"
     ".protobuf\"*\n\010Duration\022\017\n\007seconds\030\001 \001(\003\022\r"
-    "\n\005nanos\030\002 \001(\005B\203\001\n\023com.google.protobufB\rD"
+    "\n\005nanos\030\002 \001(\005B\200\001\n\023com.google.protobufB\rD"
     "urationProtoP\001Z1google.golang.org/protob"
-    "uf/types/known/durationpb\370\001\001\242\002\003GPB\252\002\036Goo"
-    "gle.Protobuf.WellKnownTypesb\006proto3"
+    "uf/types/known/durationpb\242\002\003GPB\252\002\036Google"
+    ".Protobuf.WellKnownTypesb\006proto3"
 };
 static ::absl::once_flag descriptor_table_google_2fprotobuf_2fduration_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_google_2fprotobuf_2fduration_2eproto = {
     false,
     false,
-    235,
+    232,
     descriptor_table_protodef_google_2fprotobuf_2fduration_2eproto,
     "google/protobuf/duration.proto",
     &descriptor_table_google_2fprotobuf_2fduration_2eproto_once,

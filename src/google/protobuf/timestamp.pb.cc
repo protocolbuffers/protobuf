@@ -182,16 +182,16 @@ ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold)
 const char descriptor_table_protodef_google_2fprotobuf_2ftimestamp_2eproto[] = {
     "\n\037google/protobuf/timestamp.proto\022\017googl"
     "e.protobuf\"+\n\tTimestamp\022\017\n\007seconds\030\001 \001(\003"
-    "\022\r\n\005nanos\030\002 \001(\005B\205\001\n\023com.google.protobufB"
+    "\022\r\n\005nanos\030\002 \001(\005B\202\001\n\023com.google.protobufB"
     "\016TimestampProtoP\001Z2google.golang.org/pro"
-    "tobuf/types/known/timestamppb\370\001\001\242\002\003GPB\252\002"
-    "\036Google.Protobuf.WellKnownTypesb\006proto3"
+    "tobuf/types/known/timestamppb\242\002\003GPB\252\002\036Go"
+    "ogle.Protobuf.WellKnownTypesb\006proto3"
 };
 static ::absl::once_flag descriptor_table_google_2fprotobuf_2ftimestamp_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_google_2fprotobuf_2ftimestamp_2eproto = {
     false,
     false,
-    239,
+    236,
     descriptor_table_protodef_google_2fprotobuf_2ftimestamp_2eproto,
     "google/protobuf/timestamp.proto",
     &descriptor_table_google_2fprotobuf_2ftimestamp_2eproto_once,

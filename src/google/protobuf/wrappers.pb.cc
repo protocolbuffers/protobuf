@@ -1096,17 +1096,17 @@ const char descriptor_table_protodef_google_2fprotobuf_2fwrappers_2eproto[] = {
     "e\030\001 \001(\004\"\033\n\nInt32Value\022\r\n\005value\030\001 \001(\005\"\034\n\013"
     "UInt32Value\022\r\n\005value\030\001 \001(\r\"\032\n\tBoolValue\022"
     "\r\n\005value\030\001 \001(\010\"\034\n\013StringValue\022\r\n\005value\030\001"
-    " \001(\t\"\033\n\nBytesValue\022\r\n\005value\030\001 \001(\014B\203\001\n\023co"
+    " \001(\t\"\033\n\nBytesValue\022\r\n\005value\030\001 \001(\014B\200\001\n\023co"
     "m.google.protobufB\rWrappersProtoP\001Z1goog"
     "le.golang.org/protobuf/types/known/wrapp"
-    "erspb\370\001\001\242\002\003GPB\252\002\036Google.Protobuf.WellKno"
-    "wnTypesb\006proto3"
+    "erspb\242\002\003GPB\252\002\036Google.Protobuf.WellKnownT"
+    "ypesb\006proto3"
 };
 static ::absl::once_flag descriptor_table_google_2fprotobuf_2fwrappers_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_google_2fprotobuf_2fwrappers_2eproto = {
     false,
     false,
-    455,
+    452,
     descriptor_table_protodef_google_2fprotobuf_2fwrappers_2eproto,
     "google/protobuf/wrappers.proto",
     &descriptor_table_google_2fprotobuf_2fwrappers_2eproto_once,

@@ -79,7 +79,6 @@ typedef GPB_ENUM(GPBFieldMask_FieldNumber) {
  * (their value will be set to the default, and omitted in proto text
  * output):
  *
- *
  *     f {
  *       a : 22
  *       b {

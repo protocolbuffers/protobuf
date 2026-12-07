@@ -596,16 +596,16 @@ const char descriptor_table_protodef_google_2fprotobuf_2fstruct_2eproto[] = {
     "\000\0220\n\nlist_value\030\006 \001(\0132\032.google.protobuf."
     "ListValueH\000B\006\n\004kind\"3\n\tListValue\022&\n\006valu"
     "es\030\001 \003(\0132\026.google.protobuf.Value*\033\n\tNull"
-    "Value\022\016\n\nNULL_VALUE\020\000B\177\n\023com.google.prot"
+    "Value\022\016\n\nNULL_VALUE\020\000B|\n\023com.google.prot"
     "obufB\013StructProtoP\001Z/google.golang.org/p"
-    "rotobuf/types/known/structpb\370\001\001\242\002\003GPB\252\002\036"
-    "Google.Protobuf.WellKnownTypesb\006proto3"
+    "rotobuf/types/known/structpb\242\002\003GPB\252\002\036Goo"
+    "gle.Protobuf.WellKnownTypesb\006proto3"
 };
 static ::absl::once_flag descriptor_table_google_2fprotobuf_2fstruct_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_google_2fprotobuf_2fstruct_2eproto = {
     false,
     false,
-    638,
+    635,
     descriptor_table_protodef_google_2fprotobuf_2fstruct_2eproto,
     "google/protobuf/struct.proto",
     &descriptor_table_google_2fprotobuf_2fstruct_2eproto_once,
