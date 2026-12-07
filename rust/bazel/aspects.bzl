@@ -269,7 +269,8 @@ def _compile_rust(ctx, attr, src, extra_srcs, deps, aliases, runtime):
       A DepVariantInfo provider.
     """
     toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]
-    output_hash = repr(hash(src.path))
+
+    output_hash = repr(hash(src.short_path))
 
     crate_name = label_to_crate_name(ctx, ctx.label, toolchain)
 
@@ -403,7 +404,6 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
 
     proto_lang_toolchain = ctx.attr._proto_lang_toolchain[proto_common.ProtoLangToolchainInfo]
     cc_toolchain = find_cpp_toolchain(ctx)
-    toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]
 
     feature_configuration = cc_common.configure_features(
         ctx = ctx,

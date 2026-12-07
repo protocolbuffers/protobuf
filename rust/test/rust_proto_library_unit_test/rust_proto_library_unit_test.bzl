@@ -142,6 +142,47 @@ def _test_upb_aspect():
     )
 
 ####################################################################################################
+
+def _rust_output_hash_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target_under_test = analysistest.target_under_test(env)
+    actions = target_under_test[ActionsInfo].actions
+    rustc_action = _find_actions_with_mnemonic(actions, "Rustc")[0]
+
+    # The test pins the crate hash to `short_path` of the crate root. The
+    # platform suffix only makes `path` visibly configuration-specific.
+    roots = [i for i in rustc_action.inputs.to_list() if i.basename == "child_proto.generated.u.rs"]
+    asserts.equals(env, 1, len(roots))
+
+    expected_hash = repr(hash(roots[0].short_path))
+
+    rlibs = [o for o in rustc_action.outputs.to_list() if o.basename.endswith(".rlib")]
+    asserts.equals(env, 1, len(rlibs))
+    asserts.true(
+        env,
+        rlibs[0].basename.endswith("-{}.rlib".format(expected_hash)),
+        "{} must end with -{}.rlib".format(rlibs[0].basename, expected_hash),
+    )
+    asserts.true(
+        env,
+        "--codegen=metadata=-{}".format(expected_hash) in rustc_action.argv,
+        "Rustc argv must contain --codegen=metadata=-{}".format(expected_hash),
+    )
+
+    return analysistest.end(env)
+
+rust_output_hash_test = analysistest.make(
+    _rust_output_hash_test_impl,
+    config_settings = {"//command_line_option:platform_suffix": "output_hash_test"},
+)
+
+def _test_output_hash():
+    rust_output_hash_test(
+        name = "rust_upb_output_hash_test",
+        target_under_test = ":child_proto_with_upb_aspect",
+    )
+
+####################################################################################################
 def _rust_cc_aspect_test_impl(ctx):
     env = analysistest.begin(ctx)
     target_under_test = analysistest.target_under_test(env)
@@ -508,6 +549,7 @@ def rust_proto_library_unit_test(name):
     )
 
     _test_upb_aspect()
+    _test_output_hash()
     _test_cc_aspect()
     _test_cc_outputs()
     _test_upb_outputs()
@@ -517,6 +559,7 @@ def rust_proto_library_unit_test(name):
         name = name,
         tests = [
             ":rust_upb_aspect_test",
+            ":rust_upb_output_hash_test",
             ":rust_cc_aspect_test",
             ":rust_cc_outputs_test",
             ":rust_upb_outputs_test",
