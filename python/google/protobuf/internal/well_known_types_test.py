@@ -556,6 +556,29 @@ class TimeUtilTest(TimeUtilTestBase):
     with self.assertRaises(TypeError):
       msg.optional_timestamp - 123
 
+  def testPythonOnlyNumberSpellingsRejected(self):
+    # int() and float() accept '_' separators, whitespace and non-ASCII
+    # digits; the JSON mapping does not.
+    for text in (
+        '1970-01-01T00:00:00.1_5Z',
+        '1970-01-01T00:00:00.\u0661\u0665Z',
+        '1970-01-01T00:00:00+0_1:00',
+        '1970-01-01T00:00:00+ 1:00',
+        '1970-01-01T00:00:00+\u0660\u0661:\u0660\u0660',
+    ):
+      with self.assertRaises(ValueError, msg=text):
+        timestamp_pb2.Timestamp().FromJsonString(text)
+    for text in ('1_0s', ' 1s', '1 s', '\t1s', '\u0663s', '1.0_5s', '1.5e0s'):
+      with self.assertRaises(ValueError, msg=text):
+        duration_pb2.Duration().FromJsonString(text)
+    message = timestamp_pb2.Timestamp()
+    message.FromJsonString('1970-01-01T00:00:00.15+01:00')
+    self.assertEqual(message.seconds, -3600)
+    self.assertEqual(message.nanos, 150000000)
+    message = duration_pb2.Duration()
+    message.FromJsonString('-1.5s')
+    self.assertEqual((message.seconds, message.nanos), (-1, -500000000))
+
   def testInvalidDuration(self):
     message = duration_pb2.Duration()
     self.assertRaisesRegex(
