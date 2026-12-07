@@ -14,6 +14,7 @@
 #ifndef GOOGLE_PROTOBUF_CLASS_DATA_H__
 #define GOOGLE_PROTOBUF_CLASS_DATA_H__
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -130,11 +131,11 @@ struct PROTOBUF_EXPORT ReflectionData {
         descriptor_methods(descriptor_methods),
         get_metadata_tracker(get_metadata_tracker) {}
 
-  // Accesses are protected by the once_flag in `descriptor_table`. When the
-  // table is null these are populated from the beginning and need to
-  // protection.
+  // `descriptor` is release-stored after `reflection` (and service descriptors)
+  // in `AssignDescriptorsImpl` for an acquire-load fast path in
+  // `GetMetadataImpl`. Populated eagerly when `descriptor_table` is null.
   const Reflection* PROTOBUF_NULLABLE reflection;
-  const Descriptor* PROTOBUF_NULLABLE descriptor;
+  std::atomic<const Descriptor * PROTOBUF_NULLABLE> descriptor;
 
   // Codegen types will provide a DescriptorTable to do lazy
   // registration/initialization of the reflection objects.
@@ -205,14 +206,14 @@ struct PROTOBUF_EXPORT ClassDataPrefix {
     return reflection_data()->reflection;
   }
   const Descriptor* PROTOBUF_NULLABLE descriptor() const {
-    return reflection_data()->descriptor;
+    return reflection_data()->descriptor.load(std::memory_order_acquire);
   }
 
   void set_reflection(const Reflection* PROTOBUF_NULLABLE reflection) const {
     reflection_data()->reflection = reflection;
   }
   void set_descriptor(const Descriptor* PROTOBUF_NULLABLE descriptor) const {
-    reflection_data()->descriptor = descriptor;
+    reflection_data()->descriptor.store(descriptor, std::memory_order_release);
   }
 
   const DescriptorTable* PROTOBUF_NULLABLE descriptor_table() const {

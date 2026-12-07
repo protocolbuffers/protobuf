@@ -11,6 +11,7 @@
 
 #include "google/protobuf/message.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -75,19 +76,35 @@ void RegisterFileLevelMetadata(const DescriptorTable* descriptor_table);
 
 namespace {
 
-Metadata GetMetadataImpl(const ClassDataPrefix& data) {
-  auto* table = data.descriptor_table();
+PROTOBUF_NOINLINE Metadata GetMetadataImplSlow(const ClassDataPrefix& data) {
+  const ReflectionData* rd = data.reflection_data();
+  if (rd->get_metadata_tracker != nullptr) {
+    rd->get_metadata_tracker();
+  }
+  const Descriptor* descriptor = rd->descriptor.load(std::memory_order_acquire);
+  if (descriptor != nullptr) {
+    return {descriptor, rd->reflection};
+  }
+  auto* table = rd->descriptor_table;
   // Only codegen types provide a table. DynamicMessage does not provide a table
   // and instead eagerly initializes the descriptor/reflection members.
   if (ABSL_PREDICT_TRUE(table != nullptr)) {
-    if (ABSL_PREDICT_FALSE(data.has_get_metadata_tracker())) {
-      data.get_metadata_tracker();
-    }
     absl::call_once(*table->once, [table] {
       internal::AssignDescriptorsOnceInnerCall(table);
     });
+    descriptor = rd->descriptor.load(std::memory_order_acquire);
   }
-  return {data.descriptor(), data.reflection()};
+  return {descriptor, rd->reflection};
+}
+
+Metadata GetMetadataImpl(const ClassDataPrefix& data) {
+  const ReflectionData* rd = data.reflection_data();
+  const Descriptor* descriptor = rd->descriptor.load(std::memory_order_acquire);
+  if (ABSL_PREDICT_TRUE(rd->get_metadata_tracker == nullptr &&
+                        descriptor != nullptr)) {
+    return {descriptor, rd->reflection};
+  }
+  PROTOBUF_MUSTTAIL return GetMetadataImplSlow(data);
 }
 
 // Helper function to get type name - logic from Message::GetTypeNameImpl
