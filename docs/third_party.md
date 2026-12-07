@@ -285,3 +285,5 @@ developer.
     Protocol Buffers](https://github.com/mercari/grpc-federation)
 *   [Proto Boiler - A plugin to generate boilerplate code from .proto files
     using templates](https://github.com/in4lio/protoboiler)
+*   [EasyP - CLI for linting, breaking change detection, code generation and
+    Git-based dependency management](https://github.com/easyp-tech/easyp)
