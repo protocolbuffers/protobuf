@@ -1431,6 +1431,65 @@ TEST_F(CommandLineInterfaceTest, AllowDotDotInFilenameWithFlag) {
   ExpectNoErrors();
 }
 
+TEST_F(CommandLineInterfaceTest, RejectInvalidImportPath) {
+  CreateTempFile("bad'dep.proto",
+                 "syntax = \"proto3\";\n"
+                 "message Dep {}\n");
+  CreateTempFile("main.proto",
+                 "syntax = \"proto3\";\n"
+                 "import \"bad'dep.proto\";\n"
+                 "message Main {}\n");
+
+  RunProtoc(
+      "protocol_compiler --test_out=$tmpdir "
+      "--proto_path=$tmpdir main.proto");
+
+  ExpectErrorSubstring("Invalid character \"'\" in file path.");
+}
+
+TEST_F(CommandLineInterfaceTest, RejectInvalidInputFilePath) {
+  CreateTempFile("bad'name.proto",
+                 "syntax = \"proto3\";\n"
+                 "message Bad {}\n");
+
+  RunProtoc(
+      "protocol_compiler --test_out=$tmpdir "
+      "--proto_path=$tmpdir $tmpdir/bad'name.proto");
+
+  ExpectErrorSubstring("Invalid character \"'\" in file path.");
+}
+
+TEST_F(CommandLineInterfaceTest, DescriptorSetInRejectsInvalidFilePaths) {
+  // Descriptors from --descriptor_set_in bypass the parser and
+  // DiskSourceTree, so file names must be validated before any generator runs.
+  struct Case {
+    std::string name;
+    std::string expected_error;
+  };
+  for (const Case& c : std::vector<Case>{
+           {"bad'.proto",
+            R"(main.proto: Import "bad\'.proto": Invalid character "'")"},
+           {"bad\n.proto",
+            R"(main.proto: Import "bad\n.proto": Invalid character "\n")"},
+           {"bad\r.proto",
+            R"(main.proto: Import "bad\r.proto": Invalid character "\r")"},
+       }) {
+    SCOPED_TRACE(c.expected_error);
+    FileDescriptorSet file_descriptor_set;
+    FileDescriptorProto* dep = file_descriptor_set.add_file();
+    dep->set_name(c.name);
+    FileDescriptorProto* main_file = file_descriptor_set.add_file();
+    main_file->set_name("main.proto");
+    main_file->add_dependency(dep->name());
+    WriteDescriptorSet("main.bin", &file_descriptor_set);
+
+    Run("protocol_compiler --test_out=$tmpdir "
+        "--descriptor_set_in=$tmpdir/main.bin main.proto");
+
+    ExpectErrorSubstring(absl::StrCat(c.expected_error, " in file path."));
+  }
+}
+
 TEST_F(CommandLineInterfaceTest, GeneratorParameters) {
   // Test that generator parameters are correctly parsed from the command line.
 

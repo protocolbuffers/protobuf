@@ -61,6 +61,7 @@
 #include "absl/log/globals.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
@@ -1164,6 +1165,43 @@ bool ValidateOptionImports(const FileDescriptor& file,
   return true;
 }
 
+// Returns the first character of `path` which is not allowed in .proto file
+// paths, formatted for use in an error message, or an empty string if there is
+// none.
+std::string FindDisallowedFilePathCharacter(absl::string_view path) {
+  size_t pos = path.find_first_of("'\r\n");
+  if (pos == absl::string_view::npos) return "";
+  absl::string_view c = path.substr(pos, 1);
+  return c == "'" ? std::string(c) : absl::CEscape(c);
+}
+
+// Checks the names of `files` and their direct imports, which are the file
+// names that code generators may embed in the code generated for `files`.
+// Transitive imports are checked when the files that directly import them are
+// themselves generated.
+bool ValidateFilePaths(const std::vector<const FileDescriptor*>& files,
+                       std::string* error) {
+  for (const FileDescriptor* file : files) {
+    std::string c = FindDisallowedFilePathCharacter(file->name());
+    if (!c.empty()) {
+      *error = absl::StrCat(absl::CEscape(file->name()),
+                            ": Invalid character \"", c, "\" in file path.");
+      return false;
+    }
+    for (int i = 0; i < file->dependency_count(); ++i) {
+      absl::string_view dep = file->dependency(i)->name();
+      c = FindDisallowedFilePathCharacter(dep);
+      if (!c.empty()) {
+        *error = absl::StrCat(absl::CEscape(file->name()), ": Import \"",
+                              absl::CEscape(dep), "\": Invalid character \"", c,
+                              "\" in file path.");
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 namespace {
@@ -1656,6 +1694,17 @@ int CommandLineInterface::Run(int argc, const char* const argv[]) {
   if (!ParseInputFiles(descriptor_pool.get(), disk_source_tree.get(),
                        &parsed_files)) {
     return 1;
+  }
+
+  // Generators may embed the names of these files and their direct imports in
+  // generated code, and descriptors from --descriptor_set_in bypass the parser
+  // and DiskSourceTree, so check the names once here for every generator.
+  {
+    std::string error;
+    if (!ValidateFilePaths(parsed_files, &error)) {
+      std::cerr << error << std::endl;
+      return 1;
+    }
   }
 
   bool validation_error = false;  // Defer exiting so we log more warnings.
