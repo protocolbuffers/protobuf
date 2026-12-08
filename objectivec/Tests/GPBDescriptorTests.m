@@ -19,6 +19,23 @@
 
 @implementation DescriptorTests
 
+- (void)testDescriptor_file {
+  // unittest.proto specifies `option objc_class_prefix = ""`.
+  GPBDescriptor *testAllTypesDesc = [TestAllTypes descriptor];
+  GPBFileDescriptor *file1 = testAllTypesDesc.file;
+  XCTAssertNotNil(file1);
+  XCTAssertEqualObjects(file1.package, @"objc.protobuf.tests");
+  XCTAssertEqualObjects(file1.objcPrefix, @"");
+  XCTAssertEqual(testAllTypesDesc.file, file1);  // Ptr comparison
+
+  GPBDescriptor *prefixedDesc = [GPBTESTPrefixedParentMessage descriptor];
+  GPBFileDescriptor *prefixedFile = prefixedDesc.file;
+  XCTAssertNotNil(prefixedFile);
+  XCTAssertEqualObjects(prefixedFile.package, @"objc.protobuf.tests.options");
+  XCTAssertEqualObjects(prefixedFile.objcPrefix, @"GPBTEST");
+  XCTAssertEqual(prefixedDesc.file, prefixedFile);  // Ptr comparison
+}
+
 - (void)testDescriptor_containingType {
   GPBDescriptor *testAllTypesDesc = [TestAllTypes descriptor];
   GPBDescriptor *nestedMessageDesc = [TestAllTypes_NestedMessage descriptor];
