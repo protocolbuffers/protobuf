@@ -247,6 +247,25 @@ public final class RuntimeVersionTest {
         "dummy");
     assertThat(logHandler.getStoredLogRecords()).hasSize(1);
     assertThat(logHandler.getStoredLogRecords().get(0).getMessage())
-        .contains("is exactly one major version older than the runtime version");
+        .contains("is one or two major versions older than the runtime version");
+  }
+
+  @Test
+  public void versionValidation_gencodeTwoMajorVersionsOlderWarning() {
+    RuntimeVersion.preleaseRuntimeWarningLogged = true;
+
+    TestUtil.TestLogHandler logHandler = new TestUtil.TestLogHandler();
+    Logger logger = Logger.getLogger(RuntimeVersion.class.getName());
+    logger.addHandler(logHandler);
+    RuntimeVersion.validateProtobufGencodeVersion(
+        RuntimeVersion.DOMAIN,
+        RuntimeVersion.MAJOR - 2,
+        RuntimeVersion.MINOR,
+        RuntimeVersion.PATCH,
+        "",
+        "dummy");
+    assertThat(logHandler.getStoredLogRecords()).hasSize(1);
+    assertThat(logHandler.getStoredLogRecords().get(0).getMessage())
+        .contains("is one or two major versions older than the runtime version");
   }
 }
