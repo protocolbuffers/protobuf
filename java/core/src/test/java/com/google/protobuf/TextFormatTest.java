@@ -2406,4 +2406,220 @@ public class TextFormatTest {
     }
     return current;
   }
+
+  @Test
+  public void testPrintNestedAnyRecursionLimit() throws Exception {
+    TextFormat.Printer printer =
+        TextFormat.printer()
+            .usingRecursionLimit(100)
+            .usingTypeRegistry(
+                TypeRegistry.newBuilder()
+                    .add(Any.getDescriptor())
+                    .add(TestAllTypes.getDescriptor())
+                    .build());
+
+    String printedDepth100 = printer.printToString(makeNestedAny(100));
+    String printedDepth101 = printer.printToString(makeNestedAny(101));
+
+    assertThat(printedDepth100).contains("optional_int32: 42");
+    assertThat(printedDepth100).doesNotContain("type_url:");
+    assertThat(printedDepth101).doesNotContain("optional_int32: 42");
+    assertThat(printedDepth101)
+        .contains("type_url: \"type.googleapis.com/proto2_unittest.TestAllTypes\"");
+    assertThat(printedDepth101).contains("value: \"\\b*\"");
+  }
+
+  @Test
+  public void testPrintAnyRecursionLimitCountsOuterMessageFields() throws Exception {
+    TextFormat.Printer printer = anyTestPrinter().usingRecursionLimit(100);
+    // TestAny.value consumes 1 level of the 100-level total budget.
+    TestAny wrappedDepth99 = TestAny.newBuilder().setValue(makeNestedAny(99)).build();
+    TestAny wrappedDepth100 = TestAny.newBuilder().setValue(makeNestedAny(100)).build();
+
+    String printedWrapped99 = printer.printToString(wrappedDepth99);
+    String printedWrapped100 = printer.printToString(wrappedDepth100);
+
+    assertThat(printedWrapped99).contains("optional_int32: 42");
+    assertThat(printedWrapped99).doesNotContain("type_url:");
+    assertThat(printedWrapped100).doesNotContain("optional_int32: 42");
+    assertThat(printedWrapped100).contains("value: \"\\b*\"");
+  }
+
+  @Test
+  public void testPrintFieldAnyRecursionLimit() throws Exception {
+    TextFormat.Printer printer = anyTestPrinter().usingRecursionLimit(100);
+    // printFieldToString emits the outer "value { ... }" wrapper, consuming 1 level.
+    FieldDescriptor valueField = TestAny.getDescriptor().findFieldByName("value");
+
+    String printedField99 = printer.printFieldToString(valueField, makeNestedAny(99));
+    String printedField100 = printer.printFieldToString(valueField, makeNestedAny(100));
+
+    assertThat(printedField99).contains("optional_int32: 42");
+    assertThat(printedField99).doesNotContain("type_url:");
+    assertThat(printedField100).doesNotContain("optional_int32: 42");
+    assertThat(printedField100).contains("value: \"\\b*\"");
+  }
+
+  @Test
+  public void testPrintFieldValueAnyRecursionLimit() throws Exception {
+    TextFormat.Printer printer = anyTestPrinter().usingRecursionLimit(100);
+    // printFieldValue prints the field value directly without an outer field wrapper.
+    FieldDescriptor valueField = TestAny.getDescriptor().findFieldByName("value");
+    StringBuilder printedFieldValue100 = new StringBuilder();
+    StringBuilder printedFieldValue101 = new StringBuilder();
+
+    printer.printFieldValue(valueField, makeNestedAny(100), printedFieldValue100);
+    printer.printFieldValue(valueField, makeNestedAny(101), printedFieldValue101);
+
+    assertThat(printedFieldValue100.toString()).contains("optional_int32: 42");
+    assertThat(printedFieldValue100.toString()).doesNotContain("type_url:");
+    assertThat(printedFieldValue101.toString()).doesNotContain("optional_int32: 42");
+    assertThat(printedFieldValue101.toString()).contains("value: \"\\b*\"");
+  }
+
+  @Test
+  public void testUsingRecursionLimitEdgeValues() throws Exception {
+    TextFormat.Printer printer = anyTestPrinter();
+
+    String printedLimit0 = printer.usingRecursionLimit(0).printToString(makeNestedAny(1));
+
+    assertThat(printedLimit0).doesNotContain("optional_int32: 42");
+    assertThat(printedLimit0).contains("value: \"\\b*\"");
+    assertThrows(IllegalArgumentException.class, () -> printer.usingRecursionLimit(-1));
+  }
+
+  @Test
+  public void testPrintAnyPayloadSubmessagesShareRecursionLimit() throws Exception {
+    TextFormat.Printer printer = anyTestPrinter().usingRecursionLimit(100);
+    // 1 Any + 99 nested submessages = 100 total levels; 1 Any + 100 nested submessages = 101.
+    Any depth100 = Any.pack(makeRecursiveMessage(99));
+    Any depth101 = Any.pack(makeRecursiveMessage(100));
+
+    String printedDepth100 = printer.printToString(depth100);
+    String printedDepth101 = printer.printToString(depth101);
+
+    assertThat(printedDepth100).contains("i: 5");
+    assertThat(printedDepth100).doesNotContain("type_url:");
+    assertThat(printedDepth101).doesNotContain("i: 5");
+    assertThat(printedDepth101)
+        .contains("type_url: \"type.googleapis.com/proto2_unittest.TestRecursiveMessage\"");
+  }
+
+  @Test
+  public void testPrintInterleavedAnyAndMessageShareRecursionLimit() throws Exception {
+    TextFormat.Printer printer = anyTestPrinter().usingRecursionLimit(100);
+    // Each Any -> TestAny.value pair consumes 2 levels, plus 1 for the innermost Any.
+    Any alternating49Pairs = makeAlternatingTestAny(49);
+    Any alternating50Pairs = makeAlternatingTestAny(50);
+
+    String printed49Pairs = printer.printToString(alternating49Pairs);
+    String printed50Pairs = printer.printToString(alternating50Pairs);
+
+    assertThat(printed49Pairs).contains("optional_int32: 42");
+    assertThat(printed49Pairs).doesNotContain("type_url:");
+    assertThat(printed50Pairs).doesNotContain("optional_int32: 42");
+    assertThat(printed50Pairs)
+        .contains("type_url: \"type.googleapis.com/proto2_unittest.TestAllTypes\"");
+    assertThat(printed50Pairs).contains("value: \"\\b*\"");
+  }
+
+  @Test
+  public void testPrintMessageUnknownFieldsRespectRemainingRecursionLimit() throws Exception {
+    TextFormat.Printer printer = TextFormat.printer().usingRecursionLimit(100);
+    TestRecursiveMessage deepUnknownDepth99 =
+        makeRecursiveMessageWithLeafUnknowns(99, makeNestedUnknownLengthDelimited(1));
+    TestRecursiveMessage deepUnknownDepth100 =
+        makeRecursiveMessageWithLeafUnknowns(100, makeNestedUnknownLengthDelimited(1));
+
+    String printedUnknown99 = printer.printToString(deepUnknownDepth99);
+    String printedUnknown100 = printer.printToString(deepUnknownDepth100);
+
+    assertThat(printedUnknown99).contains("1: 42");
+    assertThat(printedUnknown99).doesNotContain("\"");
+    assertThat(printedUnknown100).doesNotContain("1: 42");
+    assertThat(printedUnknown100).contains("\"\\b*\"");
+  }
+
+  @Test
+  public void testPrintUnknownFieldsCappedByPrinterRecursionLimit() throws Exception {
+    TextFormat.Printer shallowPrinter = TextFormat.printer().usingRecursionLimit(5);
+
+    String printedDepth5 = shallowPrinter.printToString(makeNestedUnknownLengthDelimited(5));
+    String printedDepth6 = shallowPrinter.printToString(makeNestedUnknownLengthDelimited(6));
+
+    assertThat(printedDepth5).contains("1: 42");
+    assertThat(printedDepth5).doesNotContain("\"");
+    assertThat(printedDepth6).doesNotContain("1: 42");
+    assertThat(printedDepth6).contains("\"\\b*\"");
+  }
+
+  @Test
+  public void testPrintAnyDefaultRecursionLimitPreservesExistingBehavior() throws Exception {
+    TextFormat.Printer defaultPrinter = anyTestPrinter();
+
+    // Default limit is currently Integer.MAX_VALUE before lowering to 100 in a follow-up change.
+    String printedDepth101 = defaultPrinter.printToString(makeNestedAny(101));
+    // CodedInputStream's default binary limit still bounds nested submessages inside Any.
+    String printedDeepPayload = defaultPrinter.printToString(Any.pack(makeRecursiveMessage(101)));
+
+    assertThat(printedDepth101).contains("optional_int32: 42");
+    assertThat(printedDepth101).doesNotContain("type_url:");
+    assertThat(printedDeepPayload).doesNotContain("i: 5");
+    assertThat(printedDeepPayload)
+        .contains("type_url: \"type.googleapis.com/proto2_unittest.TestRecursiveMessage\"");
+  }
+
+  @Test
+  public void testPrintAnyWithStrayEndGroupPrintsAsRawFields() throws Exception {
+    // Field 1 varint 1, followed by an END_GROUP tag for field 1 with no matching START_GROUP.
+    ByteString malformedBytes = ByteString.copyFrom(new byte[] {0x08, 0x01, 0x0c});
+    Any any =
+        Any.newBuilder()
+            .setTypeUrl("type.googleapis.com/" + TestAllTypes.getDescriptor().getFullName())
+            .setValue(malformedBytes)
+            .build();
+    TextFormat.Printer printer = anyTestPrinter();
+
+    assertThat(printer.printToString(any))
+        .isEqualTo(
+            "type_url: \"type.googleapis.com/proto2_unittest.TestAllTypes\"\n"
+                + "value: \"\\b\\001\\f\"\n");
+  }
+
+  private static TextFormat.Printer anyTestPrinter() {
+    TypeRegistry registry =
+        TypeRegistry.newBuilder()
+            .add(Any.getDescriptor())
+            .add(TestAny.getDescriptor())
+            .add(TestAllTypes.getDescriptor())
+            .add(TestRecursiveMessage.getDescriptor())
+            .build();
+    return TextFormat.printer().usingTypeRegistry(registry);
+  }
+
+  private static Any makeNestedAny(int depth) {
+    Any current = Any.pack(TestAllTypes.newBuilder().setOptionalInt32(42).build());
+    for (int i = 1; i < depth; i++) {
+      current = Any.pack(current);
+    }
+    return current;
+  }
+
+  private static Any makeAlternatingTestAny(int pairs) {
+    Any current = Any.pack(TestAllTypes.newBuilder().setOptionalInt32(42).build());
+    for (int i = 0; i < pairs; i++) {
+      current = Any.pack(TestAny.newBuilder().setValue(current).build());
+    }
+    return current;
+  }
+
+  private static TestRecursiveMessage makeRecursiveMessageWithLeafUnknowns(
+      int depth, UnknownFieldSet unknowns) {
+    TestRecursiveMessage current =
+        TestRecursiveMessage.newBuilder().setUnknownFields(unknowns).build();
+    for (int i = 0; i < depth; i++) {
+      current = TestRecursiveMessage.newBuilder().setA(current).build();
+    }
+    return current;
+  }
 }
