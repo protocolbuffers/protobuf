@@ -63,14 +63,15 @@ static char* upb_BackAlloc_Realloc(upb_BackAlloc* a, char* ptr, size_t n) {
   bool one_off = false;
   size_t size = upb_BackAlloc_CalcBlockSize(a, required_block_size, &one_off);
 
+  size_t requested_size = size;
   char* block = UPB_PRIVATE(_upb_Arena_AllocBlock)(a->arena, &size);
 
   if (!block) {
     return NULL;
   }
 
-  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a->arena, required_block_size, size,
-                                            one_off);
+  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a->arena, required_block_size,
+                                            requested_size, one_off);
 
   char* dst = block + size - copy;
   memcpy(dst, ptr, copy);

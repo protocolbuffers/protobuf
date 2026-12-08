@@ -497,6 +497,8 @@ void* UPB_PRIVATE(_upb_Arena_SlowMalloc)(upb_Arena* a, size_t span) {
 
   bool one_off = false;
   size_t block_size = UPB_PRIVATE(_upb_Arena_NextBlockSize)(a, span, &one_off);
+  size_t requested_block_size = block_size;
+  bool requested_one_off = one_off;
 
   void* block = UPB_PRIVATE(_upb_Arena_AllocBlock)(a, &block_size);
   if (!block) return NULL;
@@ -509,7 +511,10 @@ void* UPB_PRIVATE(_upb_Arena_SlowMalloc)(upb_Arena* a, size_t span) {
     one_off = false;
   }
 
-  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a, span, block_size, one_off);
+  // Grow based on requested block size, to avoid too-fast growth when the
+  // underlying allocator gives us more than we asked for.
+  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a, span, requested_block_size,
+                                            requested_one_off);
 
   if (one_off) {
     UPB_PRIVATE(upb_Xsan_PoisonRegion)(UPB_PTR_AT(block, size, void),
@@ -585,6 +590,7 @@ static upb_Arena* _upb_Arena_InitSlow(upb_alloc* alloc, size_t first_size) {
           kUpb_ArenaStateReserve, payload_size, &block_size))) {
     return NULL;
   }
+  size_t requested_block_size = block_size;
   void* block = _upb_Arena_AllocBlockInternal(alloc, &block_size);
   if (!block) return NULL;
 
@@ -592,8 +598,8 @@ static upb_Arena* _upb_Arena_InitSlow(upb_alloc* alloc, size_t first_size) {
   // the block, because we can't yet call upb_Arena_Malloc.
   upb_ArenaState* a = block;
   a->body.block_alloc = _upb_Arena_MakeBlockAlloc(alloc, 0);
-  a->body.last_block_size = UPB_MIN(block_size, UINT32_MAX);
-  a->body.size_hint = UPB_MIN(block_size, UINT32_MAX);
+  a->body.last_block_size = UPB_MIN(requested_block_size, UINT32_MAX);
+  a->body.size_hint = UPB_MIN(requested_block_size, UINT32_MAX);
   a->head.UPB_ONLYBITS(ptr) = NULL;
   a->head.UPB_ONLYBITS(end) = NULL;
   a->head.UPB_ONLYBITS(pool) =

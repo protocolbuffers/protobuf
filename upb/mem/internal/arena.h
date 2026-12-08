@@ -330,7 +330,7 @@ UPB_INLINE void UPB_PRIVATE(_upb_Arena_Harvest)(struct upb_Arena* a, void* ptr,
 size_t UPB_PRIVATE(_upb_Arena_NextBlockSize)(struct upb_Arena* a, size_t span,
                                              bool* one_off);
 
-// Updates the arena's growth state based on the block size actually allocated.
+// Updates the arena's growth state based on the block size.
 void UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(struct upb_Arena* a, size_t span,
                                                size_t block_size, bool one_off);
 
