@@ -262,6 +262,173 @@
   }
 }
 
+- (void)testClearMessageField_SingularFields {
+  TestAllTypes *message = [TestAllTypes message];
+  GPBDescriptor *desc = [TestAllTypes descriptor];
+  GPBFieldDescriptor *intField = [desc fieldWithNumber:TestAllTypes_FieldNumber_OptionalInt32];
+  GPBFieldDescriptor *strField = [desc fieldWithNumber:TestAllTypes_FieldNumber_OptionalString];
+  GPBFieldDescriptor *msgField =
+      [desc fieldWithNumber:TestAllTypes_FieldNumber_OptionalNestedMessage];
+
+  // Clearing unset fields is a no-op.
+  GPBClearMessageField(message, intField);
+  GPBClearMessageField(message, strField);
+  GPBClearMessageField(message, msgField);
+  XCTAssertFalse(message.hasOptionalInt32);
+  XCTAssertFalse(message.hasOptionalString);
+  XCTAssertFalse(message.hasOptionalNestedMessage);
+
+  message.optionalInt32 = 42;
+  message.optionalString = @"hello";
+  message.optionalNestedMessage.bb = 7;
+
+  GPBClearMessageField(message, intField);
+  GPBClearMessageField(message, strField);
+  GPBClearMessageField(message, msgField);
+  XCTAssertFalse(message.hasOptionalInt32);
+  XCTAssertEqual(message.optionalInt32, 0);
+  XCTAssertFalse(message.hasOptionalString);
+  XCTAssertEqualObjects(message.optionalString, @"");
+  XCTAssertFalse(message.hasOptionalNestedMessage);
+}
+
+- (void)testClearMessageField_RepeatedFields {
+  TestAllTypes *message = [TestAllTypes message];
+  GPBDescriptor *desc = [TestAllTypes descriptor];
+  GPBFieldDescriptor *strArrayField =
+      [desc fieldWithNumber:TestAllTypes_FieldNumber_RepeatedStringArray];
+  GPBFieldDescriptor *intArrayField =
+      [desc fieldWithNumber:TestAllTypes_FieldNumber_RepeatedInt32Array];
+  GPBFieldDescriptor *enumArrayField =
+      [desc fieldWithNumber:TestAllTypes_FieldNumber_RepeatedNestedEnumArray];
+
+  // Unset repeated fields.
+  GPBClearMessageField(message, strArrayField);
+  GPBClearMessageField(message, intArrayField);
+  GPBClearMessageField(message, enumArrayField);
+  XCTAssertFalse(GPBMessageHasFieldSet(message, strArrayField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, intArrayField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, enumArrayField));
+
+  // Empty autocreated repeated arrays: clearing severs the autocreator cleanly.
+  NSMutableArray *oldStrArray = [message.repeatedStringArray retain];
+  GPBInt32Array *oldIntArray = [message.repeatedInt32Array retain];
+  GPBEnumArray *oldEnumArray = [message.repeatedNestedEnumArray retain];
+  GPBClearMessageField(message, strArrayField);
+  GPBClearMessageField(message, intArrayField);
+  GPBClearMessageField(message, enumArrayField);
+  [oldStrArray addObject:@"detached"];
+  [oldIntArray addValue:99];
+  [oldEnumArray addValue:TestAllTypes_NestedEnum_Foo];
+  XCTAssertEqual(message.repeatedStringArray_Count, 0U);
+  XCTAssertEqual(message.repeatedInt32Array_Count, 0U);
+  XCTAssertEqual(message.repeatedNestedEnumArray_Count, 0U);
+  [oldStrArray release];
+  [oldIntArray release];
+  [oldEnumArray release];
+
+  // Populated repeated fields.
+  [message.repeatedStringArray addObject:@"a"];
+  [message.repeatedInt32Array addValue:1];
+  [message.repeatedNestedEnumArray addValue:TestAllTypes_NestedEnum_Bar];
+  XCTAssertTrue(GPBMessageHasFieldSet(message, strArrayField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, intArrayField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, enumArrayField));
+
+  GPBClearMessageField(message, strArrayField);
+  GPBClearMessageField(message, intArrayField);
+  GPBClearMessageField(message, enumArrayField);
+  XCTAssertFalse(GPBMessageHasFieldSet(message, strArrayField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, intArrayField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, enumArrayField));
+  XCTAssertEqual(message.repeatedStringArray_Count, 0U);
+  XCTAssertEqual(message.repeatedInt32Array_Count, 0U);
+  XCTAssertEqual(message.repeatedNestedEnumArray_Count, 0U);
+}
+
+- (void)testClearMessageField_MapFields {
+  TestMap *message = [TestMap message];
+  GPBDescriptor *desc = [TestMap descriptor];
+  GPBFieldDescriptor *strStrField = [desc fieldWithNumber:TestMap_FieldNumber_MapStringString];
+  GPBFieldDescriptor *intIntField = [desc fieldWithNumber:TestMap_FieldNumber_MapInt32Int32];
+  GPBFieldDescriptor *boolBoolField = [desc fieldWithNumber:TestMap_FieldNumber_MapBoolBool];
+  GPBFieldDescriptor *intEnumField = [desc fieldWithNumber:TestMap_FieldNumber_MapInt32Enum];
+
+  // Unset maps.
+  GPBClearMessageField(message, strStrField);
+  GPBClearMessageField(message, intIntField);
+  GPBClearMessageField(message, boolBoolField);
+  GPBClearMessageField(message, intEnumField);
+
+  // Empty autocreated maps: clearing severs the autocreator cleanly.
+  NSMutableDictionary *oldStrMap = [message.mapStringString retain];
+  GPBInt32Int32Dictionary *oldIntMap = [message.mapInt32Int32 retain];
+  GPBBoolBoolDictionary *oldBoolMap = [message.mapBoolBool retain];
+  GPBInt32EnumDictionary *oldEnumMap = [message.mapInt32Enum retain];
+  GPBClearMessageField(message, strStrField);
+  GPBClearMessageField(message, intIntField);
+  GPBClearMessageField(message, boolBoolField);
+  GPBClearMessageField(message, intEnumField);
+  oldStrMap[@"k"] = @"detached";
+  [oldIntMap setInt32:1 forKey:1];
+  [oldBoolMap setBool:YES forKey:YES];
+  [oldEnumMap setEnum:MapEnum_MapEnumBar forKey:1];
+  XCTAssertEqual(message.mapStringString_Count, 0U);
+  XCTAssertEqual(message.mapInt32Int32_Count, 0U);
+  XCTAssertEqual(message.mapBoolBool_Count, 0U);
+  XCTAssertEqual(message.mapInt32Enum_Count, 0U);
+  [oldStrMap release];
+  [oldIntMap release];
+  [oldBoolMap release];
+  [oldEnumMap release];
+
+  // Populated maps.
+  message.mapStringString[@"k"] = @"v";
+  [message.mapInt32Int32 setInt32:10 forKey:20];
+  [message.mapBoolBool setBool:YES forKey:NO];
+  [message.mapInt32Enum setEnum:MapEnum_MapEnumBaz forKey:30];
+  XCTAssertTrue(GPBMessageHasFieldSet(message, strStrField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, intIntField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, boolBoolField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, intEnumField));
+
+  GPBClearMessageField(message, strStrField);
+  GPBClearMessageField(message, intIntField);
+  GPBClearMessageField(message, boolBoolField);
+  GPBClearMessageField(message, intEnumField);
+  XCTAssertFalse(GPBMessageHasFieldSet(message, strStrField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, intIntField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, boolBoolField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, intEnumField));
+  XCTAssertEqual(message.mapStringString_Count, 0U);
+  XCTAssertEqual(message.mapInt32Int32_Count, 0U);
+  XCTAssertEqual(message.mapBoolBool_Count, 0U);
+  XCTAssertEqual(message.mapInt32Enum_Count, 0U);
+}
+
+- (void)testClearMessageField_OneofField {
+  TestOneof2 *message = [TestOneof2 message];
+  GPBDescriptor *desc = [TestOneof2 descriptor];
+  GPBFieldDescriptor *fooStringField = [desc fieldWithNumber:TestOneof2_FieldNumber_FooString];
+  message.fooString = @"oneof";
+  XCTAssertEqual(message.fooOneOfCase, TestOneof2_Foo_OneOfCase_FooString);
+  GPBClearMessageField(message, fooStringField);
+  XCTAssertEqual(message.fooOneOfCase, TestOneof2_Foo_OneOfCase_GPBUnsetOneOfCase);
+  XCTAssertEqualObjects(message.fooString, @"");
+}
+
+- (void)testClearMessageField_AutocreatedSubmessageVisibility {
+  // Clearing an unset repeated field on an autocreated submessage must not make the submessage
+  // visible to its parent.
+  NestedTestAllTypes *outer = [NestedTestAllTypes message];
+  GPBFieldDescriptor *repeatedIntField =
+      [[TestAllTypes descriptor] fieldWithNumber:TestAllTypes_FieldNumber_RepeatedInt32Array];
+  XCTAssertNotNil(outer.payload.repeatedInt32Array);
+  XCTAssertFalse(outer.hasPayload);
+  GPBClearMessageField(outer.payload, repeatedIntField);
+  XCTAssertFalse(outer.hasPayload);
+}
+
 // Helper to add an unknown field data to messages.
 static void AddUnknownFields(GPBMessage *message, int num) {
   GPBUnknownFields *ufs = [[GPBUnknownFields alloc] init];

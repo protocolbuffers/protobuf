@@ -243,13 +243,68 @@ BOOL GPBMessageHasFieldSet(GPBMessage *self, GPBFieldDescriptor *field) {
   }
 }
 
+static void GPBClearAutocreatorForMapOrArray(GPBMessage *self, GPBFieldDescriptor *field,
+                                             id arrayOrMap) {
+  GPBDataType fieldDataType = GPBGetFieldDataType(field);
+  if (field.fieldType == GPBFieldTypeRepeated) {
+    // If the old array was autocreated by us, then clear it.
+    if (GPBDataTypeIsObject(fieldDataType)) {
+      if ([arrayOrMap isKindOfClass:[GPBAutocreatedArray class]]) {
+        GPBAutocreatedArray *autoArray = arrayOrMap;
+        if (autoArray->_autocreator == self) {
+          autoArray->_autocreator = nil;
+        }
+      }
+    } else {
+      // Type doesn't matter, it is a GPB*Array.
+      GPBInt32Array *gpbArray = arrayOrMap;
+      if (gpbArray->_autocreator == self) {
+        gpbArray->_autocreator = nil;
+      }
+    }
+  } else {  // GPBFieldTypeMap
+    // If the old map was autocreated by us, then clear it.
+    if ((field.mapKeyDataType == GPBDataTypeString) && GPBDataTypeIsObject(fieldDataType)) {
+      if ([arrayOrMap isKindOfClass:[GPBAutocreatedDictionary class]]) {
+        GPBAutocreatedDictionary *autoDict = arrayOrMap;
+        if (autoDict->_autocreator == self) {
+          autoDict->_autocreator = nil;
+        }
+      }
+    } else {
+      // Type doesn't matter, it is a GPB*Dictionary.
+      GPBInt32Int32Dictionary *gpbDict = arrayOrMap;
+      if (gpbDict->_autocreator == self) {
+        gpbDict->_autocreator = nil;
+      }
+    }
+  }
+}
+
 void GPBClearMessageField(GPBMessage *self, GPBFieldDescriptor *field) {
+  if (self == nil || field == nil) return;
+
+  GPBMessageFieldDescription *fieldDesc = field->description_;
+  if (GPBFieldIsMapOrArray(field)) {
+    if (self->messageStorage_ == NULL) {
+      return;
+    }
+    uint8_t *storage = (uint8_t *)self->messageStorage_;
+    id *typePtr = (id *)&storage[fieldDesc->offset];
+    id oldValue = *typePtr;
+    if (oldValue) {
+      *typePtr = nil;
+      GPBClearAutocreatorForMapOrArray(self, field, oldValue);
+      [oldValue release];
+    }
+    return;
+  }
+
   // If not set, nothing to do.
   if (!GPBGetHasIvarField(self, field)) {
     return;
   }
 
-  GPBMessageFieldDescription *fieldDesc = field->description_;
   if (GPBFieldStoresObject(field)) {
     // Object types are handled slightly differently, they need to be released.
     uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -424,39 +479,7 @@ void GPBSetRetainedObjectIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescript
 
   if (oldValue) {
     if (isMapOrArray) {
-      if (field.fieldType == GPBFieldTypeRepeated) {
-        // If the old array was autocreated by us, then clear it.
-        if (GPBDataTypeIsObject(fieldType)) {
-          if ([oldValue isKindOfClass:[GPBAutocreatedArray class]]) {
-            GPBAutocreatedArray *autoArray = oldValue;
-            if (autoArray->_autocreator == self) {
-              autoArray->_autocreator = nil;
-            }
-          }
-        } else {
-          // Type doesn't matter, it is a GPB*Array.
-          GPBInt32Array *gpbArray = oldValue;
-          if (gpbArray->_autocreator == self) {
-            gpbArray->_autocreator = nil;
-          }
-        }
-      } else {  // GPBFieldTypeMap
-        // If the old map was autocreated by us, then clear it.
-        if ((field.mapKeyDataType == GPBDataTypeString) && GPBDataTypeIsObject(fieldType)) {
-          if ([oldValue isKindOfClass:[GPBAutocreatedDictionary class]]) {
-            GPBAutocreatedDictionary *autoDict = oldValue;
-            if (autoDict->_autocreator == self) {
-              autoDict->_autocreator = nil;
-            }
-          }
-        } else {
-          // Type doesn't matter, it is a GPB*Dictionary.
-          GPBInt32Int32Dictionary *gpbDict = oldValue;
-          if (gpbDict->_autocreator == self) {
-            gpbDict->_autocreator = nil;
-          }
-        }
-      }
+      GPBClearAutocreatorForMapOrArray(self, field, oldValue);
     } else if (fieldIsMessage) {
       // If the old message value was autocreated by us, then clear it.
       GPBMessage *oldMessageValue = oldValue;
