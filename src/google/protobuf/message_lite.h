@@ -1230,7 +1230,7 @@ PROTOBUF_ALWAYS_INLINE MessageLite* MessageCreator::PlacementNew(
   }
 
   char* dst = static_cast<char*>(mem);
-  const size_t size = allocation_size_;
+  const size_t size = allocation_size();
   const char* src = reinterpret_cast<const char*>(prototype_for_copy);
 
   // These are a bit more efficient than calling normal memset/memcpy because:
