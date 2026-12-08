@@ -207,6 +207,20 @@ TEST_F(ExtensionSetTest, Clear) {
   TestUtil::ExpectAllExtensionsSet(message);
 }
 
+TEST_F(ExtensionSetTest, ClearFreesSpace) {
+  unittest::TestAllExtensions empty_message;
+  unittest::TestAllExtensions message;
+  TestUtil::SetAllExtensions(&message);
+  EXPECT_GT(message.SpaceUsedLong(), empty_message.SpaceUsedLong());
+  message.Clear();
+  if (ClearDoesNotReuse()) {
+    EXPECT_EQ(message.SpaceUsedLong(), empty_message.SpaceUsedLong());
+  } else {
+    EXPECT_GT(message.SpaceUsedLong(), empty_message.SpaceUsedLong());
+  }
+  TestUtil::ExpectExtensionsClear(message);
+}
+
 TEST_F(ExtensionSetTest, ClearOneField) {
   // Set every field to a unique value, then clear one value and insure that
   // only that one value is cleared.
