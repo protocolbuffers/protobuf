@@ -38,6 +38,7 @@ import com.google.protobuf.test.UnittestImport.ImportEnum;
 import com.google.protobuf.test.UnittestImport.ImportEnumForMap;
 import legacy_features_unittest.UnittestLegacyFeatures;
 import pb.EnumFeature;
+import pb.TestFeatures;
 import pb.UnittestFeatures;
 import proto2_unittest.TestCustomOptions;
 import proto2_unittest.UnittestCustomOptions;
@@ -55,10 +56,12 @@ import proto2_unittest.UnittestProto.TestReservedFields;
 import proto2_unittest.UnittestRetention;
 import protobuf_unittest.UnittestProto3Extensions.Proto3FileExtensions;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.experimental.runners.Enclosed;
@@ -624,6 +627,280 @@ public class DescriptorsTest {
       assertThat(
               editionsClosedMessage.findFieldByName("open_enum").legacyEnumFieldTreatedAsClosed())
           .isTrue();
+    }
+
+    @Test
+    public void testResolveFeatures_extraFeature_dropped() throws Exception {
+      FileDescriptorProto plainFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("plain_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .build();
+      FileDescriptorProto extraFeatureFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("known_non_java_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .setOptions(
+                  FileOptions.newBuilder()
+                      .setFeatures(
+                          DescriptorProtos.FeatureSet.newBuilder()
+                              .setExtension(
+                                  UnittestFeatures.test,
+                                  TestFeatures.newBuilder()
+                                      .setMultipleFeature(EnumFeature.VALUE2)
+                                      .build())
+                              .build()))
+              .build();
+
+      FileDescriptor plainFile = FileDescriptor.buildFrom(plainFileProto, new FileDescriptor[0]);
+      FileDescriptor extraFeatureFile =
+          FileDescriptor.buildFrom(extraFeatureFileProto, new FileDescriptor[0]);
+
+      assertThat(extraFeatureFile.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(extraFeatureFile.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(extraFeatureFile.features).isSameInstanceAs(plainFile.features);
+    }
+
+    @Test
+    public void testResolveFeatures_unknownExtraFeature_dropped() throws Exception {
+      FileDescriptorProto plainFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("plain_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .build();
+      FileDescriptorProto unknownExtraFeatureFileProto =
+          FileDescriptorProto.parseFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("unknown_non_java_features.proto")
+                  .setPackage("proto2_unittest")
+                  .setSyntax("editions")
+                  .setEdition(Edition.EDITION_2023)
+                  .setOptions(
+                      FileOptions.newBuilder()
+                          .setFeatures(
+                              DescriptorProtos.FeatureSet.newBuilder()
+                                  .setExtension(
+                                      UnittestFeatures.test,
+                                      TestFeatures.newBuilder()
+                                          .setMultipleFeature(EnumFeature.VALUE5)
+                                          .build())
+                                  .build()))
+                  .build()
+                  .toByteString(),
+              ExtensionRegistry.getEmptyRegistry());
+
+      FileDescriptor plainFile = FileDescriptor.buildFrom(plainFileProto, new FileDescriptor[0]);
+      FileDescriptor unknownExtraFeatureFile =
+          FileDescriptor.buildFrom(unknownExtraFeatureFileProto, new FileDescriptor[0]);
+
+      assertThat(unknownExtraFeatureFile.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(unknownExtraFeatureFile.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(unknownExtraFeatureFile.features).isSameInstanceAs(plainFile.features);
+    }
+
+    @Test
+    public void testResolveFeatures_unknownClosedEnum_dropped() throws Exception {
+      FileDescriptorProto plainFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("plain_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .build();
+      FileDescriptorProto unknownClosedEnumFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("unknown_closed_enum_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .setOptions(
+                  FileOptions.newBuilder()
+                      .setFeatures(
+                          DescriptorProtos.FeatureSet.newBuilder()
+                              .setUnknownFields(
+                                  UnknownFieldSet.newBuilder()
+                                      .addField(
+                                          DescriptorProtos.FeatureSet.FIELD_PRESENCE_FIELD_NUMBER,
+                                          UnknownFieldSet.Field.newBuilder().addVarint(999).build())
+                                      .build())
+                              .setExtension(
+                                  JavaFeaturesProto.java_,
+                                  JavaFeaturesProto.JavaFeatures.newBuilder()
+                                      .setUnknownFields(
+                                          UnknownFieldSet.newBuilder()
+                                              .addField(
+                                                  JavaFeaturesProto.JavaFeatures
+                                                      .UTF8_VALIDATION_FIELD_NUMBER,
+                                                  UnknownFieldSet.Field.newBuilder()
+                                                      .addVarint(999)
+                                                      .build())
+                                              .build())
+                                      .build())
+                              .build()))
+              .build();
+
+      FileDescriptor plainFile = FileDescriptor.buildFrom(plainFileProto, new FileDescriptor[0]);
+      FileDescriptor unknownClosedEnumFile =
+          FileDescriptor.buildFrom(unknownClosedEnumFileProto, new FileDescriptor[0]);
+
+      assertThat(unknownClosedEnumFile.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(
+              unknownClosedEnumFile
+                  .features
+                  .getExtension(JavaFeaturesProto.java_)
+                  .getUnknownFields()
+                  .isEmpty())
+          .isTrue();
+      assertThat(unknownClosedEnumFile.features).isSameInstanceAs(plainFile.features);
+    }
+
+    @Test
+    public void testResolveFeatures_childDescriptorWithExtraFeatures_inheritParentFeatures()
+        throws Exception {
+      FileDescriptorProto fileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("child_non_java_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("TestMessage")
+                      .setOptions(
+                          DescriptorProtos.MessageOptions.newBuilder()
+                              .setFeatures(
+                                  DescriptorProtos.FeatureSet.newBuilder()
+                                      .setExtension(
+                                          UnittestFeatures.test,
+                                          TestFeatures.newBuilder()
+                                              .setMultipleFeature(EnumFeature.VALUE3)
+                                              .build())
+                                      .build()))
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("test_field")
+                              .setNumber(1)
+                              .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setOptions(
+                                  FieldOptions.newBuilder()
+                                      .setFeatures(
+                                          DescriptorProtos.FeatureSet.newBuilder()
+                                              .setExtension(
+                                                  UnittestFeatures.test,
+                                                  TestFeatures.newBuilder()
+                                                      .setMultipleFeature(EnumFeature.VALUE4)
+                                                      .build())
+                                              .build()))))
+              .build();
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+
+      Descriptor message = file.getMessageTypes().get(0);
+      FieldDescriptor field = message.getFields().get(0);
+      assertThat(message.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(message.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(message.features).isSameInstanceAs(file.features);
+      assertThat(field.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(field.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(field.features).isSameInstanceAs(message.features);
+    }
+
+    @Test
+    public void testResolveFeatures_customPoolJavaFeatures_reparsedWithRuntimeDescriptor()
+        throws Exception {
+      FileDescriptor customJavaFeaturesDescriptor =
+          FileDescriptor.buildFrom(
+              JavaFeaturesProto.getDescriptor().toProto(),
+              new FileDescriptor[] {DescriptorProtos.getDescriptor()});
+      FieldDescriptor customJavaExt =
+          customJavaFeaturesDescriptor.findExtensionByName(
+              JavaFeaturesProto.java_.getDescriptor().getName());
+      DynamicMessage customJavaValue =
+          DynamicMessage.newBuilder(customJavaExt.getMessageType())
+              .setField(
+                  customJavaExt.getMessageType().findFieldByName("utf8_validation"),
+                  customJavaExt
+                      .getMessageType()
+                      .findEnumTypeByName("Utf8Validation")
+                      .findValueByName("VERIFY"))
+              .build();
+      FileDescriptorProto fileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("custom_pool_java_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .setOptions(
+                  FileOptions.newBuilder()
+                      .setFeatures(
+                          DescriptorProtos.FeatureSet.newBuilder()
+                              .setField(customJavaExt, customJavaValue)
+                              .build()))
+              .build();
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+
+      assertThat(file.features.getExtension(JavaFeaturesProto.java_).getUtf8Validation())
+          .isEqualTo(JavaFeaturesProto.JavaFeatures.Utf8Validation.VERIFY);
+      assertThat(file.features.getUnknownFields().isEmpty()).isTrue();
+      // Copy keys into a List because SmallSortedMap.keySet().contains() compares by field number,
+      // whereas FieldDescriptor.equals() checks reference identity.
+      List<FieldDescriptor> retainedExtensionDescriptors =
+          new ArrayList<>(file.features.getExtensionFields().keySet());
+      assertThat(retainedExtensionDescriptors).contains(JavaFeaturesProto.java_.getDescriptor());
+      assertThat(retainedExtensionDescriptors).doesNotContain(customJavaExt);
+    }
+
+    @Test
+    public void testInternalUpdateFileDescriptor_nonJavaFeaturesDropped_preservesInternedFeatures()
+        throws Exception {
+      FileDescriptorProto rawProto =
+          FileDescriptorProto.newBuilder()
+              .setName("generated_update_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .setOptions(
+                  FileOptions.newBuilder()
+                      .setFeatures(
+                          DescriptorProtos.FeatureSet.newBuilder()
+                              .setExtension(
+                                  JavaFeaturesProto.java_,
+                                  JavaFeaturesProto.JavaFeatures.newBuilder()
+                                      .setUtf8Validation(
+                                          JavaFeaturesProto.JavaFeatures.Utf8Validation.VERIFY)
+                                      .build())
+                              .setExtension(
+                                  UnittestFeatures.test,
+                                  TestFeatures.newBuilder()
+                                      .setMultipleFeature(EnumFeature.VALUE2)
+                                      .build())
+                              .build()))
+              .build();
+      FileDescriptor file =
+          FileDescriptor.internalBuildGeneratedFileFrom(
+              new String[] {rawProto.toByteString().toString(StandardCharsets.ISO_8859_1)},
+              new FileDescriptor[0]);
+      file.resolveAllFeaturesImmutable();
+      DescriptorProtos.FeatureSet beforeUpdate = file.features;
+      ExtensionRegistry registry = ExtensionRegistry.newInstance();
+      registry.add(JavaFeaturesProto.java_);
+      registry.add(UnittestFeatures.test);
+
+      FileDescriptor.internalUpdateFileDescriptor(file, registry);
+
+      assertThat(file.features).isSameInstanceAs(beforeUpdate);
+      assertThat(file.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(file.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(file.features.getExtension(JavaFeaturesProto.java_).getUtf8Validation())
+          .isEqualTo(JavaFeaturesProto.JavaFeatures.Utf8Validation.VERIFY);
     }
 
     @Test
@@ -2246,6 +2523,9 @@ public class DescriptorsTest {
         setTestFeature(editionDefaults.getOverridableFeaturesBuilder(), 1);
       }
       Descriptors.setTestJavaEditionDefaults(defaults.build());
+      ExtensionRegistry registry = ExtensionRegistry.newInstance();
+      registry.add(UnittestFeatures.test);
+      Descriptors.setTestJavaFeatureRegistry(registry.getUnmodifiable());
 
       this.fileProto =
           DescriptorProtos.FileDescriptorProto.newBuilder()
@@ -2310,6 +2590,12 @@ public class DescriptorsTest {
               .setName("CallMethod")
               .setInputType(".proto2_unittest.TopMessage")
               .setOutputType(".proto2_unittest.TopMessage");
+    }
+
+    @After
+    public void tearDown() {
+      Descriptors.setTestJavaEditionDefaults(null);
+      Descriptors.setTestJavaFeatureRegistry(null);
     }
 
     void setTestFeature(DescriptorProtos.FeatureSet.Builder features, int value) {
