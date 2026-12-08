@@ -196,13 +196,13 @@ void GPBDictionaryWriteToStreamInternalHelper(GPBCodedOutputStream *outputStream
   while ((key = [keys nextObject])) {
     id obj = dict[key];
     // Write the tag.
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     size_t msgSize = GPBComputeStringSize(kMapKeyFieldNumber, key);
     msgSize += ComputeDictObjectFieldSize(obj, kMapValueFieldNumber, mapValueType);
 
     // Write the size and fields.
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     [outputStream writeString:kMapKeyFieldNumber value:key];
     WriteDictObjectField(outputStream, obj, kMapValueFieldNumber, mapValueType);
   }
@@ -500,13 +500,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint32_t unwrappedKey = [aKey unsignedIntValue];
     uint32_t unwrappedValue = [aValue unsignedIntValue];
     size_t msgSize = ComputeDictUInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictUInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictUInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -680,13 +680,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint32_t unwrappedKey = [aKey unsignedIntValue];
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = ComputeDictUInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -861,13 +861,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint32_t unwrappedKey = [aKey unsignedIntValue];
     uint64_t unwrappedValue = [aValue unsignedLongLongValue];
     size_t msgSize = ComputeDictUInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictUInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictUInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -1042,13 +1042,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint32_t unwrappedKey = [aKey unsignedIntValue];
     int64_t unwrappedValue = [aValue longLongValue];
     size_t msgSize = ComputeDictUInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -1220,13 +1220,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint32_t unwrappedKey = [aKey unsignedIntValue];
     BOOL unwrappedValue = [aValue boolValue];
     size_t msgSize = ComputeDictUInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeBoolSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeBool:kMapValueFieldNumber value:unwrappedValue];
@@ -1398,13 +1398,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint32_t unwrappedKey = [aKey unsignedIntValue];
     float unwrappedValue = [aValue floatValue];
     size_t msgSize = ComputeDictUInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeFloatSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeFloat:kMapValueFieldNumber value:unwrappedValue];
@@ -1577,13 +1577,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint32_t unwrappedKey = [aKey unsignedIntValue];
     double unwrappedValue = [aValue doubleValue];
     size_t msgSize = ComputeDictUInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeDoubleSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeDouble:kMapValueFieldNumber value:unwrappedValue];
@@ -1769,13 +1769,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint32_t unwrappedKey = [aKey unsignedIntValue];
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = ComputeDictUInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeEnumSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeEnum:kMapValueFieldNumber value:unwrappedValue];
@@ -2034,13 +2034,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     id aObject = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint32_t unwrappedKey = [aKey unsignedIntValue];
     id unwrappedValue = aObject;
     size_t msgSize = ComputeDictUInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictObjectFieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictObjectField(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -2215,13 +2215,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int32_t unwrappedKey = [aKey intValue];
     uint32_t unwrappedValue = [aValue unsignedIntValue];
     size_t msgSize = ComputeDictInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictUInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictUInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -2394,13 +2394,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int32_t unwrappedKey = [aKey intValue];
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = ComputeDictInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -2574,13 +2574,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int32_t unwrappedKey = [aKey intValue];
     uint64_t unwrappedValue = [aValue unsignedLongLongValue];
     size_t msgSize = ComputeDictInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictUInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictUInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -2754,13 +2754,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int32_t unwrappedKey = [aKey intValue];
     int64_t unwrappedValue = [aValue longLongValue];
     size_t msgSize = ComputeDictInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -2931,13 +2931,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int32_t unwrappedKey = [aKey intValue];
     BOOL unwrappedValue = [aValue boolValue];
     size_t msgSize = ComputeDictInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeBoolSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeBool:kMapValueFieldNumber value:unwrappedValue];
@@ -3108,13 +3108,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int32_t unwrappedKey = [aKey intValue];
     float unwrappedValue = [aValue floatValue];
     size_t msgSize = ComputeDictInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeFloatSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeFloat:kMapValueFieldNumber value:unwrappedValue];
@@ -3286,13 +3286,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int32_t unwrappedKey = [aKey intValue];
     double unwrappedValue = [aValue doubleValue];
     size_t msgSize = ComputeDictInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeDoubleSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeDouble:kMapValueFieldNumber value:unwrappedValue];
@@ -3477,13 +3477,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int32_t unwrappedKey = [aKey intValue];
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = ComputeDictInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeEnumSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeEnum:kMapValueFieldNumber value:unwrappedValue];
@@ -3740,13 +3740,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     id aObject = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int32_t unwrappedKey = [aKey intValue];
     id unwrappedValue = aObject;
     size_t msgSize = ComputeDictInt32FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictObjectFieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt32Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictObjectField(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -3922,13 +3922,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint64_t unwrappedKey = [aKey unsignedLongLongValue];
     uint32_t unwrappedValue = [aValue unsignedIntValue];
     size_t msgSize = ComputeDictUInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictUInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictUInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -4102,13 +4102,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint64_t unwrappedKey = [aKey unsignedLongLongValue];
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = ComputeDictUInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -4283,13 +4283,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint64_t unwrappedKey = [aKey unsignedLongLongValue];
     uint64_t unwrappedValue = [aValue unsignedLongLongValue];
     size_t msgSize = ComputeDictUInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictUInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictUInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -4464,13 +4464,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint64_t unwrappedKey = [aKey unsignedLongLongValue];
     int64_t unwrappedValue = [aValue longLongValue];
     size_t msgSize = ComputeDictUInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -4642,13 +4642,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint64_t unwrappedKey = [aKey unsignedLongLongValue];
     BOOL unwrappedValue = [aValue boolValue];
     size_t msgSize = ComputeDictUInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeBoolSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeBool:kMapValueFieldNumber value:unwrappedValue];
@@ -4820,13 +4820,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint64_t unwrappedKey = [aKey unsignedLongLongValue];
     float unwrappedValue = [aValue floatValue];
     size_t msgSize = ComputeDictUInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeFloatSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeFloat:kMapValueFieldNumber value:unwrappedValue];
@@ -4999,13 +4999,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint64_t unwrappedKey = [aKey unsignedLongLongValue];
     double unwrappedValue = [aValue doubleValue];
     size_t msgSize = ComputeDictUInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeDoubleSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeDouble:kMapValueFieldNumber value:unwrappedValue];
@@ -5191,13 +5191,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint64_t unwrappedKey = [aKey unsignedLongLongValue];
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = ComputeDictUInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeEnumSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeEnum:kMapValueFieldNumber value:unwrappedValue];
@@ -5456,13 +5456,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     id aObject = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     uint64_t unwrappedKey = [aKey unsignedLongLongValue];
     id unwrappedValue = aObject;
     size_t msgSize = ComputeDictUInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictObjectFieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictUInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictObjectField(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -5638,13 +5638,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int64_t unwrappedKey = [aKey longLongValue];
     uint32_t unwrappedValue = [aValue unsignedIntValue];
     size_t msgSize = ComputeDictInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictUInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictUInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -5818,13 +5818,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int64_t unwrappedKey = [aKey longLongValue];
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = ComputeDictInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -5999,13 +5999,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int64_t unwrappedKey = [aKey longLongValue];
     uint64_t unwrappedValue = [aValue unsignedLongLongValue];
     size_t msgSize = ComputeDictInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictUInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictUInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -6180,13 +6180,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int64_t unwrappedKey = [aKey longLongValue];
     int64_t unwrappedValue = [aValue longLongValue];
     size_t msgSize = ComputeDictInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -6358,13 +6358,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int64_t unwrappedKey = [aKey longLongValue];
     BOOL unwrappedValue = [aValue boolValue];
     size_t msgSize = ComputeDictInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeBoolSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeBool:kMapValueFieldNumber value:unwrappedValue];
@@ -6536,13 +6536,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int64_t unwrappedKey = [aKey longLongValue];
     float unwrappedValue = [aValue floatValue];
     size_t msgSize = ComputeDictInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeFloatSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeFloat:kMapValueFieldNumber value:unwrappedValue];
@@ -6715,13 +6715,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int64_t unwrappedKey = [aKey longLongValue];
     double unwrappedValue = [aValue doubleValue];
     size_t msgSize = ComputeDictInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeDoubleSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeDouble:kMapValueFieldNumber value:unwrappedValue];
@@ -6907,13 +6907,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int64_t unwrappedKey = [aKey longLongValue];
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = ComputeDictInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += GPBComputeEnumSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     [outputStream writeEnum:kMapValueFieldNumber value:unwrappedValue];
@@ -7171,13 +7171,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSNumber *aKey;
   while ((aKey = [keys nextObject])) {
     id aObject = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     int64_t unwrappedKey = [aKey longLongValue];
     id unwrappedValue = aObject;
     size_t msgSize = ComputeDictInt64FieldSize(unwrappedKey, kMapKeyFieldNumber, keyDataType);
     msgSize += ComputeDictObjectFieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     WriteDictInt64Field(outputStream, unwrappedKey, kMapKeyFieldNumber, keyDataType);
     WriteDictObjectField(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -7354,13 +7354,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSString *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     NSString *unwrappedKey = aKey;
     uint32_t unwrappedValue = [aValue unsignedIntValue];
     size_t msgSize = GPBComputeStringSize(kMapKeyFieldNumber, unwrappedKey);
     msgSize += ComputeDictUInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     [outputStream writeString:kMapKeyFieldNumber value:unwrappedKey];
     WriteDictUInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -7539,13 +7539,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSString *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     NSString *unwrappedKey = aKey;
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = GPBComputeStringSize(kMapKeyFieldNumber, unwrappedKey);
     msgSize += ComputeDictInt32FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     [outputStream writeString:kMapKeyFieldNumber value:unwrappedKey];
     WriteDictInt32Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -7725,13 +7725,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSString *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     NSString *unwrappedKey = aKey;
     uint64_t unwrappedValue = [aValue unsignedLongLongValue];
     size_t msgSize = GPBComputeStringSize(kMapKeyFieldNumber, unwrappedKey);
     msgSize += ComputeDictUInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     [outputStream writeString:kMapKeyFieldNumber value:unwrappedKey];
     WriteDictUInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -7911,13 +7911,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSString *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     NSString *unwrappedKey = aKey;
     int64_t unwrappedValue = [aValue longLongValue];
     size_t msgSize = GPBComputeStringSize(kMapKeyFieldNumber, unwrappedKey);
     msgSize += ComputeDictInt64FieldSize(unwrappedValue, kMapValueFieldNumber, valueDataType);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     [outputStream writeString:kMapKeyFieldNumber value:unwrappedKey];
     WriteDictInt64Field(outputStream, unwrappedValue, kMapValueFieldNumber, valueDataType);
@@ -8094,13 +8094,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSString *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     NSString *unwrappedKey = aKey;
     BOOL unwrappedValue = [aValue boolValue];
     size_t msgSize = GPBComputeStringSize(kMapKeyFieldNumber, unwrappedKey);
     msgSize += GPBComputeBoolSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     [outputStream writeString:kMapKeyFieldNumber value:unwrappedKey];
     [outputStream writeBool:kMapValueFieldNumber value:unwrappedValue];
@@ -8277,13 +8277,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSString *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     NSString *unwrappedKey = aKey;
     float unwrappedValue = [aValue floatValue];
     size_t msgSize = GPBComputeStringSize(kMapKeyFieldNumber, unwrappedKey);
     msgSize += GPBComputeFloatSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     [outputStream writeString:kMapKeyFieldNumber value:unwrappedKey];
     [outputStream writeFloat:kMapValueFieldNumber value:unwrappedValue];
@@ -8460,13 +8460,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSString *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     NSString *unwrappedKey = aKey;
     double unwrappedValue = [aValue doubleValue];
     size_t msgSize = GPBComputeStringSize(kMapKeyFieldNumber, unwrappedKey);
     msgSize += GPBComputeDoubleSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     [outputStream writeString:kMapKeyFieldNumber value:unwrappedKey];
     [outputStream writeDouble:kMapValueFieldNumber value:unwrappedValue];
@@ -8656,13 +8656,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   NSString *aKey;
   while ((aKey = [keys nextObject])) {
     NSNumber *aValue = internal[aKey];
-    [outputStream writeInt32NoTag:tag];
+    [outputStream writeUInt32NoTag:tag];
     // Write the size of the message.
     NSString *unwrappedKey = aKey;
     int32_t unwrappedValue = [aValue intValue];
     size_t msgSize = GPBComputeStringSize(kMapKeyFieldNumber, unwrappedKey);
     msgSize += GPBComputeEnumSize(kMapValueFieldNumber, unwrappedValue);
-    [outputStream writeInt32NoTag:(int32_t)msgSize];
+    [outputStream writeRawVarintSizeTAs32:msgSize];
     // Write the fields.
     [outputStream writeString:kMapKeyFieldNumber value:unwrappedKey];
     [outputStream writeEnum:kMapValueFieldNumber value:unwrappedValue];
@@ -8939,11 +8939,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   for (int i = 0; i < 2; ++i) {
     if (_valueSet[i]) {
       // Write the tag.
-      [outputStream writeInt32NoTag:tag];
+      [outputStream writeUInt32NoTag:tag];
       // Write the size of the message.
       size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
       msgSize += ComputeDictUInt64FieldSize(_values[i], kMapValueFieldNumber, valueDataType);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      [outputStream writeRawVarintSizeTAs32:msgSize];
       // Write the fields.
       [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
       WriteDictUInt64Field(outputStream, _values[i], kMapValueFieldNumber, valueDataType);
@@ -9146,11 +9146,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   for (int i = 0; i < 2; ++i) {
     if (_valueSet[i]) {
       // Write the tag.
-      [outputStream writeInt32NoTag:tag];
+      [outputStream writeUInt32NoTag:tag];
       // Write the size of the message.
       size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
       msgSize += ComputeDictUInt32FieldSize(_values[i], kMapValueFieldNumber, valueDataType);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      [outputStream writeRawVarintSizeTAs32:msgSize];
       // Write the fields.
       [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
       WriteDictUInt32Field(outputStream, _values[i], kMapValueFieldNumber, valueDataType);
@@ -9349,11 +9349,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   for (int i = 0; i < 2; ++i) {
     if (_valueSet[i]) {
       // Write the tag.
-      [outputStream writeInt32NoTag:tag];
+      [outputStream writeUInt32NoTag:tag];
       // Write the size of the message.
       size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
       msgSize += ComputeDictInt32FieldSize(_values[i], kMapValueFieldNumber, valueDataType);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      [outputStream writeRawVarintSizeTAs32:msgSize];
       // Write the fields.
       [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
       WriteDictInt32Field(outputStream, _values[i], kMapValueFieldNumber, valueDataType);
@@ -9552,11 +9552,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   for (int i = 0; i < 2; ++i) {
     if (_valueSet[i]) {
       // Write the tag.
-      [outputStream writeInt32NoTag:tag];
+      [outputStream writeUInt32NoTag:tag];
       // Write the size of the message.
       size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
       msgSize += ComputeDictInt64FieldSize(_values[i], kMapValueFieldNumber, valueDataType);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      [outputStream writeRawVarintSizeTAs32:msgSize];
       // Write the fields.
       [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
       WriteDictInt64Field(outputStream, _values[i], kMapValueFieldNumber, valueDataType);
@@ -9754,11 +9754,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   for (int i = 0; i < 2; ++i) {
     if (_valueSet[i]) {
       // Write the tag.
-      [outputStream writeInt32NoTag:tag];
+      [outputStream writeUInt32NoTag:tag];
       // Write the size of the message.
       size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
       msgSize += GPBComputeBoolSize(kMapValueFieldNumber, _values[i]);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      [outputStream writeRawVarintSizeTAs32:msgSize];
       // Write the fields.
       [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
       [outputStream writeBool:kMapValueFieldNumber value:_values[i]];
@@ -9956,11 +9956,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   for (int i = 0; i < 2; ++i) {
     if (_valueSet[i]) {
       // Write the tag.
-      [outputStream writeInt32NoTag:tag];
+      [outputStream writeUInt32NoTag:tag];
       // Write the size of the message.
       size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
       msgSize += GPBComputeFloatSize(kMapValueFieldNumber, _values[i]);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      [outputStream writeRawVarintSizeTAs32:msgSize];
       // Write the fields.
       [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
       [outputStream writeFloat:kMapValueFieldNumber value:_values[i]];
@@ -10161,11 +10161,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   for (int i = 0; i < 2; ++i) {
     if (_valueSet[i]) {
       // Write the tag.
-      [outputStream writeInt32NoTag:tag];
+      [outputStream writeUInt32NoTag:tag];
       // Write the size of the message.
       size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
       msgSize += GPBComputeDoubleSize(kMapValueFieldNumber, _values[i]);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      [outputStream writeRawVarintSizeTAs32:msgSize];
       // Write the fields.
       [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
       [outputStream writeDouble:kMapValueFieldNumber value:_values[i]];
@@ -10377,11 +10377,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   for (int i = 0; i < 2; ++i) {
     if (_values[i] != nil) {
       // Write the tag.
-      [outputStream writeInt32NoTag:tag];
+      [outputStream writeUInt32NoTag:tag];
       // Write the size of the message.
       size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
       msgSize += ComputeDictObjectFieldSize(_values[i], kMapValueFieldNumber, valueDataType);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      [outputStream writeRawVarintSizeTAs32:msgSize];
       // Write the fields.
       [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
       WriteDictObjectField(outputStream, _values[i], kMapValueFieldNumber, valueDataType);
@@ -10635,11 +10635,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   for (int i = 0; i < 2; ++i) {
     if (_valueSet[i]) {
       // Write the tag.
-      [outputStream writeInt32NoTag:tag];
+      [outputStream writeUInt32NoTag:tag];
       // Write the size of the message.
       size_t msgSize = GPBComputeBoolSize(kMapKeyFieldNumber, (i == 1));
       msgSize += GPBComputeEnumSize(kMapValueFieldNumber, _values[i]);
-      [outputStream writeInt32NoTag:(int32_t)msgSize];
+      [outputStream writeRawVarintSizeTAs32:msgSize];
       // Write the fields.
       [outputStream writeBool:kMapKeyFieldNumber value:(i == 1)];
       [outputStream writeEnum:kMapValueFieldNumber value:_values[i]];

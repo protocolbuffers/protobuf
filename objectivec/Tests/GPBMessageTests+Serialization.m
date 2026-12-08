@@ -12,6 +12,7 @@
 #import "objectivec/Tests/MapProto2Unittest.pbobjc.h"
 #import "objectivec/Tests/MapUnittest.pbobjc.h"
 #import "objectivec/Tests/Unittest.pbobjc.h"
+#import "objectivec/Tests/UnittestMapAllTypes.pbobjc.h"
 #import "objectivec/Tests/UnittestPreserveUnknownEnum.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto3.pbobjc.h"
@@ -1448,6 +1449,53 @@
 
   [msg2 release];
   [msg release];
+}
+
+- (void)testHugeFieldNumbersMapRoundTripping {
+  {
+    TestHugeFieldNumbers *msg = [[TestHugeFieldNumbers alloc] init];
+    msg.stringStringMap[@"key"] = @"value";
+
+    NSData *data = [msg data];
+    XCTAssertNotNil(data);
+    XCTAssertEqual(data.length, [msg serializedSize]);
+
+    NSError *err = nil;
+    TestHugeFieldNumbers *msg2 = [TestHugeFieldNumbers parseFromData:data error:&err];
+    XCTAssertNotNil(msg2);
+    XCTAssertNil(err);
+    XCTAssertEqualObjects(msg2, msg);
+
+    [msg release];
+  }
+
+  {
+    TestHugeFieldNumberMaps *msg = [[TestHugeFieldNumberMaps alloc] init];
+    [msg.mapInt32Int32 setInt32:42 forKey:7];
+    [msg.mapStringInt32 setInt32:123 forKey:@"abc"];
+    [msg.mapInt32Enum setEnum:TestMapAllTypes_NestedEnum_Bar forKey:9];
+    [msg.mapBoolUint64 setUInt64:999ULL forKey:YES];
+    [msg.mapBoolInt32 setInt32:-5 forKey:NO];
+    [msg.mapBoolBool setBool:YES forKey:NO];
+    [msg.mapBoolFloat setFloat:1.5f forKey:YES];
+    [msg.mapBoolDouble setDouble:2.5 forKey:NO];
+    [msg.mapBoolString setObject:@"val" forKey:YES];
+    [msg.mapBoolEnum setEnum:TestMapAllTypes_NestedEnum_Baz forKey:YES];
+    [msg.mapInt32String setObject:@"obj" forKey:11];
+    msg.mapStringString[@"k"] = @"v";
+
+    NSData *data = [msg data];
+    XCTAssertNotNil(data);
+    XCTAssertEqual(data.length, [msg serializedSize]);
+
+    NSError *err = nil;
+    TestHugeFieldNumberMaps *msg2 = [TestHugeFieldNumberMaps parseFromData:data error:&err];
+    XCTAssertNotNil(msg2);
+    XCTAssertNil(err);
+    XCTAssertEqualObjects(msg2, msg);
+
+    [msg release];
+  }
 }
 
 @end
