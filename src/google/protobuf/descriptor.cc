@@ -6075,6 +6075,60 @@ bool IsNonMessageType(absl::string_view type) {
 }  // namespace
 
 
+namespace {
+
+// A non-empty inclusive range [start, end] (start <= end) and its proto index.
+struct IndexedRange {
+  int start;
+  int end;
+  int index;
+};
+
+void SortRanges(std::vector<IndexedRange>& ranges) {
+  absl::c_sort(ranges, [](const IndexedRange& lhs, const IndexedRange& rhs) {
+    return std::tie(lhs.start, lhs.index) < std::tie(rhs.start, rhs.index);
+  });
+}
+
+// Invokes `on_overlap(i, j)` (i < j) for overlapping pairs in sorted `ranges`
+// in a single linear pass (best-effort when multiple ranges overlap).
+void ForEachSelfOverlap(absl::Span<const IndexedRange> ranges,
+                        absl::FunctionRef<void(int, int)> on_overlap) {
+  if (ranges.empty()) return;
+  const IndexedRange* prev = &ranges[0];
+  for (size_t i = 1; i < ranges.size(); ++i) {
+    if (ranges[i].start <= prev->end) {
+      on_overlap(std::min(prev->index, ranges[i].index),
+                 std::max(prev->index, ranges[i].index));
+    }
+    if (ranges[i].end > prev->end) {
+      prev = &ranges[i];
+    }
+  }
+}
+
+// Invokes `on_overlap(lhs_index, rhs_index)` for overlapping pairs across
+// sorted `lhs` and `rhs` in a single linear pass (best-effort when either side
+// has self-overlapping ranges).
+void ForEachRangeOverlap(absl::Span<const IndexedRange> lhs,
+                         absl::Span<const IndexedRange> rhs,
+                         absl::FunctionRef<void(int, int)> on_overlap) {
+  size_t i = 0;
+  size_t j = 0;
+  while (i < lhs.size() && j < rhs.size()) {
+    if (lhs[i].start <= rhs[j].end && rhs[j].start <= lhs[i].end) {
+      on_overlap(lhs[i].index, rhs[j].index);
+    }
+    if (lhs[i].end <= rhs[j].end) {
+      ++i;
+    } else {
+      ++j;
+    }
+  }
+}
+
+}  // namespace
+
 void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
                                                const Descriptor* parent,
                                                Descriptor* result,
@@ -6146,22 +6200,27 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
 
   AddSymbol(result->full_name(), parent, result->name(), proto, Symbol(result));
 
+  std::vector<IndexedRange> reserved_ranges;
+  reserved_ranges.reserve(static_cast<size_t>(proto.reserved_range_size()));
   for (int i = 0; i < proto.reserved_range_size(); i++) {
-    const DescriptorProto_ReservedRange& range1 = proto.reserved_range(i);
-    for (int j = i + 1; j < proto.reserved_range_size(); j++) {
-      const DescriptorProto_ReservedRange& range2 = proto.reserved_range(j);
-      if (range1.end() > range2.start() && range2.end() > range1.start()) {
-        AddError(result->full_name(), proto.reserved_range(i),
-                 DescriptorPool::ErrorCollector::NUMBER, [&] {
-                   return absl::Substitute(
-                       "Reserved range $0 to $1 overlaps with "
-                       "already-defined range $2 to $3.",
-                       range2.start(), range2.end() - 1, range1.start(),
-                       range1.end() - 1);
-                 });
-      }
+    const DescriptorProto_ReservedRange& range = proto.reserved_range(i);
+    if (range.start() < range.end()) {
+      reserved_ranges.push_back({range.start(), range.end() - 1, i});
     }
   }
+  SortRanges(reserved_ranges);
+  ForEachSelfOverlap(reserved_ranges, [&](int i, int j) {
+    const DescriptorProto_ReservedRange& range1 = proto.reserved_range(i);
+    const DescriptorProto_ReservedRange& range2 = proto.reserved_range(j);
+    AddError(result->full_name(), proto.reserved_range(i),
+             DescriptorPool::ErrorCollector::NUMBER, [&] {
+               return absl::Substitute(
+                   "Reserved range $0 to $1 overlaps with "
+                   "already-defined range $2 to $3.",
+                   range2.start(), range2.end() - 1, range1.start(),
+                   range1.end() - 1);
+             });
+  });
 
   absl::flat_hash_set<absl::string_view> reserved_name_set;
   for (const std::string& name : proto.reserved_name()) {
@@ -6182,38 +6241,55 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
         });
   }
 
+  std::vector<IndexedRange> extension_ranges;
+  extension_ranges.reserve(
+      static_cast<size_t>(result->extension_range_count()));
+  for (int i = 0; i < result->extension_range_count(); i++) {
+    const Descriptor::ExtensionRange* range = result->extension_range(i);
+    if (range->start_number() < range->end_number()) {
+      extension_ranges.push_back(
+          {range->start_number(), range->end_number() - 1, i});
+    }
+  }
+  SortRanges(extension_ranges);
+
+  std::vector<IndexedRange> field_ranges;
+  if (!extension_ranges.empty() || !reserved_ranges.empty()) {
+    field_ranges.reserve(static_cast<size_t>(result->field_count()));
+    for (int i = 0; i < result->field_count(); i++) {
+      int number = result->field(i)->number();
+      field_ranges.push_back({number, number, i});
+    }
+    SortRanges(field_ranges);
+  }
+
   // Check that fields aren't using reserved names or numbers and that they
   // aren't using extension numbers.
+  ForEachRangeOverlap(field_ranges, extension_ranges, [&](int i, int j) {
+    const FieldDescriptor* field = result->field(i);
+    const Descriptor::ExtensionRange* range = result->extension_range(j);
+    message_hints_[result].RequestHintOnFieldNumbers(
+        proto.extension_range(j), DescriptorPool::ErrorCollector::NUMBER);
+    AddError(field->full_name(), proto.extension_range(j),
+             DescriptorPool::ErrorCollector::NUMBER, [&] {
+               return absl::Substitute(
+                   "Extension range $0 to $1 includes field \"$2\" ($3).",
+                   range->start_number(), range->end_number() - 1,
+                   field->name(), field->number());
+             });
+  });
+  ForEachRangeOverlap(field_ranges, reserved_ranges, [&](int i, int j) {
+    const FieldDescriptor* field = result->field(i);
+    message_hints_[result].RequestHintOnFieldNumbers(
+        proto.reserved_range(j), DescriptorPool::ErrorCollector::NUMBER);
+    AddError(field->full_name(), proto.reserved_range(j),
+             DescriptorPool::ErrorCollector::NUMBER, [&] {
+               return absl::Substitute("Field \"$0\" uses reserved number $1.",
+                                       field->name(), field->number());
+             });
+  });
   for (int i = 0; i < result->field_count(); i++) {
     const FieldDescriptor* field = result->field(i);
-    for (int j = 0; j < result->extension_range_count(); j++) {
-      const Descriptor::ExtensionRange* range = result->extension_range(j);
-      if (range->start_number() <= field->number() &&
-          field->number() < range->end_number()) {
-        message_hints_[result].RequestHintOnFieldNumbers(
-            proto.extension_range(j), DescriptorPool::ErrorCollector::NUMBER);
-        AddError(field->full_name(), proto.extension_range(j),
-                 DescriptorPool::ErrorCollector::NUMBER, [&] {
-                   return absl::Substitute(
-                       "Extension range $0 to $1 includes field \"$2\" ($3).",
-                       range->start_number(), range->end_number() - 1,
-                       field->name(), field->number());
-                 });
-      }
-    }
-    for (int j = 0; j < result->reserved_range_count(); j++) {
-      const Descriptor::ReservedRange* range = result->reserved_range(j);
-      if (range->start <= field->number() && field->number() < range->end) {
-        message_hints_[result].RequestHintOnFieldNumbers(
-            proto.reserved_range(j), DescriptorPool::ErrorCollector::NUMBER);
-        AddError(field->full_name(), proto.reserved_range(j),
-                 DescriptorPool::ErrorCollector::NUMBER, [&] {
-                   return absl::Substitute(
-                       "Field \"$0\" uses reserved number $1.", field->name(),
-                       field->number());
-                 });
-      }
-    }
     if (reserved_name_set.contains(field->name())) {
       AddError(field->full_name(), proto.field(i),
                DescriptorPool::ErrorCollector::NAME, [&] {
@@ -6225,37 +6301,30 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
 
   // Check that extension ranges don't overlap and don't include
   // reserved field numbers or names.
-  for (int i = 0; i < result->extension_range_count(); i++) {
+  ForEachRangeOverlap(extension_ranges, reserved_ranges, [&](int i, int j) {
     const Descriptor::ExtensionRange* range1 = result->extension_range(i);
-    for (int j = 0; j < result->reserved_range_count(); j++) {
-      const Descriptor::ReservedRange* range2 = result->reserved_range(j);
-      if (range1->end_number() > range2->start &&
-          range2->end > range1->start_number()) {
-        AddError(result->full_name(), proto.extension_range(i),
-                 DescriptorPool::ErrorCollector::NUMBER, [&] {
-                   return absl::Substitute(
-                       "Extension range $0 to $1 overlaps with "
-                       "reserved range $2 to $3.",
-                       range1->start_number(), range1->end_number() - 1,
-                       range2->start, range2->end - 1);
-                 });
-      }
-    }
-    for (int j = i + 1; j < result->extension_range_count(); j++) {
-      const Descriptor::ExtensionRange* range2 = result->extension_range(j);
-      if (range1->end_number() > range2->start_number() &&
-          range2->end_number() > range1->start_number()) {
-        AddError(result->full_name(), proto.extension_range(i),
-                 DescriptorPool::ErrorCollector::NUMBER, [&] {
-                   return absl::Substitute(
-                       "Extension range $0 to $1 overlaps with "
-                       "already-defined range $2 to $3.",
-                       range2->start_number(), range2->end_number() - 1,
-                       range1->start_number(), range1->end_number() - 1);
-                 });
-      }
-    }
-  }
+    const Descriptor::ReservedRange* range2 = result->reserved_range(j);
+    AddError(result->full_name(), proto.extension_range(i),
+             DescriptorPool::ErrorCollector::NUMBER, [&] {
+               return absl::Substitute(
+                   "Extension range $0 to $1 overlaps with "
+                   "reserved range $2 to $3.",
+                   range1->start_number(), range1->end_number() - 1,
+                   range2->start, range2->end - 1);
+             });
+  });
+  ForEachSelfOverlap(extension_ranges, [&](int i, int j) {
+    const Descriptor::ExtensionRange* range1 = result->extension_range(i);
+    const Descriptor::ExtensionRange* range2 = result->extension_range(j);
+    AddError(result->full_name(), proto.extension_range(i),
+             DescriptorPool::ErrorCollector::NUMBER, [&] {
+               return absl::Substitute(
+                   "Extension range $0 to $1 overlaps with "
+                   "already-defined range $2 to $3.",
+                   range2->start_number(), range2->end_number() - 1,
+                   range1->start_number(), range1->end_number() - 1);
+             });
+  });
 }
 
 void internal::DescriptorBuilder::CheckFieldJsonNameUniqueness(
@@ -6957,24 +7026,29 @@ void internal::DescriptorBuilder::BuildEnum(const EnumDescriptorProto& proto,
 
   AddSymbol(result->full_name(), parent, result->name(), proto, Symbol(result));
 
+  std::vector<IndexedRange> reserved_ranges;
+  reserved_ranges.reserve(static_cast<size_t>(proto.reserved_range_size()));
   for (int i = 0; i < proto.reserved_range_size(); i++) {
-    const EnumDescriptorProto_EnumReservedRange& range1 =
+    const EnumDescriptorProto_EnumReservedRange& range =
         proto.reserved_range(i);
-    for (int j = i + 1; j < proto.reserved_range_size(); j++) {
-      const EnumDescriptorProto_EnumReservedRange& range2 =
-          proto.reserved_range(j);
-      if (range1.end() >= range2.start() && range2.end() >= range1.start()) {
-        AddError(result->full_name(), proto.reserved_range(i),
-                 DescriptorPool::ErrorCollector::NUMBER, [&] {
-                   return absl::Substitute(
-                       "Reserved range $0 to $1 overlaps with "
-                       "already-defined range $2 to $3.",
-                       range2.start(), range2.end(), range1.start(),
-                       range1.end());
-                 });
-      }
+    if (range.start() <= range.end()) {
+      reserved_ranges.push_back({range.start(), range.end(), i});
     }
   }
+  SortRanges(reserved_ranges);
+  ForEachSelfOverlap(reserved_ranges, [&](int i, int j) {
+    const EnumDescriptorProto_EnumReservedRange& range1 =
+        proto.reserved_range(i);
+    const EnumDescriptorProto_EnumReservedRange& range2 =
+        proto.reserved_range(j);
+    AddError(result->full_name(), proto.reserved_range(i),
+             DescriptorPool::ErrorCollector::NUMBER, [&] {
+               return absl::Substitute(
+                   "Reserved range $0 to $1 overlaps with "
+                   "already-defined range $2 to $3.",
+                   range2.start(), range2.end(), range1.start(), range1.end());
+             });
+  });
 
   absl::flat_hash_set<absl::string_view> reserved_name_set;
   for (const std::string& name : proto.reserved_name()) {
@@ -6986,19 +7060,26 @@ void internal::DescriptorBuilder::BuildEnum(const EnumDescriptorProto& proto,
     }
   }
 
+  if (!reserved_ranges.empty()) {
+    std::vector<IndexedRange> value_ranges;
+    value_ranges.reserve(static_cast<size_t>(result->value_count()));
+    for (int i = 0; i < result->value_count(); i++) {
+      int number = result->value(i)->number();
+      value_ranges.push_back({number, number, i});
+    }
+    SortRanges(value_ranges);
+    ForEachRangeOverlap(value_ranges, reserved_ranges, [&](int i, int j) {
+      const EnumValueDescriptor* value = result->value(i);
+      AddError(value->full_name(), proto.reserved_range(j),
+               DescriptorPool::ErrorCollector::NUMBER, [&] {
+                 return absl::Substitute(
+                     "Enum value \"$0\" uses reserved number $1.",
+                     value->name(), value->number());
+               });
+    });
+  }
   for (int i = 0; i < result->value_count(); i++) {
     const EnumValueDescriptor* value = result->value(i);
-    for (int j = 0; j < result->reserved_range_count(); j++) {
-      const EnumDescriptor::ReservedRange* range = result->reserved_range(j);
-      if (range->start <= value->number() && value->number() <= range->end) {
-        AddError(value->full_name(), proto.reserved_range(j),
-                 DescriptorPool::ErrorCollector::NUMBER, [&] {
-                   return absl::Substitute(
-                       "Enum value \"$0\" uses reserved number $1.",
-                       value->name(), value->number());
-                 });
-      }
-    }
     if (reserved_name_set.contains(value->name())) {
       AddError(value->full_name(), proto.value(i),
                DescriptorPool::ErrorCollector::NAME, [&] {
