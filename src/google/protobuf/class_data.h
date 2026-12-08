@@ -23,6 +23,7 @@
 
 #include "absl/log/absl_check.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/port.h"
 
 // Must be included last.
@@ -103,7 +104,12 @@ class MessageCreator {
 
   Tag tag() const { return tag_; }
 
-  uint32_t allocation_size() const { return allocation_size_; }
+  uint32_t allocation_size() const {
+    // MessageLite contains a pointer member, so it must be at least
+    // alignof(void*)-aligned.
+    PROTOBUF_ASSUME(MemoryAlign::Of<void*>().IsAligned(allocation_size_));
+    return allocation_size_;
+  }
 
   uint8_t alignment() const { return alignment_; }
 

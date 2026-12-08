@@ -57,6 +57,9 @@
 #include "absl/log/absl_check.h"
 #include "absl/numeric/bits.h"
 
+// Must be included last:
+#include "google/protobuf/port_def.inc"
+
 namespace google {
 namespace protobuf {
 namespace internal {
@@ -80,7 +83,9 @@ struct MemoryAlignImpl {
         << "Alignment not a power of 2: " << align();
   }
 
-  constexpr bool IsAligned(size_t n) const { return (n & (align() - 1)) == 0U; }
+  PROTOBUF_PURE_FUNCTION constexpr bool IsAligned(size_t n) const {
+    return (n & (align() - 1)) == 0U;
+  }
 
   template <typename T>
   bool IsAligned(T* ptr) const {
@@ -133,7 +138,7 @@ struct MemoryAlign : MemoryAlignImpl<size_t> {
   constexpr explicit MemoryAlign(size_t align) : MemoryAlignImpl{align} {}
 
   template <typename T>
-  static constexpr MemoryAlign Of() {
+  PROTOBUF_PURE_FUNCTION static constexpr MemoryAlign Of() {
     return MemoryAlign{alignof(T)};
   }
 };
@@ -169,5 +174,7 @@ inline T* MemoryAlignImpl<AlignT>::CeilDefaultAligned(T* ptr) const {
 }  // namespace internal
 }  // namespace protobuf
 }  // namespace google
+
+#include "google/protobuf/port_undef.inc"
 
 #endif  // GOOGLE_PROTOBUF_MEMORY_ALIGN_H__

@@ -233,6 +233,15 @@
 #define PROTOBUF_TAILCALL false
 #endif
 
+#ifdef PROTOBUF_PURE_FUNCTION
+#error PROTOBUF_PURE_FUNCTION was previously defined
+#endif
+#if ABSL_HAVE_ATTRIBUTE(pure)
+#define PROTOBUF_PURE_FUNCTION __attribute__((pure))
+#else
+#define PROTOBUF_PURE_FUNCTION
+#endif
+
 // On windows, you need to hint to the compiler that you want to do empty base
 // class optimization with multiple inheritance.
 #ifdef _MSC_VER
