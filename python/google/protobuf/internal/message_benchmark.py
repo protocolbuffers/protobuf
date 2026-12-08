@@ -300,6 +300,18 @@ def bench_assign_bytes_with_conversion(state: google_benchmark.State):
     msg.optional_bytes = memoryview(arr)
 
 
+@benchmark
+def bench_assign_bool(state: google_benchmark.State):
+  arr = make_array(state.range(0)).view(dtype=bool)
+  msg = unittest_pb2.TestAllTypes()
+
+  while state:
+    state.pause_timing()
+    msg.Clear()
+    state.resume_timing()
+    msg.repeated_bool[:] = arr
+
+
 if __name__ == '__main__':
   if any(arg.startswith('--benchmark_filter') for arg in sys.argv):
     google_benchmark.main()

@@ -118,7 +118,10 @@ namespace {
 
 template <typename Dest, typename Source>
 bool SafeCast(Source source, Dest* dest) {
-  if constexpr (std::is_same_v<Dest, Bool>) {
+  if constexpr (std::is_same_v<Source, std::byte>) {
+    *dest = static_cast<Dest>(source != std::byte{0});
+    return true;
+  } else if constexpr (std::is_same_v<Dest, Bool>) {
     *dest = Dest(source != 0);
     return true;
   } else if constexpr (std::is_same_v<Source, Bool>) {
@@ -255,7 +258,7 @@ std::optional<SourceSpan<T>> TryBorrowRepeatedFieldSpan(
           is_self_assign);
     }
   }
-  if constexpr (std::is_integral_v<T>) {
+  if constexpr (std::is_integral_v<T> || std::is_same_v<T, Bool>) {
     switch (field->cpp_type()) {
       case FieldDescriptor::CPPTYPE_INT32:
         return SourceSpan<T>(
@@ -338,12 +341,14 @@ std::optional<SourceSpan<T>> TrySourceSpanFromBuffer(const Py_buffer& view) {
   // Only support integral-integral and float-float conversions.
   // The fall-back path below supports integral-float conversions.
   // It is an error to cast from float to integral.
-  if constexpr (std::is_integral_v<T>) {
+  if constexpr (std::is_integral_v<T> || std::is_same_v<T, Bool>) {
     switch (view.itemsize) {
       case 1:
         if (fmt == '?') {
+          // Read via std::byte* (allowed by [basic.lval]) to avoid
+          // strict-aliasing and invalid-bool UB on non-0/1 bytes.
           return SourceSpan<T>(absl::MakeConstSpan(
-              reinterpret_cast<const Bool*>(view.buf), size));
+              reinterpret_cast<const std::byte*>(view.buf), size));
         } else if (fmt == 'B') {
           return SourceSpan<T>(absl::MakeConstSpan(
               reinterpret_cast<const uint8_t*>(view.buf), size));
