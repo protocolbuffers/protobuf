@@ -7,6 +7,7 @@
 
 #include "google/protobuf/compiler/java/generator.h"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -1198,6 +1199,55 @@ TEST_F(JavaGeneratorTest, RepeatedStringBytesAccessorPhrasing) {
       "        com.google.protobuf.ByteString value)"));
 }
 
+TEST_F(JavaGeneratorTest,
+       NegativeZeroDefaultPreservedInBuildersLiteAndMutable) {
+  constexpr absl::string_view kProto =
+      "syntax = \"proto2\";\n"
+      "package com.google.protos;\n"
+      "option java_multiple_files = true;\n"
+      "message NegZeroMsg {\n"
+      "  optional float pos_f = 1 [default = 0.0];\n"
+      "  optional float neg_f = 2 [default = -0.0];\n"
+      "  optional double pos_d = 3 [default = 0.0];\n"
+      "  optional double neg_d = 4 [default = -0.0];\n"
+      "}\n";
+  CreateTempFile("neg_zero.proto", kProto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "neg_zero.proto");
+  ExpectNoErrors();
+  std::string full_text =
+      FileContents(PACKAGE_PREFIX "com/google/protos/NegZeroMsg.java");
+  size_t builder_pos = full_text.find("public static final class Builder");
+  ASSERT_NE(builder_pos, std::string::npos);
+  std::string full_builder = full_text.substr(builder_pos);
+  EXPECT_NE(full_builder.find("private float negF_ = -0F;"), std::string::npos);
+  EXPECT_NE(full_builder.find("private double negD_ = -0D;"),
+            std::string::npos);
+  EXPECT_NE(full_builder.find("private float posF_"), std::string::npos);
+  EXPECT_NE(full_builder.find("private double posD_"), std::string::npos);
+  EXPECT_EQ(full_builder.find("private float posF_ ="), std::string::npos);
+  EXPECT_EQ(full_builder.find("private double posD_ ="), std::string::npos);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=lite:$tmpdir "
+      "neg_zero.proto");
+  ExpectNoErrors();
+  std::string lite_text =
+      FileContents(PACKAGE_PREFIX "com/google/protos/NegZeroMsg.java");
+  size_t lite_ctor_pos = lite_text.find("private NegZeroMsg() {");
+  ASSERT_NE(lite_ctor_pos, std::string::npos);
+  size_t lite_ctor_end = lite_text.find('}', lite_ctor_pos);
+  ASSERT_NE(lite_ctor_end, std::string::npos);
+  std::string lite_ctor =
+      lite_text.substr(lite_ctor_pos, lite_ctor_end - lite_ctor_pos);
+  EXPECT_NE(lite_ctor.find("negF_ = -0F;"), std::string::npos);
+  EXPECT_NE(lite_ctor.find("negD_ = -0D;"), std::string::npos);
+  EXPECT_EQ(lite_ctor.find("posF_ ="), std::string::npos);
+  EXPECT_EQ(lite_ctor.find("posD_ ="), std::string::npos);
+
+}
 }  // namespace
 }  // namespace java
 }  // namespace compiler
