@@ -83,3 +83,15 @@ Required.*.JsonInput.TimestampJsonInputOffsetBoundaryOverflow                   
 Required.*.JsonInput.TimestampJsonInputOffsetBoundaryUnderflow                                        # Should have failed to parse, but didn't.
 Required.*.JsonInput.TimestampJsonInputSecondTooLarge                                                 # Should have failed to parse, but didn't.
 Required.*.JsonInput.TimestampJsonInputYearTooShort                                                   # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumFieldTooLarge                                                                # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumFieldTooLargeIgnoreUnknown                                                   # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumFieldTooSmall                                                                # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumFieldTooSmallIgnoreUnknown                                                   # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumMapFieldTooLarge                                                             # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumMapFieldTooLargeIgnoreUnknown                                                # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumMapFieldTooSmall                                                             # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumMapFieldTooSmallIgnoreUnknown                                                # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumRepeatedFieldTooLarge                                                        # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumRepeatedFieldTooLargeIgnoreUnknown                                           # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumRepeatedFieldTooSmall                                                        # Should have failed to parse, but didn't.
+Required.*.JsonInput.EnumRepeatedFieldTooSmallIgnoreUnknown                                           # Should have failed to parse, but didn't.

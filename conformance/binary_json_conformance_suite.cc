@@ -966,13 +966,13 @@ void BinaryAndJsonConformanceSuite::RunValidJsonTestWithMessage(
 template <typename MessageType>
 void BinaryAndJsonConformanceSuite::ExpectParseFailureForJson(
     const std::string& test_name, ConformanceLevel level,
-    const std::string& input_json) {
+    const std::string& input_json, ::conformance::TestCategory test_category) {
   MessageType prototype;
   // We don't expect output, but if the program erroneously accepts the JSON
   // we let it send its response as this.  We must not leave it unspecified.
-  ConformanceRequestSetting setting(
-      level, ::conformance::JSON, ::conformance::JSON, ::conformance::JSON_TEST,
-      prototype, test_name, input_json);
+  ConformanceRequestSetting setting(level, ::conformance::JSON,
+                                    ::conformance::JSON, test_category,
+                                    prototype, test_name, input_json);
   const ConformanceRequest& request = setting.GetRequest();
   ConformanceResponse response;
   std::string effective_test_name =
@@ -1273,6 +1273,16 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::ExpectParseFailureForJson(
     const std::string& test_name, ConformanceLevel level,
     const std::string& input_json) {
   suite_.ExpectParseFailureForJson<MessageType>(test_name, level, input_json);
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuiteImpl<MessageType>::
+    ExpectParseFailureForJsonIgnoreUnknown(const std::string& test_name,
+                                           ConformanceLevel level,
+                                           const std::string& input_json) {
+  suite_.ExpectParseFailureForJson<MessageType>(
+      test_name, level, input_json,
+      ::conformance::JSON_IGNORE_UNKNOWN_PARSING_TEST);
 }
 
 template <typename MessageType>
@@ -2765,6 +2775,7 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTests() {
   }
 
   RunJsonTestsForUnknownEnumStringValues();
+  RunJsonTestsForOutOfRangeEnumValues();
 
   RunValidJsonIgnoreUnknownTest("IgnoreUnknownJsonNumber", REQUIRED,
                                 R"({"unknown": 1})", "");
@@ -2890,6 +2901,36 @@ void BinaryAndJsonConformanceSuiteImpl<
       value: FOO
     }
   )");
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuiteImpl<
+    MessageType>::RunJsonTestsForOutOfRangeEnumValues() {
+  // Enum numeric values must fit in signed 32-bit integer range even when
+  // ignoring unknown fields.
+  struct FieldTemplate {
+    absl::string_view name_prefix;
+    absl::string_view json_template;
+  };
+  const std::vector<FieldTemplate> field_templates = {
+      {"EnumField", R"({"optionalNestedEnum": $0})"},
+      {"EnumRepeatedField", R"({"repeatedNestedEnum": [$0]})"},
+      {"EnumMapField", R"({"mapStringNestedEnum": {"key": $0}})"},
+  };
+  const std::vector<std::pair<absl::string_view, absl::string_view>> bounds = {
+      {"TooLarge", "2147483648"},
+      {"TooSmall", "-2147483649"},
+  };
+  for (const FieldTemplate& field : field_templates) {
+    for (const auto& [bound_name, value] : bounds) {
+      std::string input_json = absl::Substitute(field.json_template, value);
+      ExpectParseFailureForJson(absl::StrCat(field.name_prefix, bound_name),
+                                REQUIRED, input_json);
+      ExpectParseFailureForJsonIgnoreUnknown(
+          absl::StrCat(field.name_prefix, bound_name, "IgnoreUnknown"),
+          REQUIRED, input_json);
+    }
+  }
 }
 
 template <typename MessageType>
