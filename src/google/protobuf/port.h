@@ -1079,8 +1079,8 @@ static_assert(PROTOBUF_MSC_VER_MIN(1910),
 #endif
 static_assert(PROTOBUF_CPLUSPLUS_MIN(201703L),
               "Protobuf only supports C++17 and newer.");
-static_assert(PROTOBUF_ABSL_MIN(20230125, 3),
-              "Protobuf only supports Abseil version 20230125.3 and newer.");
+static_assert(PROTOBUF_ABSL_MIN(20250814, 0),
+              "Protobuf only supports Abseil version 20250814.0 and newer.");
 
 }  // namespace internal
 }  // namespace protobuf
