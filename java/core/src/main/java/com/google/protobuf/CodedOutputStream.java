@@ -1287,17 +1287,18 @@ public abstract class CodedOutputStream extends ByteOutput {
 
     @Override
     public final void writeFixed32NoTag(int value) throws IOException {
-      int position = this.position; // Perf: hoist field to register to avoid load/stores.
-      try {
-        buffer[position] = (byte) value;
-        buffer[position + 1] = (byte) (value >> 8);
-        buffer[position + 2] = (byte) (value >> 16);
-        buffer[position + 3] = (byte) (value >> 24);
-      } catch (IndexOutOfBoundsException e) {
-        throw new OutOfSpaceException(position, limit, FIXED32_SIZE, e);
+      int pos = this.position;
+      byte[] buf = this.buffer;
+      // Relies on position >= 0; checking pos + size - 1 lets C2 coalesce stores (MergeStores).
+      int end = pos + FIXED32_SIZE - 1;
+      if (end < 0 || end >= buf.length) {
+        throw outOfSpace(pos, FIXED32_SIZE);
       }
-      // Only update position if we stayed within the array bounds.
-      this.position = position + FIXED32_SIZE;
+      buf[pos] = (byte) value;
+      buf[pos + 1] = (byte) (value >> 8);
+      buf[pos + 2] = (byte) (value >> 16);
+      buf[pos + 3] = (byte) (value >> 24);
+      this.position = pos + FIXED32_SIZE;
     }
 
     @Override
@@ -1376,21 +1377,22 @@ public abstract class CodedOutputStream extends ByteOutput {
 
     @Override
     public final void writeFixed64NoTag(long value) throws IOException {
-      int position = this.position; // Perf: hoist field to register to avoid load/stores.
-      try {
-        buffer[position] = (byte) value;
-        buffer[position + 1] = (byte) (value >> 8);
-        buffer[position + 2] = (byte) (value >> 16);
-        buffer[position + 3] = (byte) (value >> 24);
-        buffer[position + 4] = (byte) (value >> 32);
-        buffer[position + 5] = (byte) (value >> 40);
-        buffer[position + 6] = (byte) (value >> 48);
-        buffer[position + 7] = (byte) (value >> 56);
-      } catch (IndexOutOfBoundsException e) {
-        throw new OutOfSpaceException(position, limit, FIXED64_SIZE, e);
+      int pos = this.position;
+      byte[] buf = this.buffer;
+      // Relies on position >= 0; checking pos + size - 1 lets C2 coalesce stores (MergeStores).
+      int end = pos + FIXED64_SIZE - 1;
+      if (end < 0 || end >= buf.length) {
+        throw outOfSpace(pos, FIXED64_SIZE);
       }
-      // Only update position if we stayed within the array bounds.
-      this.position = position + FIXED64_SIZE;
+      buf[pos] = (byte) value;
+      buf[pos + 1] = (byte) (value >> 8);
+      buf[pos + 2] = (byte) (value >> 16);
+      buf[pos + 3] = (byte) (value >> 24);
+      buf[pos + 4] = (byte) (value >> 32);
+      buf[pos + 5] = (byte) (value >> 40);
+      buf[pos + 6] = (byte) (value >> 48);
+      buf[pos + 7] = (byte) (value >> 56);
+      this.position = pos + FIXED64_SIZE;
     }
 
     @Override
@@ -1473,6 +1475,10 @@ public abstract class CodedOutputStream extends ByteOutput {
     @Override
     public final int getTotalBytesWritten() {
       return position - offset;
+    }
+
+    private OutOfSpaceException outOfSpace(int position, int length) {
+      return new OutOfSpaceException(position, limit, length);
     }
   }
 

@@ -1258,4 +1258,167 @@ public class CodedOutputStreamTest {
     assertThat(input.readString()).isEqualTo(new String(expectedUtf8, StandardCharsets.UTF_8));
     assertThat(input.isAtEnd()).isTrue();
   }
+
+  @Test
+  public void testWriteFixed32NoTag_overflowLeavesBufferUnmodified() throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.ARRAY);
+
+    byte sentinel = (byte) 0x5A;
+    for (int rem = 0; rem < 4; rem++) {
+      byte[] buf = new byte[4 + rem];
+      Arrays.fill(buf, sentinel);
+      CodedOutputStream out = CodedOutputStream.newInstance(buf, 3, rem + 1);
+      out.write((byte) 0x11);
+      OutOfSpaceException e =
+          assertThrows(OutOfSpaceException.class, () -> out.writeFixed32NoTag(0x12345678));
+      assertThat(e).hasMessageThat().contains("Pos: 4, limit: " + (4 + rem) + ", len: 4");
+      assertThat(e).hasCauseThat().isNull();
+      assertThat(out.spaceLeft()).isEqualTo(rem);
+      assertThat(out.getTotalBytesWritten()).isEqualTo(1);
+      assertBufferSliceHasSentinel(buf, sentinel, 0, 3);
+      assertThat(buf[3]).isEqualTo((byte) 0x11);
+      assertBufferSliceHasSentinel(buf, sentinel, 4, buf.length);
+    }
+  }
+
+  @Test
+  public void testWriteFixed64NoTag_overflowLeavesBufferUnmodified() throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.ARRAY);
+
+    byte sentinel = (byte) 0x5A;
+    for (int rem = 0; rem < 8; rem++) {
+      byte[] buf = new byte[4 + rem];
+      Arrays.fill(buf, sentinel);
+      CodedOutputStream out = CodedOutputStream.newInstance(buf, 3, rem + 1);
+      out.write((byte) 0x22);
+      OutOfSpaceException e =
+          assertThrows(
+              OutOfSpaceException.class, () -> out.writeFixed64NoTag(0x0123456789ABCDEFL));
+      assertThat(e).hasMessageThat().contains("Pos: 4, limit: " + (4 + rem) + ", len: 8");
+      assertThat(e).hasCauseThat().isNull();
+      assertThat(out.spaceLeft()).isEqualTo(rem);
+      assertThat(out.getTotalBytesWritten()).isEqualTo(1);
+      assertBufferSliceHasSentinel(buf, sentinel, 0, 3);
+      assertThat(buf[3]).isEqualTo((byte) 0x22);
+      assertBufferSliceHasSentinel(buf, sentinel, 4, buf.length);
+    }
+  }
+
+  @Test
+  public void testWriteFixed32NoTag_nonZeroOffsetSliceExactFit() throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.ARRAY);
+
+    byte sentinel = (byte) 0x5A;
+    byte[] slice = new byte[12];
+    Arrays.fill(slice, sentinel);
+    CodedOutputStream out = CodedOutputStream.newInstance(slice, 3, 5);
+    out.write((byte) 0x33);
+    out.writeFixed32NoTag(0x12345678);
+    assertThat(out.spaceLeft()).isEqualTo(0);
+    assertThat(out.getTotalBytesWritten()).isEqualTo(5);
+    assertThat(CodedInputStream.newInstance(slice, 4, 4).readFixed32()).isEqualTo(0x12345678);
+    assertBufferSliceHasSentinel(slice, sentinel, 0, 3);
+    assertBufferSliceHasSentinel(slice, sentinel, 8, slice.length);
+  }
+
+  @Test
+  public void testWriteFixed64NoTag_nonZeroOffsetSliceExactFit() throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.ARRAY);
+
+    byte sentinel = (byte) 0x5A;
+    byte[] slice = new byte[16];
+    Arrays.fill(slice, sentinel);
+    CodedOutputStream out = CodedOutputStream.newInstance(slice, 3, 9);
+    out.write((byte) 0x44);
+    out.writeFixed64NoTag(0x0123456789ABCDEFL);
+    assertThat(out.spaceLeft()).isEqualTo(0);
+    assertThat(out.getTotalBytesWritten()).isEqualTo(9);
+    assertThat(CodedInputStream.newInstance(slice, 4, 8).readFixed64())
+        .isEqualTo(0x0123456789ABCDEFL);
+    assertBufferSliceHasSentinel(slice, sentinel, 0, 3);
+    assertBufferSliceHasSentinel(slice, sentinel, 12, slice.length);
+  }
+
+  @Test
+  public void testWriteFixed32AndFixed64NoTag_subSliceReportsLogicalLimitOnBackingOverflow()
+      throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.ARRAY);
+
+    byte sentinel = (byte) 0x5A;
+    byte[] backing = new byte[14];
+    Arrays.fill(backing, sentinel);
+    // Flat-array streams permit writes past logical limit up to backing.length per spaceLeft().
+    CodedOutputStream sub = CodedOutputStream.newInstance(backing, 2, 4);
+    sub.writeFixed32NoTag(0x11223344);
+    assertThat(sub.spaceLeft()).isEqualTo(0);
+    sub.writeFixed64NoTag(0x0102030405060708L);
+    assertThat(sub.spaceLeft()).isEqualTo(-8);
+    // Pos is now 14 (backing.length) while the logical slice limit remains 6.
+    OutOfSpaceException e32 =
+        assertThrows(OutOfSpaceException.class, () -> sub.writeFixed32NoTag(0x55667788));
+    assertThat(e32).hasMessageThat().contains("Pos: 14, limit: 6, len: 4");
+    assertThat(e32).hasCauseThat().isNull();
+    OutOfSpaceException e64 =
+        assertThrows(OutOfSpaceException.class, () -> sub.writeFixed64NoTag(0x0102030405060708L));
+    assertThat(e64).hasMessageThat().contains("Pos: 14, limit: 6, len: 8");
+    assertThat(e64).hasCauseThat().isNull();
+    assertBufferSliceHasSentinel(backing, sentinel, 0, 2);
+  }
+
+  @Test
+  public void testWriteFixed32NoTag_slicedHeapByteBufferOverflowLeavesBufferUnmodified()
+      throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.ARRAY);
+
+    byte sentinel = (byte) 0x5A;
+    for (int rem = 0; rem < 4; rem++) {
+      byte[] backing = new byte[4 + rem];
+      Arrays.fill(backing, sentinel);
+      ByteBuffer sliced = ByteBuffer.wrap(backing, 3, rem + 1).slice();
+      CodedOutputStream out = CodedOutputStream.newInstance(sliced);
+      out.write((byte) 0x11);
+      out.flush();
+      assertThat(sliced.position()).isEqualTo(1);
+      OutOfSpaceException e =
+          assertThrows(OutOfSpaceException.class, () -> out.writeFixed32NoTag(0x12345678));
+      assertThat(e).hasMessageThat().contains("Pos: 4, limit: " + (4 + rem) + ", len: 4");
+      assertThat(e).hasCauseThat().isNull();
+      assertThat(sliced.position()).isEqualTo(1);
+      assertBufferSliceHasSentinel(backing, sentinel, 0, 3);
+      assertThat(backing[3]).isEqualTo((byte) 0x11);
+      assertBufferSliceHasSentinel(backing, sentinel, 4, backing.length);
+    }
+  }
+
+  @Test
+  public void testWriteFixed64NoTag_slicedHeapByteBufferOverflowLeavesBufferUnmodified()
+      throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.ARRAY);
+
+    byte sentinel = (byte) 0x5A;
+    for (int rem = 0; rem < 8; rem++) {
+      byte[] backing = new byte[4 + rem];
+      Arrays.fill(backing, sentinel);
+      ByteBuffer sliced = ByteBuffer.wrap(backing, 3, rem + 1).slice();
+      CodedOutputStream out = CodedOutputStream.newInstance(sliced);
+      out.write((byte) 0x22);
+      out.flush();
+      assertThat(sliced.position()).isEqualTo(1);
+      OutOfSpaceException e =
+          assertThrows(
+              OutOfSpaceException.class, () -> out.writeFixed64NoTag(0x0123456789ABCDEFL));
+      assertThat(e).hasMessageThat().contains("Pos: 4, limit: " + (4 + rem) + ", len: 8");
+      assertThat(e).hasCauseThat().isNull();
+      assertThat(sliced.position()).isEqualTo(1);
+      assertBufferSliceHasSentinel(backing, sentinel, 0, 3);
+      assertThat(backing[3]).isEqualTo((byte) 0x22);
+      assertBufferSliceHasSentinel(backing, sentinel, 4, backing.length);
+    }
+  }
+
+  private static void assertBufferSliceHasSentinel(byte[] buf, byte sentinel, int from, int to) {
+    for (int i = from; i < to; i++) {
+      assertThat(buf[i]).isEqualTo(sentinel);
+    }
+  }
 }
