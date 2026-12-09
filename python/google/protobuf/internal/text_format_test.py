@@ -2141,6 +2141,95 @@ class Proto2Tests(TextFormatBase):
     ):
       text_format.Parse(text, message, allow_unknown_extension=True)
 
+  # Reproduction of https://github.com/protocolbuffers/protobuf/issues/31872.
+  def testParseNumericUnknownExtensionWithAllowUnknownExtension(self):
+    message = unittest_pb2.TestFieldOrderings()
+    # Field 99 is inside TestFieldOrderings's declared extension range (12..100)
+    # with no extension defined at 99.
+    self.assertTrue(message.DESCRIPTOR.is_extendable)
+    with self.assertRaises(KeyError):
+      message.DESCRIPTOR.file.pool.FindExtensionByNumber(message.DESCRIPTOR, 99)
+
+    text_format.Parse(
+        '99: 7',
+        message,
+        allow_field_number=True,
+        allow_unknown_extension=True,
+    )
+    self.assertEqual(message.ByteSize(), 0)
+
+  # Contrast cases from https://github.com/protocolbuffers/protobuf/issues/31872.
+  def testParseNumericUnknownExtensionContrasts(self):
+    # Same input + allow_unknown_field instead: parses and drops the field.
+    message = unittest_pb2.TestFieldOrderings()
+    text_format.Parse(
+        '99: 7',
+        message,
+        allow_field_number=True,
+        allow_unknown_field=True,
+    )
+    self.assertEqual(message.ByteSize(), 0)
+
+    # Bracket form parses with allow_unknown_extension alone.
+    message = unittest_pb2.TestFieldOrderings()
+    text_format.Parse(
+        '[unknown.extension]: 7',
+        message,
+        allow_unknown_extension=True,
+    )
+    self.assertEqual(message.ByteSize(), 0)
+
+    # Bracket form fails with allow_field_number alone (contrary to the typo in
+    # issue #31872).
+    message = unittest_pb2.TestFieldOrderings()
+    with self.assertRaisesRegex(
+        text_format.ParseError,
+        r'Extension "unknown\.extension" not registered\.',
+    ):
+      text_format.Parse(
+          '[unknown.extension]: 7',
+          message,
+          allow_field_number=True,
+      )
+
+    # Unlike C++, Python's allow_unknown_field alone also does not rescue
+    # bracketed unknown extensions.
+    message = unittest_pb2.TestFieldOrderings()
+    with self.assertRaisesRegex(
+        text_format.ParseError,
+        r'Extension "unknown\.extension" not registered\.',
+    ):
+      text_format.Parse(
+          '[unknown.extension]: 7',
+          message,
+          allow_unknown_field=True,
+      )
+
+    # Defined extension by number (my_extension_int = 5) parses with both flags.
+    message = unittest_pb2.TestFieldOrderings()
+    text_format.Parse(
+        '5: 7',
+        message,
+        allow_field_number=True,
+        allow_unknown_extension=True,
+    )
+    self.assertEqual(message.Extensions[unittest_pb2.my_extension_int], 7)
+
+    # Plain unknown number outside any extension range (999) fails even with
+    # allow_field_number + allow_unknown_extension.
+    message = unittest_pb2.TestFieldOrderings()
+    with self.assertRaisesRegex(
+        text_format.ParseError,
+        r'1:1 : Message type "proto2_unittest\.TestFieldOrderings" has no '
+        r'field named "999"\.',
+    ):
+      text_format.Parse(
+          '999: 7',
+          message,
+          allow_field_number=True,
+          allow_unknown_extension=True,
+      )
+
   def testParseBadIdentifier(self):
     message = unittest_pb2.TestAllTypes()
     text = 'optional_nested_message { "bb": 1 }'
