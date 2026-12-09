@@ -633,8 +633,20 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
     ExpectParseFailure(absl::StrCat("StringLiteralIncludesLF", field_type),
                        REQUIRED,
                        absl::StrCat(field_name, ": 'first line\nsecond line'"));
-    // Unicode escapes don't include code points that lie beyond the planes
-    // (> 0x10ffff).
+    // Unicode escapes require 4 hex digits for \u and 8 hex digits for \U,
+    // and don't include code points that lie beyond the planes (> 0x10ffff).
+    ExpectParseFailure(
+        absl::StrCat("StringLiteralShortUnicodeEscapeTooShort", field_type),
+        REQUIRED, absl::StrCat(field_name, ": '\\u12'"));
+    ExpectParseFailure(
+        absl::StrCat("StringLiteralShortUnicodeEscapeInvalidHex", field_type),
+        REQUIRED, absl::StrCat(field_name, ": '\\u123g'"));
+    ExpectParseFailure(
+        absl::StrCat("StringLiteralLongUnicodeEscapeTooShort", field_type),
+        REQUIRED, absl::StrCat(field_name, ": '\\U0000123'"));
+    ExpectParseFailure(
+        absl::StrCat("StringLiteralLongUnicodeEscapeInvalidHex", field_type),
+        REQUIRED, absl::StrCat(field_name, ": '\\U0000123g'"));
     ExpectParseFailure(
         absl::StrCat("StringLiteralLongUnicodeEscapeTooLarge", field_type),
         REQUIRED, absl::StrCat(field_name, ": '\\U00110000'"));
@@ -661,7 +673,7 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
         RECOMMENDED, absl::StrCat(field_name, ": '\\U0000dc00'"));
     ExpectParseFailure(
         absl::StrCat("StringLiteralLongUnicodeEscapeSurrogatePair", field_type),
-        RECOMMENDED, absl::StrCat(field_name, ": '\\U0000d801\\U00000dc37'"));
+        RECOMMENDED, absl::StrCat(field_name, ": '\\U0000d801\\U0000dc37'"));
     ExpectParseFailure(
         absl::StrCat("StringLiteralUnicodeEscapeSurrogatePairLongShort",
                      field_type),
