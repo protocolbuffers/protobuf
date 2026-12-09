@@ -83,8 +83,8 @@ public class MemoizingExtensionRegistryTest {
   @Test
   public void testFindImmutableExtensionByNumberReturningNull() {
     when(delegate.findImmutableExtensionByNumber(descriptor, 1)).thenReturn(null);
-    assertThat(registry.findImmutableExtensionByNumber(descriptor, 1)).isEqualTo(null);
-    assertThat(registry.findImmutableExtensionByNumber(descriptor, 1)).isEqualTo(null);
+    assertThat(registry.findImmutableExtensionByNumber(descriptor, 1)).isNull();
+    assertThat(registry.findImmutableExtensionByNumber(descriptor, 1)).isNull();
     verify(delegate, times(1)).findImmutableExtensionByNumber(descriptor, 1);
   }
 
@@ -99,8 +99,8 @@ public class MemoizingExtensionRegistryTest {
   @Test
   public void testFindMutableExtensionByNumberReturningNull() {
     when(delegate.findMutableExtensionByNumber(descriptor, 1)).thenReturn(null);
-    assertThat(registry.findMutableExtensionByNumber(descriptor, 1)).isEqualTo(null);
-    assertThat(registry.findMutableExtensionByNumber(descriptor, 1)).isEqualTo(null);
+    assertThat(registry.findMutableExtensionByNumber(descriptor, 1)).isNull();
+    assertThat(registry.findMutableExtensionByNumber(descriptor, 1)).isNull();
     verify(delegate, times(1)).findMutableExtensionByNumber(descriptor, 1);
   }
 

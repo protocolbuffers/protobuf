@@ -309,7 +309,7 @@ public class LiteralByteStringTest {
     for (ByteBuffer byteBuffer : byteBuffers) {
       int thisLength = byteBuffer.remaining();
       assertThat(byteBuffer.isReadOnly()).isTrue();
-      assertThat(bytesSeen + thisLength <= referenceBytes.length).isTrue();
+      assertThat(bytesSeen + thisLength).isAtMost(referenceBytes.length);
       byteBuffer.get(roundTripBytes, bytesSeen, thisLength);
       bytesSeen += thisLength;
     }
@@ -457,7 +457,7 @@ public class LiteralByteStringTest {
   public void testCharsetToString() {
     String testString = "I love unicode \u1234\u5678 characters";
     ByteString unicode = ByteString.wrap(testString.getBytes(StandardCharsets.UTF_8));
-    String roundTripString = unicode.toString(StandardCharsets.UTF_8);
+    String roundTripString = unicode.toStringUtf8();
     assertWithMessage("%s unicode must match", classUnderTest)
         .that(testString)
         .isEqualTo(roundTripString);
@@ -466,8 +466,8 @@ public class LiteralByteStringTest {
   @Test
   public void testToString_returnsCanonicalEmptyString() {
     assertWithMessage("%s must be the same string references", classUnderTest)
-        .that(ByteString.EMPTY.toString(StandardCharsets.UTF_8))
-        .isSameInstanceAs(ByteString.wrap(new byte[] {}).toString(StandardCharsets.UTF_8));
+        .that(ByteString.EMPTY.toStringUtf8())
+        .isSameInstanceAs(ByteString.wrap(new byte[] {}).toStringUtf8());
   }
 
   @Test
@@ -490,9 +490,7 @@ public class LiteralByteStringTest {
   @Test
   @SuppressWarnings("SelfEquals")
   public void testEquals() {
-    assertWithMessage("%s must not equal null", classUnderTest)
-        .that(stringUnderTest)
-        .isNotEqualTo(null);
+    assertWithMessage("%s must not equal null", classUnderTest).that(stringUnderTest).isNotNull();
     assertWithMessage("%s must equal self", classUnderTest)
         .that(stringUnderTest.equals(stringUnderTest))
         .isTrue();
