@@ -7,9 +7,10 @@
 
 #include "editions/edition_defaults_test_utils.h"
 
+#include <optional>
+
 #include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>
-#include "absl/types/optional.h"
 #include "google/protobuf/test_textproto.h"
 #include "google/protobuf/unittest_features.pb.h"
 
@@ -64,13 +65,13 @@ TEST(TestUtilsTest, FindEditionDefaultNull) {
   )pb");
 
   EXPECT_EQ(FindEditionDefault(defaults, EDITION_99999_TEST_ONLY),
-            absl::nullopt);
+            std::nullopt);
 }
 
 TEST(TestUtilsTest, FindEditionDefaultEmptyDefaults) {
   FeatureSetDefaults defaults = ParseTextOrDie(R"pb()pb");
 
-  EXPECT_EQ(FindEditionDefault(defaults, EDITION_2023), absl::nullopt);
+  EXPECT_EQ(FindEditionDefault(defaults, EDITION_2023), std::nullopt);
 }
 
 TEST(TestUtilsTest, FindEditionDefaultDuplicateEditions) {

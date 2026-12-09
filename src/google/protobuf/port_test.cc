@@ -13,11 +13,11 @@
 #include <cassert>
 #include <cstdint>  // NOLINT
 #include <limits>
+#include <optional>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include "absl/base/config.h"
-#include "absl/types/optional.h"
 
 // Must be included last
 #include "google/protobuf/port_def.inc"
@@ -280,7 +280,7 @@ int CodegenCheckedAddSizeT(int a, size_t b) {
   return google::protobuf::internal::CheckedAdd(a, b);
 }
 
-absl::optional<uint16_t> CodegenTryNarrowU16(size_t v) {
+std::optional<uint16_t> CodegenTryNarrowU16(size_t v) {
   return google::protobuf::internal::TryNarrow<uint16_t>(v);
 }
 

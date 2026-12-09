@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -25,7 +26,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/code_generator.h"
 #include "google/protobuf/compiler/cpp/names.h"
@@ -378,8 +378,8 @@ bool IsMicroString(const FieldDescriptor* field, const Options& opts);
 // If the field is MicroString and has a non-default SSO size, return it.
 // Otherwise, return nullopt.
 // The SSO size can come from pdproto profile, or from test overrides.
-absl::optional<uint8_t> MicroStringSSOSize(const FieldDescriptor* field,
-                                           const Options& opts);
+std::optional<uint8_t> MicroStringSSOSize(const FieldDescriptor* field,
+                                          const Options& opts);
 
 bool IsProfileDriven(const Options& options);
 
@@ -398,10 +398,10 @@ enum class PresenceType {
 
 // TODO: Remove this overload once all callers are migrated to
 // directional counters via the `PresenceType` overload below.
-PROTOC_EXPORT absl::optional<float> GetPresenceProbability(
+PROTOC_EXPORT std::optional<float> GetPresenceProbability(
     const FieldDescriptor* field, const Options& options);
 
-PROTOC_EXPORT absl::optional<float> GetPresenceProbability(
+PROTOC_EXPORT std::optional<float> GetPresenceProbability(
     const FieldDescriptor* field, const Options& options,
     PresenceType presence_type);
 
@@ -409,7 +409,7 @@ PROTOC_EXPORT absl::optional<float> GetPresenceProbability(
 // fields. It uses the absence probability (easier to compute)
 // (1 - p1) * (1 - p2) * ... * (1 - pn), and in the end the aggregate presence
 // probability can be expressed as (1 - all_absent_probability).
-absl::optional<float> GetFieldGroupPresenceProbability(
+std::optional<float> GetFieldGroupPresenceProbability(
     const std::vector<const FieldDescriptor*>& fields, const Options& options,
     PresenceType presence_type);
 
@@ -1204,8 +1204,8 @@ bool HasMessageFieldOrExtension(const Descriptor* desc);
 // be annotated with `field`.
 std::vector<io::Printer::Sub> AnnotatedAccessors(
     const FieldDescriptor* field, absl::Span<const absl::string_view> prefixes,
-    absl::optional<google::protobuf::io::AnnotationCollector::Semantic> semantic =
-        absl::nullopt);
+    std::optional<google::protobuf::io::AnnotationCollector::Semantic> semantic =
+        std::nullopt);
 
 // Check whether `file` represents the .proto file FileDescriptorProto and
 // friends. This file needs special handling because it must be usable during

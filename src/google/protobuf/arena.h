@@ -16,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <new>  // IWYU pragma: keep for operator new().
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -23,7 +24,6 @@
 
 #include "absl/base/macros.h"
 #include "absl/base/nullability.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/private_access.h"
@@ -999,21 +999,21 @@ class
 
   // If heap allocated transfer ownership of the pointer to the caller, clearing
   // the `UniquePtr` instance.
-  // Otherwise, return `absl::nullopt` and have no effect.
-  absl::optional<PROTOBUF_NONNULL std::unique_ptr<T>> try_heap_release() {
+  // Otherwise, return `std::nullopt` and have no effect.
+  std::optional<PROTOBUF_NONNULL std::unique_ptr<T>> try_heap_release() {
     if (GetOwningArena() != nullptr || get() == nullptr) {
-      return absl::nullopt;
+      return std::nullopt;
     }
     return std::unique_ptr<T>(std::exchange(ptr_, UniquePtrType()).release());
   }
 
   // If it contains an arena allocated object, return a `Ptr` to the caller.
-  // Otherwise, return `absl::nullopt`.
+  // Otherwise, return `std::nullopt`.
   // This function has does not modify the `UniquePtr`.
-  absl::optional<Ptr<T>> try_as_arena_ptr() const {
+  std::optional<Ptr<T>> try_as_arena_ptr() const {
     Arena* arena = GetOwningArena();
     if (arena == nullptr || get() == nullptr) {
-      return absl::nullopt;
+      return std::nullopt;
     }
     return Ptr<T>(arena, get());
   }

@@ -11,13 +11,13 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 
 namespace google {
 namespace protobuf {
@@ -100,16 +100,16 @@ TEST(GetTypeNameTest, UserDefinedTypes) {
 }
 
 TEST(GetTypeNameTest, UnsupportedTemplatesReturnNullopt) {
-  EXPECT_EQ((GetTypeName<std::array<int, 5>>()), absl::nullopt);
-  EXPECT_EQ((GetTypeName<TestTemplate<int>::NestedStruct>()), absl::nullopt);
+  EXPECT_EQ((GetTypeName<std::array<int, 5>>()), std::nullopt);
+  EXPECT_EQ((GetTypeName<TestTemplate<int>::NestedStruct>()), std::nullopt);
   EXPECT_EQ((GetTypeName<TestTemplate<int>::NestedTemplate<double>>()),
-            absl::nullopt);
-  EXPECT_EQ((GetTypeName<std::vector<std::array<int, 5>>>()), absl::nullopt);
-  EXPECT_EQ((GetTypeName<const std::array<int, 5>>()), absl::nullopt);
-  EXPECT_EQ((GetTypeName<volatile std::array<int, 5>>()), absl::nullopt);
-  EXPECT_EQ((GetTypeName<std::array<int, 5>*>()), absl::nullopt);
-  EXPECT_EQ((GetTypeName<std::array<int, 5>&>()), absl::nullopt);
-  EXPECT_EQ((GetTypeName<std::array<int, 5>&&>()), absl::nullopt);
+            std::nullopt);
+  EXPECT_EQ((GetTypeName<std::vector<std::array<int, 5>>>()), std::nullopt);
+  EXPECT_EQ((GetTypeName<const std::array<int, 5>>()), std::nullopt);
+  EXPECT_EQ((GetTypeName<volatile std::array<int, 5>>()), std::nullopt);
+  EXPECT_EQ((GetTypeName<std::array<int, 5>*>()), std::nullopt);
+  EXPECT_EQ((GetTypeName<std::array<int, 5>&>()), std::nullopt);
+  EXPECT_EQ((GetTypeName<std::array<int, 5>&&>()), std::nullopt);
 }
 
 }  // namespace

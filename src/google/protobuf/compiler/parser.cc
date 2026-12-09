@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -34,7 +35,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/io/strtod.h"
@@ -52,7 +52,7 @@ namespace {
 using TypeNameMap =
     absl::flat_hash_map<absl::string_view, FieldDescriptorProto::Type>;
 
-absl::optional<absl::string_view> NumericTypeMaybeReplacedWith(
+std::optional<absl::string_view> NumericTypeMaybeReplacedWith(
     absl::string_view type_name) {
   static const auto* const kReplacements =
       new absl::flat_hash_map<absl::string_view, absl::string_view>{
@@ -60,8 +60,8 @@ absl::optional<absl::string_view> NumericTypeMaybeReplacedWith(
           {"sfixed64", "int64"}, {"sint32", "zigzag32"}, {"sint64", "zigzag64"},
       };
   auto it = kReplacements->find(type_name);
-  return it == kReplacements->end() ? absl::nullopt
-                                    : absl::make_optional(it->second);
+  return it == kReplacements->end() ? std::nullopt
+                                    : std::make_optional(it->second);
 }
 
 const TypeNameMap& GetTypeNameTable() {

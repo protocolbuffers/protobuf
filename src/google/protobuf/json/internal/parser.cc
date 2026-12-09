@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -29,7 +30,6 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
@@ -383,20 +383,20 @@ PROTOBUF_NOINLINE absl::Status ParseStrOrBytes(JsonLexer& lex,
 }
 
 template <typename Traits>
-absl::StatusOr<absl::optional<int32_t>> ParseEnumFromStr(
+absl::StatusOr<std::optional<int32_t>> ParseEnumFromStr(
     const json_internal::ParseOptions& options, MaybeOwnedString& str,
     Field<Traits> field) {
   absl::StatusOr<int32_t> value = Traits::EnumNumberByName(
       field, str.AsView(), options.case_insensitive_enum_parsing);
   if (value.ok()) {
-    return absl::optional<int32_t>(*value);
+    return std::optional<int32_t>(*value);
   }
 
   int32_t i;
   if (absl::SimpleAtoi(str.AsView(), &i)) {
-    return absl::optional<int32_t>(i);
+    return std::optional<int32_t>(i);
   } else if (options.ignore_unknown_fields) {
-    return {absl::nullopt};
+    return {std::nullopt};
   }
 
   return value.status();
@@ -418,7 +418,7 @@ PROTOBUF_NOINLINE absl::Status ParseEnum(JsonLexer& lex, Field<Traits> field,
       auto e = ParseEnumFromStr<Traits>(lex.options(), str->value, field);
       PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(e);
       if (!e->has_value()) {
-        set(field, absl::nullopt);
+        set(field, std::nullopt);
         return absl::OkStatus();
       }
       n = **e;
@@ -516,7 +516,7 @@ PROTOBUF_NOINLINE absl::Status ParseSingular(JsonLexer& lex,
                                      });
     case FieldDescriptor::TYPE_ENUM:
       return ParseEnum<Traits>(
-          lex, field, [&msg](auto f, absl::optional<int32_t> v) {
+          lex, field, [&msg](auto f, std::optional<int32_t> v) {
             if (v.has_value() || Traits::IsImplicitPresence(f)) {
               Traits::SetEnum(f, msg, v.value_or(0));
             }
@@ -711,7 +711,7 @@ absl::Status ParseMapOfEnumsEntry(JsonLexer& lex, Field<Traits> map_field,
                                   Msg<Traits>& parent_msg,
                                   LocationWith<MaybeOwnedString>& key) {
   // Parse the enum value from string, advancing the lexer.
-  absl::optional<int32_t> enum_value;
+  std::optional<int32_t> enum_value;
   PB_JSON_INTERNAL_RETURN_IF_ERROR(Traits::WithFieldType(
       map_field, [&lex, &enum_value](const Desc<Traits>& map_entry_desc) {
         return ParseEnum<Traits>(
@@ -789,29 +789,29 @@ absl::Status ParseMap(JsonLexer& lex, Field<Traits> field, Msg<Traits>& msg) {
       });
 }
 
-absl::optional<uint32_t> TakeTimeDigitsWithSuffixAndAdvance(
+std::optional<uint32_t> TakeTimeDigitsWithSuffixAndAdvance(
     absl::string_view& data, int digits, absl::string_view end) {
   ABSL_DCHECK_LE(digits, 9);
 
   uint32_t val = 0;
   for (int i = 0; i < digits; ++i) {
-    if (data.empty()) return absl::nullopt;
+    if (data.empty()) return std::nullopt;
     uint32_t digit = data[0] - '0';
-    if (digit >= 10) return absl::nullopt;
+    if (digit >= 10) return std::nullopt;
 
     val *= 10;
     val += digit;
     data = data.substr(1);
   }
   if (!absl::StartsWith(data, end)) {
-    return absl::nullopt;
+    return std::nullopt;
   }
 
   data = data.substr(end.size());
   return val;
 }
 
-absl::optional<int32_t> TakeNanosAndAdvance(absl::string_view& data) {
+std::optional<int32_t> TakeNanosAndAdvance(absl::string_view& data) {
   int32_t frac_secs = 0;
   size_t frac_digits = 0;
   if (absl::StartsWith(data, ".")) {
@@ -824,7 +824,7 @@ absl::optional<int32_t> TakeNanosAndAdvance(absl::string_view& data) {
     auto digits = data.substr(1, frac_digits);
     if (frac_digits == 0 || frac_digits > 9 ||
         !absl::SimpleAtoi(digits, &frac_secs)) {
-      return absl::nullopt;
+      return std::nullopt;
     }
     data = data.substr(frac_digits + 1);
   }
@@ -1063,7 +1063,7 @@ PROTOBUF_NOINLINE absl::Status ParseAny(JsonLexer& lex,
 
   // Search for @type, buffering the entire object along the way so we can
   // reparse it.
-  absl::optional<MaybeOwnedString> type_url;
+  std::optional<MaybeOwnedString> type_url;
   PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.VisitObject(
       [&](const LocationWith<MaybeOwnedString>& key) -> absl::Status {
         if (key.value == "@type") {
@@ -1260,7 +1260,7 @@ absl::Status ParseListValue(JsonLexer& lex, const Desc<Traits>& desc,
 template <typename Traits>
 absl::Status ParseField(JsonLexer& lex, const Desc<Traits>& desc,
                         absl::string_view name, Msg<Traits>& msg) {
-  absl::optional<Field<Traits>> field;
+  std::optional<Field<Traits>> field;
   if (absl::StartsWith(name, "[") && absl::EndsWith(name, "]")) {
     absl::string_view extn_name = name.substr(1, name.size() - 2);
     field = Traits::ExtensionByName(desc, extn_name);
@@ -1460,8 +1460,8 @@ absl::Status JsonToBinaryStream(google::protobuf::util::TypeResolver* resolver,
   // input and output streams.
   std::string copy;
   std::string out;
-  absl::optional<io::ArrayInputStream> tee_input;
-  absl::optional<io::StringOutputStream> tee_output;
+  std::optional<io::ArrayInputStream> tee_input;
+  std::optional<io::StringOutputStream> tee_output;
   if (PROTOBUF_DEBUG) {
     const void* data;
     int len;

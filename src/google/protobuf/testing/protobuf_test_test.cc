@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -22,7 +23,6 @@
 #include <gtest/gtest.h>
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/unittest.pb.h"
 
 namespace google {
@@ -1517,7 +1517,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
 
   // N = 1
   auto v1 = ChooseValueImpl(PB_TEST_CHOOSE_VALUE_ARGS_((10)));
-  EXPECT_EQ(v1.name_prefix, absl::nullopt);
+  EXPECT_EQ(v1.name_prefix, std::nullopt);
   EXPECT_EQ(v1.printer(10, 0), "10");
 
   auto v1_prefix = ChooseValueImpl(PB_TEST_CHOOSE_VALUE_ARGS_((10), "pfx"));
@@ -1525,7 +1525,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
   EXPECT_EQ(v1_prefix.printer(10, 0), "10");
 
   auto v1_printer = ChooseValueImpl(PB_TEST_CHOOSE_VALUE_ARGS_((10), printer));
-  EXPECT_EQ(v1_printer.name_prefix, absl::nullopt);
+  EXPECT_EQ(v1_printer.name_prefix, std::nullopt);
   EXPECT_EQ(v1_printer.printer(10, 0), "10_0");
 
   auto v1_prefix_printer =
@@ -1534,7 +1534,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
   EXPECT_EQ(v1_prefix_printer.printer(10, 0), "10_0");
 
   auto v1_names = ChooseValueImpl(PB_TEST_CHOOSE_VALUE_ARGS_((10), {"ten"}));
-  EXPECT_EQ(v1_names.name_prefix, absl::nullopt);
+  EXPECT_EQ(v1_names.name_prefix, std::nullopt);
   EXPECT_EQ(v1_names.printer(10, 0), "ten");
 
   auto v1_prefix_names =
@@ -1548,7 +1548,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
 
   auto v2_names =
       ChooseValueImpl(PB_TEST_CHOOSE_VALUE_ARGS_((10, 20), {"ten", "twenty"}));
-  EXPECT_EQ(v2_names.name_prefix, absl::nullopt);
+  EXPECT_EQ(v2_names.name_prefix, std::nullopt);
   EXPECT_EQ(v2_names.printer(20, 1), "twenty");
 
   auto v2_prefix_names = ChooseValueImpl(
@@ -1563,7 +1563,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
 
   auto v3_names = ChooseValueImpl(
       PB_TEST_CHOOSE_VALUE_ARGS_((10, 20, 30), {"ten", "twenty", "thirty"}));
-  EXPECT_EQ(v3_names.name_prefix, absl::nullopt);
+  EXPECT_EQ(v3_names.name_prefix, std::nullopt);
   EXPECT_EQ(v3_names.printer(30, 2), "thirty");
 
   auto v3_prefix_names = ChooseValueImpl(PB_TEST_CHOOSE_VALUE_ARGS_(
@@ -1574,7 +1574,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
   // Iterable (ParamGenerator, std::vector, etc.)
   auto vg = ChooseValueImpl(testing::Range(10, 30, 10));
   EXPECT_THAT(vg.values, ElementsAre(10, 20));
-  EXPECT_EQ(vg.name_prefix, absl::nullopt);
+  EXPECT_EQ(vg.name_prefix, std::nullopt);
   EXPECT_EQ(vg.printer(10, 0), "10");
 
   auto vg_prefix = ChooseValueImpl(std::vector<int>{10, 20}, "pfx");
@@ -1584,7 +1584,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
 
   auto vg_printer = ChooseValueImpl(testing::Range(10, 30, 10), printer);
   EXPECT_THAT(vg_printer.values, ElementsAre(10, 20));
-  EXPECT_EQ(vg_printer.name_prefix, absl::nullopt);
+  EXPECT_EQ(vg_printer.name_prefix, std::nullopt);
   EXPECT_EQ(vg_printer.printer(10, 0), "10_0");
 
   auto vg_prefix_printer =
@@ -1598,7 +1598,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
 
   auto unscoped_literal = ChooseValueImpl(
       PB_TEST_CHOOSE_VALUE_ARGS_((kUnscopedTen, kUnscopedTwenty)));
-  absl::optional<std::vector<std::string>> unscoped_literal_names;
+  std::optional<std::vector<std::string>> unscoped_literal_names;
   EXPECT_EQ(PartialTestRegistry::GetValueElementName(
                 unscoped_literal.printer, kUnscopedTen, 0,
                 unscoped_literal.values.size(),
@@ -1613,7 +1613,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
   static constexpr UnscopedEnum kUnscopedArr[] = {kUnscopedTen,
                                                   kUnscopedTwenty};
   auto unscoped_arr = ChooseValueImpl(kUnscopedArr);
-  absl::optional<std::vector<std::string>> unscoped_arr_names;
+  std::optional<std::vector<std::string>> unscoped_arr_names;
   EXPECT_EQ(PartialTestRegistry::GetValueElementName(
                 unscoped_arr.printer, kUnscopedTen, 0,
                 unscoped_arr.values.size(), "kUnscopedArr", unscoped_arr_names),
@@ -1626,7 +1626,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
   static constexpr ScopedEnum kScopedArr[] = {ScopedEnum::kScopedTen,
                                               ScopedEnum::kScopedTwenty};
   auto scoped_arr = ChooseValueImpl(kScopedArr);
-  absl::optional<std::vector<std::string>> scoped_arr_names;
+  std::optional<std::vector<std::string>> scoped_arr_names;
   EXPECT_EQ(PartialTestRegistry::GetValueElementName(
                 scoped_arr.printer, ScopedEnum::kScopedTen, 0,
                 scoped_arr.values.size(), "kScopedArr", scoped_arr_names),
@@ -1645,7 +1645,7 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
             "neg_2147483648");
   // "neg_9223372036854775808" is 23 chars (> kMaxPrintedLength = 20).
   EXPECT_EQ(default_printer(std::numeric_limits<int64_t>::min(), 0),
-            absl::nullopt);
+            std::nullopt);
   EXPECT_EQ(default_printer(static_cast<char>(-5), 0),
             std::is_signed_v<char>
                 ? "neg_5"
@@ -1661,12 +1661,12 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
   msg_a.set_c(10);
   proto2_unittest::ForeignMessage msg_b;
   msg_b.set_c(20);
-  EXPECT_EQ(default_printer(msg_a, 0), absl::nullopt);
-  EXPECT_EQ(default_printer(std::make_tuple(msg_a, 1), 0), absl::nullopt);
+  EXPECT_EQ(default_printer(msg_a, 0), std::nullopt);
+  EXPECT_EQ(default_printer(std::make_tuple(msg_a, 1), 0), std::nullopt);
 
   auto proto_literal =
       ChooseValueImpl(PB_TEST_CHOOSE_VALUE_ARGS_((msg_a, msg_b)));
-  absl::optional<std::vector<std::string>> proto_literal_names;
+  std::optional<std::vector<std::string>> proto_literal_names;
   EXPECT_EQ(PartialTestRegistry::GetValueElementName(
                 proto_literal.printer, msg_a, 0, proto_literal.values.size(),
                 "(msg_a, msg_b)", proto_literal_names),
@@ -1682,13 +1682,13 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
   const std::string too_long_str_b(DefaultValuePrinter::kMaxPrintedLength + 1,
                                    'b');
   EXPECT_EQ(default_printer(exact_max_str, 0), exact_max_str);
-  EXPECT_EQ(default_printer(too_long_str_a, 0), absl::nullopt);
+  EXPECT_EQ(default_printer(too_long_str_a, 0), std::nullopt);
   EXPECT_EQ(default_printer(std::make_tuple(exact_max_str, "b"), 0),
-            absl::nullopt);
+            std::nullopt);
 
   auto long_str_literal = ChooseValueImpl(
       PB_TEST_CHOOSE_VALUE_ARGS_((too_long_str_a, too_long_str_b)));
-  absl::optional<std::vector<std::string>> long_str_literal_names;
+  std::optional<std::vector<std::string>> long_str_literal_names;
   EXPECT_EQ(PartialTestRegistry::GetValueElementName(
                 long_str_literal.printer, too_long_str_a, 0,
                 long_str_literal.values.size(),

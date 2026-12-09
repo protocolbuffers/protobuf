@@ -8,6 +8,7 @@
 #include "conformance/failure_list.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 
 #include "absl/log/absl_check.h"
@@ -16,7 +17,6 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "conformance/testee.h"
 
 namespace google {
@@ -58,7 +58,7 @@ absl::Status FailureList::Add(absl::string_view test_name,
 }
 
 absl::Status FailureList::VerdictOnSuccess(absl::string_view test_name) const {
-  absl::optional<std::string> failure_match = MatchingEntry(test_name);
+  std::optional<std::string> failure_match = MatchingEntry(test_name);
   if (!failure_match.has_value()) {
     return absl::OkStatus();
   }
@@ -71,7 +71,7 @@ absl::Status FailureList::VerdictOnSuccess(absl::string_view test_name) const {
 absl::Status FailureList::VerdictOnFailure(
     absl::string_view test_name, TestPriority priority,
     absl::string_view failure_message) const {
-  absl::optional<std::string> failure_match = MatchingEntry(test_name);
+  std::optional<std::string> failure_match = MatchingEntry(test_name);
   if (!failure_match.has_value()) {
     if (priority > enforcement_level_) {
       return absl::OkStatus();  // Tolerated.
@@ -95,7 +95,7 @@ absl::Status FailureList::VerdictOnFailure(
 
 absl::Status FailureList::VerdictOnSkip(absl::string_view test_name,
                                         absl::string_view skip_reason) const {
-  absl::optional<std::string> failure_match = MatchingEntry(test_name);
+  std::optional<std::string> failure_match = MatchingEntry(test_name);
   if (!failure_match.has_value()) {
     return absl::OkStatus();
   }
@@ -105,15 +105,15 @@ absl::Status FailureList::VerdictOnSkip(absl::string_view test_name,
       ".  Remove its match from the failure list."));
 }
 
-absl::optional<std::string> FailureList::MatchingEntry(
+std::optional<std::string> FailureList::MatchingEntry(
     absl::string_view test_name) const {
   return entries_.WalkDownMatch(test_name);
 }
 
-absl::optional<std::string> FailureList::ExpectedMessage(
+std::optional<std::string> FailureList::ExpectedMessage(
     absl::string_view entry) const {
   auto it = expected_messages_.find(entry);
-  if (it == expected_messages_.end()) return absl::nullopt;
+  if (it == expected_messages_.end()) return std::nullopt;
   return it->second;
 }
 

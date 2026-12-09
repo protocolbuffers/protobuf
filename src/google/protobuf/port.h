@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <limits>
 #include <new>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <typeinfo>
@@ -36,7 +37,6 @@
 #include "absl/numeric/bits.h"
 #include "absl/numeric/int128.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 
 #if defined(ABSL_HAVE_ADDRESS_SANITIZER)
 #include <sanitizer/asan_interface.h>
@@ -245,11 +245,11 @@ inline ToRef DownCast(From& f) {
 
 // Looks up the name of `T` via RTTI, if RTTI is available.
 template <typename T>
-inline absl::optional<absl::string_view> RttiTypeName() {
+inline std::optional<absl::string_view> RttiTypeName() {
 #if PROTOBUF_RTTI
   return typeid(T).name();
 #else
-  return absl::nullopt;
+  return std::nullopt;
 #endif
 }
 
@@ -1016,9 +1016,9 @@ inline int CheckedAdd(ScalarType1 a, ScalarType2 b) {
 }
 #endif
 
-// Converts `value` to `T` if representable; otherwise returns `absl::nullopt`.
+// Converts `value` to `T` if representable; otherwise returns `std::nullopt`.
 template <typename T, typename U>
-[[nodiscard]] inline absl::optional<T> TryNarrow(U value) {
+[[nodiscard]] inline std::optional<T> TryNarrow(U value) {
   static_assert(std::is_integral_v<T> && std::is_integral_v<U>);
   static_assert(!std::is_same_v<std::remove_cv_t<T>, bool> &&
                 !std::is_same_v<std::remove_cv_t<U>, bool>);
@@ -1026,14 +1026,14 @@ template <typename T, typename U>
 #if ABSL_HAVE_BUILTIN(__builtin_add_overflow)
   T result;
   if (__builtin_add_overflow(value, 0, &result)) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   return result;
 #else
   const absl::int128 v128 = absl::int128(value);
   const T result = static_cast<T>(value);
   if (v128 != absl::int128(result)) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   return result;
 #endif
@@ -1051,7 +1051,7 @@ template <typename T, typename U>
 
 template <typename T, typename U>
 inline T CheckedNarrow(U value) {
-  if (absl::optional<T> result = TryNarrow<T>(value);
+  if (std::optional<T> result = TryNarrow<T>(value);
       ABSL_PREDICT_TRUE(result.has_value())) {
     return *result;
   }

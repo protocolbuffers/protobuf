@@ -19,6 +19,7 @@
 #include <limits>
 #include <memory>
 #include <new>  // IWYU pragma: keep for operator new
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -38,7 +39,6 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/barrier.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena_allocation_policy.h"
 #include "google/protobuf/arena_cleanup.h"
 #include "google/protobuf/arena_test_util.h"
@@ -2420,9 +2420,9 @@ TEST_P(ArenaUniquePtrTest, TryHeapRelease) {
     EXPECT_THAT(released, Optional(Pointee(7)));
     EXPECT_TRUE(ptr == nullptr);
     // A second release fails. There is nothing to release.
-    EXPECT_EQ(ptr.try_heap_release(), absl::nullopt);
+    EXPECT_EQ(ptr.try_heap_release(), std::nullopt);
   } else {
-    EXPECT_EQ(released, absl::nullopt);
+    EXPECT_EQ(released, std::nullopt);
     EXPECT_THAT(ptr, Pointee(7));
   }
 }
@@ -2436,7 +2436,7 @@ TEST_P(ArenaUniquePtrTest, TryAsArenaPtr) {
   EXPECT_THAT(unique, Pointee(7));
 
   if (GetArena() == nullptr) {
-    EXPECT_EQ(ptr, absl::nullopt);
+    EXPECT_EQ(ptr, std::nullopt);
   } else {
     EXPECT_THAT(ptr, Optional(Pointee(7)));
   }
@@ -2444,7 +2444,7 @@ TEST_P(ArenaUniquePtrTest, TryAsArenaPtr) {
   // A null instance would fail even if it has an arena.
   EXPECT_EQ(Arena::UnsafeWrapUniquePtr(GetArena(), static_cast<int*>(nullptr))
                 .try_as_arena_ptr(),
-            absl::nullopt);
+            std::nullopt);
 }
 
 

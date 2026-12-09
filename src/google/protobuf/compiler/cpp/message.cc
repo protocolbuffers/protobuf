@@ -19,6 +19,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -38,7 +39,6 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/cpp/enum.h"
 #include "google/protobuf/compiler/cpp/extension.h"
@@ -111,8 +111,8 @@ std::string ConditionalToCheckBitmasks(
 // _has_bits_ array, with has_array_index indicating which element of the array
 // to use.
 std::string GenerateConditionMaybeWithProbability(
-    uint32_t mask, absl::optional<float> probability, bool use_cached_has_bits,
-    absl::optional<int> has_array_index, bool is_batch) {
+    uint32_t mask, std::optional<float> probability, bool use_cached_has_bits,
+    std::optional<int> has_array_index, bool is_batch) {
   std::string condition;
   if (use_cached_has_bits) {
     condition = absl::StrFormat("%sCheckHasBit(cached_has_bits, 0x%08xU)",
@@ -136,22 +136,20 @@ std::string GenerateConditionMaybeWithProbabilityForField(
     int has_bit_index, const FieldDescriptor* field, const Options& options,
     PresenceType presence_type) {
   auto prob = GetPresenceProbability(field, options, presence_type);
-  return GenerateConditionMaybeWithProbability(
-      1u << (has_bit_index % 32), prob,
-      /*use_cached_has_bits*/ true,
-      /*has_array_index*/ absl::nullopt,
-      /*is_batch=*/false);
+  return GenerateConditionMaybeWithProbability(1u << (has_bit_index % 32), prob,
+                                               /*use_cached_has_bits*/ true,
+                                               /*has_array_index*/ std::nullopt,
+                                               /*is_batch=*/false);
 }
 
 std::string GenerateConditionMaybeWithProbabilityForGroup(
     uint32_t mask, const std::vector<const FieldDescriptor*>& fields,
     const Options& options, PresenceType presence_type) {
   auto prob = GetFieldGroupPresenceProbability(fields, options, presence_type);
-  return GenerateConditionMaybeWithProbability(
-      mask, prob,
-      /*use_cached_has_bits*/ true,
-      /*has_array_index*/ absl::nullopt,
-      /*is_batch*/ true);
+  return GenerateConditionMaybeWithProbability(mask, prob,
+                                               /*use_cached_has_bits*/ true,
+                                               /*has_array_index*/ std::nullopt,
+                                               /*is_batch*/ true);
 }
 
 void PrintPresenceCheckCondition(const FieldDescriptor* field,
@@ -3837,7 +3835,7 @@ bool MessageGenerator::EmitMergeChunks(io::Printer* p, bool is_split) {
   int cached_has_word_index = -1;
   auto emit_merge_chunk = [&](const std::vector<const FieldDescriptor*>&
                                   fields) {
-    const absl::optional<int> has_word_index =
+    const std::optional<int> has_word_index =
         field_layout_.GetHasWordIndex(fields.front());
     const bool cache_has_bits = has_word_index.has_value();
     const bool check_has_word = cache_has_bits && fields.size() > 1;
@@ -4286,7 +4284,7 @@ struct OneofChunk {
 
 struct SerializeFieldChunk {
   bool should_split;
-  absl::optional<int> hasword_index;
+  std::optional<int> hasword_index;
   std::vector<const FieldDescriptor*> fields;
 };
 
@@ -4433,7 +4431,7 @@ void MessageGenerator::GenerateSerializeWithCachedSizesBody(io::Printer* p) {
         CloseSplit();
       }
 
-      absl::optional<int> hasword_index = fields_chunk.hasword_index;
+      std::optional<int> hasword_index = fields_chunk.hasword_index;
       // We speculatively load the entire _has_bits_[index] contents, even
       // if it is for only one field.
       if (hasword_index.has_value() &&
@@ -4638,10 +4636,10 @@ std::vector<uint32_t> MessageGenerator::RequiredFieldsBitMask() const {
   return masks;
 }
 
-static absl::optional<int> FixedSize(const FieldDescriptor* field) {
+static std::optional<int> FixedSize(const FieldDescriptor* field) {
   if (field->is_repeated() || field->real_containing_oneof() ||
       !field->has_presence()) {
-    return absl::nullopt;
+    return std::nullopt;
   }
 
   const size_t tag_size = WireFormat::TagSize(field->number(), field->type());
@@ -4662,7 +4660,7 @@ static absl::optional<int> FixedSize(const FieldDescriptor* field) {
     case FieldDescriptor::TYPE_BOOL:
       return tag_size + WireFormatLite::kBoolSize;
     default:
-      return absl::nullopt;
+      return std::nullopt;
   }
 }
 
@@ -4726,7 +4724,7 @@ void MessageGenerator::EmitByteSizeChunks(io::Printer* p, bool is_split) {
 
     // If the chunk is a fixed size singular chunk, use a branchless
     // approach for it.
-    if (absl::optional<int> fsize = FixedSize(fields[0])) {
+    if (std::optional<int> fsize = FixedSize(fields[0])) {
       update_cached_has_bits(fields);
       // When a single field is the only field in its has_word, `GenChunkMask`
       // returns ~0u, which would fail the `absl::has_single_bit(mask)` check
@@ -5052,14 +5050,14 @@ void MessageGenerator::GenerateIsInitialized(io::Printer* p) {
                // XXX REMOVE? XXX
                const auto needs_verifier =
                    !f.NeedsIsInitialized()
-                       ? absl::make_optional(p->WithSubstitutionListener(
+                       ? std::make_optional(p->WithSubstitutionListener(
                              [&](auto label, auto loc) {
                                ABSL_LOG(FATAL)
                                    << "Field generated output but is marked as "
                                       "!NeedsIsInitialized"
                                    << field->full_name();
                              }))
-                       : absl::nullopt;
+                       : std::nullopt;
                f.GenerateIsInitialized(p);
              }
            }},

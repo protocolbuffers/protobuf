@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/cpp/field_generators/generators.h"
 #include "google/protobuf/compiler/cpp/field_layout.h"
@@ -337,7 +337,7 @@ std::unique_ptr<FieldGeneratorBase> MakeGenerator(const FieldDescriptor* field,
 }
 
 void HasBitVars(const FieldDescriptor* field, const Options& opts,
-                absl::optional<uint32_t> idx, std::vector<Sub>& vars) {
+                std::optional<uint32_t> idx, std::vector<Sub>& vars) {
   if (!idx.has_value()) {
     vars.emplace_back(Sub("set_hasbit", "").WithSuffix(";"));
     vars.emplace_back(Sub("clear_hasbit", "").WithSuffix(";"));
@@ -371,7 +371,7 @@ void HasBitVars(const FieldDescriptor* field, const Options& opts,
 
 FieldGenerator::FieldGenerator(const FieldDescriptor* field,
                                const Options& options,
-                               absl::optional<uint32_t> hasbit_index)
+                               std::optional<uint32_t> hasbit_index)
     : impl_(MakeGenerator(field, options)),
       field_vars_(FieldVars(field, options)),
       tracker_vars_(MakeTrackerCalls(field, options)),

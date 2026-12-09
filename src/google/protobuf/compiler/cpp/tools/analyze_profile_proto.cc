@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <sstream>
 #include <string>
@@ -45,7 +46,6 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
-#include "absl/types/optional.h"
 #include "third_party/gloop/thread/threadpool.h"
 #include "third_party/gloop/util/status/status_macros.h"
 #include "google/protobuf/compiler/cpp/cpp_access_info_parse_helper.h"
@@ -69,7 +69,7 @@ struct PDProtoAnalysis {
   uint64_t presence_count = 0;
   uint64_t usage_count = 0;
   float presence_probability = 0.0;
-  absl::optional<AccessInfoMap::ElementStats> element_stats;
+  std::optional<AccessInfoMap::ElementStats> element_stats;
 };
 
 std::ostream& operator<<(std::ostream& s, PDProtoScale scale) {

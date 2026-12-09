@@ -7,25 +7,26 @@
 
 #include "editions/edition_defaults_test_utils.h"
 
+#include <optional>
+
 #include "google/protobuf/descriptor.pb.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/test_textproto.h"
 
 namespace google {
 namespace protobuf {
 namespace compiler {
 
-absl::optional<FeatureSetDefaults::FeatureSetEditionDefault> FindEditionDefault(
+std::optional<FeatureSetDefaults::FeatureSetEditionDefault> FindEditionDefault(
     const FeatureSetDefaults& defaults, Edition edition) {
   for (const auto& edition_default : defaults.defaults()) {
     if (edition_default.edition() == edition) {
       return edition_default;
     }
   }
-  return absl::nullopt;
+  return std::nullopt;
 }
 
 namespace {

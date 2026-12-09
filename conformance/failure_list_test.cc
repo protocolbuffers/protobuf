@@ -7,6 +7,7 @@
 
 #include "conformance/failure_list.h"
 
+#include <optional>
 #include <string>
 
 #include <gmock/gmock.h>
@@ -14,7 +15,6 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
-#include "absl/types/optional.h"
 #include "conformance/testee.h"
 
 namespace google {
@@ -56,8 +56,8 @@ TEST(FormatFailureMessageTest, TruncatesTo128Characters) {
 
 TEST(FailureListTest, EmptyListExpectsNoFailure) {
   FailureList failure_list;
-  EXPECT_EQ(failure_list.MatchingEntry("foo"), absl::nullopt);
-  EXPECT_EQ(failure_list.ExpectedMessage("foo"), absl::nullopt);
+  EXPECT_EQ(failure_list.MatchingEntry("foo"), std::nullopt);
+  EXPECT_EQ(failure_list.ExpectedMessage("foo"), std::nullopt);
   EXPECT_THAT(failure_list.VerdictOnSuccess("foo"), IsOk());
   EXPECT_THAT(failure_list.VerdictOnSkip("foo", "reason"), IsOk());
 }
@@ -96,8 +96,8 @@ TEST(FailureListTest, AddRejectsAnEntryOverlappingAWildcard) {
       failure_list.Add("foo.baz.bar", "xyz"),
       StatusIs(absl::StatusCode::kAlreadyExists,
                AllOf(HasSubstr("foo.baz.bar"), HasSubstr("foo.*.bar"))));
-  EXPECT_EQ(failure_list.ExpectedMessage("foo.bar.*"), absl::nullopt);
-  EXPECT_EQ(failure_list.ExpectedMessage("foo.baz.bar"), absl::nullopt);
+  EXPECT_EQ(failure_list.ExpectedMessage("foo.bar.*"), std::nullopt);
+  EXPECT_EQ(failure_list.ExpectedMessage("foo.baz.bar"), std::nullopt);
 }
 
 TEST(FailureListTest, AddRejectsAnInvalidWildcard) {
@@ -105,8 +105,8 @@ TEST(FailureListTest, AddRejectsAnInvalidWildcard) {
 
   EXPECT_THAT(failure_list.Add("foo.b*r", "abc"),
               StatusIs(absl::StatusCode::kInvalidArgument));
-  EXPECT_EQ(failure_list.MatchingEntry("foo.bar"), absl::nullopt);
-  EXPECT_EQ(failure_list.ExpectedMessage("foo.b*r"), absl::nullopt);
+  EXPECT_EQ(failure_list.MatchingEntry("foo.bar"), std::nullopt);
+  EXPECT_EQ(failure_list.ExpectedMessage("foo.b*r"), std::nullopt);
 }
 
 TEST(FailureListTest, MatchingEntryMatchesWholeNameComponents) {
@@ -121,12 +121,12 @@ TEST(FailureListTest, MatchingEntryMatchesWholeNameComponents) {
               Optional(Eq("bar.*.baz")));
   // Neither a prefix nor an extension of an entry matches it, and a wildcard
   // stands for exactly one component.
-  EXPECT_EQ(failure_list.MatchingEntry("fo"), absl::nullopt);
-  EXPECT_EQ(failure_list.MatchingEntry("foo.bar"), absl::nullopt);
-  EXPECT_EQ(failure_list.MatchingEntry("bar"), absl::nullopt);
-  EXPECT_EQ(failure_list.MatchingEntry("bar.a"), absl::nullopt);
-  EXPECT_EQ(failure_list.MatchingEntry("bar.a.baz.qux"), absl::nullopt);
-  EXPECT_EQ(failure_list.MatchingEntry("other"), absl::nullopt);
+  EXPECT_EQ(failure_list.MatchingEntry("fo"), std::nullopt);
+  EXPECT_EQ(failure_list.MatchingEntry("foo.bar"), std::nullopt);
+  EXPECT_EQ(failure_list.MatchingEntry("bar"), std::nullopt);
+  EXPECT_EQ(failure_list.MatchingEntry("bar.a"), std::nullopt);
+  EXPECT_EQ(failure_list.MatchingEntry("bar.a.baz.qux"), std::nullopt);
+  EXPECT_EQ(failure_list.MatchingEntry("other"), std::nullopt);
 }
 
 TEST(FailureListTest, ExpectedMessageLooksUpEntriesAsListed) {
@@ -137,8 +137,8 @@ TEST(FailureListTest, ExpectedMessageLooksUpEntriesAsListed) {
   EXPECT_THAT(failure_list.ExpectedMessage("foo"), Optional(Eq("abc")));
   EXPECT_THAT(failure_list.ExpectedMessage("bar.*"), Optional(Eq("xyz")));
   // Not matched like a test name.
-  EXPECT_EQ(failure_list.ExpectedMessage("bar.x"), absl::nullopt);
-  EXPECT_EQ(failure_list.ExpectedMessage("unlisted"), absl::nullopt);
+  EXPECT_EQ(failure_list.ExpectedMessage("bar.x"), std::nullopt);
+  EXPECT_EQ(failure_list.ExpectedMessage("unlisted"), std::nullopt);
 }
 
 TEST(FailureListTest, VerdictOnSuccessNamesTheMatchedEntry) {

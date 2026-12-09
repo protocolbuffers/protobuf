@@ -34,7 +34,6 @@
 #include "absl/base/casts.h"
 #include "absl/base/optimization.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/any.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/has_bits.h"

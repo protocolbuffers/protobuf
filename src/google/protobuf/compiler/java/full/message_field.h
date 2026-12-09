@@ -12,6 +12,7 @@
 #ifndef GOOGLE_PROTOBUF_COMPILER_JAVA_IMMUTABLE_MESSAGE_FIELD_H__
 #define GOOGLE_PROTOBUF_COMPILER_JAVA_IMMUTABLE_MESSAGE_FIELD_H__
 
+#include <optional>
 #include <string>
 
 #include "google/protobuf/compiler/java/full/field_generator.h"
@@ -72,8 +73,8 @@ class ImmutableMessageFieldGenerator : public ImmutableFieldGenerator {
       io::Printer* printer, const char* method_prototype,
       const char* regular_case, const char* nested_builder_case,
       const char* trailing_code,
-      absl::optional<io::AnnotationCollector::Semantic> semantic =
-          absl::nullopt) const;
+      std::optional<io::AnnotationCollector::Semantic> semantic =
+          std::nullopt) const;
 
  private:
   void GenerateInterfaceHasMethod(io::Printer* printer) const;

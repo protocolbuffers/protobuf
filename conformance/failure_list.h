@@ -8,12 +8,12 @@
 #ifndef GOOGLE_PROTOBUF_CONFORMANCE_FAILURE_LIST_H__
 #define GOOGLE_PROTOBUF_CONFORMANCE_FAILURE_LIST_H__
 
+#include <optional>
 #include <string>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "conformance/failure_list_trie_node.h"
 #include "conformance/testee.h"
 
@@ -76,13 +76,13 @@ class FailureList {
                              absl::string_view skip_reason) const;
 
   // The failure list entry `test_name` matches, possibly a wildcard, if any.
-  absl::optional<std::string> MatchingEntry(absl::string_view test_name) const;
+  std::optional<std::string> MatchingEntry(absl::string_view test_name) const;
 
   // The expected failure message of the entry `entry`, normalized (see
   // FormatFailureMessage()).  `entry` is an entry exactly as listed, wildcards
   // included, not a test name to match.  Returns nullopt if there is no such
   // entry.
-  absl::optional<std::string> ExpectedMessage(absl::string_view entry) const;
+  std::optional<std::string> ExpectedMessage(absl::string_view entry) const;
 
  private:
   FailureListTrieNode entries_;

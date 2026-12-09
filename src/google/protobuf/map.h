@@ -24,6 +24,7 @@
 #include <iterator>
 #include <limits>  // To support Visual Studio 2008
 #include <new>     // IWYU pragma: keep for ::operator new.
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -37,7 +38,6 @@
 #include "absl/log/absl_check.h"
 #include "absl/numeric/bits.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/field_with_arena.h"
@@ -1091,7 +1091,7 @@ class KeyMapBase : public UntypedMapBase {
     return false;
   }
 
-  PROTOBUF_ALWAYS_INLINE absl::optional<map_index_t> GetResizeSizeIfNeeded(
+  PROTOBUF_ALWAYS_INLINE std::optional<map_index_t> GetResizeSizeIfNeeded(
       size_type new_size) {
     const size_type hi_cutoff = CalculateHiCutoff(num_buckets_);
     const size_type lo_cutoff = hi_cutoff / 4;
@@ -1118,7 +1118,7 @@ class KeyMapBase : public UntypedMapBase {
         return new_num_buckets;
       }
     }
-    return absl::nullopt;
+    return std::nullopt;
   }
 
   void ResizeIfLoadIsOutOfRangeForMultiInsert(Arena* arena,

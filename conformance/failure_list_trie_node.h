@@ -9,12 +9,12 @@
 #define GOOGLE_PROTOBUF_CONFORMANCE_FAILURE_LIST_TRIE_NODE_H__
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 
 namespace google {
 namespace protobuf {
@@ -52,9 +52,9 @@ class FailureListTrieNode {
   // wildcards; otherwise, insertion is successful.
   absl::Status Insert(absl::string_view test_name);
 
-  // Returns the entry `test_name` matches.  Returns absl::nullopt if it
+  // Returns the entry `test_name` matches.  Returns std::nullopt if it
   // matches nothing.
-  absl::optional<std::string> WalkDownMatch(absl::string_view test_name) const;
+  std::optional<std::string> WalkDownMatch(absl::string_view test_name) const;
 
  private:
   std::string data_;

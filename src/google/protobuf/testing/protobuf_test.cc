@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -27,7 +28,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/types/optional.h"
 
 namespace google {
 namespace protobuf {
@@ -102,7 +102,7 @@ void StripRedundantQualifiers(std::vector<std::string>& names) {
 
 void PartialTestRegistry::SanitizeNames(
     std::vector<std::string>& names,
-    absl::optional<absl::string_view> name_prefix, bool is_bool) {
+    std::optional<absl::string_view> name_prefix, bool is_bool) {
   static constexpr absl::CharSet kIdentCont =
       absl::CharSet::AsciiAlphanumerics() | absl::CharSet::Char('_');
 
@@ -223,12 +223,12 @@ void PartialTestRegistry::UnsetCurrentTest() {
   used_values_.clear();
 }
 
-absl::optional<std::vector<std::string>> PartialTestRegistry::ConsumeList(
+std::optional<std::vector<std::string>> PartialTestRegistry::ConsumeList(
     absl::string_view& literal, char open, char close,
     bool allow_angle_brackets) {
   literal = absl::StripAsciiWhitespace(literal);
   if (!absl::ConsumePrefix(&literal, absl::string_view(&open, 1))) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   std::vector<std::string> res;
   std::vector<char> to_close = {close};
@@ -271,10 +271,10 @@ absl::optional<std::vector<std::string>> PartialTestRegistry::ConsumeList(
       }
     }
   }
-  return absl::nullopt;
+  return std::nullopt;
 }
 
-absl::optional<std::vector<std::string>>
+std::optional<std::vector<std::string>>
 PartialTestRegistry::ConsumeExpressionList(absl::string_view& literal,
                                            size_t expected_size) {
   absl::string_view copy = literal;
@@ -289,13 +289,13 @@ PartialTestRegistry::ConsumeExpressionList(absl::string_view& literal,
     literal = copy;
     return res;
   }
-  return absl::nullopt;
+  return std::nullopt;
 }
 
 std::vector<std::string> PartialTestRegistry::ParseNamesFromLiteral(
     absl::string_view literal, size_t size) {
-  absl::optional<std::string> name_prefix;
-  absl::optional<std::vector<std::string>> parsed =
+  std::optional<std::string> name_prefix;
+  std::optional<std::vector<std::string>> parsed =
       ConsumeExpressionList(literal, size);
   if (!parsed.has_value()) {
     size_t comma = literal.find(',');

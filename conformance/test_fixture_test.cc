@@ -8,6 +8,7 @@
 #include "conformance/test_fixture.h"
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,7 +20,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
-#include "absl/types/optional.h"
 #include "conformance/binary_wireformat.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/matchers.h"
@@ -82,7 +82,7 @@ class FixtureTest : public ConformanceTest {
   ConformanceEnvironmentOptions options_;
 
  private:
-  absl::optional<internal::ScopedGlobalConformanceEnvironment> env_;
+  std::optional<internal::ScopedGlobalConformanceEnvironment> env_;
 };
 
 // --- Testee() ----------------------------------------------------------------

@@ -27,6 +27,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,7 +40,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
-#include "absl/types/optional.h"
 #include "conformance/conformance.pb.h"
 
 namespace google {
@@ -128,7 +128,7 @@ class InheritedPipe {
  private:
   int read_fd_;
   // nullopt once CloseWriteEnd() has closed it.
-  absl::optional<int> write_fd_;
+  std::optional<int> write_fd_;
 };
 
 // Destroys `runner` and returns how long that took.
