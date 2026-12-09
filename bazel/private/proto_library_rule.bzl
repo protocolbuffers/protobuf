@@ -122,7 +122,7 @@ def _proto_library_impl(ctx):
         option_deps = option_deps,
         proto_path = proto_path,
         workspace_root = ctx.label.workspace_root,
-        bin_dir = ctx.bin_dir.path,
+        bin_dir = descriptor_set.root.path,
         allow_exports = ctx.attr.allow_exports,
         extension_declarations = ctx.files.extension_declarations,
     )

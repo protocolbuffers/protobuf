@@ -386,9 +386,7 @@ def _internal_gen_well_known_protos_py_impl(ctx):
         extension = "_pb2.py",
         name_mapper = lambda name: name.replace("-", "_").replace(".", "/"),
     )
-    proto_root = proto_info.proto_source_root
-    if proto_root.startswith(ctx.bin_dir.path):
-        proto_root = proto_root[len(ctx.bin_dir.path) + 1:]
+    proto_root = proto_info.proto_source_root.removeprefix(proto_info.direct_descriptor_set.root.path + "/")
     plugin_output = ctx.bin_dir.path + "/" + proto_root
 
     proto_lang_toolchain_info = proto_common.ProtoLangToolchainInfo(
