@@ -963,6 +963,98 @@ public class GeneratedMessageTest {
     assertThat(builder.buildPartial().isInitialized()).isTrue();
   }
 
+  private static final ByteString INVALID_UTF8 =
+      ByteString.copyFrom(new byte[] {'a', (byte) 0xff, 'b'});
+
+  /**
+   * Returns a singular string extension of {@link TestOptimizedForSize}, a {@code CODE_SIZE}
+   * message, declared in a new proto2 file with the given {@code java_string_check_utf8} option.
+   */
+  private static FieldDescriptor newStringExtensionOfOptimizedForSize(boolean checkUtf8)
+      throws Exception {
+    Descriptors.FileDescriptor extendeeFile = TestOptimizedForSize.getDescriptor().getFile();
+    Descriptors.FileDescriptor extFile =
+        Descriptors.FileDescriptor.buildFrom(
+            DescriptorProtos.FileDescriptorProto.newBuilder()
+                .setName("code_size_string_ext.proto")
+                .setPackage("proto2_unittest")
+                .setSyntax("proto2")
+                .setOptions(
+                    DescriptorProtos.FileOptions.newBuilder().setJavaStringCheckUtf8(checkUtf8))
+                .addDependency(extendeeFile.getName())
+                .addExtension(
+                    DescriptorProtos.FieldDescriptorProto.newBuilder()
+                        .setName("string_ext")
+                        .setNumber(1236)
+                        .setLabel(DescriptorProtos.FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                        .setType(DescriptorProtos.FieldDescriptorProto.Type.TYPE_STRING)
+                        .setExtendee(".proto2_unittest.TestOptimizedForSize"))
+                .build(),
+            new Descriptors.FileDescriptor[] {extendeeFile});
+    return extFile.findExtensionByName("string_ext");
+  }
+
+  private static ByteString encodeLengthDelimitedField(int fieldNumber, ByteString value)
+      throws Exception {
+    ByteString.Output raw = ByteString.newOutput();
+    CodedOutputStream out = CodedOutputStream.newInstance(raw);
+    out.writeBytes(fieldNumber, value);
+    out.flush();
+    return raw.toByteString();
+  }
+
+  @Test
+  public void testParseStringExtensionInOptimizedForSize() throws Exception {
+    FieldDescriptor stringExt = newStringExtensionOfOptimizedForSize(/* checkUtf8= */ false);
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+    registry.add(stringExt);
+
+    TestOptimizedForSize parsed =
+        TestOptimizedForSize.parseFrom(
+            encodeLengthDelimitedField(stringExt.getNumber(), ByteString.copyFromUtf8("hello")),
+            registry);
+
+    assertThat(parsed.getField(stringExt)).isEqualTo("hello");
+  }
+
+  @Test
+  public void testParseStringExtensionInOptimizedForSize_invalidUtf8IsReplaced() throws Exception {
+    FieldDescriptor stringExt = newStringExtensionOfOptimizedForSize(/* checkUtf8= */ false);
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+    registry.add(stringExt);
+
+    TestOptimizedForSize parsed =
+        TestOptimizedForSize.parseFrom(
+            encodeLengthDelimitedField(stringExt.getNumber(), INVALID_UTF8), registry);
+
+    assertThat(parsed.getField(stringExt)).isEqualTo("a\uFFFDb");
+  }
+
+  @Test
+  public void testParseStringExtensionInOptimizedForSize_checkedInvalidUtf8Throws()
+      throws Exception {
+    FieldDescriptor stringExt = newStringExtensionOfOptimizedForSize(/* checkUtf8= */ true);
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+    registry.add(stringExt);
+    ByteString bytes = encodeLengthDelimitedField(stringExt.getNumber(), INVALID_UTF8);
+
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> TestOptimizedForSize.parseFrom(bytes, registry));
+  }
+
+  @Test
+  public void testParseStringFieldInOptimizedForSize_invalidUtf8BytesAreKept() throws Exception {
+    TestOptimizedForSize parsed =
+        TestOptimizedForSize.parseFrom(
+            encodeLengthDelimitedField(
+                TestOptimizedForSize.STRING_FIELD_FIELD_NUMBER, INVALID_UTF8),
+            ExtensionRegistry.getEmptyRegistry());
+
+    assertThat(parsed.getStringFieldBytes()).isEqualTo(INVALID_UTF8);
+    assertThat(parsed.getStringField()).isEqualTo("a\uFFFDb");
+  }
+
   @Test
   public void testToBuilder() throws Exception {
     TestAllTypes.Builder builder = TestAllTypes.newBuilder();
