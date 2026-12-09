@@ -31,6 +31,7 @@ alias(
 compat_string_list_flag(
     name = "cc_proto_library_header_suffixes",
     build_setting_default = [".pb.h"],
+    deprecation = "--cc_proto_library_header_suffixes is deprecated and will be removed in a future release.",
     fragment_field = "cc_proto_library_header_suffixes",
     scope = "universal",
 )
