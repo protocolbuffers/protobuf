@@ -730,8 +730,10 @@ class PROTOBUF_EXPORT
       } else {
         return new T(nullptr, static_cast<Args&&>(args)...);
       }
-    } else {
+    } else if constexpr (std::is_base_of_v<MessageLite, T>) {
       return arena->DoCreateMessage<T>(static_cast<Args&&>(args)...);
+    } else {
+      return arena->DoCreate<T>(static_cast<Args&&>(args)...);
     }
   }
 
@@ -747,17 +749,16 @@ class PROTOBUF_EXPORT
       // Generated arena constructor T(Arena*) is protected. Call via
       // InternalHelper.
       return InternalHelper<T>::New();
-    } else {
+    } else if constexpr (std::is_base_of_v<MessageLite, T>) {
       return arena->DoCreateMessage<T>();
+    } else {
+      return arena->DoCreate<T>();
     }
   }
 
   template <typename T>
   PROTOBUF_NDEBUG_INLINE void* PROTOBUF_NONNULL AllocateInternal() {
-    if constexpr (std::is_base_of_v<MessageLite, T>) {
-      static_assert(alignof(T) <= internal::ArenaAlignDefault{}.align());
-      return AllocateMessage<T>();
-    } else if constexpr (is_destructor_skippable<T>::value) {
+    if constexpr (is_destructor_skippable<T>::value) {
       return AllocateAligned(sizeof(T), alignof(T));
     } else {
       constexpr size_t align =
@@ -788,6 +789,15 @@ class PROTOBUF_EXPORT
 
   template <typename T, typename... Args>
   PROTOBUF_NDEBUG_INLINE T* PROTOBUF_NONNULL DoCreateMessage(Args&&... args) {
+    static_assert(std::is_base_of_v<MessageLite, T>);
+    auto* mem = AllocateMessage<T>();
+    return InternalHelper<T>::ConstructOnArena(mem, *this,
+                                               std::forward<Args>(args)...);
+  }
+
+  template <typename T, typename... Args>
+  PROTOBUF_NDEBUG_INLINE T* PROTOBUF_NONNULL DoCreate(Args&&... args) {
+    static_assert(!std::is_base_of_v<MessageLite, T>);
     using ArenaRepT = typename internal::FieldArenaRep<T>::Type;
     auto* arena_repr = InternalHelper<ArenaRepT>::ConstructOnArena(
         AllocateInternal<ArenaRepT>(), *this, std::forward<Args>(args)...);
