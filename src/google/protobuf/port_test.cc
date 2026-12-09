@@ -173,55 +173,55 @@ TEST(PortTest, CheckedAddWithLargerTypes) {
 TEST(PortTest, TryNarrow) {
   EXPECT_EQ(TryNarrow<uint8_t>(0), 0);
   EXPECT_EQ(TryNarrow<uint8_t>(255), 255);
-  EXPECT_EQ(TryNarrow<uint8_t>(256), absl::nullopt);
-  EXPECT_EQ(TryNarrow<uint8_t>(-1), absl::nullopt);
+  EXPECT_EQ(TryNarrow<uint8_t>(256), std::nullopt);
+  EXPECT_EQ(TryNarrow<uint8_t>(-1), std::nullopt);
 
   EXPECT_EQ(TryNarrow<int8_t>(-128), -128);
   EXPECT_EQ(TryNarrow<int8_t>(127), 127);
-  EXPECT_EQ(TryNarrow<int8_t>(-129), absl::nullopt);
-  EXPECT_EQ(TryNarrow<int8_t>(128), absl::nullopt);
+  EXPECT_EQ(TryNarrow<int8_t>(-129), std::nullopt);
+  EXPECT_EQ(TryNarrow<int8_t>(128), std::nullopt);
 
   EXPECT_EQ(TryNarrow<uint16_t>(size_t{0}), 0);
   EXPECT_EQ(TryNarrow<uint16_t>(size_t{65535}), 65535);
-  EXPECT_EQ(TryNarrow<uint16_t>(size_t{65536}), absl::nullopt);
+  EXPECT_EQ(TryNarrow<uint16_t>(size_t{65536}), std::nullopt);
   EXPECT_EQ(TryNarrow<uint16_t>(std::numeric_limits<size_t>::max()),
-            absl::nullopt);
+            std::nullopt);
 
   EXPECT_EQ(TryNarrow<int32_t>(size_t{0}), 0);
   EXPECT_EQ(TryNarrow<int32_t>(uint32_t{std::numeric_limits<int32_t>::max()}),
             std::numeric_limits<int32_t>::max());
   EXPECT_EQ(
       TryNarrow<int32_t>(uint32_t{std::numeric_limits<int32_t>::max()} + 1u),
-      absl::nullopt);
-  EXPECT_EQ(TryNarrow<int32_t>(uint64_t{1} << 32), absl::nullopt);
+      std::nullopt);
+  EXPECT_EQ(TryNarrow<int32_t>(uint64_t{1} << 32), std::nullopt);
   EXPECT_EQ(TryNarrow<int32_t>(int64_t{std::numeric_limits<int32_t>::min()}),
             std::numeric_limits<int32_t>::min());
   EXPECT_EQ(
       TryNarrow<int32_t>(int64_t{std::numeric_limits<int32_t>::min()} - 1),
-      absl::nullopt);
+      std::nullopt);
 
   EXPECT_EQ(TryNarrow<uint32_t>(int32_t{0}), 0u);
   EXPECT_EQ(TryNarrow<uint32_t>(std::numeric_limits<int32_t>::max()),
             uint32_t{std::numeric_limits<int32_t>::max()});
-  EXPECT_EQ(TryNarrow<uint32_t>(int32_t{-1}), absl::nullopt);
+  EXPECT_EQ(TryNarrow<uint32_t>(int32_t{-1}), std::nullopt);
   EXPECT_EQ(TryNarrow<uint32_t>(std::numeric_limits<int32_t>::min()),
-            absl::nullopt);
-  EXPECT_EQ(TryNarrow<uint32_t>(uint64_t{1} << 32), absl::nullopt);
+            std::nullopt);
+  EXPECT_EQ(TryNarrow<uint32_t>(uint64_t{1} << 32), std::nullopt);
 
   EXPECT_EQ(TryNarrow<int64_t>(uint64_t{std::numeric_limits<int64_t>::max()}),
             std::numeric_limits<int64_t>::max());
   EXPECT_EQ(
       TryNarrow<int64_t>(uint64_t{std::numeric_limits<int64_t>::max()} + 1u),
-      absl::nullopt);
+      std::nullopt);
   EXPECT_EQ(TryNarrow<int64_t>(std::numeric_limits<uint64_t>::max()),
-            absl::nullopt);
+            std::nullopt);
 
   EXPECT_EQ(TryNarrow<uint64_t>(int64_t{0}), uint64_t{0});
   EXPECT_EQ(TryNarrow<uint64_t>(std::numeric_limits<int64_t>::max()),
             uint64_t{std::numeric_limits<int64_t>::max()});
-  EXPECT_EQ(TryNarrow<uint64_t>(int64_t{-1}), absl::nullopt);
+  EXPECT_EQ(TryNarrow<uint64_t>(int64_t{-1}), std::nullopt);
   EXPECT_EQ(TryNarrow<uint64_t>(std::numeric_limits<int64_t>::min()),
-            absl::nullopt);
+            std::nullopt);
 
   // Widening and same-type conversions always succeed when representable.
   EXPECT_EQ(TryNarrow<int64_t>(std::numeric_limits<int32_t>::min()),
