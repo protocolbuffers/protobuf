@@ -7,6 +7,6 @@
 
 module Google
   module Protobuf
-    VERSION = "4.38.0.rc.1"
+    VERSION = "4.38.0"
   end
 end

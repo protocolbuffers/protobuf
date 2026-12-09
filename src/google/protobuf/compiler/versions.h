@@ -30,10 +30,10 @@
 //
 // Please avoid changing them manually, as they should be updated automatically
 // by Protobuf release process.
-#define PROTOBUF_CPP_VERSION_STRING "8.38.0-rc1"
-#define PROTOBUF_JAVA_VERSION_STRING "5.38.0-rc1"
-#define PROTOBUF_PYTHON_VERSION_STRING "8.38.0-rc1"
-#define PROTOBUF_RUST_VERSION_STRING "0.38.0-rc1"
+#define PROTOBUF_CPP_VERSION_STRING "8.38.0-dev"
+#define PROTOBUF_JAVA_VERSION_STRING "5.38.0-dev"
+#define PROTOBUF_PYTHON_VERSION_STRING "8.38.0-dev"
+#define PROTOBUF_RUST_VERSION_STRING "0.38.0-dev"
 
 
 namespace google {
