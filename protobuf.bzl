@@ -206,7 +206,7 @@ def _proto_gen_impl(ctx):
 
         inputs = [src] + deps.to_list()
         protoc = ctx.executable.protoc or _protoc_files_to_run(ctx).executable
-        protoc_toolchain = (
+        protoc_toolchain_type = (
             toolchains.PROTO_TOOLCHAIN if (
                 not ctx.executable.protoc and
                 toolchains.INCOMPATIBLE_ENABLE_PROTO_TOOLCHAIN_RESOLUTION
@@ -236,7 +236,7 @@ def _proto_gen_impl(ctx):
                 outputs = outs,
                 arguments = args + import_flags.to_list() + [src.path],
                 executable = protoc,
-                toolchain = protoc_toolchain,
+                toolchain = protoc_toolchain_type,
                 mnemonic = "ProtoCompile",
                 use_default_shell_env = True,
             )
@@ -261,7 +261,7 @@ def _proto_gen_impl(ctx):
                     command = command,
                     mnemonic = "ProtoCompile",
                     tools = tools,
-                    toolchain = protoc_toolchain,
+                    toolchain = protoc_toolchain_type,
                     use_default_shell_env = True,
                 )
 
