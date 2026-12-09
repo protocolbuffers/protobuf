@@ -4383,6 +4383,22 @@ void BinaryAndJsonConformanceSuiteImpl<
   RunValidJsonTest("TimestampWithComplexOffset", REQUIRED,
                    R"({"optionalTimestamp": "1970-01-01T00:00:00-11:30"})",
                    "optional_timestamp: {seconds: 41400}");
+  // ProtoJSON Timestamp uses RFC 3339
+  // (https://protobuf.dev/programming-guides/json/,
+  // https://www.rfc-editor.org/rfc/rfc3339#section-5.6), where time-numoffset
+  // allows time-hour 00-23 and time-minute 00-59 (-23:59 to +23:59).
+  RunValidJsonTest("TimestampWithPositiveOffset14", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00+14:00"})",
+                   "optional_timestamp: {seconds: -50400}");
+  RunValidJsonTest("TimestampWithNegativeOffset14", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00-14:00"})",
+                   "optional_timestamp: {seconds: 50400}");
+  RunValidJsonTest("TimestampWithMaxPositiveOffset", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00+23:59"})",
+                   "optional_timestamp: {seconds: -86340}");
+  RunValidJsonTest("TimestampWithMaxNegativeOffset", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00-23:59"})",
+                   "optional_timestamp: {seconds: 86340}");
 }
 
 template <typename MessageType>
