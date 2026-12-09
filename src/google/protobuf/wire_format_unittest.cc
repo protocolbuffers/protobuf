@@ -31,6 +31,7 @@
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/parse_context.h"
+#include "google/protobuf/port.h"
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/test_protos/lazy_field_test.pb.h"
 #include "google/protobuf/text_format.h"
@@ -419,6 +420,59 @@ TEST(WireFormatTest, CodedOutputStreamSerializeOver2G) {
            WireFormat::SerializeWithCachedSizes(message, size, &out);
            return !out.HadError();
          });
+}
+
+TEST(WireFormatLiteTest, Int32SizeWithPackedTagSizeTwoToFourGiB) {
+  if (!RunLargeMemoryTests() || HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  constexpr size_t kTagSize = 2;
+  // Unsigned 32-bit varint length prefix for [2 GiB, 4 GiB) is 5 bytes (not 10
+  // as for a sign-extended int32).
+  constexpr size_t kLengthPrefixSize = 5;
+  // Each -1 int32 encodes as a 10-byte varint; smallest count > INT32_MAX bytes
+  // (0x80000002 bytes, in [2 GiB, 4 GiB)).
+  constexpr int kElemWireSize = 10;
+  constexpr int kCount =
+      std::numeric_limits<int32_t>::max() / kElemWireSize + 1;
+  constexpr size_t kPayloadBytes = size_t{kCount} * size_t{kElemWireSize};
+
+  RepeatedField<int32_t> v;
+  v.resize(kCount, -1);
+  CachedSize cached;
+  EXPECT_EQ(WireFormatLite::Int32SizeWithPackedTagSize(v, kTagSize, cached),
+            kTagSize + kLengthPrefixSize + kPayloadBytes);
+  EXPECT_EQ(static_cast<uint32_t>(cached.Get()),
+            static_cast<uint32_t>(kPayloadBytes));
+}
+
+TEST(WireFormatLiteTest, Int32SizeWithPackedTagSizeFourGiB) {
+  if (!RunLargeMemoryTests() || HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  constexpr size_t kTagSize = 2;
+  constexpr uint64_t kFourGiB = uint64_t{1} << 32;
+  constexpr int kElemWireSize = 10;
+  constexpr int kCount = static_cast<int>(kFourGiB / kElemWireSize);
+  static_assert(kFourGiB % kElemWireSize == 6);
+
+  // Exact 4 GiB (2^32) payload: kCount * 10 + 5 (INT32_MAX) + 1 (0) = 2^32.
+  // LengthDelimitedSize truncates the length prefix to uint32_t
+  // (VarintSize32(0) == 1).
+  RepeatedField<int32_t> v;
+  v.Reserve(kCount + 2);
+  v.resize(kCount, -1);
+  v.Add(std::numeric_limits<int32_t>::max());
+  v.Add(0);
+  CachedSize cached;
+  constexpr size_t kLengthPrefixSize = 1;
+  constexpr size_t kPayloadBytes = static_cast<size_t>(kFourGiB);
+  EXPECT_EQ(WireFormatLite::Int32SizeWithPackedTagSize(v, kTagSize, cached),
+            kTagSize + kLengthPrefixSize + kPayloadBytes);
+  // Must not fail when ToCachedSize(2^32) wraps to 0.
+  EXPECT_EQ(cached.Get(), 0);
 }
 
 

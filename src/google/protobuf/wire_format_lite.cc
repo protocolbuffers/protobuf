@@ -807,6 +807,16 @@ size_t WireFormatLite::SInt64Size(const RepeatedField<int64_t>& value) {
 
 #endif
 
+namespace {
+
+PROTOBUF_ALWAYS_INLINE size_t FinishPackedSizeWithTag(
+    size_t tag_size, size_t payload_size, const CachedSize& cached_size) {
+  cached_size.Set(ToCachedSize(payload_size));
+  return tag_size + WireFormatLite::LengthDelimitedSize(payload_size);
+}
+
+}  // namespace
+
 size_t WireFormatLite::Int32SizeWithPackedTagSize(
     const RepeatedField<int32_t>& value, size_t tag_size,
     const internal::CachedSize& cached_size) {
@@ -816,8 +826,7 @@ size_t WireFormatLite::Int32SizeWithPackedTagSize(
   }
   size_t res;
   PROTOBUF_ALWAYS_INLINE_CALL res = Int32Size(value);
-  cached_size.SetNonZero(ToCachedSize(res));
-  return tag_size + res + Int32Size(static_cast<int32_t>(res));
+  return FinishPackedSizeWithTag(tag_size, res, cached_size);
 }
 size_t WireFormatLite::Int64SizeWithPackedTagSize(
     const RepeatedField<int64_t>& value, size_t tag_size,
@@ -828,8 +837,7 @@ size_t WireFormatLite::Int64SizeWithPackedTagSize(
   }
   size_t res;
   PROTOBUF_ALWAYS_INLINE_CALL res = Int64Size(value);
-  cached_size.SetNonZero(ToCachedSize(res));
-  return tag_size + res + Int32Size(static_cast<int32_t>(res));
+  return FinishPackedSizeWithTag(tag_size, res, cached_size);
 }
 size_t WireFormatLite::UInt32SizeWithPackedTagSize(
     const RepeatedField<uint32_t>& value, size_t tag_size,
@@ -840,8 +848,7 @@ size_t WireFormatLite::UInt32SizeWithPackedTagSize(
   }
   size_t res;
   PROTOBUF_ALWAYS_INLINE_CALL res = UInt32Size(value);
-  cached_size.SetNonZero(ToCachedSize(res));
-  return tag_size + res + Int32Size(static_cast<int32_t>(res));
+  return FinishPackedSizeWithTag(tag_size, res, cached_size);
 }
 size_t WireFormatLite::UInt64SizeWithPackedTagSize(
     const RepeatedField<uint64_t>& value, size_t tag_size,
@@ -852,8 +859,7 @@ size_t WireFormatLite::UInt64SizeWithPackedTagSize(
   }
   size_t res;
   PROTOBUF_ALWAYS_INLINE_CALL res = UInt64Size(value);
-  cached_size.SetNonZero(ToCachedSize(res));
-  return tag_size + res + Int32Size(static_cast<int32_t>(res));
+  return FinishPackedSizeWithTag(tag_size, res, cached_size);
 }
 size_t WireFormatLite::SInt32SizeWithPackedTagSize(
     const RepeatedField<int32_t>& value, size_t tag_size,
@@ -864,8 +870,7 @@ size_t WireFormatLite::SInt32SizeWithPackedTagSize(
   }
   size_t res;
   PROTOBUF_ALWAYS_INLINE_CALL res = SInt32Size(value);
-  cached_size.SetNonZero(ToCachedSize(res));
-  return tag_size + res + Int32Size(static_cast<int32_t>(res));
+  return FinishPackedSizeWithTag(tag_size, res, cached_size);
 }
 size_t WireFormatLite::SInt64SizeWithPackedTagSize(
     const RepeatedField<int64_t>& value, size_t tag_size,
@@ -876,8 +881,7 @@ size_t WireFormatLite::SInt64SizeWithPackedTagSize(
   }
   size_t res;
   PROTOBUF_ALWAYS_INLINE_CALL res = SInt64Size(value);
-  cached_size.SetNonZero(ToCachedSize(res));
-  return tag_size + res + Int32Size(static_cast<int32_t>(res));
+  return FinishPackedSizeWithTag(tag_size, res, cached_size);
 }
 size_t WireFormatLite::EnumSizeWithPackedTagSize(
     const RepeatedField<int>& value, size_t tag_size,
@@ -888,8 +892,7 @@ size_t WireFormatLite::EnumSizeWithPackedTagSize(
   }
   size_t res;
   PROTOBUF_ALWAYS_INLINE_CALL res = EnumSize(value);
-  cached_size.SetNonZero(ToCachedSize(res));
-  return tag_size + res + Int32Size(static_cast<int32_t>(res));
+  return FinishPackedSizeWithTag(tag_size, res, cached_size);
 }
 
 }  // namespace internal

@@ -673,16 +673,16 @@ class PROTOBUF_EXPORT ExtensionSet {
   // Extension needs to be trivially copyable.
   class TrivialAtomicInt {
    public:
-    int operator()() const {
+    uint32_t operator()() const {
       return reinterpret_cast<const AtomicT*>(int_)->load(
           std::memory_order_relaxed);
     }
-    void set(int v) {
+    void set(uint32_t v) {
       reinterpret_cast<AtomicT*>(int_)->store(v, std::memory_order_relaxed);
     }
 
    private:
-    using AtomicT = std::atomic<int>;
+    using AtomicT = std::atomic<uint32_t>;
     alignas(AtomicT) char int_[sizeof(AtomicT)];
   };
 

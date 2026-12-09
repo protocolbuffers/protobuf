@@ -1379,9 +1379,10 @@ size_t ExtensionSet::Extension::ByteSize(int number) const {
           break;
       }
 
-      cached_size.set(ToCachedSize(result));
+      cached_size.set(static_cast<uint32_t>(ToCachedSize(result)));
       if (result > 0) {
-        result += io::CodedOutputStream::VarintSize32(result);
+        result +=
+            io::CodedOutputStream::VarintSize32(static_cast<uint32_t>(result));
         result += io::CodedOutputStream::VarintSize32(WireFormatLite::MakeTag(
             number, WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
       }
@@ -1759,12 +1760,13 @@ uint8_t* ExtensionSet::Extension::InternalSerializeFieldWithCachedSizesToArray(
     uint8_t* target, io::EpsCopyOutputStream* stream) const {
   if (is_repeated) {
     if (is_packed) {
-      if (cached_size() == 0) return target;
+      const uint32_t size = cached_size();
+      if (size == 0) return target;
 
       target = stream->EnsureSpace(target);
       target = WireFormatLite::WriteTagToArray(
           number, WireFormatLite::WIRETYPE_LENGTH_DELIMITED, target);
-      target = WireFormatLite::WriteInt32NoTagToArray(cached_size(), target);
+      target = WireFormatLite::WriteUInt32NoTagToArray(size, target);
 
       switch (real_type(type)) {
 #define HANDLE_TYPE(UPPERCASE, CAMELCASE, LOWERCASE)                     \

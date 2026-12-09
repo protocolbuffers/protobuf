@@ -132,11 +132,6 @@ class PROTOBUF_EXPORT CachedSize {
     SetImpl(desired);
   }
 
-  void SetNonZero(Scalar desired) const noexcept {
-    ABSL_DCHECK_NE(desired, 0);
-    SetImpl(desired);
-  }
-
 #ifdef PROTOBUF_BUILTIN_ATOMIC
   constexpr CachedSize(const CachedSize& other) = default;
   CachedSize& operator=(const CachedSize& other) = default;
