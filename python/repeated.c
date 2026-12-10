@@ -1507,26 +1507,17 @@ static PyObject* PyUpb_RepeatedScalarContainer_AsNpArray(PyObject* _self,
   }
 
   // non-string scalar repeated
-  if (dtype_requested == NULL) {
-    char* returned_dtype = GetDefaultDTypeStr(c_type);
-    if (returned_dtype == NULL) {
-      PyErr_SetString(PyExc_SystemError,
-                      "Implementation error: Unhandled case in AsNpArray.");
-      return NULL;
-    }
-    if (PyUpb_RepeatedContainer_Length(_self) == 0) {
-      return_value =
-          PyObject_CallMethod(np_module, "empty", "is", 0, returned_dtype);
-      goto ret;
-    }
-
-    dtype_requested =
-        PyObject_CallMethod(np_module, "dtype", "s", returned_dtype);
-    // For ref-counting.
-    default_dtype = dtype_requested;
-  }
   nparray = CreateArrayFromView(_self, np_module);
   if (nparray == NULL) {
+    goto ret;
+  }
+  if (dtype_requested == NULL) {
+    if (PyUpb_RepeatedContainer_Length(_self) == 0) {
+      return_value = nparray;
+      nparray = NULL;
+    } else {
+      return_value = PyObject_CallMethod(nparray, "copy", NULL);
+    }
     goto ret;
   }
 

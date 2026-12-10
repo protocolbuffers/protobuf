@@ -24,19 +24,23 @@ def make_array(num_bytes: int):
 
 def benchmark(
     func: Callable[[google_benchmark.State], None],
-) -> Callable[[google_benchmark.State], None]:
+    *,
+    array_sizes: tuple[int, ...] = (1024 * 1024 * 20, 1024 * 1024 * 100),
+    unit=google_benchmark.kMillisecond,
+):
   """Decorates a function for benchmarking."""
 
-  @google_benchmark.register
-  @google_benchmark.option.unit(google_benchmark.kMillisecond)
-  @google_benchmark.option.arg_names(['num_bytes'])
-  @google_benchmark.option.arg(1024 * 1024 * 20)
-  @google_benchmark.option.arg(1024 * 1024 * 100)
   @functools.wraps(func)
   def wrapper(state: google_benchmark.State) -> None:
     func(state)
     state.bytes_processed = state.iterations * state.range(0)
 
+  decorated = wrapper
+  for size in reversed(array_sizes):
+    decorated = google_benchmark.option.arg(size)(decorated)
+  decorated = google_benchmark.option.arg_names(['num_bytes'])(decorated)
+  decorated = google_benchmark.option.unit(unit)(decorated)
+  google_benchmark.register(decorated)
   return wrapper
 
 
@@ -310,6 +314,18 @@ def bench_assign_bool(state: google_benchmark.State):
     msg.Clear()
     state.resume_timing()
     msg.repeated_bool[:] = arr
+
+
+@functools.partial(
+    benchmark,
+    array_sizes=(1024 * 1, 1024 * 8, 1024 * 64),
+    unit=google_benchmark.kMicrosecond,
+)
+def bench_unpack_int32(state: google_benchmark.State):
+  arr = make_array(state.range(0)).view(dtype=np.int32)
+  msg = unittest_pb2.TestAllTypes(repeated_int32=arr)
+  while state:
+    _ = np.asarray(msg.repeated_int32)
 
 
 if __name__ == '__main__':
