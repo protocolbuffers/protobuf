@@ -5090,9 +5090,23 @@ internal::DescriptorBuilder::AllocateOptionsImpl(
     return &DescriptorT::OptionsType::default_instance();
   }
 
+  std::string serialized_options;
+  const bool serialized_success =
+      orig_options.SerializeToString(&serialized_options);
+  if (!serialized_success) {
+    AddError(element_name, orig_options, DescriptorPool::ErrorCollector::OTHER,
+             "Failed to serialize options.");
+    return &DescriptorT::OptionsType::default_instance();
+  }
+
   const bool parse_success =
-      internal::ParseNoReflection(orig_options.SerializeAsString(), *options);
-  ABSL_DCHECK(parse_success);
+      internal::ParseNoReflection(serialized_options, *options);
+  if (!parse_success) {
+    options->Clear();
+    AddError(element_name, orig_options, DescriptorPool::ErrorCollector::OTHER,
+             "Failed to parse options.");
+    return &DescriptorT::OptionsType::default_instance();
+  }
 
   // Don't add to options_to_interpret_ unless there were uninterpreted
   // options.  This not only avoids unnecessary work, but prevents a

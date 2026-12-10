@@ -8612,6 +8612,32 @@ TEST_F(ValidationErrorTest, InvalidOptionName) {
       "reserved name \"uninterpreted_option\".\n");
 }
 
+TEST_F(ValidationErrorTest, DeeplyNestedOptionsRejected) {
+  FileDescriptorProto file_proto;
+  file_proto.set_name("foo.proto");
+  UnknownFieldSet* ufs = file_proto.mutable_options()->mutable_unknown_fields();
+  for (int i = 0; i < io::CodedInputStream::GetDefaultRecursionLimit() + 5;
+       ++i) {
+    ufs = ufs->AddGroup(50000);
+  }
+
+  BuildFileWithErrors(
+      file_proto, "foo.proto: foo.proto: OTHER: Failed to parse options.\n");
+}
+
+TEST_F(ValidationErrorTest, MalformedOptionsRejected) {
+  FileDescriptorProto file_proto;
+  file_proto.set_name("foo.proto");
+  DescriptorProto* msg = file_proto.add_message_type();
+  msg->set_name("Foo");
+  msg->mutable_options()->mutable_unknown_fields()->AddLengthDelimited(
+      MessageOptions::kUninterpretedOptionFieldNumber,
+      "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff");
+
+  BuildFileWithErrors(file_proto,
+                      "foo.proto: Foo: OTHER: Failed to parse options.\n");
+}
+
 TEST_F(ValidationErrorTest, RepeatedMessageOption) {
   BuildDescriptorMessagesInTestPool();
 
