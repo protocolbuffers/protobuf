@@ -1241,11 +1241,6 @@ class FileDescriptorTables {
   bool AddFieldByNumber(FieldDescriptor* field);
   bool AddEnumValueByNumber(EnumValueDescriptor* value);
 
-  // Populates p->first->locations_by_path_ from p->second.
-  // Unusual signature dictated by absl::call_once.
-  static void BuildLocationsByPath(
-      std::pair<const FileDescriptorTables*, const SourceCodeInfo*>* p);
-
   // Returns the location denoted by the specified path through info,
   // or nullptr if not found.
   // The value of info must be that of the corresponding FileDescriptor.
@@ -1288,6 +1283,7 @@ class FileDescriptorTables {
   SymbolsByParentSet symbols_by_parent_;
   mutable absl::once_flag fields_by_lowercase_name_once_;
   mutable absl::once_flag fields_by_camelcase_name_once_;
+  mutable absl::once_flag locations_by_path_once_;
   // Make these fields atomic to avoid race conditions with
   // GetEstimatedOwnedMemoryBytesSize. Once the pointer is set the map won't
   // change anymore.
@@ -1295,14 +1291,11 @@ class FileDescriptorTables {
       fields_by_lowercase_name_{};
   mutable std::atomic<const FieldsByCamelcaseNameSet*>
       fields_by_camelcase_name_{};
+  mutable std::atomic<const LocationsByPathMap*> locations_by_path_{};
   FieldsByNumberSet fields_by_number_;  // Not including extensions.
   EnumValuesByNumberSetOffsetPtr enum_values_by_number_;
   mutable EnumValuesByNumberSet unknown_enum_values_by_number_
       ABSL_GUARDED_BY(unknown_enum_values_mu_);
-
-  // Populated on first request to save space, hence constness games.
-  mutable absl::once_flag locations_by_path_once_;
-  mutable LocationsByPathMap locations_by_path_;
 
   // Mutex to protect the unknown-enum-value map due to dynamic
   // EnumValueDescriptor creation on unknown values.
@@ -1724,6 +1717,7 @@ FileDescriptorTables::FileDescriptorTables() = default;
 FileDescriptorTables::~FileDescriptorTables() {
   delete fields_by_lowercase_name_.load(std::memory_order_acquire);
   delete fields_by_camelcase_name_.load(std::memory_order_acquire);
+  delete locations_by_path_.load(std::memory_order_acquire);
 }
 
 inline const FileDescriptorTables& FileDescriptorTables::GetEmptyInstance() {
@@ -2196,22 +2190,20 @@ internal::FlatAllocator::Allocation* DescriptorPool::Tables::CreateFlatAlloc(
   return res;
 }
 
-void FileDescriptorTables::BuildLocationsByPath(
-    std::pair<const FileDescriptorTables*, const SourceCodeInfo*>* p) {
-  for (int i = 0, len = p->second->location_size(); i < len; ++i) {
-    const SourceCodeInfo_Location* loc = &p->second->location().Get(i);
-    p->first->locations_by_path_[absl::StrJoin(loc->path(), ",")] = loc;
-  }
-}
-
 const SourceCodeInfo_Location* FileDescriptorTables::GetSourceLocation(
-    const std::vector<int>& path, const SourceCodeInfo* info) const {
-  std::pair<const FileDescriptorTables*, const SourceCodeInfo*> p(
-      std::make_pair(this, info));
-  absl::call_once(locations_by_path_once_,
-                  FileDescriptorTables::BuildLocationsByPath, &p);
-  auto it = locations_by_path_.find(absl::StrJoin(path, ","));
-  if (it == locations_by_path_.end()) return nullptr;
+    const SourceCodePath& path, const SourceCodeInfo* info) const {
+  if (info == nullptr || info->location().empty()) return nullptr;
+  absl::call_once(locations_by_path_once_, [this, info] {
+    auto map = std::make_unique<LocationsByPathMap>();
+    for (const SourceCodeInfo_Location& loc : info->location()) {
+      (*map)[absl::StrJoin(loc.path(), ",")] = &loc;
+    }
+    locations_by_path_.store(map.release(), std::memory_order_release);
+  });
+  const LocationsByPathMap* locations =
+      locations_by_path_.load(std::memory_order_acquire);
+  auto it = locations->find(absl::StrJoin(path, ","));
+  if (it == locations->end()) return nullptr;
   return it->second;
 }
 

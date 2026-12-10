@@ -18492,6 +18492,67 @@ TEST_F(SourceLocationTest, GetSourceLocation) {
                                     "rpc Method(A) returns (A.B);"));
 }
 
+TEST_F(SourceLocationTest, GetSourceLocationConcurrentAndEdgeCases) {
+  DescriptorPool local_pool;
+  const FileDescriptor* missing_sci = local_pool.BuildFile(
+      MakeFile(R"pb(name: "missing.proto"
+                    message_type { name: "MissingMsg" })pb"));
+  const FileDescriptor* empty_sci =
+      local_pool.BuildFile(MakeFile(R"pb(name: "empty.proto"
+                                         message_type { name: "EmptyMsg" }
+                                         source_code_info {})pb"));
+  const FileDescriptor* dup_file = local_pool.BuildFile(MakeFile(R"pb(
+    name: "dup.proto"
+    message_type { name: "DupMsg" }
+    source_code_info {
+      location {
+        path: 4
+        path: 0
+        span: 1
+        span: 0
+        span: 5
+        leading_comments: " First\n"
+      }
+      location {
+        path: 4
+        path: 0
+        span: 42
+        span: 0
+        span: 10
+        leading_comments: " Second\n"
+      }
+    }
+  )pb"));
+  ASSERT_NE(missing_sci, nullptr);
+  ASSERT_NE(empty_sci, nullptr);
+  ASSERT_NE(dup_file, nullptr);
+
+  constexpr int kNumThreads = 8;
+  absl::Notification start;
+  std::vector<std::thread> threads;
+  threads.reserve(kNumThreads);
+  for (int t = 0; t < kNumThreads; ++t) {
+    threads.emplace_back([t, missing_sci, empty_sci, dup_file, &start] {
+      start.WaitForNotification();
+      SourceLocation loc;
+      EXPECT_FALSE(missing_sci->message_type(0)->GetSourceLocation(&loc));
+      EXPECT_FALSE(empty_sci->message_type(0)->GetSourceLocation(&loc));
+      if (t % 2 == 0) {
+        EXPECT_TRUE(dup_file->message_type(0)->GetSourceLocation(&loc));
+        EXPECT_EQ(loc.start_line, 42);
+        EXPECT_EQ(loc.leading_comments, " Second\n");
+      } else {
+        DebugStringOptions opts;
+        opts.include_comments = true;
+        EXPECT_THAT(dup_file->DebugStringWithOptions(opts),
+                    HasSubstr("// Second"));
+      }
+    });
+  }
+  start.Notify();
+  for (std::thread& thread : threads) thread.join();
+}
+
 TEST_F(SourceLocationTest, AggregateOptionSourceLocation) {
   SourceLocation loc;
   const FileDescriptor* file_desc =
