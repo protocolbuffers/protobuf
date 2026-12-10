@@ -679,11 +679,11 @@ static int SetHasOptions(PyBaseDescriptor* self, PyObject* value,
   return CheckCalledFromGeneratedFile("has_options");
 }
 
-static PyObject* GetOptions(PyBaseDescriptor* self) {
+static PyObject* GetOptions(PyBaseDescriptor* self, PyObject*) {
   return GetOrBuildOptions(_GetDescriptor(self));
 }
 
-static PyObject* GetFeatures(PyBaseDescriptor* self) {
+static PyObject* GetFeatures(PyBaseDescriptor* self, PyObject*) {
   return GetFeaturesImpl(_GetDescriptor(self));
 }
 
@@ -1045,11 +1045,11 @@ static PyObject* GetHasPresence(PyBaseDescriptor* self, void* closure) {
   }
 }
 
-static PyObject* GetOptions(PyBaseDescriptor* self) {
+static PyObject* GetOptions(PyBaseDescriptor* self, PyObject*) {
   return GetOrBuildOptions(_GetDescriptor(self));
 }
 
-static PyObject* GetFeatures(PyBaseDescriptor* self) {
+static PyObject* GetFeatures(PyBaseDescriptor* self, PyObject*) {
   return GetFeaturesImpl(_GetDescriptor(self));
 }
 
@@ -1223,11 +1223,11 @@ static int SetHasOptions(PyBaseDescriptor* self, PyObject* value,
   return CheckCalledFromGeneratedFile("has_options");
 }
 
-static PyObject* GetOptions(PyBaseDescriptor* self) {
+static PyObject* GetOptions(PyBaseDescriptor* self, PyObject*) {
   return GetOrBuildOptions(_GetDescriptor(self));
 }
 
-static PyObject* GetFeatures(PyBaseDescriptor* self) {
+static PyObject* GetFeatures(PyBaseDescriptor* self, PyObject*) {
   return GetFeaturesImpl(_GetDescriptor(self));
 }
 
@@ -1363,11 +1363,11 @@ static int SetHasOptions(PyBaseDescriptor* self, PyObject* value,
   return CheckCalledFromGeneratedFile("has_options");
 }
 
-static PyObject* GetOptions(PyBaseDescriptor* self) {
+static PyObject* GetOptions(PyBaseDescriptor* self, PyObject*) {
   return GetOrBuildOptions(_GetDescriptor(self));
 }
 
-static PyObject* GetFeatures(PyBaseDescriptor* self) {
+static PyObject* GetFeatures(PyBaseDescriptor* self, PyObject*) {
   return GetFeaturesImpl(_GetDescriptor(self));
 }
 
@@ -1530,11 +1530,11 @@ static int SetHasOptions(PyFileDescriptor* self, PyObject* value,
   return CheckCalledFromGeneratedFile("has_options");
 }
 
-static PyObject* GetOptions(PyFileDescriptor* self) {
+static PyObject* GetOptions(PyFileDescriptor* self, PyObject*) {
   return GetOrBuildOptions(_GetDescriptor(self));
 }
 
-static PyObject* GetFeatures(PyFileDescriptor* self) {
+static PyObject* GetFeatures(PyFileDescriptor* self, PyObject*) {
   return GetFeaturesImpl(_GetDescriptor(self));
 }
 
@@ -1710,11 +1710,11 @@ static int SetHasOptions(PyBaseDescriptor* self, PyObject* value,
   return CheckCalledFromGeneratedFile("has_options");
 }
 
-static PyObject* GetOptions(PyBaseDescriptor* self) {
+static PyObject* GetOptions(PyBaseDescriptor* self, PyObject*) {
   return GetOrBuildOptions(_GetDescriptor(self));
 }
 
-static PyObject* GetFeatures(PyBaseDescriptor* self) {
+static PyObject* GetFeatures(PyBaseDescriptor* self, PyObject*) {
   return GetFeaturesImpl(_GetDescriptor(self));
 }
 
@@ -1852,11 +1852,11 @@ static PyObject* GetHasOptions(PyBaseDescriptor* self, void* closure) {
   }
 }
 
-static PyObject* GetOptions(PyBaseDescriptor* self) {
+static PyObject* GetOptions(PyBaseDescriptor* self, PyObject*) {
   return GetOrBuildOptions(_GetDescriptor(self));
 }
 
-static PyObject* GetFeatures(PyBaseDescriptor* self) {
+static PyObject* GetFeatures(PyBaseDescriptor* self, PyObject*) {
   return GetFeaturesImpl(_GetDescriptor(self));
 }
 
@@ -1991,11 +1991,11 @@ static PyObject* GetHasOptions(PyBaseDescriptor* self, void* closure) {
   }
 }
 
-static PyObject* GetOptions(PyBaseDescriptor* self) {
+static PyObject* GetOptions(PyBaseDescriptor* self, PyObject*) {
   return GetOrBuildOptions(_GetDescriptor(self));
 }
 
-static PyObject* GetFeatures(PyBaseDescriptor* self) {
+static PyObject* GetFeatures(PyBaseDescriptor* self, PyObject*) {
   return GetFeaturesImpl(_GetDescriptor(self));
 }
 

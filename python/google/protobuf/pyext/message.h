@@ -329,7 +329,7 @@ void SetCompositeField(CMessage* self, const FieldDescriptor* field,
 // submessages are released first if there are remaining external references.
 //
 // Corresponds to message api method Clear.
-PyObject* Clear(CMessage* self);
+PyObject* Clear(CMessage* self, PyObject* ignored);
 
 // Clears the data described by the given descriptor.
 // Returns -1 on error.
@@ -367,7 +367,7 @@ PyObject* GetFieldValue(CMessage* self,
 int SetFieldValue(CMessage* self, const FieldDescriptor* field_descriptor,
                   PyObject* value);
 
-PyObject* FindInitializationErrors(CMessage* self);
+PyObject* FindInitializationErrors(CMessage* self, PyObject* ignored);
 
 // Returns the message factory for the given message.
 // This is equivalent to message.MESSAGE_FACTORY

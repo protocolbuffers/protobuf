@@ -1472,7 +1472,7 @@ static PyObject* Sort(PyObject* pself, PyObject* args, PyObject* kwds) {
   Py_RETURN_NONE;
 }
 
-static PyObject* Reverse(PyObject* pself) {
+static PyObject* Reverse(PyObject* pself, PyObject*) {
   RepeatedScalarContainer* self =
       reinterpret_cast<RepeatedScalarContainer*>(pself);
 
@@ -1507,7 +1507,7 @@ static PyObject* Reverse(PyObject* pself) {
   Py_RETURN_NONE;
 }
 
-static PyObject* Clear(PyObject* pself) {
+static PyObject* Clear(PyObject* pself, PyObject*) {
   RepeatedScalarContainer* self =
       reinterpret_cast<RepeatedScalarContainer*>(pself);
 
@@ -1640,10 +1640,9 @@ static PyMethodDef Methods[] = {
      "Removes an object from the repeated container."},
     {"sort", reinterpret_cast<PyCFunction>(Sort), METH_VARARGS | METH_KEYWORDS,
      "Sorts the repeated container."},
-    {"reverse", reinterpret_cast<PyCFunction>(Reverse), METH_NOARGS,
+    {"reverse", Reverse, METH_NOARGS,
      "Reverses elements order of the repeated container."},
-    {"clear", reinterpret_cast<PyCFunction>(Clear), METH_NOARGS,
-     "Clears the repeated container."},
+    {"clear", Clear, METH_NOARGS, "Clears the repeated container."},
     {"MergeFrom", static_cast<PyCFunction>(MergeFrom), METH_O,
      "Merges a repeated container into the current container."},
     {nullptr, nullptr}};

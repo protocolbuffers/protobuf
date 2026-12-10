@@ -469,7 +469,7 @@ static PyObject* Sort(PyObject* pself, PyObject* args, PyObject* kwds) {
 // ---------------------------------------------------------------------
 // reverse()
 
-static PyObject* Reverse(PyObject* pself) {
+static PyObject* Reverse(PyObject* pself, PyObject*) {
   RepeatedCompositeContainer* self =
       reinterpret_cast<RepeatedCompositeContainer*>(pself);
 
@@ -497,7 +497,7 @@ static PyObject* Reverse(PyObject* pself) {
 }
 
 // ---------------------------------------------------------------------
-static PyObject* Clear(PyObject* pself) {
+static PyObject* Clear(PyObject* pself, PyObject*) {
   RepeatedCompositeContainer* self =
       reinterpret_cast<RepeatedCompositeContainer*>(pself);
   // TODO: b/517235198 - Reify even for empty sequences.
@@ -620,10 +620,9 @@ static PyMethodDef Methods[] = {
      "Removes an object from the repeated container."},
     {"sort", reinterpret_cast<PyCFunction>(Sort), METH_VARARGS | METH_KEYWORDS,
      "Sorts the repeated container."},
-    {"reverse", reinterpret_cast<PyCFunction>(Reverse), METH_NOARGS,
+    {"reverse", Reverse, METH_NOARGS,
      "Reverses elements order of the repeated container."},
-    {"clear", reinterpret_cast<PyCFunction>(Clear), METH_NOARGS,
-     "Clears the repeated container."},
+    {"clear", Clear, METH_NOARGS, "Clears the repeated container."},
     {"MergeFrom", MergeFromMethod, METH_O,
      "Adds objects to the repeated container."},
     {nullptr, nullptr}};

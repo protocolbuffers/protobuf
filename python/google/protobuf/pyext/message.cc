@@ -1313,7 +1313,7 @@ int InitWKTOrMerge(const Descriptor* descriptor, PyObject* py_message,
       if (PyDict_Contains(value, fields_str.get())) {
         // Fallback to init as normal message field.
         PyErr_Clear();
-        PyObject* tmp = Clear(cmessage);
+        PyObject* tmp = Clear(cmessage, nullptr);
         Py_DECREF(tmp);
         if (InitAttributes(cmessage, nullptr, value) < 0) {
           return -1;
@@ -1687,7 +1687,8 @@ PyObject* IsInitialized(CMessage* self, PyObject* args) {
     Py_RETURN_TRUE;
   }
   if (errors != nullptr) {
-    ScopedPyObjectPtr initialization_errors(FindInitializationErrors(self));
+    ScopedPyObjectPtr initialization_errors(
+        FindInitializationErrors(self, nullptr));
     if (initialization_errors == nullptr) {
       return nullptr;
     }
@@ -2062,7 +2063,7 @@ int Impl::InternalClear(CMessage* self, const WriteAccess& w,
   return 0;
 }
 
-PyObject* Clear(CMessage* self) {
+PyObject* Clear(CMessage* self, PyObject*) {
   return self->WithWrite(nullptr, [&](const WriteAccess& w) -> PyObject* {
     if (Impl::InternalClear(self, w, /*src=*/nullptr) < 0) {
       return nullptr;
@@ -2102,7 +2103,7 @@ static PyObject* InternalSerializeToString(CMessage* self, PyObject* args,
   return self->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
     const Message* message = self->TargetMessage(r);
     if (require_initialized && !message->IsInitialized()) {
-      ScopedPyObjectPtr errors(FindInitializationErrors(self));
+      ScopedPyObjectPtr errors(FindInitializationErrors(self, nullptr));
       if (errors == nullptr) {
         return nullptr;
       }
@@ -2477,7 +2478,7 @@ static PyObject* MergeFromString(CMessage* self, PyObject* arg) {
 }
 
 static PyObject* ParseFromString(CMessage* self, PyObject* arg) {
-  if (ScopedPyObjectPtr(Clear(self)) == nullptr) {
+  if (ScopedPyObjectPtr(Clear(self, nullptr)) == nullptr) {
     return nullptr;
   }
   return MergeFromStringImpl(self, arg, true);
@@ -2523,7 +2524,7 @@ static PyObject* WhichOneof(CMessage* self, PyObject* arg) {
 
 static PyObject* GetExtensionDict(CMessage* self, void* closure);
 
-static PyObject* ListFields(CMessage* self) {
+static PyObject* ListFields(CMessage* self, PyObject*) {
   std::vector<const FieldDescriptor*> fields;
   if (!self->WithRead(false, [&](const ReadAccess& r) {
         const Message* message = self->TargetMessage(r);
@@ -2608,7 +2609,7 @@ static PyObject* ListFields(CMessage* self) {
   return all_fields.release();
 }
 
-static PyObject* DiscardUnknownFields(CMessage* self) {
+static PyObject* DiscardUnknownFields(CMessage* self, PyObject*) {
   return self->WithWrite(nullptr, [&](const WriteAccess& w) -> PyObject* {
     Message* message = self->TargetMessage(w);
     message->DiscardUnknownFields();
@@ -2616,7 +2617,7 @@ static PyObject* DiscardUnknownFields(CMessage* self) {
   });
 }
 
-PyObject* FindInitializationErrors(CMessage* self) {
+PyObject* FindInitializationErrors(CMessage* self, PyObject*) {
   return self->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
     const Message* message = self->TargetMessage(r);
     std::vector<std::string> errors;
@@ -2925,7 +2926,7 @@ PyObject* DeepCopy(CMessage* self, PyObject* arg) {
   return clone;
 }
 
-PyObject* ToUnicode(CMessage* self) {
+PyObject* ToUnicode(CMessage* self, PyObject*) {
   // Lazy import to prevent circular dependencies
   ScopedPyObjectPtr text_format(
       PyImport_ImportModule(PROTOBUF_PYTHON_PUBLIC ".text_format"));
@@ -3013,7 +3014,7 @@ static PyObject* GetExtensionDict(CMessage* self, void* closure) {
   return reinterpret_cast<PyObject*>(extension_dict);
 }
 
-static PyObject* GetUnknownFields(CMessage* self) {
+static PyObject* GetUnknownFields(CMessage* self, PyObject*) {
   PyErr_Format(PyExc_NotImplementedError,
                "Please use the add-on feature "
                "unknown_fields.UnknownFieldSet(message) in "
