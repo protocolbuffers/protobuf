@@ -364,7 +364,14 @@ constexpr bool RunLargeMemoryTests() {
   // platform.
   // And we also check we are not using sanitizers. They increase memory
   // requirements and can be too slow for those tests.
+#if defined(__aarch64__) && defined(__linux__)
+  // TODO: b/595222554 - Temporarily skip on Linux aarch64. Our GitHub Actions
+  // aarch64 jobs run these tests under QEMU emulation, where they exceed the
+  // per-test timeout. Remove once those jobs run on native ARM runners.
+  return false;
+#else
   return sizeof(void*) == 8 && !HasAnySanitizer();
+#endif
 }
 
 constexpr bool PerformDebugChecks() {
