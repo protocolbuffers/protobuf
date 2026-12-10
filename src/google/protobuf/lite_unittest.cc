@@ -1597,6 +1597,48 @@ TEST(LiteTest, FileWithOnlyAnEnumGeneratesProperValidationHooks) {
   EXPECT_FALSE(internal::ValidateEnum(6, data));
 }
 
+// Exercise parsing packed fixed-width fields from a stream with small blocks.
+TEST(LiteTest, PackedFixedFieldsCrossInputBufferBeforeFirstElement) {
+  {
+    const std::string data =
+        std::string("\xA2\x06\x04\x00\x00\x00\x00", 7);
+    io::ArrayInputStream input(data.data(), data.size(), 4);
+    proto2_unittest::TestPackedTypesLite message;
+    ASSERT_TRUE(message.ParseFromZeroCopyStream(&input));
+    ASSERT_EQ(message.packed_float_size(), 1);
+    EXPECT_FLOAT_EQ(message.packed_float(0), 0.0f);
+  }
+  {
+    const std::string data =
+        std::string("\xAA\x06\x08\x00\x00\x00\x00\x00\x00\x00\x00",
+                    11);
+    io::ArrayInputStream input(data.data(), data.size(), 4);
+    proto2_unittest::TestPackedTypesLite message;
+    ASSERT_TRUE(message.ParseFromZeroCopyStream(&input));
+    ASSERT_EQ(message.packed_double_size(), 1);
+    EXPECT_DOUBLE_EQ(message.packed_double(0), 0.0);
+  }
+  {
+    const std::string data =
+        std::string("\x82\x06\x04\x00\x00\x00\x00", 7);
+    io::ArrayInputStream input(data.data(), data.size(), 4);
+    proto2_unittest::TestPackedTypesLite message;
+    ASSERT_TRUE(message.ParseFromZeroCopyStream(&input));
+    ASSERT_EQ(message.packed_fixed32_size(), 1);
+    EXPECT_EQ(message.packed_fixed32(0), 0);
+  }
+  {
+    const std::string data =
+        std::string("\x8A\x06\x08\x00\x00\x00\x00\x00\x00\x00\x00",
+                    11);
+    io::ArrayInputStream input(data.data(), data.size(), 4);
+    proto2_unittest::TestPackedTypesLite message;
+    ASSERT_TRUE(message.ParseFromZeroCopyStream(&input));
+    ASSERT_EQ(message.packed_fixed64_size(), 1);
+    EXPECT_EQ(message.packed_fixed64(0), 0);
+  }
+}
+
 }  // namespace
 }  // namespace protobuf
 }  // namespace google
