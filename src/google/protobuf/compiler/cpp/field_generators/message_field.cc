@@ -482,6 +482,9 @@ class OneofMessage : public SingularMessage {
   void GenerateClearingCode(io::Printer* p) const override;
   void GenerateSwappingCode(io::Printer* p) const override;
   void GenerateDestructorCode(io::Printer* p) const override;
+  OneofDtorKind OneofSharedDtorKind() const override {
+    return OneofDtorKind::kMessagePtr;
+  }
   void GenerateIsInitialized(io::Printer* p) const override;
   bool NeedsIsInitialized() const override;
   void GenerateMergingCode(io::Printer* p) const override;

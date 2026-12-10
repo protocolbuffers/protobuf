@@ -240,21 +240,6 @@ PROTOBUF_NDEBUG_INLINE JsonEnumValueOptions::Impl_::Impl_(
 inline void JsonEnumValueOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
-JsonEnumValueOptions::~JsonEnumValueOptions() {
-  // @@protoc_insertion_point(destructor:pb.enumvalue.JsonEnumValueOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void JsonEnumValueOptions::SharedDtor(
-    MessageLite& self) {
-  JsonEnumValueOptions& this_ = static_cast<JsonEnumValueOptions&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.string_.Destroy();
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 JsonEnumValueOptions::GetClassData() const {

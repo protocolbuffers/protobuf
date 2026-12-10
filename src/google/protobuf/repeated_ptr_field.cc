@@ -187,7 +187,8 @@ void RepeatedPtrFieldBase::DestroyMessageLites(const ClassData* class_data) {
 }
 #endif  // PROTOBUF_CUSTOM_VTABLE
 
-void RepeatedPtrFieldBase::DestroyProtos() {
+template <bool kCheckElementType, bool kForDtor>
+PROTOBUF_ALWAYS_INLINE void RepeatedPtrFieldBase::DestroyProtosImpl() {
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   if (allocated_size() > 0) {
     using H = GenericTypeHandler<MessageLite>;
@@ -196,7 +197,7 @@ void RepeatedPtrFieldBase::DestroyProtos() {
     DebugAssertAllSameType(class_data);
 #endif
     PROTOBUF_ALWAYS_INLINE_CALL
-    DestroyMessageLitesImpl</*kCheckElementType=*/true>(class_data);
+    DestroyMessageLitesImpl<kCheckElementType>(class_data);
   } else if (!using_sso()) {
     internal::SizedDelete(rep(), Capacity() * sizeof(void*) + kRepHeaderSize);
   }
@@ -204,9 +205,19 @@ void RepeatedPtrFieldBase::DestroyProtos() {
   PROTOBUF_ALWAYS_INLINE_CALL Destroy<GenericTypeHandler<MessageLite>>();
 #endif
 
-  // TODO:  Eliminate this store when invoked from the destructor,
-  // since it is dead.
-  tagged_rep_or_elem_ = nullptr;
+  if constexpr (!kForDtor) {
+    // TODO:  Eliminate this store when invoked from the
+    // destructor, since it is dead.
+    tagged_rep_or_elem_ = nullptr;
+  }
+}
+
+void RepeatedPtrFieldBase::DestroyProtos() {
+  DestroyProtosImpl</*kCheckElementType=*/true, /*kForDtor=*/false>();
+}
+
+void RepeatedPtrFieldBase::DestroyProtosSameTypeForDtor() {
+  DestroyProtosImpl</*kCheckElementType=*/false, /*kForDtor=*/true>();
 }
 
 void RepeatedPtrFieldBase::CloseGap(int start, int num) {

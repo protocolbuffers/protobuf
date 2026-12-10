@@ -52,6 +52,17 @@ class FieldGeneratorBase {
   // variable instead of calling GetArena()'
   enum class GeneratorFunction { kMergeFrom };
 
+  // Destruction category for a field when placed inside a oneof union, used to
+  // decide whether a homogeneous oneof can be destroyed by `SharedDtorImpl`.
+  enum class OneofDtorKind {
+    kCustom,
+    kTrivial,
+    kArenaString,
+    kMicroString,
+    kMessagePtr,
+    kLazyField,
+  };
+
   FieldGeneratorBase(const FieldDescriptor* field, const Options& options);
 
   FieldGeneratorBase(const FieldGeneratorBase&) = delete;
@@ -193,6 +204,10 @@ class FieldGeneratorBase {
     return ArenaDtorNeeds::kNone;
   }
 
+  virtual OneofDtorKind OneofSharedDtorKind() const {
+    return is_trivial() ? OneofDtorKind::kTrivial : OneofDtorKind::kCustom;
+  }
+
  protected:
   const FieldDescriptor* field_;
   const Options& options_;
@@ -245,6 +260,7 @@ class FieldGenerator {
 
  public:
   using GeneratorFunction = FieldGeneratorBase::GeneratorFunction;
+  using OneofDtorKind = FieldGeneratorBase::OneofDtorKind;
 
   FieldGenerator(const FieldGenerator&) = delete;
   FieldGenerator& operator=(const FieldGenerator&) = delete;
@@ -457,6 +473,10 @@ class FieldGenerator {
   // TODO: Document this properly.
   ArenaDtorNeeds NeedsArenaDestructor() const {
     return impl_->NeedsArenaDestructor();
+  }
+
+  OneofDtorKind OneofSharedDtorKind() const {
+    return impl_->OneofSharedDtorKind();
   }
 
  private:

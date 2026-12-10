@@ -6615,20 +6615,6 @@ PROTOBUF_NDEBUG_INLINE FileDescriptorSet::Impl_::Impl_(
 inline void FileDescriptorSet::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
-FileDescriptorSet::~FileDescriptorSet() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FileDescriptorSet)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FileDescriptorSet::SharedDtor(
-    MessageLite& self) {
-  FileDescriptorSet& this_ = static_cast<FileDescriptorSet&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 FileDescriptorSet::GetClassData() const {
@@ -6930,24 +6916,49 @@ inline void FileDescriptorProto::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE aren
                offsetof(Impl_, options_) +
                sizeof(Impl_::edition_));
 }
-FileDescriptorProto::~FileDescriptorProto() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FileDescriptorProto)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FileDescriptorProto::SharedDtor(
-    MessageLite& self) {
+void FileDescriptorProto::SharedDtor(MessageLite& self) {
   FileDescriptorProto& this_ = static_cast<FileDescriptorProto&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_.Destroy();
-  this_._impl_.package_.Destroy();
-  this_._impl_.syntax_.Destroy();
   delete this_._impl_.options_;
   delete this_._impl_.source_code_info_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.public_dependency_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.public_dependency_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.weak_dependency_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.weak_dependency_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.name_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.package_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.package_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.syntax_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.syntax_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.dependency_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.dependency_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.option_dependency_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.option_dependency_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.message_type_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.message_type_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.enum_type_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.enum_type_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.service_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.service_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.extension_),
+                              PROTOBUF_FIELD_OFFSET(FileDescriptorProto,
+                                                    _impl_.extension_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -7479,12 +7490,7 @@ inline void DescriptorProto_ExtensionRange::SharedCtor(::_pb::Arena* PROTOBUF_NU
                offsetof(Impl_, options_) +
                sizeof(Impl_::end_));
 }
-DescriptorProto_ExtensionRange::~DescriptorProto_ExtensionRange() {
-  // @@protoc_insertion_point(destructor:google.protobuf.DescriptorProto.ExtensionRange)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void DescriptorProto_ExtensionRange::SharedDtor(
-    MessageLite& self) {
+void DescriptorProto_ExtensionRange::SharedDtor(MessageLite& self) {
   DescriptorProto_ExtensionRange& this_ = static_cast<DescriptorProto_ExtensionRange&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
@@ -7492,7 +7498,6 @@ PROTOBUF_NO_CUSTOM_VTABLE_INLINE void DescriptorProto_ExtensionRange::SharedDtor
   this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.options_;
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -7709,20 +7714,6 @@ inline void DescriptorProto_ReservedRange::SharedCtor(::_pb::Arena* PROTOBUF_NUL
            offsetof(Impl_, end_) -
                offsetof(Impl_, start_) +
                sizeof(Impl_::end_));
-}
-DescriptorProto_ReservedRange::~DescriptorProto_ReservedRange() {
-  // @@protoc_insertion_point(destructor:google.protobuf.DescriptorProto.ReservedRange)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void DescriptorProto_ReservedRange::SharedDtor(
-    MessageLite& self) {
-  DescriptorProto_ReservedRange& this_ = static_cast<DescriptorProto_ReservedRange&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -8014,21 +8005,42 @@ inline void DescriptorProto::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, options_) +
                sizeof(Impl_::visibility_));
 }
-DescriptorProto::~DescriptorProto() {
-  // @@protoc_insertion_point(destructor:google.protobuf.DescriptorProto)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void DescriptorProto::SharedDtor(
-    MessageLite& self) {
+void DescriptorProto::SharedDtor(MessageLite& self) {
   DescriptorProto& this_ = static_cast<DescriptorProto&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_.Destroy();
   delete this_._impl_.options_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.name_),
+                              PROTOBUF_FIELD_OFFSET(DescriptorProto,
+                                                    _impl_.name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.reserved_name_),
+                              PROTOBUF_FIELD_OFFSET(DescriptorProto,
+                                                    _impl_.reserved_name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.field_),
+                              PROTOBUF_FIELD_OFFSET(DescriptorProto,
+                                                    _impl_.field_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.nested_type_),
+                              PROTOBUF_FIELD_OFFSET(DescriptorProto,
+                                                    _impl_.nested_type_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.enum_type_),
+                              PROTOBUF_FIELD_OFFSET(DescriptorProto,
+                                                    _impl_.enum_type_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.extension_range_),
+                              PROTOBUF_FIELD_OFFSET(DescriptorProto,
+                                                    _impl_.extension_range_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.extension_),
+                              PROTOBUF_FIELD_OFFSET(DescriptorProto,
+                                                    _impl_.extension_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.oneof_decl_),
+                              PROTOBUF_FIELD_OFFSET(DescriptorProto,
+                                                    _impl_.oneof_decl_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.reserved_range_),
+                              PROTOBUF_FIELD_OFFSET(DescriptorProto,
+                                                    _impl_.reserved_range_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -8499,22 +8511,6 @@ inline void ExtensionRangeOptions_Declaration::SharedCtor(::_pb::Arena* PROTOBUF
                offsetof(Impl_, number_) +
                sizeof(Impl_::repeated_));
 }
-ExtensionRangeOptions_Declaration::~ExtensionRangeOptions_Declaration() {
-  // @@protoc_insertion_point(destructor:google.protobuf.ExtensionRangeOptions.Declaration)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void ExtensionRangeOptions_Declaration::SharedDtor(
-    MessageLite& self) {
-  ExtensionRangeOptions_Declaration& this_ = static_cast<ExtensionRangeOptions_Declaration&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.full_name_.Destroy();
-  this_._impl_.type_.Destroy();
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 ExtensionRangeOptions_Declaration::GetClassData() const {
@@ -8780,20 +8776,24 @@ inline void ExtensionRangeOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE ar
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.features_ = {};
 }
-ExtensionRangeOptions::~ExtensionRangeOptions() {
-  // @@protoc_insertion_point(destructor:google.protobuf.ExtensionRangeOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void ExtensionRangeOptions::SharedDtor(
-    MessageLite& self) {
+void ExtensionRangeOptions::SharedDtor(MessageLite& self) {
   ExtensionRangeOptions& this_ = static_cast<ExtensionRangeOptions&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.features_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.declaration_),
+                              PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions,
+                                                    _impl_.declaration_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.uninterpreted_option_),
+                              PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions,
+                                                    _impl_.uninterpreted_option_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_._extensions_),
+                              PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions,
+                                                    _impl_._extensions_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -9099,25 +9099,30 @@ inline void FieldDescriptorProto::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE are
                offsetof(Impl_, options_) +
                sizeof(Impl_::proto3_optional_));
 }
-FieldDescriptorProto::~FieldDescriptorProto() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FieldDescriptorProto)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FieldDescriptorProto::SharedDtor(
-    MessageLite& self) {
+void FieldDescriptorProto::SharedDtor(MessageLite& self) {
   FieldDescriptorProto& this_ = static_cast<FieldDescriptorProto&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_.Destroy();
-  this_._impl_.extendee_.Destroy();
-  this_._impl_.type_name_.Destroy();
-  this_._impl_.default_value_.Destroy();
-  this_._impl_.json_name_.Destroy();
   delete this_._impl_.options_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.name_),
+                              PROTOBUF_FIELD_OFFSET(FieldDescriptorProto,
+                                                    _impl_.name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.extendee_),
+                              PROTOBUF_FIELD_OFFSET(FieldDescriptorProto,
+                                                    _impl_.extendee_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.type_name_),
+                              PROTOBUF_FIELD_OFFSET(FieldDescriptorProto,
+                                                    _impl_.type_name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.default_value_),
+                              PROTOBUF_FIELD_OFFSET(FieldDescriptorProto,
+                                                    _impl_.default_value_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.json_name_),
+                              PROTOBUF_FIELD_OFFSET(FieldDescriptorProto,
+                                                    _impl_.json_name_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -9483,21 +9488,18 @@ inline void OneofDescriptorProto::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE are
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.options_ = {};
 }
-OneofDescriptorProto::~OneofDescriptorProto() {
-  // @@protoc_insertion_point(destructor:google.protobuf.OneofDescriptorProto)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void OneofDescriptorProto::SharedDtor(
-    MessageLite& self) {
+void OneofDescriptorProto::SharedDtor(MessageLite& self) {
   OneofDescriptorProto& this_ = static_cast<OneofDescriptorProto&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_.Destroy();
   delete this_._impl_.options_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.name_),
+                              PROTOBUF_FIELD_OFFSET(OneofDescriptorProto,
+                                                    _impl_.name_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -9697,20 +9699,6 @@ inline void EnumDescriptorProto_EnumReservedRange::SharedCtor(::_pb::Arena* PROT
            offsetof(Impl_, end_) -
                offsetof(Impl_, start_) +
                sizeof(Impl_::end_));
-}
-EnumDescriptorProto_EnumReservedRange::~EnumDescriptorProto_EnumReservedRange() {
-  // @@protoc_insertion_point(destructor:google.protobuf.EnumDescriptorProto.EnumReservedRange)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void EnumDescriptorProto_EnumReservedRange::SharedDtor(
-    MessageLite& self) {
-  EnumDescriptorProto_EnumReservedRange& this_ = static_cast<EnumDescriptorProto_EnumReservedRange&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -9942,21 +9930,27 @@ inline void EnumDescriptorProto::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE aren
                offsetof(Impl_, options_) +
                sizeof(Impl_::visibility_));
 }
-EnumDescriptorProto::~EnumDescriptorProto() {
-  // @@protoc_insertion_point(destructor:google.protobuf.EnumDescriptorProto)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void EnumDescriptorProto::SharedDtor(
-    MessageLite& self) {
+void EnumDescriptorProto::SharedDtor(MessageLite& self) {
   EnumDescriptorProto& this_ = static_cast<EnumDescriptorProto&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_.Destroy();
   delete this_._impl_.options_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.name_),
+                              PROTOBUF_FIELD_OFFSET(EnumDescriptorProto,
+                                                    _impl_.name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.reserved_name_),
+                              PROTOBUF_FIELD_OFFSET(EnumDescriptorProto,
+                                                    _impl_.reserved_name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.value_),
+                              PROTOBUF_FIELD_OFFSET(EnumDescriptorProto,
+                                                    _impl_.value_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.reserved_range_),
+                              PROTOBUF_FIELD_OFFSET(EnumDescriptorProto,
+                                                    _impl_.reserved_range_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -10278,21 +10272,18 @@ inline void EnumValueDescriptorProto::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE
                offsetof(Impl_, options_) +
                sizeof(Impl_::number_));
 }
-EnumValueDescriptorProto::~EnumValueDescriptorProto() {
-  // @@protoc_insertion_point(destructor:google.protobuf.EnumValueDescriptorProto)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void EnumValueDescriptorProto::SharedDtor(
-    MessageLite& self) {
+void EnumValueDescriptorProto::SharedDtor(MessageLite& self) {
   EnumValueDescriptorProto& this_ = static_cast<EnumValueDescriptorProto&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_.Destroy();
   delete this_._impl_.options_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.name_),
+                              PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto,
+                                                    _impl_.name_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -10537,21 +10528,21 @@ inline void ServiceDescriptorProto::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE a
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.options_ = {};
 }
-ServiceDescriptorProto::~ServiceDescriptorProto() {
-  // @@protoc_insertion_point(destructor:google.protobuf.ServiceDescriptorProto)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void ServiceDescriptorProto::SharedDtor(
-    MessageLite& self) {
+void ServiceDescriptorProto::SharedDtor(MessageLite& self) {
   ServiceDescriptorProto& this_ = static_cast<ServiceDescriptorProto&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_.Destroy();
   delete this_._impl_.options_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.name_),
+                              PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto,
+                                                    _impl_.name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.method_),
+                              PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto,
+                                                    _impl_.method_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -10808,23 +10799,24 @@ inline void MethodDescriptorProto::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE ar
                offsetof(Impl_, options_) +
                sizeof(Impl_::server_streaming_));
 }
-MethodDescriptorProto::~MethodDescriptorProto() {
-  // @@protoc_insertion_point(destructor:google.protobuf.MethodDescriptorProto)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void MethodDescriptorProto::SharedDtor(
-    MessageLite& self) {
+void MethodDescriptorProto::SharedDtor(MessageLite& self) {
   MethodDescriptorProto& this_ = static_cast<MethodDescriptorProto&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_.Destroy();
-  this_._impl_.input_type_.Destroy();
-  this_._impl_.output_type_.Destroy();
   delete this_._impl_.options_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.name_),
+                              PROTOBUF_FIELD_OFFSET(MethodDescriptorProto,
+                                                    _impl_.name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.input_type_),
+                              PROTOBUF_FIELD_OFFSET(MethodDescriptorProto,
+                                                    _impl_.input_type_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.output_type_),
+                              PROTOBUF_FIELD_OFFSET(MethodDescriptorProto,
+                                                    _impl_.output_type_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -11152,30 +11144,51 @@ inline void FileOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, features_) +
                sizeof(Impl_::java_string_check_utf8_));
 }
-FileOptions::~FileOptions() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FileOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FileOptions::SharedDtor(
-    MessageLite& self) {
+void FileOptions::SharedDtor(MessageLite& self) {
   FileOptions& this_ = static_cast<FileOptions&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.java_package_.Destroy();
-  this_._impl_.java_outer_classname_.Destroy();
-  this_._impl_.go_package_.Destroy();
-  this_._impl_.objc_class_prefix_.Destroy();
-  this_._impl_.csharp_namespace_.Destroy();
-  this_._impl_.swift_prefix_.Destroy();
-  this_._impl_.php_class_prefix_.Destroy();
-  this_._impl_.php_namespace_.Destroy();
-  this_._impl_.php_metadata_namespace_.Destroy();
-  this_._impl_.ruby_package_.Destroy();
   delete this_._impl_.features_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.java_package_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.java_package_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.java_outer_classname_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.java_outer_classname_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.go_package_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.go_package_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.objc_class_prefix_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.objc_class_prefix_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.csharp_namespace_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.csharp_namespace_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.swift_prefix_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.swift_prefix_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.php_class_prefix_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.php_class_prefix_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.php_namespace_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.php_namespace_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.php_metadata_namespace_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.php_metadata_namespace_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.ruby_package_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.ruby_package_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.uninterpreted_option_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_.uninterpreted_option_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_._extensions_),
+                              PROTOBUF_FIELD_OFFSET(FileOptions,
+                                                    _impl_._extensions_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -11729,20 +11742,21 @@ inline void MessageOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, features_) +
                sizeof(Impl_::deprecated_legacy_json_field_conflicts_));
 }
-MessageOptions::~MessageOptions() {
-  // @@protoc_insertion_point(destructor:google.protobuf.MessageOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void MessageOptions::SharedDtor(
-    MessageLite& self) {
+void MessageOptions::SharedDtor(MessageLite& self) {
   MessageOptions& this_ = static_cast<MessageOptions&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.features_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.uninterpreted_option_),
+                              PROTOBUF_FIELD_OFFSET(MessageOptions,
+                                                    _impl_.uninterpreted_option_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_._extensions_),
+                              PROTOBUF_FIELD_OFFSET(MessageOptions,
+                                                    _impl_._extensions_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -12035,21 +12049,6 @@ inline void FieldOptions_EditionDefault::SharedCtor(::_pb::Arena* PROTOBUF_NULLA
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.edition_ = {};
 }
-FieldOptions_EditionDefault::~FieldOptions_EditionDefault() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FieldOptions.EditionDefault)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FieldOptions_EditionDefault::SharedDtor(
-    MessageLite& self) {
-  FieldOptions_EditionDefault& this_ = static_cast<FieldOptions_EditionDefault&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.value_.Destroy();
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 FieldOptions_EditionDefault::GetClassData() const {
@@ -12245,22 +12244,6 @@ inline void FieldOptions_FeatureSupport::SharedCtor(::_pb::Arena* PROTOBUF_NULLA
            offsetof(Impl_, edition_removed_) -
                offsetof(Impl_, edition_introduced_) +
                sizeof(Impl_::edition_removed_));
-}
-FieldOptions_FeatureSupport::~FieldOptions_FeatureSupport() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FieldOptions.FeatureSupport)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FieldOptions_FeatureSupport::SharedDtor(
-    MessageLite& self) {
-  FieldOptions_FeatureSupport& this_ = static_cast<FieldOptions_FeatureSupport&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.deprecation_warning_.Destroy();
-  this_._impl_.removal_error_.Destroy();
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -12561,21 +12544,28 @@ inline void FieldOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, features_) +
                sizeof(Impl_::retention_));
 }
-FieldOptions::~FieldOptions() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FieldOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FieldOptions::SharedDtor(
-    MessageLite& self) {
+void FieldOptions::SharedDtor(MessageLite& self) {
   FieldOptions& this_ = static_cast<FieldOptions&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.features_;
   delete this_._impl_.feature_support_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.targets_),
+                              PROTOBUF_FIELD_OFFSET(FieldOptions,
+                                                    _impl_.targets_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.edition_defaults_),
+                              PROTOBUF_FIELD_OFFSET(FieldOptions,
+                                                    _impl_.edition_defaults_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.uninterpreted_option_),
+                              PROTOBUF_FIELD_OFFSET(FieldOptions,
+                                                    _impl_.uninterpreted_option_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_._extensions_),
+                              PROTOBUF_FIELD_OFFSET(FieldOptions,
+                                                    _impl_._extensions_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -13023,20 +13013,21 @@ inline void OneofOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.features_ = {};
 }
-OneofOptions::~OneofOptions() {
-  // @@protoc_insertion_point(destructor:google.protobuf.OneofOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void OneofOptions::SharedDtor(
-    MessageLite& self) {
+void OneofOptions::SharedDtor(MessageLite& self) {
   OneofOptions& this_ = static_cast<OneofOptions&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.features_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.uninterpreted_option_),
+                              PROTOBUF_FIELD_OFFSET(OneofOptions,
+                                                    _impl_.uninterpreted_option_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_._extensions_),
+                              PROTOBUF_FIELD_OFFSET(OneofOptions,
+                                                    _impl_._extensions_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -13298,20 +13289,21 @@ inline void EnumOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, features_) +
                sizeof(Impl_::deprecated_legacy_json_field_conflicts_));
 }
-EnumOptions::~EnumOptions() {
-  // @@protoc_insertion_point(destructor:google.protobuf.EnumOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void EnumOptions::SharedDtor(
-    MessageLite& self) {
+void EnumOptions::SharedDtor(MessageLite& self) {
   EnumOptions& this_ = static_cast<EnumOptions&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.features_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.uninterpreted_option_),
+                              PROTOBUF_FIELD_OFFSET(EnumOptions,
+                                                    _impl_.uninterpreted_option_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_._extensions_),
+                              PROTOBUF_FIELD_OFFSET(EnumOptions,
+                                                    _impl_._extensions_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -13618,21 +13610,22 @@ inline void EnumValueOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) 
                offsetof(Impl_, features_) +
                sizeof(Impl_::debug_redact_));
 }
-EnumValueOptions::~EnumValueOptions() {
-  // @@protoc_insertion_point(destructor:google.protobuf.EnumValueOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void EnumValueOptions::SharedDtor(
-    MessageLite& self) {
+void EnumValueOptions::SharedDtor(MessageLite& self) {
   EnumValueOptions& this_ = static_cast<EnumValueOptions&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.features_;
   delete this_._impl_.feature_support_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.uninterpreted_option_),
+                              PROTOBUF_FIELD_OFFSET(EnumValueOptions,
+                                                    _impl_.uninterpreted_option_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_._extensions_),
+                              PROTOBUF_FIELD_OFFSET(EnumValueOptions,
+                                                    _impl_._extensions_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -13949,20 +13942,21 @@ inline void ServiceOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, features_) +
                sizeof(Impl_::deprecated_));
 }
-ServiceOptions::~ServiceOptions() {
-  // @@protoc_insertion_point(destructor:google.protobuf.ServiceOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void ServiceOptions::SharedDtor(
-    MessageLite& self) {
+void ServiceOptions::SharedDtor(MessageLite& self) {
   ServiceOptions& this_ = static_cast<ServiceOptions&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.features_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.uninterpreted_option_),
+                              PROTOBUF_FIELD_OFFSET(ServiceOptions,
+                                                    _impl_.uninterpreted_option_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_._extensions_),
+                              PROTOBUF_FIELD_OFFSET(ServiceOptions,
+                                                    _impl_._extensions_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -14243,20 +14237,21 @@ inline void MethodOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, features_) +
                sizeof(Impl_::idempotency_level_));
 }
-MethodOptions::~MethodOptions() {
-  // @@protoc_insertion_point(destructor:google.protobuf.MethodOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void MethodOptions::SharedDtor(
-    MessageLite& self) {
+void MethodOptions::SharedDtor(MessageLite& self) {
   MethodOptions& this_ = static_cast<MethodOptions&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.features_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.uninterpreted_option_),
+                              PROTOBUF_FIELD_OFFSET(MethodOptions,
+                                                    _impl_.uninterpreted_option_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_._extensions_),
+                              PROTOBUF_FIELD_OFFSET(MethodOptions,
+                                                    _impl_._extensions_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -14524,21 +14519,6 @@ inline void UninterpretedOption_NamePart::SharedCtor(::_pb::Arena* PROTOBUF_NULL
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.is_extension_ = {};
 }
-UninterpretedOption_NamePart::~UninterpretedOption_NamePart() {
-  // @@protoc_insertion_point(destructor:google.protobuf.UninterpretedOption.NamePart)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void UninterpretedOption_NamePart::SharedDtor(
-    MessageLite& self) {
-  UninterpretedOption_NamePart& this_ = static_cast<UninterpretedOption_NamePart&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_part_.Destroy();
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 UninterpretedOption_NamePart::GetClassData() const {
@@ -14752,23 +14732,6 @@ inline void UninterpretedOption::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE aren
            offsetof(Impl_, double_value_) -
                offsetof(Impl_, positive_int_value_) +
                sizeof(Impl_::double_value_));
-}
-UninterpretedOption::~UninterpretedOption() {
-  // @@protoc_insertion_point(destructor:google.protobuf.UninterpretedOption)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void UninterpretedOption::SharedDtor(
-    MessageLite& self) {
-  UninterpretedOption& this_ = static_cast<UninterpretedOption&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.identifier_value_.Destroy();
-  this_._impl_.string_value_.Destroy();
-  this_._impl_.aggregate_value_.Destroy();
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -15143,20 +15106,6 @@ inline void FeatureSet::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, field_presence_) +
                sizeof(Impl_::enforce_proto_limits_));
 }
-FeatureSet::~FeatureSet() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FeatureSet)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FeatureSet::SharedDtor(
-    MessageLite& self) {
-  FeatureSet& this_ = static_cast<FeatureSet&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 FeatureSet::GetClassData() const {
@@ -15476,12 +15425,7 @@ inline void FeatureSetDefaults_FeatureSetEditionDefault::SharedCtor(::_pb::Arena
                offsetof(Impl_, overridable_features_) +
                sizeof(Impl_::edition_));
 }
-FeatureSetDefaults_FeatureSetEditionDefault::~FeatureSetDefaults_FeatureSetEditionDefault() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FeatureSetDefaults.FeatureSetEditionDefault)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FeatureSetDefaults_FeatureSetEditionDefault::SharedDtor(
-    MessageLite& self) {
+void FeatureSetDefaults_FeatureSetEditionDefault::SharedDtor(MessageLite& self) {
   FeatureSetDefaults_FeatureSetEditionDefault& this_ = static_cast<FeatureSetDefaults_FeatureSetEditionDefault&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
@@ -15490,7 +15434,6 @@ PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FeatureSetDefaults_FeatureSetEditionDefaul
   ABSL_DCHECK(!::_pbi::HasArena(this_));
   delete this_._impl_.overridable_features_;
   delete this_._impl_.fixed_features_;
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -15753,20 +15696,6 @@ inline void FeatureSetDefaults::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena
                offsetof(Impl_, minimum_edition_) +
                sizeof(Impl_::maximum_edition_));
 }
-FeatureSetDefaults::~FeatureSetDefaults() {
-  // @@protoc_insertion_point(destructor:google.protobuf.FeatureSetDefaults)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FeatureSetDefaults::SharedDtor(
-    MessageLite& self) {
-  FeatureSetDefaults& this_ = static_cast<FeatureSetDefaults&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 FeatureSetDefaults::GetClassData() const {
@@ -16023,22 +15952,6 @@ PROTOBUF_NDEBUG_INLINE SourceCodeInfo_Location::Impl_::Impl_(
 
 inline void SourceCodeInfo_Location::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
-}
-SourceCodeInfo_Location::~SourceCodeInfo_Location() {
-  // @@protoc_insertion_point(destructor:google.protobuf.SourceCodeInfo.Location)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void SourceCodeInfo_Location::SharedDtor(
-    MessageLite& self) {
-  SourceCodeInfo_Location& this_ = static_cast<SourceCodeInfo_Location&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.leading_comments_.Destroy();
-  this_._impl_.trailing_comments_.Destroy();
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -16320,20 +16233,6 @@ PROTOBUF_NDEBUG_INLINE SourceCodeInfo::Impl_::Impl_(
 inline void SourceCodeInfo::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
-SourceCodeInfo::~SourceCodeInfo() {
-  // @@protoc_insertion_point(destructor:google.protobuf.SourceCodeInfo)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void SourceCodeInfo::SharedDtor(
-    MessageLite& self) {
-  SourceCodeInfo& this_ = static_cast<SourceCodeInfo&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 SourceCodeInfo::GetClassData() const {
@@ -16543,21 +16442,6 @@ inline void GeneratedCodeInfo_Annotation::SharedCtor(::_pb::Arena* PROTOBUF_NULL
            offsetof(Impl_, semantic_) -
                offsetof(Impl_, begin_) +
                sizeof(Impl_::semantic_));
-}
-GeneratedCodeInfo_Annotation::~GeneratedCodeInfo_Annotation() {
-  // @@protoc_insertion_point(destructor:google.protobuf.GeneratedCodeInfo.Annotation)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void GeneratedCodeInfo_Annotation::SharedDtor(
-    MessageLite& self) {
-  GeneratedCodeInfo_Annotation& this_ = static_cast<GeneratedCodeInfo_Annotation&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.source_file_.Destroy();
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -16815,20 +16699,6 @@ PROTOBUF_NDEBUG_INLINE GeneratedCodeInfo::Impl_::Impl_(
 
 inline void GeneratedCodeInfo::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
-}
-GeneratedCodeInfo::~GeneratedCodeInfo() {
-  // @@protoc_insertion_point(destructor:google.protobuf.GeneratedCodeInfo)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void GeneratedCodeInfo::SharedDtor(
-    MessageLite& self) {
-  GeneratedCodeInfo& this_ = static_cast<GeneratedCodeInfo&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL

@@ -47,6 +47,7 @@
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/memory_align.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/serial_arena.h"
@@ -268,9 +269,54 @@ class SooRep {
 };
 
 // The untyped common base class for `RepeatedField`.
-class RepeatedFieldBase {
+class PROTOBUF_EXPORT RepeatedFieldBase {
  public:
   bool empty() const { return soo_rep_.size() == 0; }
+
+  // If true, the repeated field implementation can use AnonymousType<N> as a
+  // stand-in for the actual type in many operations. This reduces code
+  // duplication.
+  template <typename T>
+  static constexpr bool kUseAnonymousType = std::is_trivial_v<T>;
+
+  template <size_t N>
+  struct AnonymousType {
+    char buf[N];
+  };
+
+  template <typename T>
+  void Destroy() {
+    const bool is_soo = soo_rep_.is_soo();
+
+#ifndef NDEBUG
+    auto* arena = soo_rep_.arena();
+    // Try to trigger segfault / asan failure in non-opt builds if arena_
+    // lifetime has ended before the destructor.
+    if (arena) (void)arena->SpaceAllocated();
+#endif
+    const int size = soo_rep_.size();
+    if constexpr (!std::is_trivially_destructible_v<T>) {
+      if (size > 0) {
+        T* elem = soo_rep_.elements<T>(is_soo);
+        std::for_each(elem, elem + size, [&](const T& e) { e.~T(); });
+      }
+    }
+    internal::UnpoisonMemoryRegion(&soo_rep_, sizeof(soo_rep_));
+    if (!is_soo) {
+      if constexpr (Arena::is_destructor_skippable<T>::value &&
+                    (sizeof(T) == 1 || sizeof(T) == 4 || sizeof(T) == 8)) {
+        if constexpr (sizeof(T) == 1) {
+          DestroyHeap1();
+        } else if constexpr (sizeof(T) == 4) {
+          DestroyHeap4();
+        } else {
+          DestroyHeap8();
+        }
+      } else {
+        DestroyHeapImpl<T>();
+      }
+    }
+  }
 
  protected:
   constexpr RepeatedFieldBase() = default;
@@ -280,6 +326,28 @@ class RepeatedFieldBase {
                 .TranslateForMember<offsetof(RepeatedFieldBase, soo_rep_)>()) {}
 
   SooRep soo_rep_;
+
+ private:
+  template <typename T>
+  void DestroyHeapImpl() {
+    const size_t bytes =
+        soo_rep_.capacity() * sizeof(T) + internal::HeapRep::SizeOf<T>();
+    internal::UnpoisonMemoryRegion(soo_rep_.heap_rep(), bytes);
+    if constexpr (Arena::is_destructor_skippable<T>::value) {
+      // Repeated fields with destructor-skippable elements are never
+      // destroyed during arena cleanup.
+      ABSL_DCHECK_EQ(soo_rep_.arena(), nullptr);
+      internal::SizedDelete(soo_rep_.heap_rep(), bytes);
+    } else {
+      if (soo_rep_.arena() == nullptr) {
+        internal::SizedDelete(soo_rep_.heap_rep(), bytes);
+      }
+    }
+  }
+
+  void DestroyHeap1();
+  void DestroyHeap4();
+  void DestroyHeap8();
 };
 
 // Out-of-line abort for MergeFrom self-reference. Declared here (not in the
@@ -302,6 +370,9 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
     RepeatedField final
     : private internal::RepeatedFieldBase,
       private internal::ContainerDestructorSkippableBase<Element> {
+  using AnonElement =
+      std::conditional_t<kUseAnonymousType<Element>,
+                         AnonymousType<sizeof(Element)>, Element>;
   static_assert(
       alignof(Arena) >= alignof(Element),
       "We only support types that have an alignment smaller than Arena");
@@ -723,33 +794,57 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
     return soo_rep_.heap_rep();
   }
 
-  // Internal helper to delete all elements and deallocate the storage.
-  template <bool in_destructor = false, typename ArenaProvider>
+  // Internal helper to deallocate the storage when growing.
+  template <typename ArenaProvider>
   void InternalDeallocate(ArenaProvider arena_provider) {
     ABSL_DCHECK(!is_soo());
     ABSL_DCHECK_EQ(ResolveArena(arena_provider), GetSerialArena());
     const size_t bytes =
         Capacity(/*is_soo=*/false) * sizeof(Element) + kHeapRepHeaderSize;
-    if constexpr (in_destructor &&
-                  Arena::is_destructor_skippable<RepeatedField>::value) {
-      // Repeated fields with destructor-skippable elements are never destroyed
-      // during arena cleanup.
-      ABSL_DCHECK_EQ(GetArena(), nullptr);
+    auto* arena = ResolveArena(arena_provider);
+    if (arena == nullptr) {
       internal::SizedDelete(heap_rep(), bytes);
     } else {
-      auto* arena = ResolveArena(arena_provider);
-      if (arena == nullptr) {
-        internal::SizedDelete(heap_rep(), bytes);
-      } else if (!in_destructor) {
-        // If we are in the destructor, we might be being destroyed as part of
-        // the arena teardown. We can't try and return blocks to the arena then.
-        arena->ReturnArrayMemory(heap_rep(), bytes);
-      }
+      arena->ReturnArrayMemory(heap_rep(), bytes);
     }
   }
 };
 
 namespace internal {
+
+template <typename T>
+inline constexpr SharedDtorKind kSharedDtorKind<RepeatedField<T>> =
+    !RepeatedFieldBase::kUseAnonymousType<T> ? SharedDtorKind::kNone
+    : sizeof(T) == 1                         ? SharedDtorKind::kRepeatedField1
+    : sizeof(T) == 4                         ? SharedDtorKind::kRepeatedField4
+    : sizeof(T) == 8                         ? SharedDtorKind::kRepeatedField8
+                                             : SharedDtorKind::kNone;
+template <>
+inline constexpr SharedDtorKind kSharedDtorKind<RepeatedField<absl::Cord>> =
+    SharedDtorKind::kRepeatedFieldCord;
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kRepeatedField1>(
+    void* ptr) {
+  static_cast<RepeatedFieldBase*>(ptr)
+      ->Destroy<RepeatedFieldBase::AnonymousType<1>>();
+}
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kRepeatedField4>(
+    void* ptr) {
+  static_cast<RepeatedFieldBase*>(ptr)
+      ->Destroy<RepeatedFieldBase::AnonymousType<4>>();
+}
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kRepeatedField8>(
+    void* ptr) {
+  static_cast<RepeatedFieldBase*>(ptr)
+      ->Destroy<RepeatedFieldBase::AnonymousType<8>>();
+}
+template <>
+PROTOBUF_ALWAYS_INLINE void
+SharedDtorDestroy<SharedDtorKind::kRepeatedFieldCord>(void* ptr) {
+  static_cast<RepeatedField<absl::Cord>*>(ptr)->~RepeatedField();
+}
 
 template <typename Element>
 using RepeatedFieldWithArena = internal::FieldWithArena<RepeatedField<Element>>;
@@ -835,23 +930,7 @@ RepeatedField<Element>::RepeatedField(Iter begin, Iter end) {
 template <typename Element>
 RepeatedField<Element>::~RepeatedField() {
   StaticValidityCheck();
-  const bool is_soo = this->is_soo();
-
-#ifndef NDEBUG
-  auto* arena = GetArena();
-  // Try to trigger segfault / asan failure in non-opt builds if arena_
-  // lifetime has ended before the destructor.
-  if (arena) (void)arena->SpaceAllocated();
-#endif
-  const int size = this->size();
-  if (size > 0) {
-    Element* elem = unsafe_elements(is_soo);
-    Destroy(elem, elem + size);
-  }
-  AnnotateForRelease();
-  if (!is_soo) {
-    InternalDeallocate</*in_destructor=*/true>(SelfArena{});
-  }
+  RepeatedFieldBase::Destroy<AnonElement>();
 }
 
 template <typename Element>

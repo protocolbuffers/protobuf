@@ -167,7 +167,10 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFeatures final :
 
  public:
   CppFeatures() : CppFeatures(nullptr) {}
-  ~CppFeatures() PROTOBUF_FINAL;
+  ~CppFeatures() PROTOBUF_FINAL {
+    // @@protoc_insertion_point(destructor:pb.CppFeatures)
+    SharedDtor(*this);
+  }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(CppFeatures* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -384,7 +387,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFeatures final :
       const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NULLABLE target,
       ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
   void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  static void SharedDtor(MessageLite& self);
+  static Super_::SharedDtorF& SharedDtor;
   void InternalSwap(CppFeatures* PROTOBUF_NONNULL other);
 
   // optional .pb.CppFeatures.StringType string_type = 2 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
@@ -559,6 +562,9 @@ inline void CppFeatures::_internal_set_repeated_type(::pb::CppFeatures_RepeatedT
                                           _impl_.repeated_type_ = value;
 }
 
+inline constexpr CppFeatures::Super_::SharedDtorF& CppFeatures::SharedDtor =
+    Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true> 
+    >;
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif  // __GNUC__

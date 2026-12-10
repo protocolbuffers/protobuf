@@ -19,6 +19,7 @@
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/repeated_ptr_field.h"
 
@@ -244,6 +245,12 @@ namespace internal {
 
 template <typename T>
 using WeakRepeatedPtrFieldWithArena = FieldWithArena<WeakRepeatedPtrField<T>>;
+
+// WeakRepeatedPtrField has `RepeatedPtrField<T>` as its sole member at offset
+// 0.
+template <typename T>
+inline constexpr SharedDtorKind kSharedDtorKind<WeakRepeatedPtrField<T>> =
+    SharedDtorKind::kRepeatedPtrMessage;
 
 }  // namespace internal
 

@@ -21,6 +21,7 @@
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 
 // must be last:
@@ -565,6 +566,15 @@ inline std::string* ArenaStringPtr::UnsafeMutablePointer() {
   ABSL_DCHECK(tagged_ptr_.IsMutable());
   ABSL_DCHECK(tagged_ptr_.Get() != nullptr);
   return tagged_ptr_.Get();
+}
+
+template <>
+inline constexpr SharedDtorKind kSharedDtorKind<ArenaStringPtr> =
+    SharedDtorKind::kArenaString;
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kArenaString>(
+    void* ptr) {
+  static_cast<ArenaStringPtr*>(ptr)->Destroy();
 }
 
 }  // namespace internal

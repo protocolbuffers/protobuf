@@ -687,6 +687,7 @@ cc_library(
     deps = [
         ":arena",
         ":memory_align",
+        ":message_traits",
         ":port",
         ":protobuf_lite",
         "@abseil-cpp//absl/base:config",
@@ -2605,6 +2606,7 @@ cc_test(
         ":class_data",
         ":internal_visibility",
         ":lite_test_util",
+        ":message_traits",
         ":port",
         ":protobuf",
         ":protobuf_lite",

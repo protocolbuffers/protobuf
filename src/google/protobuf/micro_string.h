@@ -22,6 +22,7 @@
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/memory_align.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 
 // must be last:
@@ -704,6 +705,19 @@ using MicroStringExtra =
     std::conditional_t<(!MicroString::kAllowExtraCapacity ||
                         InlineCapacity <= MicroString::kInlineCapacity),
                        MicroString, MicroStringExtraImpl<InlineCapacity>>;
+
+template <>
+inline constexpr SharedDtorKind kSharedDtorKind<MicroString> =
+    SharedDtorKind::kMicroString;
+template <size_t kRequestedSpace>
+inline constexpr SharedDtorKind
+    kSharedDtorKind<MicroStringExtraImpl<kRequestedSpace>> =
+        SharedDtorKind::kMicroString;
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kMicroString>(
+    void* ptr) {
+  static_cast<MicroString*>(ptr)->Destroy();
+}
 
 }  // namespace internal
 }  // namespace protobuf

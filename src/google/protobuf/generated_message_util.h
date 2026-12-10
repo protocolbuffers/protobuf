@@ -22,6 +22,7 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -33,6 +34,7 @@
 #include "absl/base/call_once.h"
 #include "absl/base/casts.h"
 #include "absl/base/optimization.h"
+#include "absl/log/absl_check.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/any.h"
 #include "google/protobuf/class_data.h"
@@ -40,6 +42,7 @@
 #include "google/protobuf/implicit_weak_message.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/repeated_field.h"
 #include "google/protobuf/repeated_ptr_field.h"
@@ -395,7 +398,104 @@ inline void AddToRepeatedPtrField(InternalVisibility visibility,
   dest.InternalAddWithArena(visibility, arena, std::move(value));
 }
 
+inline constexpr uint32_t kSharedDtorKindBits = 5;
+inline constexpr uint32_t kSharedDtorKindMask =
+    (uint32_t{1} << kSharedDtorKindBits) - 1;
+
+template <bool kHasUFS,
+          bool kCheckHasBitConsistency = DebugHardenCheckHasBitConsistency()>
+inline constexpr uint32_t kSharedDtorFlags =
+    (kHasUFS ? SharedDtorFlags::kHasUnknownFieldSet : 0) |
+    (kCheckHasBitConsistency ? SharedDtorFlags::kCheckHasBitConsistency : 0);
+
+template <typename T>
+inline constexpr SharedDtorKind kSharedDtorKind<T*> =
+    std::is_class_v<T> ? SharedDtorKind::kMessagePtr : SharedDtorKind::kNone;
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kMessagePtr>(
+    void* ptr) {
+  MessageLite* p;
+  std::memcpy(&p, ptr, sizeof(p));
+  if (p != nullptr) InternalOutOfLineDeleteMessageLite(p);
+}
+
+template <>
+inline constexpr SharedDtorKind kSharedDtorKind<absl::Cord> =
+    SharedDtorKind::kCord;
+// Prevent oneof `absl::Cord*` from matching the `kSharedDtorKind<T*>` message
+// pointer partial specialization.
+template <>
+inline constexpr SharedDtorKind kSharedDtorKind<absl::Cord*> =
+    SharedDtorKind::kNone;
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kCord>(
+    void* ptr) {
+  static_cast<absl::Cord*>(ptr)->~Cord();
+}
+
+template <typename T, size_t kOffset>
+constexpr uint64_t MakeSharedDtorElem() {
+  constexpr SharedDtorKind kKind = kSharedDtorKind<T>;
+  static_assert(kKind != SharedDtorKind::kNone,
+                "Missing kSharedDtorKind specialization for field type");
+  static_assert(static_cast<uint32_t>(kKind) <= kSharedDtorKindMask);
+  static_assert(kOffset <= (~uint32_t{0} >> kSharedDtorKindBits),
+                "Field offset exceeds SharedDtorImpl encoding range");
+  return (uint64_t{kOffset} << kSharedDtorKindBits) |
+         static_cast<uint64_t>(kKind);
+}
+
+template <typename T, size_t kOffset, size_t kCaseOffset>
+constexpr uint64_t MakeSharedDtorOneofElem() {
+  static_assert(kCaseOffset < ~uint32_t{0},
+                "Oneof case offset exceeds SharedDtorImpl encoding range");
+  return ((uint64_t{kCaseOffset} + 1) << 32) | MakeSharedDtorElem<T, kOffset>();
+}
+
+template <uint64_t kField>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroyField(char* ptr) {
+  constexpr uint32_t kLow = static_cast<uint32_t>(kField);
+  constexpr uint32_t kCaseOffsetPlusOne = static_cast<uint32_t>(kField >> 32);
+  if constexpr (kCaseOffsetPlusOne != 0) {
+    uint32_t oneof_case;
+    std::memcpy(&oneof_case, ptr + (kCaseOffsetPlusOne - 1),
+                sizeof(oneof_case));
+    if (oneof_case == 0) return;
+  }
+  SharedDtorDestroy<static_cast<SharedDtorKind>(kLow & kSharedDtorKindMask)>(
+      ptr + (kLow >> kSharedDtorKindBits));
+}
+
 }  // namespace internal
+
+template <uint32_t kFlags>
+void MessageLite::SharedDtorImpl(MessageLite& msg) {
+  using UFS =
+      std::conditional_t<(kFlags &
+                          internal::SharedDtorFlags::kHasUnknownFieldSet) != 0,
+                         UnknownFieldSet, std::string>;
+  if constexpr (internal::DebugHardenCheckHasBitConsistency() &&
+                (kFlags & internal::SharedDtorFlags::kCheckHasBitConsistency) !=
+                    0) {
+    msg.CheckHasBitConsistency();
+  }
+  msg._internal_metadata_.Delete<UFS>();
+  ABSL_DCHECK(!internal::HasArena(msg));
+}
+
+template <uint32_t kFlags, uint64_t kFirstField, uint64_t... kFields>
+PROTOBUF_NOINLINE void MessageLite::SharedDtorImpl(MessageLite& msg) {
+  SharedDtorImpl<kFlags>(msg);
+  char* ptr = reinterpret_cast<char*>(&msg);
+  // Use a braced-init-list instead of folding over `,` because Clang caps
+  // fold-expression nesting with -fbracket-depth (768), which large messages
+  // (1,000+ fields) exceed. Braced initialization expands flatly while still
+  // guaranteeing left-to-right evaluation order in C++17.
+  [[maybe_unused]] int unused[] = {
+      (internal::SharedDtorDestroyField<kFirstField>(ptr), 0),
+      (internal::SharedDtorDestroyField<kFields>(ptr), 0)...};
+}
+
 }  // namespace protobuf
 }  // namespace google
 

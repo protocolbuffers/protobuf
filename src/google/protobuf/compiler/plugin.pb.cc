@@ -776,21 +776,6 @@ inline void Version::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, major_) +
                sizeof(Impl_::patch_));
 }
-Version::~Version() {
-  // @@protoc_insertion_point(destructor:google.protobuf.compiler.Version)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Version::SharedDtor(
-    MessageLite& self) {
-  Version& this_ = static_cast<Version&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.suffix_.Destroy();
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 Version::GetClassData() const {
@@ -1061,21 +1046,27 @@ inline void CodeGeneratorRequest::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE are
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.compiler_version_ = {};
 }
-CodeGeneratorRequest::~CodeGeneratorRequest() {
-  // @@protoc_insertion_point(destructor:google.protobuf.compiler.CodeGeneratorRequest)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void CodeGeneratorRequest::SharedDtor(
-    MessageLite& self) {
+void CodeGeneratorRequest::SharedDtor(MessageLite& self) {
   CodeGeneratorRequest& this_ = static_cast<CodeGeneratorRequest&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.parameter_.Destroy();
   delete this_._impl_.compiler_version_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.parameter_),
+                              PROTOBUF_FIELD_OFFSET(CodeGeneratorRequest,
+                                                    _impl_.parameter_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.file_to_generate_),
+                              PROTOBUF_FIELD_OFFSET(CodeGeneratorRequest,
+                                                    _impl_.file_to_generate_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.proto_file_),
+                              PROTOBUF_FIELD_OFFSET(CodeGeneratorRequest,
+                                                    _impl_.proto_file_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.source_file_descriptors_),
+                              PROTOBUF_FIELD_OFFSET(CodeGeneratorRequest,
+                                                    _impl_.source_file_descriptors_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -1378,23 +1369,24 @@ inline void CodeGeneratorResponse_File::SharedCtor(::_pb::Arena* PROTOBUF_NULLAB
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.generated_code_info_ = {};
 }
-CodeGeneratorResponse_File::~CodeGeneratorResponse_File() {
-  // @@protoc_insertion_point(destructor:google.protobuf.compiler.CodeGeneratorResponse.File)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void CodeGeneratorResponse_File::SharedDtor(
-    MessageLite& self) {
+void CodeGeneratorResponse_File::SharedDtor(MessageLite& self) {
   CodeGeneratorResponse_File& this_ = static_cast<CodeGeneratorResponse_File&>(self);
   if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
     this_.CheckHasBitConsistency();
   }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
   ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.name_.Destroy();
-  this_._impl_.insertion_point_.Destroy();
-  this_._impl_.content_.Destroy();
   delete this_._impl_.generated_code_info_;
-  this_._impl_.~Impl_();
+  PROTOBUF_MUSTTAIL return Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true, false> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.name_),
+                              PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse_File,
+                                                    _impl_.name_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.insertion_point_),
+                              PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse_File,
+                                                    _impl_.insertion_point_)>()
+  , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.content_),
+                              PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse_File,
+                                                    _impl_.content_)>()
+  >(
+      self);
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
@@ -1653,21 +1645,6 @@ inline void CodeGeneratorResponse::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE ar
            offsetof(Impl_, maximum_edition_) -
                offsetof(Impl_, supported_features_) +
                sizeof(Impl_::maximum_edition_));
-}
-CodeGeneratorResponse::~CodeGeneratorResponse() {
-  // @@protoc_insertion_point(destructor:google.protobuf.compiler.CodeGeneratorResponse)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void CodeGeneratorResponse::SharedDtor(
-    MessageLite& self) {
-  CodeGeneratorResponse& this_ = static_cast<CodeGeneratorResponse&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.error_.Destroy();
-  this_._impl_.~Impl_();
 }
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL

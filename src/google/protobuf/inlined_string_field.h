@@ -19,6 +19,7 @@
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arenastring.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 
 // Must be included last.
@@ -204,7 +205,10 @@ class PROTOBUF_EXPORT InlinedStringField {
   // ScopedCheckInvariants checks all string in-variants at destruction.
   class ScopedCheckInvariants;
 
-  void Destruct() { get_mutable()->~basic_string(); }
+  void Destruct() {
+    get_mutable()->~basic_string();
+  }
+  void DestructSlow();
 
   PROTOBUF_NDEBUG_INLINE std::string* get_mutable();
   PROTOBUF_NDEBUG_INLINE const std::string* get_const() const;
@@ -386,6 +390,15 @@ inline std::string* InlinedStringField::Mutable(std::nullptr_t) {
 
 inline std::string* InlinedStringField::MutableNoCopy(std::nullptr_t) {
   return get_mutable();
+}
+
+template <>
+inline constexpr SharedDtorKind kSharedDtorKind<InlinedStringField> =
+    SharedDtorKind::kInlinedString;
+template <>
+PROTOBUF_ALWAYS_INLINE void SharedDtorDestroy<SharedDtorKind::kInlinedString>(
+    void* ptr) {
+  static_cast<InlinedStringField*>(ptr)->~InlinedStringField();
 }
 
 }  // namespace internal

@@ -31,6 +31,12 @@ namespace protobuf {
 
 namespace internal {
 
+void RepeatedFieldBase::DestroyHeap1() { DestroyHeapImpl<AnonymousType<1>>(); }
+
+void RepeatedFieldBase::DestroyHeap4() { DestroyHeapImpl<AnonymousType<4>>(); }
+
+void RepeatedFieldBase::DestroyHeap8() { DestroyHeapImpl<AnonymousType<8>>(); }
+
 void LogIndexOutOfBounds(int index, int size) {
   ABSL_DLOG(FATAL) << "Index " << index << " out of bounds " << size;
 }

@@ -80,6 +80,12 @@ class SingularStringView : public FieldGeneratorBase {
 
   bool IsInlined() const override { return is_inlined(); }
 
+  OneofDtorKind OneofSharedDtorKind() const override {
+    if (is_inlined()) return OneofDtorKind::kCustom;
+    return use_micro_string() ? OneofDtorKind::kMicroString
+                              : OneofDtorKind::kArenaString;
+  }
+
   std::string FieldTypeName() const {
     if (is_inlined()) return "InlinedStringField";
     if (!use_micro_string()) return "ArenaStringPtr";

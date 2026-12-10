@@ -75,7 +75,10 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JsonEnumValueOption
 
  public:
   JsonEnumValueOptions() : JsonEnumValueOptions(nullptr) {}
-  ~JsonEnumValueOptions() PROTOBUF_FINAL;
+  ~JsonEnumValueOptions() PROTOBUF_FINAL {
+    // @@protoc_insertion_point(destructor:pb.enumvalue.JsonEnumValueOptions)
+    SharedDtor(*this);
+  }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(JsonEnumValueOptions* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -232,7 +235,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JsonEnumValueOption
       const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NULLABLE target,
       ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
   void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  static void SharedDtor(MessageLite& self);
+  static Super_::SharedDtorF& SharedDtor;
   void InternalSwap(JsonEnumValueOptions* PROTOBUF_NONNULL other);
 
   // string string = 1;
@@ -308,6 +311,11 @@ inline void JsonEnumValueOptions::_internal_set_string(::absl::string_view value
   _impl_.string_.Set(value, *this);
 }
 
+inline constexpr JsonEnumValueOptions::Super_::SharedDtorF& JsonEnumValueOptions::SharedDtor =
+    Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.string_),
+                                PROTOBUF_FIELD_OFFSET(JsonEnumValueOptions,
+                                                      _impl_.string_)>()
+    >;
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif  // __GNUC__

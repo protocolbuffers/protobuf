@@ -238,21 +238,6 @@ PROTOBUF_NDEBUG_INLINE CppFileOptions::Impl_::Impl_(
 inline void CppFileOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
-CppFileOptions::~CppFileOptions() {
-  // @@protoc_insertion_point(destructor:pb.file.CppFileOptions)
-  SharedDtor(*this);
-}
-PROTOBUF_NO_CUSTOM_VTABLE_INLINE void CppFileOptions::SharedDtor(
-    MessageLite& self) {
-  CppFileOptions& this_ = static_cast<CppFileOptions&>(self);
-  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
-    this_.CheckHasBitConsistency();
-  }
-  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
-  ABSL_DCHECK(!::_pbi::HasArena(this_));
-  this_._impl_.namespace__.Destroy();
-  this_._impl_.~Impl_();
-}
 
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 CppFileOptions::GetClassData() const {

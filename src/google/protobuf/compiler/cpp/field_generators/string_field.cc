@@ -75,6 +75,10 @@ class SingularString : public FieldGeneratorBase {
 
   bool IsInlined() const override { return is_inlined(); }
 
+  OneofDtorKind OneofSharedDtorKind() const override {
+    return is_inlined() ? OneofDtorKind::kCustom : OneofDtorKind::kArenaString;
+  }
+
   void GeneratePrivateMembers(io::Printer* p) const override {
     // Skips the automatic destruction if inlined; rather calls it explicitly if
     // allocating arena is null.

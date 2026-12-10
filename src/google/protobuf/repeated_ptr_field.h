@@ -398,10 +398,26 @@ class PROTOBUF_EXPORT RepeatedPtrFieldBase {
   // Pre-condition: NeedsDestroy() returns true.
   void DestroyProtos();
 
+  // Same as DestroyProtos(), except that it assumes all elements have the same
+  // dynamic type as elements()[0] and omits clearing `tagged_rep_or_elem_`
+  // since the containing field is being destroyed.
+  // Pre-condition: NeedsDestroy() returns true.
+  void DestroyProtosSameTypeForDtor();
+
+  template <bool kCheckElementType, bool kForDtor>
+  void DestroyProtosImpl();
+
  public:
   // The next few methods are public so that they can be called from generated
   // code when implicit weak fields are used, but they should never be called by
   // application code.
+
+  // To be called from SharedDtorImpl. Assumes all elements share one type.
+  PROTOBUF_ALWAYS_INLINE void DestroyProtosSameTypeIfNeeded() {
+    if (NeedsDestroy()) {
+      DestroyProtosSameTypeForDtor();
+    }
+  }
 
   template <typename TypeHandler>
   [[nodiscard]] const Value<TypeHandler>& Get(int index) const {
@@ -1139,6 +1155,8 @@ PROTOBUF_EXPORT void InternalOutOfLineDeleteMessageLite(MessageLite* message);
 template <typename GenericType>
 class GenericTypeHandler {
  public:
+  static constexpr bool kIsMessage = true;
+
   using Type = GenericType;
 
   using CopyConstructReferenceType = const Type&;
@@ -1222,6 +1240,8 @@ class GenericTypeHandler {
 template <>
 class GenericTypeHandler<std::string> {
  public:
+  static constexpr bool kIsMessage = false;
+
   using Type = std::string;
 
   using CopyConstructReferenceType = absl::string_view;
@@ -2172,6 +2192,28 @@ inline int RepeatedPtrField<Element>::Capacity() const {
 // -------------------------------------------------------------------
 
 namespace internal {
+
+// For RepeatedPtrField<Proto> (concrete message types, whose elements share
+// one ClassData) we use RepeatedPtrFieldBase's shared dtor.
+template <typename T>
+inline constexpr SharedDtorKind kSharedDtorKind<RepeatedPtrField<T>> =
+    (GenericTypeHandler<T>::kIsMessage && !std::is_same_v<T, Message> &&
+     !std::is_same_v<T, MessageLite>)
+        ? SharedDtorKind::kRepeatedPtrMessage
+        : SharedDtorKind::kNone;
+template <>
+inline constexpr SharedDtorKind kSharedDtorKind<RepeatedPtrField<std::string>> =
+    SharedDtorKind::kRepeatedPtrString;
+template <>
+PROTOBUF_ALWAYS_INLINE void
+SharedDtorDestroy<SharedDtorKind::kRepeatedPtrMessage>(void* ptr) {
+  static_cast<RepeatedPtrFieldBase*>(ptr)->DestroyProtosSameTypeIfNeeded();
+}
+template <>
+PROTOBUF_ALWAYS_INLINE void
+SharedDtorDestroy<SharedDtorKind::kRepeatedPtrString>(void* ptr) {
+  static_cast<RepeatedPtrField<std::string>*>(ptr)->~RepeatedPtrField();
+}
 
 // A container that holds a RepeatedPtrField<Element> and an arena pointer. This
 // is used for both directly arena-allocated RepeatedPtrField's and split

@@ -75,7 +75,10 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFileOptions fina
 
  public:
   CppFileOptions() : CppFileOptions(nullptr) {}
-  ~CppFileOptions() PROTOBUF_FINAL;
+  ~CppFileOptions() PROTOBUF_FINAL {
+    // @@protoc_insertion_point(destructor:pb.file.CppFileOptions)
+    SharedDtor(*this);
+  }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(CppFileOptions* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -232,7 +235,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFileOptions fina
       const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NULLABLE target,
       ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
   void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  static void SharedDtor(MessageLite& self);
+  static Super_::SharedDtorF& SharedDtor;
   void InternalSwap(CppFileOptions* PROTOBUF_NONNULL other);
 
   // string namespace = 1;
@@ -308,6 +311,11 @@ inline void CppFileOptions::_internal_set_namespace_(::absl::string_view value) 
   _impl_.namespace__.Set(value, *this);
 }
 
+inline constexpr CppFileOptions::Super_::SharedDtorF& CppFileOptions::SharedDtor =
+    Super_::SharedDtorImpl<::google::protobuf::internal::kSharedDtorFlags<true> , ::google::protobuf::internal::MakeSharedDtorElem<decltype(_impl_.namespace__),
+                                PROTOBUF_FIELD_OFFSET(CppFileOptions,
+                                                      _impl_.namespace__)>()
+    >;
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif  // __GNUC__
