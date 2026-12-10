@@ -11,5 +11,6 @@ load("@rules_python//python:defs.bzl", "py_binary")
 py_binary(
     name = "amalgamate",
     srcs = ["amalgamate.py"],
+    type_checking = False,
     visibility = ["//visibility:private"],
 )
