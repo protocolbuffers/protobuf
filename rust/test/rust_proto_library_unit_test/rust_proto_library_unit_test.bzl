@@ -220,6 +220,62 @@ def _test_cc_aspect():
 
 ####################################################################################################
 
+def _rust_cc_aspect_no_dynamic_linker_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target_under_test = analysistest.target_under_test(env)
+    cc_info = target_under_test[RustProtoInfo].dep_variant_infos[0].cc_info
+
+    # The aspect still needs to pass the compiled C++ thunks to the eventual linking...
+    thunks_libraries = [
+        ltl
+        for linker_input in cc_info.linking_context.linker_inputs.to_list()
+        for ltl in linker_input.libraries
+        if [
+            lib
+            for lib in [ltl.static_library, ltl.pic_static_library]
+            if lib and "no_dynamic_linker.pb.thunks" in lib.basename
+        ]
+    ]
+    asserts.equals(env, 1, len(thunks_libraries))
+
+    # ...but must not link them into a dynamic library when the C++ toolchain doesn't support
+    # dynamic linking.
+    thunks_dynamic_libraries = [
+        lib.basename
+        for ltl in thunks_libraries
+        for lib in [ltl.dynamic_library, ltl.interface_library]
+        if lib
+    ]
+    asserts.equals(env, [], thunks_dynamic_libraries)
+
+    return analysistest.end(env)
+
+rust_cc_aspect_no_dynamic_linker_test = analysistest.make(
+    _rust_cc_aspect_no_dynamic_linker_test_impl,
+)
+
+def _test_cc_aspect_no_dynamic_linker():
+    # Disable the feature on the target rather than through a `--features` transition: overriding
+    # `--features` would also drop the features of the rest of the build configuration (e.g. `ubsan`
+    # under `--config=ubsan`), which breaks the Rust toolchain resolution.
+    proto_library(
+        name = "no_dynamic_linker_proto",
+        srcs = ["no_dynamic_linker.proto"],
+        features = ["-supports_dynamic_linker"],
+    )
+
+    attach_cc_aspect(
+        name = "no_dynamic_linker_proto_with_cc_aspect",
+        dep = ":no_dynamic_linker_proto",
+    )
+
+    rust_cc_aspect_no_dynamic_linker_test(
+        name = "rust_cc_aspect_no_dynamic_linker_test",
+        target_under_test = ":no_dynamic_linker_proto_with_cc_aspect",
+    )
+
+####################################################################################################
+
 def _rust_outputs_test_impl(ctx):
     env = analysistest.begin(ctx)
     target_under_test = analysistest.target_under_test(env)
@@ -608,6 +664,7 @@ def rust_proto_library_unit_test(name):
     _test_upb_aspect()
     _test_output_hash()
     _test_cc_aspect()
+    _test_cc_aspect_no_dynamic_linker()
     _test_cc_outputs()
     _test_upb_outputs()
     _test_crate_names()
@@ -619,6 +676,7 @@ def rust_proto_library_unit_test(name):
             ":rust_upb_aspect_test",
             ":rust_upb_output_hash_test",
             ":rust_cc_aspect_test",
+            ":rust_cc_aspect_no_dynamic_linker_test",
             ":rust_cc_outputs_test",
             ":rust_upb_outputs_test",
             ":crate_names_tests",

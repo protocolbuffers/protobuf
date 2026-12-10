@@ -244,6 +244,10 @@ def _compile_cc(
         cc_toolchain = cc_toolchain,
         compilation_outputs = compilation_outputs,
         linking_contexts = [cc_info.linking_context],
+        disallow_dynamic_library = not cc_common.is_enabled(
+            feature_configuration = feature_configuration,
+            feature_name = "supports_dynamic_linker",
+        ),
     )
 
     return CcInfo(

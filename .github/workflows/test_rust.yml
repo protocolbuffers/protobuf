@@ -3,16 +3,24 @@ name: Rust Tests
 on:
   workflow_call:
     inputs:
+      continuous-run:
+        required: true
+        description: "Boolean string denoting whether this run is continuous --
+          empty string for presubmit, non-empty string for continuous."
+        type: string
       safe-checkout:
         required: true
         description: "The SHA key for the commit we want to run over"
+        type: string
+      continuous-prefix:
+        required: true
+        description: "The string continuous-only tests should be prefixed with when displaying test results."
         type: string
 
 permissions:
   contents: read
 
 jobs:
-  # This job should be run on presubmit, if any continuous-only tests are added we will need to input test-type above
   linux:
     strategy:
       fail-fast: false   # Don't cancel all jobs if one fails.
@@ -73,4 +81,26 @@ jobs:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazel: run //rust/release_crates:cargo_test -- 1.92.0
           bazel-cache: windows-cargo
+          version: 9.2.0
+
+  macos:
+    strategy:
+      fail-fast: false   # Don't cancel all jobs if one fails.
+    name: ${{ inputs.continuous-prefix }} MacOS Bazel
+    runs-on: macos-15
+    steps:
+      - name: Checkout pending changes
+        if: ${{ inputs.continuous-run }}
+        uses: protocolbuffers/protobuf-ci/checkout@v7
+        with:
+          ref: ${{ inputs.safe-checkout }}
+      - name: Run tests
+        if: ${{ inputs.continuous-run }}
+        uses: protocolbuffers/protobuf-ci/bazel@v7
+        with:
+          credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
+          bazel: >-
+            test --test_env=KOKORO_RUST_VERSION=1.92.0
+            //rust/... //src/google/protobuf/compiler/rust/...
+          bazel-cache: rust_macos
           version: 9.2.0
