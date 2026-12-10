@@ -42,17 +42,29 @@ struct is_proto_enum : ::std::false_type {};
 namespace internal {
 
 // The table entry format for storing enum name-to-value mapping used with lite
-// protos. This struct and the following related functions should only be used
-// by protobuf generated code.
+// protos. `name_offset` indexes into the companion packed `names` string table,
+// with a trailing sentinel entry whose `name_offset` equals the total byte
+// length of `names` so that entry `i`'s length is
+// `enums[i + 1].name_offset - enums[i].name_offset`. Storing offsets instead of
+// `absl::string_view` pointers keeps the table in `.rodata` with zero
+// relocations. This struct and the following related functions should only be
+// used by protobuf generated code.
 struct EnumEntry {
-  absl::string_view name;
+  uint32_t name_offset;
   int value;
 };
 
+inline absl::string_view GetEnumEntryName(const EnumEntry* entry,
+                                          const char* names) {
+  return absl::string_view(names + entry->name_offset,
+                           entry[1].name_offset - entry->name_offset);
+}
+
 // Looks up a numeric enum value given the string name.
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD
-PROTOBUF_EXPORT bool LookUpEnumValue(const EnumEntry* enums, size_t size,
-                                     absl::string_view name, int* value);
+PROTOBUF_EXPORT bool LookUpEnumValue(const EnumEntry* enums, const char* names,
+                                     size_t size, absl::string_view name,
+                                     int* value);
 
 // Looks up an enum name given the numeric value.
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD
@@ -63,8 +75,8 @@ PROTOBUF_EXPORT int LookUpEnumName(const EnumEntry* enums,
 // Initializes the list of enum names in std::string form.
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD
 PROTOBUF_EXPORT bool InitializeEnumStrings(
-    const EnumEntry* enums, const int* sorted_indices, size_t size,
-    internal::ExplicitlyConstructed<std::string>* enum_strings);
+    const EnumEntry* enums, const char* names, const int* sorted_indices,
+    size_t size, internal::ExplicitlyConstructed<std::string>* enum_strings);
 
 // The enum validation format is split in 3 parts:
 //  - A dense sequence, with start+length
