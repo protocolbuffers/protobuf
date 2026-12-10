@@ -18,6 +18,7 @@
 #include "upb/hash/common.h"
 #include "upb/hash/int_table.h"
 #include "upb/hash/str_table.h"
+#include "upb/mem/alloc.h"
 #include "upb/mem/arena.h"
 #include "upb/message/accessors.h"
 #include "upb/message/array.h"
@@ -317,6 +318,20 @@ static bool upb_Clone_ExtensionValue(const upb_MiniTableField* field,
   return true;
 }
 
+// Forwarding upb_alloc that delegates allocation/deallocation to `target`
+// without running `target->cleanup` when a temporary arena is freed.
+typedef struct {
+  upb_alloc base;
+  upb_alloc* target;
+} upb_NoCleanupAlloc;
+
+static void* upb_NoCleanupAlloc_Func(upb_alloc* alloc, void* ptr,
+                                     size_t oldsize, size_t size,
+                                     size_t* actual_size) {
+  upb_alloc* target = ((upb_NoCleanupAlloc*)alloc)->target;
+  return target->func(target, ptr, oldsize, size, actual_size);
+}
+
 static upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
                                       const upb_MiniTable* mini_table,
                                       upb_Arena* arena, int remaining_depth,
@@ -418,18 +433,36 @@ static upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
           }
         }
       }
+      // Encode on a temporary arena when `arena` has a backing allocator so
+      // upb_BackAlloc's growth blocks are freed instead of retained on `arena`.
+      upb_alloc* dst_alloc = upb_Arena_GetUpbAlloc(arena);
+      upb_NoCleanupAlloc no_cleanup_alloc;
+      upb_Arena* encode_arena = arena;
+      upb_AddUnknownMode mode = kUpb_AddUnknown_Alias;
+      if (UPB_LIKELY(dst_alloc != NULL)) {
+        upb_alloc* tmp_alloc = dst_alloc;
+        if (dst_alloc->cleanup != NULL) {
+          no_cleanup_alloc.base.func = &upb_NoCleanupAlloc_Func;
+          no_cleanup_alloc.base.cleanup = NULL;
+          no_cleanup_alloc.target = dst_alloc;
+          tmp_alloc = &no_cleanup_alloc.base;
+        }
+        encode_arena = upb_Arena_Init(NULL, 0, tmp_alloc);
+        if (UPB_UNLIKELY(encode_arena == NULL)) goto err;
+        mode = kUpb_AddUnknown_Copy;
+      }
       upb_StringView encoded;
       upb_EncodeStatus encode_status =
-          upb_EncodeExtension(msg_ext, arena, &encoded, encode_options);
-      if (encode_status != kUpb_EncodeStatus_Ok) {
+          upb_EncodeExtension(msg_ext, encode_arena, &encoded, encode_options);
+      bool ok = encode_status == kUpb_EncodeStatus_Ok &&
+                (encoded.size == 0 ||
+                 UPB_PRIVATE(_upb_Message_AddUnknown)(
+                     dst, encoded.data, encoded.size, arena, mode));
+      if (encode_arena != arena) upb_Arena_Free(encode_arena);
+      if (!ok) {
         if (encode_status == kUpb_EncodeStatus_MaxDepthExceeded) {
           upb_Copy_SetMaxDepthExceeded(status);
         }
-        goto err;
-      }
-      if (encoded.size != 0 &&
-          !UPB_PRIVATE(_upb_Message_AddUnknown)(dst, encoded.data, encoded.size,
-                                                arena, kUpb_AddUnknown_Alias)) {
         goto err;
       }
     } else if (upb_TaggedAuxPtr_IsCanonicalExtension(tagged_ptr)) {
