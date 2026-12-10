@@ -581,8 +581,9 @@ void RepeatedPrimitive::GenerateSerializeWithCachedSizesToArray(
                p->Emit(R"cc(this_.$_field_cached_byte_size_$.Get();)cc");
              } else {
                p->Emit(R"cc(
-                 ::_pbi::WireFormatLite::$DeclaredType$Size(
-                     this_._internal_$name$());
+                 ::_pbi::ToCachedSize(
+                     ::_pbi::WireFormatLite::$DeclaredType$Size(
+                         this_._internal_$name$()));
                )cc");
              }
            }},
@@ -590,7 +591,7 @@ void RepeatedPrimitive::GenerateSerializeWithCachedSizesToArray(
       R"cc(
         {
           int byte_size = $byte_size$;
-          if (byte_size > 0) {
+          if (byte_size != 0) {
             target = stream->Write$DeclaredType$Packed(
                 $number$, this_._internal_$name$(), byte_size, target);
           }
@@ -630,8 +631,8 @@ void RepeatedPrimitive::GenerateByteSize(io::Printer* p) const {
                p->Emit(R"cc(
                  data_size == 0
                      ? 0
-                     : $kTagBytes$ + ::_pbi::WireFormatLite::Int32Size(
-                                         static_cast<::int32_t>(data_size));
+                     : $kTagBytes$ + ::_pbi::WireFormatLite::UInt32Size(
+                                         static_cast<::uint32_t>(data_size));
                )cc");
              } else {
                p->Emit(R"cc(

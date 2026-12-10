@@ -16099,7 +16099,7 @@ PROTOBUF_NO_CUSTOM_VTABLE_INLINE
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
       {
         int byte_size = this_._impl_._path_cached_byte_size_.Get();
-        if (byte_size > 0) {
+        if (byte_size != 0) {
           target = stream->WriteInt32Packed(
               1, this_._internal_path(), byte_size, target);
         }
@@ -16110,7 +16110,7 @@ PROTOBUF_NO_CUSTOM_VTABLE_INLINE
     if (CheckHasBit(cached_has_bits, 0x00000002U)) {
       {
         int byte_size = this_._impl_._span_cached_byte_size_.Get();
-        if (byte_size > 0) {
+        if (byte_size != 0) {
           target = stream->WriteInt32Packed(
               2, this_._internal_span(), byte_size, target);
         }
@@ -16613,7 +16613,7 @@ PROTOBUF_NO_CUSTOM_VTABLE_INLINE
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
       {
         int byte_size = this_._impl_._path_cached_byte_size_.Get();
-        if (byte_size > 0) {
+        if (byte_size != 0) {
           target = stream->WriteInt32Packed(
               1, this_._internal_path(), byte_size, target);
         }

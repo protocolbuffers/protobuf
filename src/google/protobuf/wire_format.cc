@@ -1278,7 +1278,8 @@ uint8_t* WireFormat::InternalSerializeField(const FieldDescriptor* field,
         message, field,                                                    \
         Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);            \
     target = stream->Write##TYPE_METHOD##Packed(                           \
-        field->number(), r, WireFormatLite::TYPE_METHOD##Size(r), target); \
+        field->number(), r,                                                \
+        ToCachedSize(WireFormatLite::TYPE_METHOD##Size(r)), target);       \
     break;                                                                 \
   }
 

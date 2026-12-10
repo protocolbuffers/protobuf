@@ -475,6 +475,112 @@ TEST(WireFormatLiteTest, Int32SizeWithPackedTagSizeFourGiB) {
   EXPECT_EQ(cached.Get(), 0);
 }
 
+// Each -1 int32/enum encodes as a 10-byte varint; smallest count > INT32_MAX
+// bytes (0x80000002 bytes, in [2 GiB, 4 GiB)).
+constexpr int kNegativeVarintWireSize = 10;
+constexpr int kPackedVarintTwoToFourGiBCount =
+    std::numeric_limits<int32_t>::max() / kNegativeVarintWireSize + 1;
+// Smallest count whose packed varint payload exceeds UINT32_MAX (4 GiB + 4
+// bytes = 0x100000004): without ToCachedSize(), truncating size_t to int
+// produces +4 and bypasses WriteVarintPacked's size < 0 check.
+constexpr int kPackedVarintOverFourGiBCount =
+    static_cast<int>((uint64_t{1} << 32) / kNegativeVarintWireSize + 1);
+// Smallest count whose packed fixed64 payload exceeds INT32_MAX (0x80000000
+// bytes, in [2 GiB, 4 GiB)).
+constexpr int kPackedFixed64TwoToFourGiBCount =
+    std::numeric_limits<int32_t>::max() / static_cast<int>(sizeof(uint64_t)) +
+    1;
+
+TEST(WireFormatTest, GeneratedPackedInt32TwoToFourGiB) {
+  if (!RunLargeMemoryTests() || HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  constexpr size_t kPayloadBytes =
+      size_t{kPackedVarintTwoToFourGiBCount} * size_t{kNegativeVarintWireSize};
+  const size_t tag_size =
+      io::CodedOutputStream::VarintSize32(WireFormatLite::MakeTag(
+          proto2_unittest::TestPackedTypes::kPackedInt32FieldNumber,
+          WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+  // Unsigned 32-bit varint length prefix for [2 GiB, 4 GiB) is 5 bytes (not 10
+  // as for a sign-extended int32).
+  constexpr size_t kLengthPrefixSize = 5;
+  const size_t expected_byte_size =
+      tag_size + kLengthPrefixSize + kPayloadBytes;
+
+  proto2_unittest::TestPackedTypes msg;
+  msg.mutable_packed_int32()->resize(kPackedVarintTwoToFourGiBCount, -1);
+  EXPECT_EQ(msg.ByteSizeLong(), expected_byte_size);
+}
+
+TEST(WireFormatTest, GeneratedPackedInt32OverFourGiB) {
+  if (!RunLargeMemoryTests() || HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  constexpr size_t kPayloadBytes = static_cast<size_t>(
+      uint64_t{kPackedVarintOverFourGiBCount} * kNegativeVarintWireSize);
+  const size_t tag_size =
+      io::CodedOutputStream::VarintSize32(WireFormatLite::MakeTag(
+          proto2_unittest::TestPackedTypes::kPackedInt32FieldNumber,
+          WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+  const size_t expected_byte_size =
+      tag_size + WireFormatLite::LengthDelimitedSize(kPayloadBytes);
+
+  proto2_unittest::TestPackedTypes msg;
+  msg.mutable_packed_int32()->resize(kPackedVarintOverFourGiBCount, -1);
+  EXPECT_EQ(msg.ByteSizeLong(), expected_byte_size);
+}
+
+TEST(WireFormatTest, GeneratedPackedEnumTwoToFourGiB) {
+  if (!RunLargeMemoryTests() || HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  constexpr size_t kPayloadBytes =
+      size_t{kPackedVarintTwoToFourGiBCount} * size_t{kNegativeVarintWireSize};
+  const size_t tag_size =
+      io::CodedOutputStream::VarintSize32(WireFormatLite::MakeTag(
+          proto2_unittest::TestPackedTypes::kPackedEnumFieldNumber,
+          WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+  // Unsigned 32-bit varint length prefix for [2 GiB, 4 GiB) is 5 bytes (not 10
+  // as for a sign-extended int32).
+  constexpr size_t kLengthPrefixSize = 5;
+  const size_t expected_byte_size =
+      tag_size + kLengthPrefixSize + kPayloadBytes;
+
+  proto2_unittest::TestPackedTypes msg;
+  msg.mutable_packed_enum()->resize(
+      kPackedVarintTwoToFourGiBCount,
+      static_cast<proto2_unittest::ForeignEnum>(-1));
+  EXPECT_EQ(msg.ByteSizeLong(), expected_byte_size);
+}
+
+TEST(WireFormatTest, GeneratedPackedFixed64TwoToFourGiB) {
+  if (!RunLargeMemoryTests() || HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  constexpr size_t kPayloadBytes =
+      size_t{kPackedFixed64TwoToFourGiBCount} * sizeof(uint64_t);
+  const size_t tag_size =
+      io::CodedOutputStream::VarintSize32(WireFormatLite::MakeTag(
+          proto2_unittest::TestPackedTypes::kPackedFixed64FieldNumber,
+          WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+  // Unsigned 32-bit varint length prefix for [2 GiB, 4 GiB) is 5 bytes (not 10
+  // as for a sign-extended int32).
+  constexpr size_t kLengthPrefixSize = 5;
+  const size_t expected_byte_size =
+      tag_size + kLengthPrefixSize + kPayloadBytes;
+
+  proto2_unittest::TestPackedTypes msg;
+  msg.mutable_packed_fixed64()->resize(kPackedFixed64TwoToFourGiBCount,
+                                       0x0102030405060708ULL);
+  EXPECT_EQ(msg.ByteSizeLong(), expected_byte_size);
+  EXPECT_EQ(WireFormat::ByteSize(msg), expected_byte_size);
+}
+
+
 
 }  // namespace
 }  // namespace internal

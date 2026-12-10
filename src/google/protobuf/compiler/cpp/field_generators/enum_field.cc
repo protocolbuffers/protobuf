@@ -479,22 +479,19 @@ void RepeatedEnum::GenerateSerializeWithCachedSizesToArray(
             {"byte_size",
              [&] {
                if (has_cached_size_) {
-                 p->Emit(
-                     R"cc(::size_t byte_size = this_.$cached_size_$.Get();)cc");
+                 p->Emit(R"cc(this_.$cached_size_$.Get();)cc");
                } else {
                  p->Emit(R"cc(
-                   ::size_t byte_size = 0;
-                   for (int v : this_._internal_$name$()) {
-                     byte_size += ::_pbi::WireFormatLite::EnumSize(v);
-                   }
+                   ::_pbi::ToCachedSize(::_pbi::WireFormatLite::EnumSize(
+                       this_._internal_$name$()));
                  )cc");
                }
              }},
         },
         R"cc(
           {
-            $byte_size$;
-            if (byte_size > 0) {
+            int byte_size = $byte_size$;
+            if (byte_size != 0) {
               target = stream->WriteEnumPacked(
                   $number$, this_._internal_$name$(), byte_size, target);
             }
@@ -527,8 +524,8 @@ void RepeatedEnum::GenerateByteSize(io::Printer* p) const {
                p->Emit(R"cc(
                  data_size == 0
                      ? 0
-                     : $kTagBytes$ + ::_pbi::WireFormatLite::Int32Size(
-                                         static_cast<::int32_t>(data_size));
+                     : $kTagBytes$ + ::_pbi::WireFormatLite::UInt32Size(
+                                         static_cast<::uint32_t>(data_size));
                )cc");
              } else {
                p->Emit(R"cc(
