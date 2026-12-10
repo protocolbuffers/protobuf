@@ -37,6 +37,7 @@
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
+#include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/message_traits.h"
 #include "google/protobuf/parse_context.h"
@@ -115,10 +116,13 @@ TEST(FastVarints, NameHere) {
   constexpr uint8_t kHasBitIndex = 0;
   constexpr uint8_t kFieldOffset = 24;
 
+  DescriptorMethods descriptor_methods = kDescriptorMethods;
+  descriptor_methods.tc_generic_fallback = FastParserGaveUp;
+  ReflectionData reflection_data(&descriptor_methods, nullptr, nullptr);
   const ClassData class_data(nullptr, &NoOpMergeToFrom, MessageCreator(),
                              &NoOpDestroyMessage, &NoOpClearFunc,
                              &NoOpByteSizeLongFunc, &NoOpSerializeFunc,
-                             /*cached_size_offset=*/16, "type_name");
+                             /*cached_size_offset=*/16, &reflection_data);
 
   const TcParseTable<0, 1, 0, 0, 2> parse_table = {
       {
@@ -134,14 +138,13 @@ TEST(FastVarints, NameHere) {
           0,                              // no aux_entries
           sizeof(decltype(parse_table)),  // sizeof_self
           &class_data,
-          nullptr,           // post_loop_handler
-          FastParserGaveUp,  // fallback
+          nullptr,                            // post_loop_handler
+          TcParseFunction::kGenericFallback,  // fallback
       },
       // Fast Table:
       {{
           // optional int32 field = 1;
-          {TcParser::SingularVarintNoZag1<::uint32_t, kFieldOffset,
-                                          kHasBitIndex>(),
+          {TcParseFunction::kFastV32S1,
            {/* coded_tag= */ 8, kHasBitIndex, /* aux_idx= */ 0, kFieldOffset}},
       }},
       // Field Lookup Table:
@@ -327,7 +330,7 @@ TEST(IsEntryForFieldNumTest, Matcher) {
           sizeof(decltype(table)),  // sizeof_self
           nullptr,                  // default instance
           nullptr,                  // post_loop_handler
-          nullptr,                  // fallback function
+          TcParseFunction::kNone,   // fallback function
       }};
   // clang-format on
   int table_field_numbers[] = {1, 2, 3};
@@ -629,7 +632,7 @@ TEST_F(FindFieldEntryTest, EmptyMessage) {
           sizeof(decltype(table)),  // sizeof_self
           nullptr,                  // default instance
           nullptr,                  // post_loop_handler
-          nullptr,                  // fallback function
+          TcParseFunction::kNone,   // fallback function
       },
       {},  // fast_entries
       {{
@@ -662,9 +665,9 @@ TEST_F(FindFieldEntryTest, SentinelDoesNotReadPastEnd) {
 
   void* mem =
       AllocateAligned(kByteSize, std::align_val_t{alignof(TcParseTableBase)});
-  auto* table = ::new (mem)
-      TcParseTableBase(0, 0, 0, 0, kLookupOffset, 0xFFFFFFFFu, kLookupOffset, 0,
-                       0, kLookupOffset, kByteSize, nullptr, nullptr, nullptr);
+  auto* table = ::new (mem) TcParseTableBase(
+      0, 0, 0, 0, kLookupOffset, 0xFFFFFFFFu, kLookupOffset, 0, 0,
+      kLookupOffset, kByteSize, nullptr, nullptr, TcParseFunction::kNone);
   std::memcpy(table->field_lookup_begin(), kSentinel, sizeof(kSentinel));
 
   for (uint32_t field_num : {0u, 33u, 0x1FFFFFFFu}) {
@@ -715,7 +718,7 @@ const TcParseTable<5, 134, 5, 2176, 55> test_all_types_table = {
         sizeof(decltype(test_all_types_table)),  // sizeof_self
         nullptr,                                 // default instance
         nullptr,                                 // post_loop_handler
-        nullptr,                                 // fallback function
+        TcParseFunction::kNone,                  // fallback function
     },
     {{
         // tail-call table

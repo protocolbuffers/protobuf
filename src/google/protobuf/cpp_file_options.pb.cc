@@ -72,10 +72,10 @@ constexpr CppFileOptions::ParseTableT_ CppFileOptions::_Internal::GenerateParseT
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // string namespace = 1;
-      {::_pbi::TcParser::FastUS1,
+      {::_pbi::TcParseFunction::kFastUS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(CppFileOptions, _impl_.namespace__)}},
     }}, {{

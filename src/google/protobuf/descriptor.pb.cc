@@ -143,14 +143,14 @@ constexpr UninterpretedOption_NamePart::ParseTableT_ UninterpretedOption_NamePar
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // required bool is_extension = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(UninterpretedOption_NamePart, _impl_.is_extension_), 1>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {16, 1, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption_NamePart, _impl_.is_extension_)}},
       // required string name_part = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption_NamePart, _impl_.name_part_)}},
     }}, {{
@@ -268,31 +268,31 @@ constexpr SourceCodeInfo_Location::ParseTableT_ SourceCodeInfo_Location::_Intern
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated int32 path = 1 [packed = true];
-      {::_pbi::TcParser::FastV32P1,
+      {::_pbi::TcParseFunction::kFastV32P1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.path_)}},
       // repeated int32 span = 2 [packed = true];
-      {::_pbi::TcParser::FastV32P1,
+      {::_pbi::TcParseFunction::kFastV32P1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.span_)}},
       // optional string leading_comments = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 3, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.leading_comments_)}},
       // optional string trailing_comments = 4;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {34, 4, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.trailing_comments_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated string leading_detached_comments = 6;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {50, 2, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo_Location, _impl_.leading_detached_comments_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -431,31 +431,31 @@ constexpr GeneratedCodeInfo_Annotation::ParseTableT_ GeneratedCodeInfo_Annotatio
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated int32 path = 1 [packed = true];
-      {::_pbi::TcParser::FastV32P1,
+      {::_pbi::TcParseFunction::kFastV32P1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.path_)}},
       // optional string source_file = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.source_file_)}},
       // optional int32 begin = 3;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(GeneratedCodeInfo_Annotation, _impl_.begin_), 2>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {24, 2, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.begin_)}},
       // optional int32 end = 4;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(GeneratedCodeInfo_Annotation, _impl_.end_), 3>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {32, 3, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.end_)}},
       // optional .google.protobuf.GeneratedCodeInfo.Annotation.Semantic semantic = 5;
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {40, 4, 2,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo_Annotation, _impl_.semantic_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -584,31 +584,31 @@ constexpr FieldOptions_FeatureSupport::ParseTableT_ FieldOptions_FeatureSupport:
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.Edition edition_introduced = 1;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {8, 2, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.edition_introduced_)}},
       // optional .google.protobuf.Edition edition_deprecated = 2;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {16, 3, 1,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.edition_deprecated_)}},
       // optional string deprecation_warning = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 0, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.deprecation_warning_)}},
       // optional .google.protobuf.Edition edition_removed = 4;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {32, 4, 2,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.edition_removed_)}},
       // optional string removal_error = 5;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {42, 1, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_FeatureSupport, _impl_.removal_error_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -737,14 +737,14 @@ constexpr FieldOptions_EditionDefault::ParseTableT_ FieldOptions_EditionDefault:
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional string value = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_EditionDefault, _impl_.value_)}},
       // optional .google.protobuf.Edition edition = 3;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {24, 1, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions_EditionDefault, _impl_.edition_)}},
     }}, {{
@@ -860,9 +860,9 @@ constexpr FeatureSet_VisibilityFeature::ParseTableT_ FeatureSet_VisibilityFeatur
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -963,9 +963,9 @@ constexpr FeatureSet_ProtoLimitsFeature::ParseTableT_ FeatureSet_ProtoLimitsFeat
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -1068,51 +1068,51 @@ constexpr FeatureSet::ParseTableT_ FeatureSet::_Internal::GenerateParseTable(con
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.FeatureSet.FieldPresence field_presence = 1 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {8, 0, 3,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.field_presence_)}},
       // optional .google.protobuf.FeatureSet.EnumType enum_type = 2 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {16, 1, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.enum_type_)}},
       // optional .google.protobuf.FeatureSet.RepeatedFieldEncoding repeated_field_encoding = 3 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {24, 2, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.repeated_field_encoding_)}},
       // optional .google.protobuf.FeatureSet.Utf8Validation utf8_validation = 4 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {32, 3, 3,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.utf8_validation_)}},
       // optional .google.protobuf.FeatureSet.MessageEncoding message_encoding = 5 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {40, 4, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.message_encoding_)}},
       // optional .google.protobuf.FeatureSet.JsonFormat json_format = 6 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {48, 5, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.json_format_)}},
       // optional .google.protobuf.FeatureSet.EnforceNamingStyle enforce_naming_style = 7 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, targets = TARGET_TYPE_EXTENSION_RANGE, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_ENUM_ENTRY, targets = TARGET_TYPE_SERVICE, targets = TARGET_TYPE_METHOD, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {56, 6, 3,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.enforce_naming_style_)}},
       // optional .google.protobuf.FeatureSet.VisibilityFeature.DefaultSymbolVisibility default_symbol_visibility = 8 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {64, 7, 4,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.default_symbol_visibility_)}},
       // optional .google.protobuf.FeatureSet.ProtoLimitsFeature.EnforceProtoLimits enforce_proto_limits = 9 [retention = RETENTION_SOURCE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_ONEOF, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {72, 8, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSet, _impl_.enforce_proto_limits_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -1255,31 +1255,31 @@ constexpr ExtensionRangeOptions_Declaration::ParseTableT_ ExtensionRangeOptions_
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional int32 number = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(ExtensionRangeOptions_Declaration, _impl_.number_), 2>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {8, 2, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.number_)}},
       // optional string full_name = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.full_name_)}},
       // optional string type = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 1, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.type_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool reserved = 5;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(ExtensionRangeOptions_Declaration, _impl_.reserved_), 3>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {40, 3, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.reserved_)}},
       // optional bool repeated = 6;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(ExtensionRangeOptions_Declaration, _impl_.repeated_), 4>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {48, 4, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions_Declaration, _impl_.repeated_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -1406,14 +1406,14 @@ constexpr EnumDescriptorProto_EnumReservedRange::ParseTableT_ EnumDescriptorProt
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional int32 end = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnumDescriptorProto_EnumReservedRange, _impl_.end_), 1>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {16, 1, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto_EnumReservedRange, _impl_.end_)}},
       // optional int32 start = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnumDescriptorProto_EnumReservedRange, _impl_.start_), 0>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {8, 0, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto_EnumReservedRange, _impl_.start_)}},
     }}, {{
@@ -1529,14 +1529,14 @@ constexpr DescriptorProto_ReservedRange::ParseTableT_ DescriptorProto_ReservedRa
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional int32 end = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(DescriptorProto_ReservedRange, _impl_.end_), 1>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {16, 1, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ReservedRange, _impl_.end_)}},
       // optional int32 start = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(DescriptorProto_ReservedRange, _impl_.start_), 0>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {8, 0, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ReservedRange, _impl_.start_)}},
     }}, {{
@@ -1652,35 +1652,35 @@ constexpr UninterpretedOption::ParseTableT_ UninterpretedOption::_Internal::Gene
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional string aggregate_value = 8;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {66, 3, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.aggregate_value_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption.NamePart name = 2;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.name_)}},
       // optional string identifier_value = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 1, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.identifier_value_)}},
       // optional uint64 positive_int_value = 4;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(UninterpretedOption, _impl_.positive_int_value_), 4>(),
+      {::_pbi::TcParseFunction::kFastV64S1,
        {32, 4, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.positive_int_value_)}},
       // optional int64 negative_int_value = 5;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(UninterpretedOption, _impl_.negative_int_value_), 5>(),
+      {::_pbi::TcParseFunction::kFastV64S1,
        {40, 5, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.negative_int_value_)}},
       // optional double double_value = 6;
-      {::_pbi::TcParser::FastF64S1,
+      {::_pbi::TcParseFunction::kFastF64S1,
        {49, 6, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.double_value_)}},
       // optional bytes string_value = 7;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {58, 2, 0,
         PROTOBUF_FIELD_OFFSET(UninterpretedOption, _impl_.string_value_)}},
     }}, {{
@@ -1821,10 +1821,10 @@ constexpr SourceCodeInfo::ParseTableT_ SourceCodeInfo::_Internal::GenerateParseT
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
       // repeated .google.protobuf.SourceCodeInfo.Location location = 1;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(SourceCodeInfo, _impl_.location_)}},
     }}, {{
@@ -1941,10 +1941,10 @@ constexpr GeneratedCodeInfo::ParseTableT_ GeneratedCodeInfo::_Internal::Generate
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // repeated .google.protobuf.GeneratedCodeInfo.Annotation annotation = 1;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(GeneratedCodeInfo, _impl_.annotation_)}},
     }}, {{
@@ -2061,19 +2061,19 @@ constexpr FeatureSetDefaults_FeatureSetEditionDefault::ParseTableT_ FeatureSetDe
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional .google.protobuf.FeatureSet overridable_features = 4;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {34, 0, 0,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_.overridable_features_)}},
       // optional .google.protobuf.FeatureSet fixed_features = 5;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {42, 1, 1,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_.fixed_features_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.Edition edition = 3;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {24, 2, 2,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_.edition_)}},
     }}, {{
@@ -2194,19 +2194,19 @@ constexpr ServiceOptions::ParseTableT_ ServiceOptions::_Internal::GenerateParseT
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated = 33 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {648, 2, 0,
         PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_.deprecated_)}},
       // optional .google.protobuf.FeatureSet features = 34;
-      {::_pbi::TcParser::FastMcS2,
+      {::_pbi::TcParseFunction::kFastMcS2,
        {658, 1, 0,
         PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_.features_)}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 0, 1,
         PROTOBUF_FIELD_OFFSET(ServiceOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -2334,16 +2334,16 @@ constexpr OneofOptions::ParseTableT_ OneofOptions::_Internal::GenerateParseTable
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.FeatureSet features = 1;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {10, 1, 0,
         PROTOBUF_FIELD_OFFSET(OneofOptions, _impl_.features_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 0, 1,
         PROTOBUF_FIELD_OFFSET(OneofOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -2466,26 +2466,26 @@ constexpr MethodOptions::ParseTableT_ MethodOptions::_Internal::GenerateParseTab
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated = 33 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {648, 2, 0,
         PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_.deprecated_)}},
       // optional .google.protobuf.MethodOptions.IdempotencyLevel idempotency_level = 34 [default = IDEMPOTENCY_UNKNOWN];
-      {::_pbi::TcParser::FastEr0S2,
+      {::_pbi::TcParseFunction::kFastEr0S2,
        {656, 3, 2,
         PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_.idempotency_level_)}},
       // optional .google.protobuf.FeatureSet features = 35;
-      {::_pbi::TcParser::FastMcS2,
+      {::_pbi::TcParseFunction::kFastMcS2,
        {666, 1, 0,
         PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_.features_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 0, 1,
         PROTOBUF_FIELD_OFFSET(MethodOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -2617,29 +2617,29 @@ constexpr MessageOptions::ParseTableT_ MessageOptions::_Internal::GenerateParseT
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool message_set_wire_format = 1 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MessageOptions, _impl_.message_set_wire_format_), 1>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {8, 1, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.message_set_wire_format_)}},
       // optional bool no_standard_descriptor_accessor = 2 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MessageOptions, _impl_.no_standard_descriptor_accessor_), 2>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {16, 2, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.no_standard_descriptor_accessor_)}},
       // optional bool deprecated = 3 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MessageOptions, _impl_.deprecated_), 3>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 3, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.deprecated_)}},
       // optional .google.protobuf.FeatureSet features = 12;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {98, 0, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.features_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool map_entry = 7;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MessageOptions, _impl_.map_entry_), 4>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {56, 4, 0,
         PROTOBUF_FIELD_OFFSET(MessageOptions, _impl_.map_entry_)}},
     }}, {{
@@ -2777,89 +2777,89 @@ constexpr FileOptions::ParseTableT_ FileOptions::_Internal::GenerateParseTable(c
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string java_package = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_package_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string java_outer_classname = 8;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {66, 1, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_outer_classname_)}},
       // optional .google.protobuf.FileOptions.OptimizeMode optimize_for = 9 [default = SPEED];
-      {::_pbi::TcParser::FastEr1S1,
+      {::_pbi::TcParseFunction::kFastEr1S1,
        {72, 18, 3,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.optimize_for_)}},
       // optional bool java_multiple_files = 10 [default = false, feature_support = {
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FileOptions, _impl_.java_multiple_files_), 11>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {80, 11, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_multiple_files_)}},
       // optional string go_package = 11;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {90, 2, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.go_package_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool cc_generic_services = 16 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {384, 12, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.cc_generic_services_)}},
       // optional bool java_generic_services = 17 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {392, 13, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_generic_services_)}},
       // optional bool py_generic_services = 18 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {400, 14, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.py_generic_services_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool java_generate_equals_and_hash = 20 [deprecated = true];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {416, 15, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_generate_equals_and_hash_)}},
       // optional string csharp_namespace = 37;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {682, 4, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.csharp_namespace_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated = 23 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {440, 16, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.deprecated_)}},
       // optional string php_class_prefix = 40;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {706, 6, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.php_class_prefix_)}},
       // optional string php_namespace = 41;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {714, 7, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.php_namespace_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool java_string_check_utf8 = 27 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {472, 17, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.java_string_check_utf8_)}},
       // optional string php_metadata_namespace = 44;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {738, 8, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.php_metadata_namespace_)}},
       // optional string ruby_package = 45;
-      {::_pbi::TcParser::FastBS2,
+      {::_pbi::TcParseFunction::kFastBS2,
        {746, 9, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.ruby_package_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool cc_enable_arenas = 31 [default = true, feature_support = {
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {504, 19, 0,
         PROTOBUF_FIELD_OFFSET(FileOptions, _impl_.cc_enable_arenas_)}},
     }}, {{
@@ -3062,52 +3062,52 @@ constexpr FieldOptions::ParseTableT_ FieldOptions::_Internal::GenerateParseTable
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
       // optional bool debug_redact = 16 [default = false];
-      {::_pbi::TcParser::FastV8S2,
+      {::_pbi::TcParseFunction::kFastV8S2,
        {384, 11, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.debug_redact_)}},
       // optional .google.protobuf.FieldOptions.CType ctype = 1 [default = STRING];
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {8, 4, 2,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.ctype_)}},
       // optional bool packed = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.packed_), 5>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {16, 5, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.packed_)}},
       // optional bool deprecated = 3 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.deprecated_), 6>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 6, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.deprecated_)}},
       // repeated .google.protobuf.FieldOptions.EditionDefault edition_defaults = 20;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {418, 0, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.edition_defaults_)}},
       // optional bool lazy = 5 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.lazy_), 7>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {40, 7, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.lazy_)}},
       // optional .google.protobuf.FieldOptions.JSType jstype = 6 [default = JS_NORMAL];
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {48, 9, 2,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.jstype_)}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 1, 3,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.uninterpreted_option_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool weak = 10 [default = false, deprecated = true];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.weak_), 8>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {80, 8, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.weak_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool unverified_lazy = 15 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(FieldOptions, _impl_.unverified_lazy_), 10>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {120, 10, 0,
         PROTOBUF_FIELD_OFFSET(FieldOptions, _impl_.unverified_lazy_)}},
     }}, {{
@@ -3280,14 +3280,14 @@ constexpr FeatureSetDefaults::ParseTableT_ FeatureSetDefaults::_Internal::Genera
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional .google.protobuf.Edition minimum_edition = 4;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {32, 1, 1,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults, _impl_.minimum_edition_)}},
       // repeated .google.protobuf.FeatureSetDefaults.FeatureSetEditionDefault defaults = 1;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(FeatureSetDefaults, _impl_.defaults_)}},
     }}, {{
@@ -3412,23 +3412,23 @@ constexpr ExtensionRangeOptions::ParseTableT_ ExtensionRangeOptions::_Internal::
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.ExtensionRangeOptions.Declaration declaration = 2 [retention = RETENTION_SOURCE];
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_.declaration_)}},
       // optional .google.protobuf.ExtensionRangeOptions.VerificationState verification = 3 [default = UNVERIFIED, retention = RETENTION_SOURCE];
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {24, 3, 1,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_.verification_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 1, 2,
         PROTOBUF_FIELD_OFFSET(ExtensionRangeOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -3565,29 +3565,29 @@ constexpr EnumValueOptions::ParseTableT_ EnumValueOptions::_Internal::GeneratePa
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated = 1 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumValueOptions, _impl_.deprecated_), 3>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {8, 3, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.deprecated_)}},
       // optional .google.protobuf.FeatureSet features = 2;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.features_)}},
       // optional bool debug_redact = 3 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumValueOptions, _impl_.debug_redact_), 4>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 4, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.debug_redact_)}},
       // optional .google.protobuf.FieldOptions.FeatureSupport feature_support = 4;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {34, 2, 1,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.feature_support_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.UninterpretedOption uninterpreted_option = 999;
-      {::_pbi::TcParser::FastMcR2,
+      {::_pbi::TcParseFunction::kFastMcR2,
        {16058, 0, 2,
         PROTOBUF_FIELD_OFFSET(EnumValueOptions, _impl_.uninterpreted_option_)}},
     }}, {{
@@ -3720,26 +3720,26 @@ constexpr EnumOptions::ParseTableT_ EnumOptions::_Internal::GenerateParseTable(c
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool allow_alias = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumOptions, _impl_.allow_alias_), 1>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {16, 1, 0,
         PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_.allow_alias_)}},
       // optional bool deprecated = 3 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumOptions, _impl_.deprecated_), 2>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 2, 0,
         PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_.deprecated_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool deprecated_legacy_json_field_conflicts = 6 [deprecated = true];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(EnumOptions, _impl_.deprecated_legacy_json_field_conflicts_), 3>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {48, 3, 0,
         PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_.deprecated_legacy_json_field_conflicts_)}},
       // optional .google.protobuf.FeatureSet features = 7;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {58, 0, 0,
         PROTOBUF_FIELD_OFFSET(EnumOptions, _impl_.features_)}},
     }}, {{
@@ -3871,14 +3871,14 @@ constexpr OneofDescriptorProto::ParseTableT_ OneofDescriptorProto::_Internal::Ge
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional .google.protobuf.OneofOptions options = 2;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(OneofDescriptorProto, _impl_.options_)}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(OneofDescriptorProto, _impl_.name_)}},
     }}, {{
@@ -3996,34 +3996,34 @@ constexpr MethodDescriptorProto::ParseTableT_ MethodDescriptorProto::_Internal::
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.name_)}},
       // optional string input_type = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.input_type_)}},
       // optional string output_type = 3;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {26, 2, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.output_type_)}},
       // optional .google.protobuf.MethodOptions options = 4;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {34, 3, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.options_)}},
       // optional bool client_streaming = 5 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MethodDescriptorProto, _impl_.client_streaming_), 4>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {40, 4, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.client_streaming_)}},
       // optional bool server_streaming = 6 [default = false];
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(MethodDescriptorProto, _impl_.server_streaming_), 5>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {48, 5, 0,
         PROTOBUF_FIELD_OFFSET(MethodDescriptorProto, _impl_.server_streaming_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -4155,54 +4155,54 @@ constexpr FieldDescriptorProto::ParseTableT_ FieldDescriptorProto::_Internal::Ge
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.name_)}},
       // optional string extendee = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.extendee_)}},
       // optional int32 number = 3;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(FieldDescriptorProto, _impl_.number_), 6>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {24, 6, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.number_)}},
       // optional .google.protobuf.FieldDescriptorProto.Label label = 4;
-      {::_pbi::TcParser::FastEr1S1,
+      {::_pbi::TcParseFunction::kFastEr1S1,
        {32, 9, 3,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.label_)}},
       // optional .google.protobuf.FieldDescriptorProto.Type type = 5;
-      {::_pbi::TcParser::FastEr1S1,
+      {::_pbi::TcParseFunction::kFastEr1S1,
        {40, 10, 18,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.type_)}},
       // optional string type_name = 6;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {50, 2, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.type_name_)}},
       // optional string default_value = 7;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {58, 3, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.default_value_)}},
       // optional .google.protobuf.FieldOptions options = 8;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {66, 5, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.options_)}},
       // optional int32 oneof_index = 9;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(FieldDescriptorProto, _impl_.oneof_index_), 7>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {72, 7, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.oneof_index_)}},
       // optional string json_name = 10;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {82, 4, 0,
         PROTOBUF_FIELD_OFFSET(FieldDescriptorProto, _impl_.json_name_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -4355,19 +4355,19 @@ constexpr EnumValueDescriptorProto::ParseTableT_ EnumValueDescriptorProto::_Inte
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto, _impl_.name_)}},
       // optional int32 number = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnumValueDescriptorProto, _impl_.number_), 2>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {16, 2, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto, _impl_.number_)}},
       // optional .google.protobuf.EnumValueOptions options = 3;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {26, 1, 0,
         PROTOBUF_FIELD_OFFSET(EnumValueDescriptorProto, _impl_.options_)}},
     }}, {{
@@ -4488,19 +4488,19 @@ constexpr DescriptorProto_ExtensionRange::ParseTableT_ DescriptorProto_Extension
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional int32 start = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(DescriptorProto_ExtensionRange, _impl_.start_), 1>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {8, 1, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_.start_)}},
       // optional int32 end = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(DescriptorProto_ExtensionRange, _impl_.end_), 2>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {16, 2, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_.end_)}},
       // optional .google.protobuf.ExtensionRangeOptions options = 3;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {26, 0, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_.options_)}},
     }}, {{
@@ -4619,19 +4619,19 @@ constexpr ServiceDescriptorProto::ParseTableT_ ServiceDescriptorProto::_Internal
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 1, 0,
         PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto, _impl_.name_)}},
       // repeated .google.protobuf.MethodDescriptorProto method = 2;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto, _impl_.method_)}},
       // optional .google.protobuf.ServiceOptions options = 3;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {26, 2, 1,
         PROTOBUF_FIELD_OFFSET(ServiceDescriptorProto, _impl_.options_)}},
     }}, {{
@@ -4757,34 +4757,34 @@ constexpr EnumDescriptorProto::ParseTableT_ EnumDescriptorProto::_Internal::Gene
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 3, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.name_)}},
       // repeated .google.protobuf.EnumValueDescriptorProto value = 2;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.value_)}},
       // optional .google.protobuf.EnumOptions options = 3;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {26, 4, 1,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.options_)}},
       // repeated .google.protobuf.EnumDescriptorProto.EnumReservedRange reserved_range = 4;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {34, 1, 2,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.reserved_range_)}},
       // repeated string reserved_name = 5;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {42, 2, 0,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.reserved_name_)}},
       // optional .google.protobuf.SymbolVisibility visibility = 6;
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {48, 5, 2,
         PROTOBUF_FIELD_OFFSET(EnumDescriptorProto, _impl_.visibility_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -4927,57 +4927,57 @@ constexpr DescriptorProto::ParseTableT_ DescriptorProto::_Internal::GeneratePars
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 8, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.name_)}},
       // repeated .google.protobuf.FieldDescriptorProto field = 2;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {18, 0, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.field_)}},
       // repeated .google.protobuf.DescriptorProto nested_type = 3;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {26, 1, 1,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.nested_type_)}},
       // repeated .google.protobuf.EnumDescriptorProto enum_type = 4;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {34, 2, 2,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.enum_type_)}},
       // repeated .google.protobuf.DescriptorProto.ExtensionRange extension_range = 5;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {42, 3, 3,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.extension_range_)}},
       // repeated .google.protobuf.FieldDescriptorProto extension = 6;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {50, 4, 4,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.extension_)}},
       // optional .google.protobuf.MessageOptions options = 7;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {58, 9, 5,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.options_)}},
       // repeated .google.protobuf.OneofDescriptorProto oneof_decl = 8;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {66, 5, 6,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.oneof_decl_)}},
       // repeated .google.protobuf.DescriptorProto.ReservedRange reserved_range = 9;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {74, 6, 7,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.reserved_range_)}},
       // repeated string reserved_name = 10;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {82, 7, 0,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.reserved_name_)}},
       // optional .google.protobuf.SymbolVisibility visibility = 11;
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {88, 10, 2,
         PROTOBUF_FIELD_OFFSET(DescriptorProto, _impl_.visibility_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -5160,64 +5160,64 @@ constexpr FileDescriptorProto::ParseTableT_ FileDescriptorProto::_Internal::Gene
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 8, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.name_)}},
       // optional string package = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 9, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.package_)}},
       // repeated string dependency = 3;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {26, 0, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.dependency_)}},
       // repeated .google.protobuf.DescriptorProto message_type = 4;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {34, 1, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.message_type_)}},
       // repeated .google.protobuf.EnumDescriptorProto enum_type = 5;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {42, 2, 1,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.enum_type_)}},
       // repeated .google.protobuf.ServiceDescriptorProto service = 6;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {50, 3, 2,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.service_)}},
       // repeated .google.protobuf.FieldDescriptorProto extension = 7;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {58, 4, 3,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.extension_)}},
       // optional .google.protobuf.FileOptions options = 8;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {66, 11, 4,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.options_)}},
       // optional .google.protobuf.SourceCodeInfo source_code_info = 9;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {74, 12, 5,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.source_code_info_)}},
       // repeated int32 public_dependency = 10;
-      {::_pbi::TcParser::FastV32R1,
+      {::_pbi::TcParseFunction::kFastV32R1,
        {80, 5, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.public_dependency_)}},
       // repeated int32 weak_dependency = 11;
-      {::_pbi::TcParser::FastV32R1,
+      {::_pbi::TcParseFunction::kFastV32R1,
        {88, 6, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.weak_dependency_)}},
       // optional string syntax = 12;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {98, 10, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.syntax_)}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional .google.protobuf.Edition edition = 14;
-      {::_pbi::TcParser::FastEvS1,
+      {::_pbi::TcParseFunction::kFastEvS1,
        {112, 13, 6,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.edition_)}},
       // repeated string option_dependency = 15;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {122, 7, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorProto, _impl_.option_dependency_)}},
     }}, {{
@@ -5413,10 +5413,10 @@ constexpr FileDescriptorSet::ParseTableT_ FileDescriptorSet::_Internal::Generate
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::GenericFallback,  // fallback
+      ::_pbi::TcParseFunction::kGenericFallback,  // fallback
     }, {{
       // repeated .google.protobuf.FileDescriptorProto file = 1;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(FileDescriptorSet, _impl_.file_)}},
     }}, {{

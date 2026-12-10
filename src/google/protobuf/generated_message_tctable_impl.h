@@ -332,47 +332,52 @@ inline void AlignFail(std::integral_constant<size_t, 1>,
 // Examples:
 //   FastV8S1, FastZ64S2, FastEr1P2, FastBcS1, FastMcR2, FastEndG1
 //
-#define PROTOBUF_TC_PARSE_FUNCTION_LIST                           \
-  /* These functions have the Fast entry ABI */                   \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastV8)                  \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastV32)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastV64)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastZ32)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastZ64)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastF32)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastF64)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastEv)                  \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastEr)                  \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastEr0)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastEr1)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastB)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastU)                 \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastBi)                  \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastUi)                  \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastBc)                \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastUc)                \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastBm)                  \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastUm)                  \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastGc)                \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastMc)                \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastMl)                  \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_END_GROUP()                     \
-  PROTOBUF_TC_PARSE_FUNCTION_X(MessageSetWireFormatParseLoopLite) \
-  PROTOBUF_TC_PARSE_FUNCTION_X(MessageSetWireFormatParseLoop)     \
-  PROTOBUF_TC_PARSE_FUNCTION_X(ReflectionParseLoop)               \
-  /* These functions have the FastMp function ABI */              \
-  PROTOBUF_TC_PARSE_FUNCTION_X(FastMiniParse1)                    \
-  PROTOBUF_TC_PARSE_FUNCTION_X(FastMiniParse2)                    \
-  /* These functions have the fallback ABI */                     \
-  PROTOBUF_TC_PARSE_FUNCTION_X(GenericFallback)                   \
-  PROTOBUF_TC_PARSE_FUNCTION_X(GenericFallbackLite)               \
-  PROTOBUF_TC_PARSE_FUNCTION_X(ReflectionFallback)                \
-  PROTOBUF_TC_PARSE_FUNCTION_X(DiscardEverythingFallback)         \
+#define PROTOBUF_TC_PARSE_FUNCTION_LIST                              \
+  /* Stub dispatcher (must be first, matching kStubParseFunction) */ \
+  PROTOBUF_TC_PARSE_FUNCTION_X(StubParse)                            \
+  /* These functions have the Fast entry ABI */                      \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastV8)                     \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastV32)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastV64)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastZ32)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastZ64)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastF32)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastF64)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastEv)                     \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastEr)                     \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastEr0)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_PACKED(FastEr1)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastB)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastU)                    \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastBi)                     \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastUi)                     \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastBc)                   \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastUc)                   \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastBm)                     \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastUm)                     \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastGc)                   \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastMc)                   \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastMl)                     \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_END_GROUP()                        \
+  PROTOBUF_TC_PARSE_FUNCTION_X(MessageSetWireFormatParseLoopLite)    \
+  PROTOBUF_TC_PARSE_FUNCTION_FULL_X(MessageSetWireFormatParseLoop)   \
+  PROTOBUF_TC_PARSE_FUNCTION_FULL_X(ReflectionParseLoop)             \
+  /* These functions have the FastMp function ABI */                 \
+  PROTOBUF_TC_PARSE_FUNCTION_X(FastMiniParse1)                       \
+  PROTOBUF_TC_PARSE_FUNCTION_X(FastMiniParse2)                       \
+  /* These functions have the fallback ABI */                        \
+  PROTOBUF_TC_PARSE_FUNCTION_FULL_X(GenericFallback)                 \
+  PROTOBUF_TC_PARSE_FUNCTION_X(GenericFallbackLite)                  \
+  PROTOBUF_TC_PARSE_FUNCTION_FULL_X(ReflectionFallback)              \
+  PROTOBUF_TC_PARSE_FUNCTION_X(DiscardEverythingFallback)            \
   PROTOBUF_TC_PARSE_FUNCTION_X(MpUnknownFields)
 
 #define PROTOBUF_TC_PARSE_FUNCTION_X(value) k##value,
+#define PROTOBUF_TC_PARSE_FUNCTION_FULL_X(value) k##value,
 enum class TcParseFunction : uint8_t { kNone, PROTOBUF_TC_PARSE_FUNCTION_LIST };
+#undef PROTOBUF_TC_PARSE_FUNCTION_FULL_X
 #undef PROTOBUF_TC_PARSE_FUNCTION_X
+static_assert(kStubParseFunction == TcParseFunction::kStubParse);
 
 // TcParser implements most of the parsing logic for tailcall tables.
 class PROTOBUF_EXPORT TcParser final {
@@ -532,23 +537,6 @@ class PROTOBUF_EXPORT TcParser final {
       PROTOBUF_TC_PARAM_DECL);
   PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastZ64P2(
       PROTOBUF_TC_PARAM_DECL);
-
-  template <typename FieldType, int unused_data_offset, int unused_hasbit_idx>
-  static constexpr TailCallParseFunc SingularVarintNoZag1() {
-    if (sizeof(FieldType) == 1) {
-      return &FastV8S1;
-    }
-    if (sizeof(FieldType) == 4) {
-      return &FastV32S1;
-    }
-    if (sizeof(FieldType) == 8) {
-      return &FastV64S1;
-    }
-    static_assert(sizeof(FieldType) == 1 || sizeof(FieldType) == 4 ||
-                      sizeof(FieldType) == 8,
-                  "");
-    ABSL_LOG(FATAL) << "This should be unreachable";
-  }
 
   // Functions referenced by generated fast tables (closed enum):
   //   E: closed enum (N.B.: open enums use V32, above)
@@ -805,6 +793,15 @@ class PROTOBUF_EXPORT TcParser final {
       PROTOBUF_TC_PARAM_DECL);
   PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMiniParse2(
       PROTOBUF_TC_PARAM_DECL);
+  PROTOBUF_CC static const char* StubParse(PROTOBUF_TC_PARAM_DECL);
+
+  // Global dispatch table indexed by TcParseFunction.
+  static const TailCallParseFunc kParseFunctions[];
+
+  static PROTOBUF_ALWAYS_INLINE TailCallParseFunc
+  GetParseFunction(TcParseFunction func) {
+    return kParseFunctions[static_cast<uint8_t>(func)];
+  }
 
   // For `map` mini parsing generate a type card for the key/value.
   static constexpr MapAuxInfo GetMapAuxInfo(bool fail_on_utf8_failure,
@@ -1110,7 +1107,8 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::TagDispatch(
   auto* fast_entry = table->fast_entry(idx >> 3);
   TcFieldData data = fast_entry->bits;
   data.data ^= coded_tag;
-  PROTOBUF_MUSTTAIL return fast_entry->target()(PROTOBUF_TC_PARAM_PASS);
+  PROTOBUF_MUSTTAIL return GetParseFunction(fast_entry->target_func())(
+      PROTOBUF_TC_PARAM_PASS);
 }
 
 // We can only safely call from field to next field if the call is optimized

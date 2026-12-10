@@ -79,7 +79,7 @@ struct ImplicitWeakMessageDefaultType : MessageGlobalsBase {
   union {
     alignas(kMaxMessageAlignment) ImplicitWeakMessage _default;  // NOLINT
   };
-  TcParseTable<0> _table;  // NOLINT
+  TcParseTable<0, 0, 1> _table;  // NOLINT
 };
 static_assert(PROTOBUF_FIELD_OFFSET(ImplicitWeakMessageDefaultType, _default) ==
               MessageGlobalsBase::OffsetToDefault());

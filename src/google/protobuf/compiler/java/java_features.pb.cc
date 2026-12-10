@@ -71,9 +71,9 @@ constexpr JavaFeatures_NestInFileClassFeature::ParseTableT_ JavaFeatures_NestInF
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{
@@ -165,31 +165,31 @@ constexpr JavaFeatures::ParseTableT_ JavaFeatures::_Internal::GenerateParseTable
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional bool legacy_closed_enum = 1 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(JavaFeatures, _impl_.legacy_closed_enum_), 1>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {8, 1, 0,
         PROTOBUF_FIELD_OFFSET(JavaFeatures, _impl_.legacy_closed_enum_)}},
       // optional .pb.JavaFeatures.Utf8Validation utf8_validation = 2 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FIELD, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {16, 0, 2,
         PROTOBUF_FIELD_OFFSET(JavaFeatures, _impl_.utf8_validation_)}},
       // optional bool large_enum = 3 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(JavaFeatures, _impl_.large_enum_), 2>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {24, 2, 0,
         PROTOBUF_FIELD_OFFSET(JavaFeatures, _impl_.large_enum_)}},
       // optional bool use_old_outer_classname_default = 4 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FILE, edition_defaults = {
-      {::_pbi::TcParser::SingularVarintNoZag1<bool, offsetof(JavaFeatures, _impl_.use_old_outer_classname_default_), 3>(),
+      {::_pbi::TcParseFunction::kFastV8S1,
        {32, 3, 0,
         PROTOBUF_FIELD_OFFSET(JavaFeatures, _impl_.use_old_outer_classname_default_)}},
       // optional .pb.JavaFeatures.NestInFileClassFeature.NestInFileClass nest_in_file_class = 5 [retention = RETENTION_RUNTIME, targets = TARGET_TYPE_MESSAGE, targets = TARGET_TYPE_ENUM, targets = TARGET_TYPE_SERVICE, edition_defaults = {
-      {::_pbi::TcParser::FastEr0S1,
+      {::_pbi::TcParseFunction::kFastEr0S1,
        {40, 4, 3,
         PROTOBUF_FIELD_OFFSET(JavaFeatures, _impl_.nest_in_file_class_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
     }}, {{
       65535, 65535
     }}, {{

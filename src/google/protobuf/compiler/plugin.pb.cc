@@ -79,22 +79,22 @@ constexpr Version::ParseTableT_ Version::_Internal::GenerateParseTable(const ::_
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional string suffix = 4;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {34, 0, 0,
         PROTOBUF_FIELD_OFFSET(Version, _impl_.suffix_)}},
       // optional int32 major = 1;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(Version, _impl_.major_), 1>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {8, 1, 0,
         PROTOBUF_FIELD_OFFSET(Version, _impl_.major_)}},
       // optional int32 minor = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(Version, _impl_.minor_), 2>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {16, 2, 0,
         PROTOBUF_FIELD_OFFSET(Version, _impl_.minor_)}},
       // optional int32 patch = 3;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(Version, _impl_.patch_), 3>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {24, 3, 0,
         PROTOBUF_FIELD_OFFSET(Version, _impl_.patch_)}},
     }}, {{
@@ -207,22 +207,22 @@ constexpr CodeGeneratorResponse_File::ParseTableT_ CodeGeneratorResponse_File::_
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
       // optional .google.protobuf.GeneratedCodeInfo generated_code_info = 16;
-      {::_pbi::TcParser::FastMcS2,
+      {::_pbi::TcParseFunction::kFastMcS2,
        {386, 3, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse_File, _impl_.generated_code_info_)}},
       // optional string name = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse_File, _impl_.name_)}},
       // optional string insertion_point = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 1, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse_File, _impl_.insertion_point_)}},
       // optional string content = 15;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {122, 2, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse_File, _impl_.content_)}},
     }}, {{
@@ -339,29 +339,29 @@ constexpr CodeGeneratorResponse::ParseTableT_ CodeGeneratorResponse::_Internal::
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // optional string error = 1;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {10, 1, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse, _impl_.error_)}},
       // optional uint64 supported_features = 2;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(CodeGeneratorResponse, _impl_.supported_features_), 2>(),
+      {::_pbi::TcParseFunction::kFastV64S1,
        {16, 2, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse, _impl_.supported_features_)}},
       // optional int32 minimum_edition = 3;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(CodeGeneratorResponse, _impl_.minimum_edition_), 3>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {24, 3, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse, _impl_.minimum_edition_)}},
       // optional int32 maximum_edition = 4;
-      {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(CodeGeneratorResponse, _impl_.maximum_edition_), 4>(),
+      {::_pbi::TcParseFunction::kFastV32S1,
        {32, 4, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse, _impl_.maximum_edition_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.compiler.CodeGeneratorResponse.File file = 15;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {122, 0, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorResponse, _impl_.file_)}},
     }}, {{
@@ -481,26 +481,26 @@ constexpr CodeGeneratorRequest::ParseTableT_ CodeGeneratorRequest::_Internal::Ge
       sizeof(ParseTableT_),
       class_data,
       nullptr,  // post_loop_handler
-      ::_pbi::TcParser::MpUnknownFields,  // fallback
+      ::_pbi::TcParseFunction::kMpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated string file_to_generate = 1;
-      {::_pbi::TcParser::FastBR1,
+      {::_pbi::TcParseFunction::kFastBR1,
        {10, 0, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorRequest, _impl_.file_to_generate_)}},
       // optional string parameter = 2;
-      {::_pbi::TcParser::FastBS1,
+      {::_pbi::TcParseFunction::kFastBS1,
        {18, 2, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorRequest, _impl_.parameter_)}},
       // optional .google.protobuf.compiler.Version compiler_version = 3;
-      {::_pbi::TcParser::FastMcS1,
+      {::_pbi::TcParseFunction::kFastMcS1,
        {26, 3, 0,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorRequest, _impl_.compiler_version_)}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
-      {::_pbi::TcParser::MiniParse, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
+      {::_pbi::TcParseFunction::kNone, {}},
       // repeated .google.protobuf.FileDescriptorProto proto_file = 15;
-      {::_pbi::TcParser::FastMcR1,
+      {::_pbi::TcParseFunction::kFastMcR1,
        {122, 1, 1,
         PROTOBUF_FIELD_OFFSET(CodeGeneratorRequest, _impl_.proto_file_)}},
     }}, {{

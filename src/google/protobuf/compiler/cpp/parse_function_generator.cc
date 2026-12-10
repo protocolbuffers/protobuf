@@ -154,13 +154,15 @@ void ParseFunctionGenerator::GenerateAliasParseTableType(io::Printer* p) {
 
 static std::string TcParseFunctionName(internal::TcParseFunction func) {
 #define PROTOBUF_TC_PARSE_FUNCTION_X(value) #value,
+#define PROTOBUF_TC_PARSE_FUNCTION_FULL_X(value) #value,
   static constexpr absl::string_view kNames[] = {
       {}, PROTOBUF_TC_PARSE_FUNCTION_LIST};
+#undef PROTOBUF_TC_PARSE_FUNCTION_FULL_X
 #undef PROTOBUF_TC_PARSE_FUNCTION_X
   const int func_index = static_cast<int>(func);
   ABSL_CHECK_GE(func_index, 0);
   ABSL_CHECK_LT(func_index, std::end(kNames) - std::begin(kNames));
-  static constexpr absl::string_view ns = "::_pbi::TcParser::";
+  static constexpr absl::string_view ns = "::_pbi::TcParseFunction::k";
   return absl::StrCat(ns, kNames[func_index]);
 }
 
@@ -463,28 +465,6 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
       ABSL_CHECK(!ShouldSplit(as_field->field, options_));
 
       std::string func_name = TcParseFunctionName(as_field->func);
-      if (GetOptimizeFor(as_field->field->file(), options_) ==
-          FileOptions::SPEED) {
-        // For 1-byte tags we have a more optimized version of the varint parser
-        // that can hardcode the offset and has bit.
-        if (absl::EndsWith(func_name, "V8S1") ||
-            absl::EndsWith(func_name, "V32S1") ||
-            absl::EndsWith(func_name, "V64S1")) {
-          std::string field_type = absl::EndsWith(func_name, "V8S1") ? "bool"
-                                   : absl::EndsWith(func_name, "V32S1")
-                                       ? "::uint32_t"
-                                       : "::uint64_t";
-          func_name = absl::StrCat(
-              "::_pbi::TcParser::SingularVarintNoZag1<", field_type,
-              ", offsetof(",                                      //
-              ClassName(as_field->field->containing_type()),      //
-              ", ",                                               //
-              FieldMemberName(as_field->field, /*split=*/false),  //
-              "), ",                                              //
-              as_field->hasbit_idx,                               //
-              ">()");
-        }
-      }
 
       p->Emit(
           {
@@ -505,7 +485,7 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
     } else {
       ABSL_DCHECK(info.is_empty());
       p->Emit(R"cc(
-        {::_pbi::TcParser::MiniParse, {}},
+        {::_pbi::TcParseFunction::kNone, {}},
       )cc");
     }
   }
