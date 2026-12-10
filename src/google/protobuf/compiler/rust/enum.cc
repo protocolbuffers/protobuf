@@ -70,12 +70,12 @@ void TypeConversions(Context& ctx, const EnumDescriptor& desc) {
               }
 
               fn to_map_value(self) -> $pbr$::FfiMapValue {
-                  $pbr$::FfiMapValue::make_u32(self.0 as u32)
+                  $pbr$::FfiMapValue::make_u32(self.inner as u32)
               }
 
               unsafe fn from_map_value<'a>(value: $pbr$::FfiMapValue) -> $pb$::View<'a, Self> {
                   debug_assert_eq!(value.tag, $pbr$::FfiMapValueTag::U32);
-                  $name$(unsafe { value.val.u as i32 })
+                  Self { inner: unsafe { value.val.u as i32 } }
               }
           }
           )rs");
@@ -193,13 +193,13 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
                    {Sub("variant_name", value.name).AnnotatedAs(value.desc),
                     {"number", number_str}},
                    R"rs(
-                    pub const $variant_name$: $name$ = $name$($number$);
+                    pub const $variant_name$: $name$ = Self { inner: $number$ };
                     )rs");
                for (const auto& [alias, alias_desc] : value.aliases) {
                  ctx.Emit({Sub("alias_name", alias).AnnotatedAs(alias_desc),
                            {"number", number_str}},
                           R"rs(
-                            pub const $alias_name$: $name$ = $name$($number$);
+                            pub const $alias_name$: $name$ = Self { inner: $number$ };
                             )rs");
                }
              }
@@ -220,7 +220,7 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
                       R"rs(
                 fn constant_name(&self) -> $Option$<&'static str> {
                   #[allow(unreachable_patterns)] // In the case of aliases, just emit them all and let the first one match.
-                  Some(match self.0 {
+                  Some(match self.inner {
                     $name_cases$
                     _ => return None
                   })
@@ -271,7 +271,7 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
                 /// the first one declared.
                 pub const fn name(self) -> $Option$<&'static str> {
                   #[allow(unreachable_patterns)] // Aliases: the first declared name matches.
-                  Some(match self.0 {
+                  Some(match self.inner {
                     $name_cases$
                     _ => return None
                   })
@@ -285,7 +285,8 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
                   const NAMES_BY_NAME: &[(&str, i32)] = &[
                     $names_by_name_entries$
                   ];
-                  $pbi$::enum_value_from_name(NAMES_BY_NAME, name).map(Self)
+                  $pbi$::enum_value_from_name(NAMES_BY_NAME, name)
+                    .map(|inner| Self { inner })
                 }
               )rs");
            }},
@@ -324,7 +325,7 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
 
                 fn try_from(val: i32) -> $Result$<$name$, Self::Error> {
                   if <Self as $pbi$::Enum>::is_known(val) {
-                    Ok(Self(val))
+                    Ok(Self { inner: val })
                   } else {
                     Err($pb$::UnknownEnumValue::new($pbi$::Private, val))
                   }
@@ -335,7 +336,7 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
                ctx.Emit(R"rs(
               impl $std$::convert::From<i32> for $name$ {
                 fn from(val: i32) -> $name$ {
-                  Self(val)
+                  Self { inner: val }
                 }
               }
             )rs");
@@ -347,7 +348,9 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
       R"rs(
       #[repr(transparent)]
       #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-      pub struct $definition_name$(i32);
+      pub struct $definition_name$ {
+        inner: i32,
+      }
 
       #[allow(non_upper_case_globals)]
       impl $name$ {
@@ -363,13 +366,13 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
         /// Unlike the `Into<i32>` impl, this is a `const fn`, so it can be
         /// used to initialize constants and statics.
         pub const fn number(self) -> i32 {
-          self.0
+          self.inner
         }
       }
 
       impl $std$::convert::From<$name$> for i32 {
         fn from(val: $name$) -> i32 {
-          val.0
+          val.inner
         }
       }
 
@@ -377,7 +380,7 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
 
       impl $std$::default::Default for $name$ {
         fn default() -> Self {
-          Self($default_int_value$)
+          Self { inner: $default_int_value$ }
         }
       }
 
@@ -386,14 +389,14 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
           if let Some(constant_name) = self.constant_name() {
             write!(f, "$name$::{}", constant_name)
           } else {
-            write!(f, "$name$::from({})", self.0)
+            write!(f, "$name$::from({})", self.inner)
           }
         }
       }
 
       impl $pb$::IntoProxied<i32> for $name$ {
         fn into_proxied(self, _: $pbi$::Private) -> i32 {
-          self.0
+          self.inner
         }
       }
 

@@ -15,6 +15,17 @@ message TestExtensions {
   extend TestExtensions {
     int32 nested_extension = 500;
   }
+
+  enum NESTED {
+    option features.enum_type = CLOSED;
+
+    NESTED_UNSPECIFIED = 0;
+    NESTED_VALUE = 1;
+  }
+
+  extend TestExtensions {
+    NESTED nested = 501;
+  }
 }
 
 message SimpleSubmessage {
@@ -65,4 +76,13 @@ enum ClosedEnum {
 
 extend TestExtensions {
   ClosedEnum closed_enum_extension = 31;
+}
+
+enum ACRONYM {
+  ACRONYM_UNSPECIFIED = 0;
+  ACRONYM_VALUE = 1;
+}
+
+extend TestExtensions {
+  ACRONYM acronym = 32;
 }
