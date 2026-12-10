@@ -2708,6 +2708,102 @@ TEST_F(TextFormatParserTest, UnknownExtension) {
                 1, 11);
 }
 
+// Reproduction of https://github.com/protocolbuffers/protobuf/issues/31872.
+TEST_F(TextFormatParserTest, NumericUnknownExtensionWithAllowUnknownExtension) {
+  proto2_unittest::TestFieldOrderings proto;
+  // Field 99 is inside TestFieldOrderings's declared extension range (12..100)
+  // with no extension defined at 99.
+  ASSERT_TRUE(proto.GetDescriptor()->IsExtensionNumber(99));
+  ASSERT_EQ(proto.GetDescriptor()->file()->pool()->FindExtensionByNumber(
+                proto.GetDescriptor(), 99),
+            nullptr);
+
+  MockErrorCollector error_collector;
+  TextFormat::Parser parser;
+  parser.RecordErrorsTo(&error_collector);
+  parser.AllowFieldNumber(true);
+  parser.AllowUnknownExtension(true);
+
+  EXPECT_TRUE(parser.ParseFromString("99: 7", &proto)) << error_collector.text_;
+  EXPECT_EQ(proto.ByteSizeLong(), 0);
+  parser.RecordErrorsTo(nullptr);
+}
+
+// Contrast cases from https://github.com/protocolbuffers/protobuf/issues/31872.
+TEST_F(TextFormatParserTest, NumericUnknownExtensionContrasts) {
+  const Descriptor* descriptor =
+      proto2_unittest::TestFieldOrderings::descriptor();
+  ASSERT_TRUE(descriptor->IsExtensionNumber(99));
+  ASSERT_FALSE(descriptor->IsExtensionNumber(999));
+  ASSERT_EQ(descriptor->FindFieldByNumber(999), nullptr);
+
+  // Same input + AllowUnknownField instead: parses and drops the field.
+  {
+    proto2_unittest::TestFieldOrderings proto;
+    TextFormat::Parser parser;
+    parser.AllowFieldNumber(true);
+    parser.AllowUnknownField(true);
+    EXPECT_TRUE(parser.ParseFromString("99: 7", &proto));
+    EXPECT_EQ(proto.ByteSizeLong(), 0);
+  }
+
+  // Bracket form parses with AllowUnknownExtension alone and with
+  // AllowUnknownField alone, but fails with AllowFieldNumber alone (note:
+  // issue #31872 has a typo stating AllowFieldNumber alone accepts it).
+  {
+    proto2_unittest::TestFieldOrderings proto;
+    TextFormat::Parser parser;
+    parser.AllowUnknownExtension(true);
+    EXPECT_TRUE(parser.ParseFromString("[unknown.extension]: 7", &proto));
+    EXPECT_EQ(proto.ByteSizeLong(), 0);
+  }
+  {
+    proto2_unittest::TestFieldOrderings proto;
+    TextFormat::Parser parser;
+    parser.AllowUnknownField(true);
+    EXPECT_TRUE(parser.ParseFromString("[unknown.extension]: 7", &proto));
+    EXPECT_EQ(proto.ByteSizeLong(), 0);
+  }
+  {
+    proto2_unittest::TestFieldOrderings proto;
+    MockErrorCollector error_collector;
+    TextFormat::Parser parser;
+    parser.RecordErrorsTo(&error_collector);
+    parser.AllowFieldNumber(true);
+    EXPECT_FALSE(parser.ParseFromString("[unknown.extension]: 7", &proto));
+    EXPECT_EQ(error_collector.text_,
+              "1:20: Extension \"unknown.extension\" is not defined or is not "
+              "an extension of \"proto2_unittest.TestFieldOrderings\".\n");
+    parser.RecordErrorsTo(nullptr);
+  }
+
+  // Defined extension by number (my_extension_int = 5) parses with both flags.
+  {
+    proto2_unittest::TestFieldOrderings proto;
+    TextFormat::Parser parser;
+    parser.AllowFieldNumber(true);
+    parser.AllowUnknownExtension(true);
+    ASSERT_TRUE(parser.ParseFromString("5: 7", &proto));
+    EXPECT_EQ(proto.GetExtension(proto2_unittest::my_extension_int), 7);
+  }
+
+  // Plain unknown number outside any extension range (999) fails with
+  // AllowFieldNumber + AllowUnknownExtension.
+  {
+    proto2_unittest::TestFieldOrderings proto;
+    MockErrorCollector error_collector;
+    TextFormat::Parser parser;
+    parser.RecordErrorsTo(&error_collector);
+    parser.AllowFieldNumber(true);
+    parser.AllowUnknownExtension(true);
+    EXPECT_FALSE(parser.ParseFromString("999: 7", &proto));
+    EXPECT_EQ(error_collector.text_,
+              "1:4: Message type \"proto2_unittest.TestFieldOrderings\" has no "
+              "field named \"999\".\n");
+    parser.RecordErrorsTo(nullptr);
+  }
+}
+
 TEST_F(TextFormatParserTest, MissingRequired) {
   unittest::TestRequired message;
   ExpectFailure("a: 1", "Message missing required fields: b, c", 0, 1,
