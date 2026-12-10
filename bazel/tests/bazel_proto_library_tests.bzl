@@ -17,6 +17,13 @@ load("//bazel/private:proto_compile.bzl", "proto_compile")
 
 _STRIP_IMPORT_PREFIX = "/bazel"
 
+# Pins path mapping off for tests that assert exact unmapped exec paths;
+# `_test_descriptor_set_path_mapping` covers the path-mapped command line.
+# Flipping experimental flags in tests requires Bazel 8; older Bazel defaults to off.
+_NO_PATH_MAPPING = {
+    "//command_line_option:experimental_output_paths": "off",
+} if bazel_features.rules.analysis_tests_can_transition_on_experimental_incompatible_flags else {}
+
 def bazel_proto_library_test_suite(name):
     tests = [
         _test_creates_descriptor_sets,
@@ -57,11 +64,20 @@ def bazel_proto_library_test_suite(name):
         tests.append(_test_experimental_proto_descriptor_sets_include_source_info)
         tests.append(_test_protocopt_include_source_info)
         tests.append(_test_both_include_source_info_flags)
+        tests.append(_test_descriptor_set_path_mapping)
 
     test_suite(
         name = name,
         tests = tests,
     )
+
+def _bin_dir(action):
+    """Returns the exec path of the output root of `action`'s first output.
+
+    `env.ctx.bin_dir` is the test rule's configuration, which differs from the
+    target's configuration when `config_settings` is set.
+    """
+    return action.actual.outputs.to_list()[0].root.path
 
 def _test_creates_descriptor_sets(name):
     util.helper_target(proto_library, name = name + "_alias", deps = [name + "_foo"])
@@ -93,6 +109,7 @@ def _test_descriptor_sets_rule_with_srcs_calls_protoc(name):
         name = name,
         target = name + "_foo",
         impl = _test_descriptor_sets_rule_with_srcs_calls_protoc_impl,
+        config_settings = _NO_PATH_MAPPING,
     )
 
 def _test_descriptor_sets_rule_with_srcs_calls_protoc_impl(env, target):
@@ -549,18 +566,18 @@ def _test_strip_import_prefix_without_deps(name):
         name = name,
         target = name + "_nodeps",
         impl = _test_strip_import_prefix_without_deps_impl,
+        config_settings = _NO_PATH_MAPPING,
     )
 
 def _test_strip_import_prefix_without_deps_impl(env, target):
-    provider = target[ProtoInfo]
-    env.expect.that_collection(provider.transitive_proto_path).contains_exactly([
-        env.ctx.bin_dir.path + "/" + target.label.package + "/_virtual_imports/" + target.label.name,
-    ])
-
     action = env.expect.that_target(target).action_generating(
         "{package}/{name}-descriptor-set.proto.bin",
     )
-    action.argv().contains("-I" + env.ctx.bin_dir.path + "/" + target.label.package + "/_virtual_imports/" + target.label.name)
+    virtual_dir = _bin_dir(action) + "/" + target.label.package + "/_virtual_imports/" + target.label.name
+
+    provider = target[ProtoInfo]
+    env.expect.that_collection(provider.transitive_proto_path).contains_exactly([virtual_dir])
+    action.argv().contains("-I" + virtual_dir)
 
 def _test_strict_public_imports_enabled(name):
     util.helper_target(proto_library, name = name + "_foo", srcs = ["foo.proto"])
@@ -744,13 +761,14 @@ def _test_relative_strip_import_prefix(name):
         name = name,
         target = name + "_d",
         impl = _test_relative_strip_import_prefix_impl,
+        config_settings = _NO_PATH_MAPPING,
     )
 
 def _test_relative_strip_import_prefix_impl(env, target):
     action = env.expect.that_target(target).action_generating(
         "{package}/{name}-descriptor-set.proto.bin",
     )
-    action.argv().contains("-I" + env.ctx.bin_dir.path + "/" + target.label.package + "/_virtual_imports/" + target.label.name)
+    action.argv().contains("-I" + _bin_dir(action) + "/" + target.label.package + "/_virtual_imports/" + target.label.name)
 
 def _test_absolute_strip_import_prefix(name):
     util.helper_target(
@@ -764,13 +782,14 @@ def _test_absolute_strip_import_prefix(name):
         name = name,
         target = name + "_d",
         impl = _test_absolute_strip_import_prefix_impl,
+        config_settings = _NO_PATH_MAPPING,
     )
 
 def _test_absolute_strip_import_prefix_impl(env, target):
     action = env.expect.that_target(target).action_generating(
         "{package}/{name}-descriptor-set.proto.bin",
     )
-    action.argv().contains("-I" + env.ctx.bin_dir.path + "/" + target.label.package + "/_virtual_imports/" + target.label.name)
+    action.argv().contains("-I" + _bin_dir(action) + "/" + target.label.package + "/_virtual_imports/" + target.label.name)
 
 def _test_absolute_strip_import_prefix_with_slash(name):
     util.helper_target(
@@ -784,13 +803,14 @@ def _test_absolute_strip_import_prefix_with_slash(name):
         name = name,
         target = name + "_d",
         impl = _test_absolute_strip_import_prefix_with_slash_impl,
+        config_settings = _NO_PATH_MAPPING,
     )
 
 def _test_absolute_strip_import_prefix_with_slash_impl(env, target):
     action = env.expect.that_target(target).action_generating(
         "{package}/{name}-descriptor-set.proto.bin",
     )
-    action.argv().contains("-I" + env.ctx.bin_dir.path + "/" + target.label.package + "/_virtual_imports/" + target.label.name)
+    action.argv().contains("-I" + _bin_dir(action) + "/" + target.label.package + "/_virtual_imports/" + target.label.name)
 
 def _test_dot_in_strip_import_prefix(name):
     util.helper_target(
@@ -984,13 +1004,15 @@ def _test_source_and_generated_proto_files(name):
         name = name,
         target = name + "_p",
         impl = _test_source_and_generated_proto_files_impl,
+        config_settings = _NO_PATH_MAPPING,
     )
 
 def _test_source_and_generated_proto_files_impl(env, target):
     action = env.expect.that_target(target).action_generating(
         "{package}/{name}-descriptor-set.proto.bin",
     )
-    action.argv().contains_at_least(["-I.", "-I" + env.ctx.genfiles_dir.path])
+    generated_root = [f for f in target[ProtoInfo].direct_sources if not f.is_source][0].root.path
+    action.argv().contains_at_least(["-I.", "-I" + generated_root])
 
 def _test_proto_library(name):
     util.helper_target(
@@ -1082,3 +1104,99 @@ def _test_proto_library_with_mixed_sources_impl(env, target):
         target.label.package + "/a.proto",
         target.label.package + "/generated2.proto",
     ])
+
+def _setup_descriptor_set_path_mapping_targets(name):
+    util.helper_target(
+        native.genrule,
+        name = name + "_gen_dep",
+        outs = [name + "_dep_gen.proto"],
+        cmd = "",
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_dep_proto",
+        srcs = [name + "_dep_gen.proto"],
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_top_proto",
+        srcs = ["foo/top.proto"],
+        strip_import_prefix = "foo",
+        deps = [":" + name + "_dep_proto"],
+    )
+    return name + "_top_proto"
+
+def _test_descriptor_set_path_mapping(name):
+    top_proto = _setup_descriptor_set_path_mapping_targets(name)
+
+    analysis_test(
+        name = name,
+        target = top_proto,
+        config_settings = {
+            "//command_line_option:experimental_output_paths": "strip",
+        },
+        impl = _test_descriptor_set_path_mapping_impl,
+    )
+
+def _identity(path):
+    return path
+
+def _mapped_path(path):
+    """Returns `path` with its configuration segment stripped, as path mapping does."""
+    parts = path.split("/")
+    if parts[0].endswith("-out"):
+        parts[1] = "cfg"
+    return "/".join(parts)
+
+def _assert_descriptor_set_path_mapping(env, target, mapped):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}-descriptor-set.proto.bin",
+    )
+    transform = _mapped_path if mapped else _identity
+
+    # `execution_info` is not exposed on `Action` in older OSS Bazel releases.
+    execution_info = getattr(action.actual, "execution_info", None)
+    if execution_info != None:
+        env.expect.that_str(execution_info.get("supports-path-mapping", "")).equals("1" if mapped else "")
+
+    outputs = action.actual.outputs.to_list()
+    descriptor_set = [f for f in outputs if f.basename.endswith("-descriptor-set.proto.bin")][0]
+    source_code_info = [f for f in outputs if f.basename.endswith("-source_code_info-set.proto.bin")][0]
+    bin_root = "/".join(descriptor_set.path.split("/")[:3])
+    virtual_dir = "{}/{}/_virtual_imports/{}".format(bin_root, target.label.package, target.label.name)
+    gen_root = [
+        f.root.path
+        for f in target[ProtoInfo].transitive_sources.to_list()
+        if not f.is_source and "/_virtual_imports/" not in f.path
+    ][0]
+    dep_descriptor_sets = [
+        f.path
+        for f in action.actual.inputs.to_list()
+        if f.basename.endswith("-descriptor-set.proto.bin")
+    ]
+    env.expect.that_collection(dep_descriptor_sets).has_size(1)
+
+    argv = action.actual.argv
+    env.expect.that_collection(argv).contains_at_least([
+        "--descriptor_set_out=" + transform(descriptor_set.path),
+        "--source_code_info_out=" + transform(source_code_info.path),
+        transform(virtual_dir) + "/top.proto",
+    ])
+    env.expect.that_collection([arg for arg in argv if arg.startswith("-I")]).contains_exactly([
+        "-I" + transform(virtual_dir),
+        "-I" + transform(gen_root),
+        "-I.",
+    ]).in_order()
+
+    # Check each `--descriptor_set_in` entry individually, so a single unmapped
+    # entry in the joined list fails the test.
+    env.expect.that_collection(argv).contains("--descriptor_set_in")
+    descriptor_set_in = argv[argv.index("--descriptor_set_in") + 1].split(
+        env.ctx.configuration.host_path_separator,
+    )
+    env.expect.that_collection(descriptor_set_in).contains_exactly(
+        [transform(path) for path in dep_descriptor_sets],
+    )
+
+def _test_descriptor_set_path_mapping_impl(env, target):
+    _assert_descriptor_set_path_mapping(env, target, mapped = True)
