@@ -494,6 +494,21 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
   ExpectParseFailure("Uint64FieldTooLargeOctal", REQUIRED,
                      "optional_uint64: 02000000000000000000000");
 
+  // https://protobuf.dev/reference/protobuf/textformat-spec/#numeric
+  // Hex literals require at least one hex digit, and octal literals only allow
+  // digits 0-7 without a decimal point.
+  ExpectParseFailure("Int32FieldHexNoDigits", REQUIRED, "optional_int32: 0x");
+  ExpectParseFailure("Int32FieldUppercaseHexNoDigits", REQUIRED,
+                     "optional_int32: 0X");
+  ExpectParseFailure("Int32FieldHexInvalidDigit", REQUIRED,
+                     "optional_int32: 0x1g");
+  ExpectParseFailure("Int32FieldInvalidOctalDigit", REQUIRED,
+                     "optional_int32: 08");
+  ExpectParseFailure("Int32FieldInvalidOctalDigitNine", REQUIRED,
+                     "optional_int32: 019");
+  ExpectParseFailure("Int32FieldOctalWithDecimalPoint", REQUIRED,
+                     "optional_int32: 01.5");
+
   // Floating point fields
   for (const auto& suffix : std::vector<std::string>{"", "f", "F"}) {
     const std::string name_suffix =
@@ -572,6 +587,28 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
   ExpectParseFailure("FloatFieldNoOctal", REQUIRED, "optional_float: 012");
   ExpectParseFailure("FloatFieldNoNegativeOctal", REQUIRED,
                      "optional_float: -012");
+  ExpectParseFailure("FloatFieldNoTwoDigitOctal", REQUIRED,
+                     "optional_float: 07");
+  ExpectParseFailure("FloatFieldNoNegativeTwoDigitOctal", REQUIRED,
+                     "optional_float: -07");
+  ExpectParseFailure("DoubleFieldNoHex", REQUIRED, "optional_double: 0x1");
+  ExpectParseFailure("DoubleFieldNoNegativeHex", REQUIRED,
+                     "optional_double: -0x1");
+  ExpectParseFailure("DoubleFieldNoOctal", REQUIRED, "optional_double: 01");
+  ExpectParseFailure("DoubleFieldNoNegativeOctal", REQUIRED,
+                     "optional_double: -01");
+  // https://protobuf.dev/reference/protobuf/textformat-spec/#numeric
+  // Malformed floating-point literals.
+  ExpectParseFailure("FloatFieldOctalWithDecimalPoint", REQUIRED,
+                     "optional_float: 01.5");
+  ExpectParseFailure("FloatFieldDoubleDecimalPoint", REQUIRED,
+                     "optional_float: 1.2.3");
+  ExpectParseFailure("FloatFieldExponentNoDigits", REQUIRED,
+                     "optional_float: 1e");
+  ExpectParseFailure("FloatFieldExponentSignNoDigits", REQUIRED,
+                     "optional_float: 1e+");
+  ExpectParseFailure("DoubleFieldExponentSignNoDigits", REQUIRED,
+                     "optional_double: 1e-");
   // https://protobuf.dev/reference/protobuf/textformat-spec/#value says
   // overflows are mapped to infinity/-infinity.
   RunValidTextFormatTestWithExpected("FloatFieldOverflowInfinity", REQUIRED,
