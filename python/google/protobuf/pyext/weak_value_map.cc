@@ -22,14 +22,25 @@
 // which returns false if the object is dying.
 
 PyObject* PyWeakValueMap::Get(const void* key, const PyTypeObject* type) {
-  absl::MutexLock lock(&mutex_);
+  {
+    absl::ReaderMutexLock lock(mutex_);
+    auto it = cache_.find(key);
+    if (it == cache_.end()) {
+      return nullptr;
+    }
+    ABSL_DCHECK(type == nullptr || Py_TYPE(it->second) == type);
+    if (PyUnstable_TryIncRef(it->second)) {
+      return it->second;
+    }
+  }
+  // Object is deallocating; acquire exclusive lock to remove it from the map.
+  absl::MutexLock write_lock(mutex_);
   auto it = cache_.find(key);
   if (it != cache_.end()) {
     ABSL_DCHECK(type == nullptr || Py_TYPE(it->second) == type);
     if (PyUnstable_TryIncRef(it->second)) {
       return it->second;
     }
-    // Object is deallocating, remove it from the map.
     cache_.erase(it);
   }
   return nullptr;
@@ -76,7 +87,7 @@ bool PyWeakValueMap::EraseIfEqualImpl(const void* key, PyObject* value) {
 }
 
 bool PyWeakValueMap::IsEmpty() const {
-  absl::MutexLock lock(&mutex_);
+  absl::ReaderMutexLock lock(mutex_);
   return cache_.empty();
 }
 

@@ -141,7 +141,7 @@ CMessageClass* GetOrCreateMessageClass(PyMessageFactory* self,
 
   // Do not create a MessageClass that already exists.
   {
-    FreeThreadingLockGuard lock(*self->classes_by_descriptor_mutex);
+    FreeThreadingReaderLockGuard lock(*self->classes_by_descriptor_mutex);
     std::unordered_map<const Descriptor*, CMessageClass*>::iterator it =
         self->classes_by_descriptor->find(descriptor);
     if (it != self->classes_by_descriptor->end()) {
@@ -201,16 +201,17 @@ CMessageClass* GetOrCreateMessageClass(PyMessageFactory* self,
 // Retrieve the message class added to our database.
 CMessageClass* GetMessageClass(PyMessageFactory* self,
                                const Descriptor* message_descriptor) {
-  FreeThreadingLockGuard lock(*self->classes_by_descriptor_mutex);
-  typedef PyMessageFactory::ClassesByMessageMap::iterator iterator;
-  iterator ret = self->classes_by_descriptor->find(message_descriptor);
-  if (ret == self->classes_by_descriptor->end()) {
-    PyErr_Format(PyExc_TypeError, "No message class registered for '%s'",
-                 std::string(message_descriptor->full_name()).c_str());
-    return nullptr;
-  } else {
-    return ret->second;
+  {
+    FreeThreadingReaderLockGuard lock(*self->classes_by_descriptor_mutex);
+    typedef PyMessageFactory::ClassesByMessageMap::iterator iterator;
+    iterator ret = self->classes_by_descriptor->find(message_descriptor);
+    if (ret != self->classes_by_descriptor->end()) {
+      return ret->second;
+    }
   }
+  PyErr_Format(PyExc_TypeError, "No message class registered for '%s'",
+               std::string(message_descriptor->full_name()).c_str());
+  return nullptr;
 }
 
 static PyMethodDef Methods[] = {
