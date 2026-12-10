@@ -358,6 +358,14 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunDelimitedTests() {
       "DelimitedFieldExtensionMessageName", REQUIRED,
       "[protobuf_test_messages.editions.GroupLikeType] { group_int32: 1 }");
 
+  // Group-like delimited fields accept only the exact message name or exact
+  // lower-cased field name; non-group-like delimited fields accept only the
+  // exact field name.
+  ExpectParseFailure("DelimitedFieldWrongCase", REQUIRED,
+                     "groupLikeType { group_int32: 1 }");
+  ExpectParseFailure("DelimitedFieldDifferentWrongCase", REQUIRED,
+                     "DELIMITED_FIELD { group_int32: 1 }");
+
   // Extension names can contain whitespace and comments.
   RunValidTextFormatTest(
       "ExtensionNameWithWhitespace", REQUIRED,
@@ -382,6 +390,13 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunGroupTests() {
                          "data { group_int32: 1 }");
   RunValidTextFormatTest("GroupFieldLowercasedMultiWord", REQUIRED,
                          "multiwordgroupfield { group_int32: 1 }");
+
+  // Group fields accept only the exact group name or exact lower-cased field
+  // name.
+  ExpectParseFailure("GroupFieldWrongCase", REQUIRED,
+                     "DATA { group_int32: 1 }");
+  ExpectParseFailure("GroupFieldMultiWordWrongCase", REQUIRED,
+                     "MultiWordgroupfield { group_int32: 1 }");
 
   // Test extensions of group type
   RunValidTextFormatTest("GroupFieldExtension", REQUIRED,
