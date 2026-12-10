@@ -457,6 +457,26 @@ class FreeThreadingTest(unittest.TestCase):
       for thread in threads:
         thread.join()
 
+  def testConcurrentExtensionAccessRace(self):
+    """Tests concurrent lazy extension submessage wrapper creation."""
+
+    def AccessExtension(msg, barrier) -> None:
+      barrier.wait()
+      _ = msg.Extensions[unittest_pb2.optional_nested_message_extension]
+
+    for _ in range(100):
+      threads = []
+      msg = unittest_pb2.TestAllExtensions()
+      barrier = threading.Barrier(10)
+
+      for _ in range(10):
+        thread = threading.Thread(target=AccessExtension, args=(msg, barrier))
+        threads.append(thread)
+        thread.start()
+
+      for thread in threads:
+        thread.join()
+
   def testConcurrentGetOptionsRace(self):
     """Reproduces a data race in GetOptions."""
 

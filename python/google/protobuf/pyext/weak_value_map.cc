@@ -105,10 +105,11 @@ PyObject* PyWeakValueMap::Get(const void* key, const PyTypeObject* type) {
 
 bool PyWeakValueMap::EraseIfEqualImpl(const void* key, PyObject* value) {
   auto it = cache_.find(key);
-  // In a single-threaded build, the object is guaranteed to be in the map.
-  ABSL_CHECK(it != cache_.end() && it->second == value);
-  cache_.erase(it);
-  return true;
+  if (it != cache_.end() && it->second == value) {
+    cache_.erase(it);
+    return true;
+  }
+  return false;
 }
 
 bool PyWeakValueMap::IsEmpty() const { return cache_.empty(); }

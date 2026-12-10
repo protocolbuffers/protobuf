@@ -20,12 +20,11 @@
 
 #include "absl/log/absl_check.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/pyext/child_wrapper_map.h"
 #include "google/protobuf/pyext/container_base.h"
 #include "google/protobuf/pyext/free_threading/access_guard.h"
 #include "google/protobuf/pyext/free_threading/guarded.h"
-#include "google/protobuf/pyext/lazy_unique_ptr.h"
 #include "google/protobuf/pyext/message_tree.h"
-#include "google/protobuf/pyext/weak_value_map.h"
 
 namespace google {
 namespace protobuf {
@@ -88,25 +87,6 @@ struct Impl;
 }  // namespace cmessage
 
 typedef struct CMessage : public TreeLockable<CMessage> {
-  // Allocates an incomplete Python Message: the caller must fill self->tree,
-  // self->message, and eventually self->parent.
-  static CMessage* NewEmpty(CMessageClass* type);
-
-  // A mapping indexed by field, containing weak references to contained objects
-  // which need to implement the "Release" mechanism:
-  // direct submessages, RepeatedCompositeContainer, RepeatedScalarContainer
-  // and MapContainer.
-  //   Maps: const FieldDescriptor* -> ContainerBase*
-  typedef PyWeakValueMap CompositeFieldsMap;
-  LazyUniquePtr<CompositeFieldsMap> composite_fields;
-
-  // A mapping containing weak references to indirect child messages, accessed
-  // through containers: repeated messages, and values of message maps.
-  // This avoid the creation of similar maps in each of those containers.
-  //   Maps: const Message* -> CMessage*
-  typedef PyWeakValueMap SubMessagesMap;
-  LazyUniquePtr<SubMessagesMap> child_submessages;
-
   // Implements the "weakref" protocol for this object.
   PyObject* weakreflist;
 
@@ -190,12 +170,20 @@ typedef struct CMessage : public TreeLockable<CMessage> {
   void DetachSubMessage(Message* sub_message, const WriteAccess& lock,
                         const WriteReadSource& src);
 
+  // Returns whether any repeated/map child submessage wrappers are currently
+  // tracked for this message.
+  bool HasSubmessages(const ReadAccess& access) const {
+    return !child_submessages.IsEmpty(access);
+  }
+
+  // Allocates an incomplete Python Message: the caller must fill self->tree,
+  // self->message, and eventually self->parent.
+  static CMessage* NewEmpty(CMessageClass* type);
+
   // Initializes a new CMessage instance for a submessage. Only called once per
   // submessage as the result is cached in composite_fields.
   CMessage* GetSubMessage(const FieldDescriptor* field_descriptor,
                           CMessageClass* message_class, const ReadAccess& r);
-  // TODO: b/512503059 - Remove once all callers pass an access token.
-  CMessage* GetSubMessage(const FieldDescriptor* field_descriptor);
 
   // After a Merge, visit every sub-message that was read-only, and
   // eventually update their pointer if the Merge operation modified them.
@@ -211,16 +199,30 @@ typedef struct CMessage : public TreeLockable<CMessage> {
     message.BindQuiescent(guard);
     state.BindQuiescent(guard);
     has_mutable_map_ancestor.BindQuiescent(guard);
+    composite_fields.BindQuiescent(guard);
+    child_submessages.BindQuiescent(guard);
   }
   void UpdateDerivedFieldsGuard(const WriteAccess& old_access,
                                 const WriteAccess& new_access) {
     message.UpdateGuard(old_access, new_access);
     state.UpdateGuard(old_access, new_access);
     has_mutable_map_ancestor.UpdateGuard(old_access, new_access);
+    composite_fields.UpdateGuard(old_access, new_access);
+    child_submessages.UpdateGuard(old_access, new_access);
   }
   void UpdateSubtreeChildrenTree(MessageTree* new_tree,
                                  const WriteAccess& old_lock,
                                  const WriteAccess& new_lock);
+
+  // Composite fields (sub-messages, repeated fields, maps) that are currently
+  // alive in Python. The values in this map are weak references: children add
+  // and remove themselves during their lifetime.
+  ChildWrapperMap composite_fields;
+
+  // Sub-messages in repeated fields or maps that are currently alive in
+  // Python. Compare to `composite_fields`, which cannot store repeated
+  // sub-messages because there can be more than one per field descriptor.
+  ChildWrapperMap child_submessages;
 
   // Pointer to the C++ Message object for this CMessage.
   // - If this object has no parent, we own this pointer.
@@ -313,11 +315,15 @@ int InternalSetNonOneofScalar(Message* message,
 PyObject* InternalGetScalar(const Message* message,
                             const FieldDescriptor* field_descriptor);
 
-bool SetCompositeField(CMessage* self, const FieldDescriptor* field,
-                       ContainerBase* value);
+// Returns a new reference to the cached composite wrapper for
+// `field_descriptor`, or nullptr if none is present.
+PyObject* GetCompositeField(const CMessage* self,
+                            const FieldDescriptor* field_descriptor);
 
-bool SetSubmessage(CMessage* self, CMessage*& submessage,
-                   const ReadAccess& access);
+// Registers `value` for `field`, or replaces `value` with a new reference to
+// the existing live wrapper if another reader registered one first.
+void SetCompositeField(CMessage* self, const FieldDescriptor* field,
+                       PyObject*& value, const ReadAccess& access);
 
 // Clears the message, removing all contained data. Extension dictionary and
 // submessages are released first if there are remaining external references.

@@ -153,8 +153,7 @@ PyObject* subscript(ExtensionDict* self, PyObject* key) {
   }
 
   CMessage* parent = self->parent;
-  if (PyObject* value =
-          parent->composite_fields.Get()->Get(descriptor, nullptr)) {
+  if (PyObject* value = cmessage::GetCompositeField(parent, descriptor)) {
     return value;
   }
 
@@ -182,29 +181,29 @@ PyObject* subscript(ExtensionDict* self, PyObject* key) {
     }
   }
 
-  PyObject* value =
-      parent->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
-        ContainerBase* py_container = nullptr;
-        if (!descriptor->is_repeated()) {
-          py_container = parent->GetSubMessage(descriptor, message_class, r);
-        } else if (message_class != nullptr) {
-          py_container = repeated_composite_container::NewContainer(
-              parent, descriptor, message_class);
-        } else {
-          py_container =
-              repeated_scalar_container::NewContainer(parent, descriptor);
-        }
-        if (py_container == nullptr) {
-          return nullptr;
-        }
-        return py_container->AsPyObject();
-      });
-  if (value == nullptr) {
-    return nullptr;
-  }
-  // If another thread registered a wrapper first, value is replaced by it.
-  parent->composite_fields.Get()->TrySet(descriptor, value);
-  return value;
+  // Create the wrapper and register it in composite_fields under one read lock,
+  // so that a concurrent detach of the parent (which needs the write lock)
+  // either happens first or moves the registered wrapper along with the rest
+  // of the parent's subtree.
+  return parent->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
+    ContainerBase* py_container = nullptr;
+    if (!descriptor->is_repeated()) {
+      py_container = parent->GetSubMessage(descriptor, message_class, r);
+    } else if (message_class != nullptr) {
+      py_container = repeated_composite_container::NewContainer(
+          parent, descriptor, message_class);
+    } else {
+      py_container =
+          repeated_scalar_container::NewContainer(parent, descriptor);
+    }
+    if (py_container == nullptr) {
+      return nullptr;
+    }
+    PyObject* value = py_container->AsPyObject();
+    // If another thread registered a wrapper first, value is replaced by it.
+    cmessage::SetCompositeField(parent, descriptor, value, r);
+    return value;
+  });
 }
 
 int ass_subscript(ExtensionDict* self, PyObject* key, PyObject* value) {
