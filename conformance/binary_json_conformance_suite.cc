@@ -4867,6 +4867,55 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForAny() {
           "value": ""
         }
       })");
+  // Duplicate "@type" fields in an Any object have either last-wins or parse
+  // failure.
+  RunValidJsonTestOrParseFailure("AnyDuplicateTypeTag", RECOMMENDED,
+                                 absl::Substitute(R"({
+        "optionalAny": {
+          "@type": "$0",
+          "optionalInt32": 12345,
+          "@type": "$0"
+        }
+      })",
+                                                  type_url),
+                                 absl::Substitute(R"(
+        optional_any: {
+          [$0] {
+            optional_int32: 12345
+          }
+        }
+      )",
+                                                  type_url));
+  RunValidJsonTestOrParseFailure("AnyDuplicateTypeTagWkt", RECOMMENDED,
+                                 R"({
+        "optionalAny": {
+          "@type": "type.googleapis.com/google.protobuf.Int32Value",
+          "value": 12345,
+          "@type": "type.googleapis.com/google.protobuf.Int32Value"
+        }
+      })",
+                                 R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Int32Value] {
+            value: 12345
+          }
+        }
+      )");
+  RunValidJsonTestOrParseFailure("AnyDuplicateTypeTagDifferentUrl", RECOMMENDED,
+                                 R"({
+        "optionalAny": {
+          "@type": "type.googleapis.com/google.protobuf.Int32Value",
+          "@type": "type.googleapis.com/google.protobuf.DoubleValue",
+          "value": 123
+        }
+      })",
+                                 R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.DoubleValue] {
+            value: 123
+          }
+        }
+      )");
   // When the Any can be parsed as non-WKT form, the type_url could be missing
   // or invalid, since that can still be parsed into the Any schema.
   RunValidJsonTest("AnyWithNoType", REQUIRED,
