@@ -34,13 +34,6 @@ use Google\Protobuf\GPBEmpty;
 
 class DebugInfoTest extends TestBase
 {
-    public function setUp(): void
-    {
-        if (extension_loaded('protobuf')) {
-            $this->markTestSkipped('__debugInfo is not supported for the protobuf extension');
-        }
-    }
-
     public function testVarDumpOutput()
     {
         if (extension_loaded('xdebug')) {
@@ -373,17 +366,31 @@ EOL;
 
     public function testTopLevelRepeatedField()
     {
-        $r1 = new RepeatedField(GPBType::class);
+        $r1 = new RepeatedField(GPBType::STRING);
         $r1[] = 'a';
         $this->assertSame(['a'], $r1->__debugInfo());
 
-        $r2 = new RepeatedField(TestMessage::class);
+        $r2 = new RepeatedField(GPBType::MESSAGE, TestMessage::class);
         $r2[] = new TestMessage(['optional_int32' => -42]);
         $r2[] = new TestMessage(['optional_int64' => 43]);
         $this->assertSame([
             ['optionalInt32' => -42],
             ['optionalInt64' => '43'],
         ], $r2->__debugInfo());
+    }
+
+    public function testNestedRepeatedField()
+    {
+        if (extension_loaded('protobuf')) {
+            $this->markTestSkipped('the protobuf extension checks element types, so it cannot nest a RepeatedField in a RepeatedField');
+        }
+
+        $r1 = new RepeatedField(GPBType::STRING);
+        $r1[] = 'a';
+
+        $r2 = new RepeatedField(GPBType::MESSAGE, TestMessage::class);
+        $r2[] = new TestMessage(['optional_int32' => -42]);
+        $r2[] = new TestMessage(['optional_int64' => 43]);
 
         $r3 = new RepeatedField(RepeatedField::class);
         $r3[] = $r1;
