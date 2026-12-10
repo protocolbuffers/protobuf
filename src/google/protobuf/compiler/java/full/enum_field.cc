@@ -504,6 +504,7 @@ void ImmutableEnumOneofFieldGenerator::GenerateBuilderSetValueMethod(
                                           /* builder */ true);
     printer->Print(
         variables_,
+        "@SuppressWarnings(\"fallthrough\")\n"
         "$deprecation$public Builder "
         "${$set$capitalized_name$Value$}$(int value) {\n"
         "  switch ($oneof_name$Case_) {\n"
@@ -546,6 +547,7 @@ void ImmutableEnumOneofFieldGenerator::GenerateBuilderSetMethod(
                                context_->options(),
                                /* builder */ true);
   printer->Print(variables_,
+                 "@SuppressWarnings(\"fallthrough\")\n"
                  "$deprecation$public Builder "
                  "${$set$capitalized_name$$}$($type$ value) {\n"
                  "  $null_check$\n"
@@ -620,6 +622,7 @@ void ImmutableEnumOneofFieldGenerator::GenerateMergingCode(
 void ImmutableEnumOneofFieldGenerator::GenerateBuilderParseMethod(
     io::Printer* printer) const {
   printer->Print(variables_,
+                 "@SuppressWarnings(\"fallthrough\")\n"
                  "private void parse$capitalized_name$(\n"
                  "    com.google.protobuf.CodedInputStream input)\n"
                  "    throws java.io.IOException {\n");
