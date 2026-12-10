@@ -56,5 +56,5 @@ def staleness_test(name, outs, generated_pattern, target_files = None, tags = []
             Label("//upb/cmake:staleness_test_lib"),
         ],
         tags = ["staleness_test"] + tags,
-        **kwargs
+        **({"type_checking": False} | kwargs)
     )
