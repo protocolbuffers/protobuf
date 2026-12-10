@@ -6645,7 +6645,7 @@ void FileDescriptorSet::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   cached_has_bits = this_._impl_._has_bits_[0];
   if (CheckHasBit(cached_has_bits, 0x00000001U)) {
     this_._impl_.file_.Clear();
@@ -8811,7 +8811,7 @@ void ExtensionRangeOptions::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   this_._impl_.verification_ = 1;
   cached_has_bits = this_._impl_._has_bits_[0];
   if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
@@ -11193,7 +11193,7 @@ void FileOptions::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   ::memset(&this_._impl_.java_multiple_files_, 0,
            PROTOBUF_FIELD_OFFSET(Impl_, java_string_check_utf8_) -
                PROTOBUF_FIELD_OFFSET(Impl_, java_multiple_files_) +
@@ -11760,7 +11760,7 @@ void MessageOptions::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   ::memset(&this_._impl_.message_set_wire_format_, 0,
            PROTOBUF_FIELD_OFFSET(Impl_, deprecated_legacy_json_field_conflicts_) -
                PROTOBUF_FIELD_OFFSET(Impl_, message_set_wire_format_) +
@@ -12593,7 +12593,7 @@ void FieldOptions::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   ::memset(&this_._impl_.ctype_, 0,
            PROTOBUF_FIELD_OFFSET(Impl_, retention_) -
                PROTOBUF_FIELD_OFFSET(Impl_, ctype_) +
@@ -13054,7 +13054,7 @@ void OneofOptions::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   cached_has_bits = this_._impl_._has_bits_[0];
   if (BatchCheckHasBit(cached_has_bits, 0xffffffffU)) {
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
@@ -13329,7 +13329,7 @@ void EnumOptions::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   ::memset(&this_._impl_.allow_alias_, 0,
            PROTOBUF_FIELD_OFFSET(Impl_, deprecated_legacy_json_field_conflicts_) -
                PROTOBUF_FIELD_OFFSET(Impl_, allow_alias_) +
@@ -13650,7 +13650,7 @@ void EnumValueOptions::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   ::memset(&this_._impl_.deprecated_, 0,
            PROTOBUF_FIELD_OFFSET(Impl_, debug_redact_) -
                PROTOBUF_FIELD_OFFSET(Impl_, deprecated_) +
@@ -13980,7 +13980,7 @@ void ServiceOptions::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   this_._impl_.deprecated_ = false;
   cached_has_bits = this_._impl_._has_bits_[0];
   if (BatchCheckHasBit(cached_has_bits, 0x00000003U)) {
@@ -14274,7 +14274,7 @@ void MethodOptions::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   ::memset(&this_._impl_.deprecated_, 0,
            PROTOBUF_FIELD_OFFSET(Impl_, idempotency_level_) -
                PROTOBUF_FIELD_OFFSET(Impl_, deprecated_) +
@@ -15173,7 +15173,7 @@ void FeatureSet::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   ::memset(&this_._impl_.field_presence_, 0,
            PROTOBUF_FIELD_OFFSET(Impl_, enforce_proto_limits_) -
                PROTOBUF_FIELD_OFFSET(Impl_, field_presence_) +
@@ -16350,7 +16350,7 @@ void SourceCodeInfo::Clear(MessageLite& base) {
   ::google::protobuf::internal::TSanWrite(&this_._impl_);
   ::uint32_t cached_has_bits [[maybe_unused]] = 0;
 
-  this_._impl_._extensions_.Clear();
+  this_._impl_._extensions_.Clear(this_);
   cached_has_bits = this_._impl_._has_bits_[0];
   if (CheckHasBit(cached_has_bits, 0x00000001U)) {
     this_._impl_.location_.Clear();

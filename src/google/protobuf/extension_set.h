@@ -480,7 +480,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   // These could all be implemented in terms of the other methods of this
   // class, but providing them here helps keep the generated code size down.
 
-  void Clear();
+  void Clear(const MessageLite& parent);
   void MergeFrom(Arena* arena, const MessageLite* extendee,
                  const ExtensionSet& other, Arena* other_arena);
   void Swap(Arena* arena, const MessageLite* extendee, ExtensionSet* other,
@@ -646,6 +646,9 @@ class PROTOBUF_EXPORT ExtensionSet {
                                     RepeatedPtrField<std::decay_t<T>>>;
 
   static bool FieldTypeIsPointer(FieldType type);
+
+  inline void Clear(bool has_arena);
+  inline void DestroyHeapStorage();
 
   size_t GetMessageByteSizeLong(int number) const;
   uint8_t* InternalSerializeMessage(int number, const ClassData* class_data,
