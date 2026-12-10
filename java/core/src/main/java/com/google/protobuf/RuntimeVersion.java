@@ -27,8 +27,8 @@ public final class RuntimeVersion {
   // Automatically updated by Protobuf release process. Do not edit manually.
   // These OSS versions are not stripped to avoid merging conflicts.
   public static final RuntimeDomain OSS_DOMAIN = RuntimeDomain.PUBLIC;
-  public static final int OSS_MAJOR = 4;
-  public static final int OSS_MINOR = 38;
+  public static final int OSS_MAJOR = 5;
+  public static final int OSS_MINOR = 39;
   public static final int OSS_PATCH = 0;
   public static final String OSS_SUFFIX = "-dev";
 
