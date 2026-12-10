@@ -3086,6 +3086,21 @@ void BinaryAndJsonConformanceSuiteImpl<
         optional_int32: 1
         optional_int64: 2
       )");
+  // RFC 8259 Section 2 allows only space, horizontal tab, LF, and CR as
+  // insignificant whitespace, and Section 6 forbids whitespace between '-' and
+  // the first digit of a number.
+  ExpectParseFailureForJson("VerticalTabWhitespace", RECOMMENDED,
+                            "{\v\"optionalInt32\": 1}");
+  ExpectParseFailureForJson("FormFeedWhitespace", RECOMMENDED,
+                            "{\f\"optionalInt32\": 1}");
+  ExpectParseFailureForJson("Int32FieldSpaceAfterMinus", RECOMMENDED,
+                            R"({"optionalInt32": - 42})");
+  ExpectParseFailureForJson("Int32FieldNewlineAfterMinus", RECOMMENDED,
+                            "{\"optionalInt32\": -\n42}");
+  ExpectParseFailureForJson("DoubleFieldSpaceAfterMinus", RECOMMENDED,
+                            R"({"optionalDouble": - 1.5})");
+  ExpectParseFailureForJson("DoubleFieldNewlineAfterMinus", RECOMMENDED,
+                            "{\"optionalDouble\": -\n1.5}");
   // Missing comma between key/value pairs.
   ExpectParseFailureForJson("MissingCommaOneLine", RECOMMENDED,
                             "{ \"optionalInt32\": 1 \"optionalInt64\": 2 }");
