@@ -7,6 +7,7 @@
 
 """Unittest for thread safe"""
 
+import gc
 import sys
 import threading
 import time
@@ -383,6 +384,73 @@ class ThreadSafeTest(unittest.TestCase):
         self.assertIsNone(top_desc.containing_type)
 
     self.RunConcurrently([Adder] + [Worker] * 4)
+
+  def testConcurrentDynamicFieldPropertyAccessAndGC(self):
+    pool = descriptor_pool.DescriptorPool()
+    file_proto = descriptor_pb2.FileDescriptorProto(
+        name='dynamic_field_gc.proto', package='pkg'
+    )
+    inner = file_proto.message_type.add(name='Inner')
+    inner.field.add(
+        name='x',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+    )
+    outer = file_proto.message_type.add(name='Outer')
+    outer.field.add(
+        name='value',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+    )
+    outer.field.add(
+        name='nested',
+        number=2,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.pkg.Inner',
+    )
+    outer.field.add(
+        name='items',
+        number=3,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.pkg.Inner',
+    )
+    pool.Add(file_proto)
+    desc = pool.FindMessageTypeByName('pkg.Outer')
+    msg_cls = message_factory.GetMessageClass(desc)
+    msg = msg_cls(value=42)
+    msg.nested.x = 7
+    msg.items.add(x=9)
+
+    barrier = threading.Barrier(8)
+    check_class_property = api_implementation.Type() == 'cpp'
+    if (
+        check_class_property
+        and sys.version_info >= (3, 14)
+        and not getattr(sys, '_is_gil_enabled', lambda: True)()
+    ):
+      self.assertTrue(gc.is_tracked(msg_cls.value))
+
+    def Worker():
+      barrier.wait()
+      for _ in range(500):
+        self.assertEqual(msg.value, 42)
+        self.assertEqual(msg.nested.x, 7)
+        self.assertEqual(msg.items[0].x, 9)
+        self.assertEqual(desc.fields_by_name['value'].number, 1)
+        if check_class_property:
+          self.assertIsNotNone(msg_cls.value)
+
+    self.RunConcurrently([Worker] * 8)
+
+    del msg
+    del msg_cls
+    del desc
+    del pool
+    gc.collect()
 
 
 class FreeThreadingTest(unittest.TestCase):
