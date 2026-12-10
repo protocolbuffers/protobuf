@@ -835,14 +835,6 @@ class PROTOBUF_EXPORT
     return InternalHelper<T>::GetArena(value);
   }
 
-  template <typename T>
-  void* PROTOBUF_NONNULL AllocateMessage() {
-    static_assert(std::is_base_of_v<MessageLite, T>);
-    static_assert(alignof(T) <= internal::ArenaAlignDefault{}.align());
-    return AllocateMessageImpl(internal::ArenaAlignDefault{}.Ceil(sizeof(T)));
-  }
-
-  void* PROTOBUF_NONNULL AllocateMessageImpl(size_t n);
   void* PROTOBUF_NONNULL AllocateDefaultAligned(size_t n);
   void* PROTOBUF_NONNULL AllocateOverAligned(size_t n, size_t align);
   void* PROTOBUF_NONNULL AllocateDefaultAlignedForArray(size_t n);
@@ -873,7 +865,6 @@ class PROTOBUF_EXPORT
   friend class internal::RepeatedPtrFieldBase;  // For ReturnArrayMemory
   friend class internal::UntypedMapBase;        // For ReturnArrayMemory
   friend class internal::ExtensionSet;          // For ReturnArrayMemory
-  friend internal::MessageCreator;              // For AllocateMessage
 
   friend struct internal::ArenaTestPeer;
 };
@@ -1168,8 +1159,7 @@ template <typename T>
 PROTOBUF_NOINLINE void* PROTOBUF_NONNULL
 Arena::DefaultConstruct(Arena* PROTOBUF_NULLABLE arena) {
   static_assert(is_destructor_skippable<T>::value);
-  static_assert(alignof(T) <= internal::ArenaAlignDefault{}.align());
-  void* mem = arena != nullptr ? arena->AllocateMessage<T>()
+  void* mem = arena != nullptr ? arena->AllocateAligned(sizeof(T))
                                : internal::Allocate(sizeof(T));
   if constexpr (internal::HasDeprecatedArenaConstructor<T>()) {
     return new (mem) T(internal::InternalVisibility(), arena);
@@ -1181,7 +1171,6 @@ Arena::DefaultConstruct(Arena* PROTOBUF_NULLABLE arena) {
 template <typename T>
 PROTOBUF_NOINLINE void* PROTOBUF_NONNULL Arena::CopyConstruct(
     Arena* PROTOBUF_NULLABLE arena, const void* PROTOBUF_NONNULL from) {
-  static_assert(alignof(T) <= internal::ArenaAlignDefault{}.align());
   const auto* typed_from = static_cast<const T*>(from);
   // If the object is larger than half of a cache line, prefetch either the rest
   // of it or half of it, whichiver is smaller, starting at 1-cache-line offset.
@@ -1200,7 +1189,7 @@ PROTOBUF_NOINLINE void* PROTOBUF_NONNULL Arena::CopyConstruct(
   static_assert(is_destructor_skippable<T>::value, "");
   void* mem;
   if (arena != nullptr) {
-    mem = arena->AllocateMessage<T>();
+    mem = arena->AllocateAligned(sizeof(T));
   } else {
     mem = internal::Allocate(sizeof(T));
   }
@@ -1260,8 +1249,7 @@ constexpr ThreadSafeArena& PrivateAccess::GetThreadSafeArena(Arena& arena) {
 inline void* PROTOBUF_NONNULL
 MessageCreator::AllocateMessage(Arena* PROTOBUF_NULLABLE arena) const {
   if (arena != nullptr) {
-    return arena->AllocateMessageImpl(
-        internal::ArenaAlignDefault{}.Ceil(allocation_size_));
+    return arena->AllocateAligned(allocation_size_);
   } else {
     return Allocate(allocation_size_);
   }
@@ -1270,7 +1258,7 @@ MessageCreator::AllocateMessage(Arena* PROTOBUF_NULLABLE arena) const {
 inline void* PROTOBUF_NONNULL
 MessageCreator::AllocateMessage(SerialArena* PROTOBUF_NULLABLE arena) const {
   if (arena != nullptr) {
-    return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
+    return arena->AllocateDefaultAligned(
         ArenaAlignDefault{}.Ceil(allocation_size_));
   } else {
     return Allocate(allocation_size_);

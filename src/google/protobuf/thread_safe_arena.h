@@ -70,16 +70,6 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   uint64_t SpaceAllocated() const;
   uint64_t SpaceUsed() const;
 
-  void* AllocateMessage(size_t n) {
-    SerialArena* arena;
-    if (ABSL_PREDICT_TRUE(GetSerialArenaFast(&arena))) {
-      return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
-          n);
-    } else {
-      return AllocateMessageFallback(n);
-    }
-  }
-
   template <AllocationClient alloc_client = AllocationClient::kDefault>
   void* AllocateDefaultAligned(size_t n) {
     ABSL_DCHECK(internal::ArenaAlignDefault{}.IsAligned(n));
@@ -95,9 +85,8 @@ class PROTOBUF_EXPORT ThreadSafeArena {
     ABSL_DCHECK_GT(align, ArenaAlignDefault{}.align());
     SerialArena* arena;
     if (ABSL_PREDICT_TRUE(GetSerialArenaFast(&arena))) {
-      return arena
-          ->AllocateNonMessageImpl<SerialArena::AllocationMode::kDefault>(
-              n, ArenaAlignAs(align));
+      return arena->AllocateImpl<SerialArena::AllocationMode::kDefault>(
+          n, ArenaAlignAs(align));
     } else {
       return AllocateOverAlignedFallback(n, align);
     }
@@ -115,8 +104,7 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   PROTOBUF_NDEBUG_INLINE void* MaybeAllocateAligned(size_t n) {
     SerialArena* arena = nullptr;
     if (ABSL_PREDICT_TRUE(GetSerialArenaFast(&arena))) {
-      return arena
-          ->AllocateNonMessageImpl<SerialArena::AllocationMode::kNoFallback>(n);
+      return arena->AllocateImpl<SerialArena::AllocationMode::kNoFallback>(n);
     }
     return nullptr;
   }
@@ -218,8 +206,6 @@ class PROTOBUF_EXPORT ThreadSafeArena {
     }
     return GetSerialArenaSlow();
   }
-
-  void* AllocateMessageFallback(size_t n);
 
   template <AllocationClient alloc_client = AllocationClient::kDefault>
   void* AllocateDefaultAlignedFallback(size_t n);
