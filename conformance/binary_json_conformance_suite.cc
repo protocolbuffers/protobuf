@@ -1629,6 +1629,14 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::TestValidDataForType(
                                             ".PackedInput.UnpackedOutput"),
                                RECOMMENDED, unpacked_proto_packed,
                                unpacked_proto_expected);
+
+    // A zero-length packed repeated field frame must not populate the field.
+    std::string empty_packed_proto = absl::StrCat(
+        tag(packed_field->number(), WireFormatLite::WIRETYPE_LENGTH_DELIMITED),
+        delim(""));
+    RunValidProtobufTest(
+        absl::StrCat("ValidDataRepeated", type_name, ".EmptyPackedInput"),
+        REQUIRED, empty_packed_proto, "");
   } else {
     std::string proto;
     std::string expected_proto;
