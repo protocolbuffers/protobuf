@@ -159,5 +159,5 @@ def internal_py_test(deps = [], **kwargs):
             "//python:python_test_lib",
             "@com_google_absl_py//absl/testing:parameterized",
         ],
-        **kwargs
+        **({"type_checking": False} | kwargs)
     )
