@@ -191,3 +191,4 @@ Required.*.JsonInput.EnumMapFieldTooLargeIgnoreUnknown                          
 Required.*.JsonInput.EnumMapFieldTooSmallIgnoreUnknown                                                             # Should have failed to parse, but didn't.
 Required.*.JsonInput.EnumRepeatedFieldTooLargeIgnoreUnknown                                                        # Should have failed to parse, but didn't.
 Required.*.JsonInput.EnumRepeatedFieldTooSmallIgnoreUnknown                                                        # Should have failed to parse, but didn't.
+Required.*.ProtobufInput.AnyUnknownTypeUrl.JsonOutput                                                              # Should have failed to serialize, but raised an error instead.

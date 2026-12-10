@@ -4812,6 +4812,23 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForAny() {
     }
   }
       )");
+  RunValidJsonTest("AnyWithListValue", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "@type": "type.googleapis.com/google.protobuf.ListValue",
+          "value": [1, "a"]
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.ListValue] {
+            values: [
+              { number_value: 1 },
+              { string_value: "a" }
+            ]
+          }
+        }
+      )");
   RunValidJsonTest("AnyWithValueForJsonObject", REQUIRED,
                    R"({
         "optionalAny": {
@@ -4849,6 +4866,147 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForAny() {
     }
   }
       )");
+  // Well-known types in Any with "@type" appearing after "value".
+  RunValidJsonTest("AnyWithInt32ValueWrapperUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": 12345,
+          "@type": "type.googleapis.com/google.protobuf.Int32Value"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Int32Value] {
+            value: 12345
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithDurationUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": "1.5s",
+          "@type": "type.googleapis.com/google.protobuf.Duration"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Duration] {
+            seconds: 1
+            nanos: 500000000
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithTimestampUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": "1970-01-01T00:00:00Z",
+          "@type": "type.googleapis.com/google.protobuf.Timestamp"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Timestamp] {
+            seconds: 0
+            nanos: 0
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithFieldMaskUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": "foo,barBaz",
+          "@type": "type.googleapis.com/google.protobuf.FieldMask"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.FieldMask] {
+            paths: ["foo", "bar_baz"]
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithStructUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": {
+            "foo": 1
+          },
+          "@type": "type.googleapis.com/google.protobuf.Struct"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Struct] {
+            fields: {
+              key: "foo"
+              value: {
+                number_value: 1
+              }
+            }
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithListValueUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": [1, "a"],
+          "@type": "type.googleapis.com/google.protobuf.ListValue"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.ListValue] {
+            values: [
+              { number_value: 1 },
+              { string_value: "a" }
+            ]
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithValueUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": {
+            "foo": 1
+          },
+          "@type": "type.googleapis.com/google.protobuf.Value"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Value] {
+            struct_value: {
+              fields: {
+                key: "foo"
+                value: {
+                  number_value: 1
+                }
+              }
+            }
+          }
+        }
+      )");
+  RunValidJsonTest("AnyNestedUnorderedTypeTag", REQUIRED,
+                   absl::Substitute(R"({
+        "optionalAny": {
+          "value": {
+            "optionalInt32": 12345,
+            "@type": "$0"
+          },
+          "@type": "type.googleapis.com/google.protobuf.Any"
+        }
+      })",
+                                    type_url),
+                   absl::Substitute(R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Any] {
+            [$0] {
+              optional_int32: 12345
+            }
+          }
+        }
+      )",
+                                    type_url));
   // When the Any is in WKT form (with "@type"), the type_url must be present
   // and URL shaped, otherwise it should be a parse error (because it can't be
   // parsed into the Any schema).
@@ -4867,6 +5025,15 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForAny() {
           "value": ""
         }
       })");
+  // Serializing an Any with an unregistered type URL and payload to JSON must
+  // fail because the payload cannot be decoded without its schema.
+  ExpectSerializeFailureForJson("AnyUnknownTypeUrl", REQUIRED,
+                                R"(
+        optional_any: {
+          type_url: "type.googleapis.com/unknown.Message"
+          value: "\010\001"
+        }
+      )");
   // When the Any can be parsed as non-WKT form, the type_url could be missing
   // or invalid, since that can still be parsed into the Any schema.
   RunValidJsonTest("AnyWithNoType", REQUIRED,

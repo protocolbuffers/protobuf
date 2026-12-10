@@ -95,3 +95,7 @@ Required.*.JsonInput.EnumRepeatedFieldTooLarge                                  
 Required.*.JsonInput.EnumRepeatedFieldTooLargeIgnoreUnknown                                           # Should have failed to parse, but didn't.
 Required.*.JsonInput.EnumRepeatedFieldTooSmall                                                        # Should have failed to parse, but didn't.
 Required.*.JsonInput.EnumRepeatedFieldTooSmallIgnoreUnknown                                           # Should have failed to parse, but didn't.
+Required.*.JsonInput.AnyWithListValue.JsonOutput                                                      # Failed to parse input or produce output.
+Required.*.JsonInput.AnyWithListValue.ProtobufOutput                                                  # Failed to parse input or produce output.
+Required.*.JsonInput.AnyWithListValueUnorderedTypeTag.JsonOutput                                      # Failed to parse input or produce output.
+Required.*.JsonInput.AnyWithListValueUnorderedTypeTag.ProtobufOutput                                  # Failed to parse input or produce output.
