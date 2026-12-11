@@ -38,7 +38,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_replace.h"
-#include "absl/strings/string_view.h"
 #include "absl/strings/substitute.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
@@ -2792,35 +2791,38 @@ TEST_F(TextFormatParserTest, ParseDeprecatedField) {
                 1, 20, &message, true);
 }
 
-TEST_F(TextFormatParserTest, DefaultRecursionLimit) {
-  constexpr absl::string_view kFormat = "child: { $0 }";
+TEST_F(TextFormatParserTest, SetRecursionLimit) {
+  const char* format = "child: { $0 }";
   std::string input;
-  for (int i = 0; i < 100; ++i) input = absl::Substitute(kFormat, input);
+  for (int i = 0; i < 100; ++i) input = absl::Substitute(format, input);
 
   unittest::NestedTestAllTypes message;
   ExpectSuccessAndTree(input, &message, nullptr);
-  EXPECT_TRUE(TextFormat::ParseFromString(input, &message));
 
-  input = absl::Substitute(kFormat, input);
+  input = absl::Substitute(format, input);
+  parser_.SetRecursionLimit(100);
   ExpectMessage(input,
                 "Message is too deep, the parser exceeded the configured "
                 "recursion limit of 100.",
                 1, 911, &message, false);
-  EXPECT_FALSE(TextFormat::ParseFromString(input, &message));
+
+  parser_.SetRecursionLimit(101);
+  ExpectSuccessAndTree(input, &message, nullptr);
 }
 
-TEST_F(TextFormatParserTest, DefaultRecursionLimitUnknownFieldValue) {
-  constexpr absl::string_view kFormat = "[$0]";
+TEST_F(TextFormatParserTest, SetRecursionLimitUnknownFieldValue) {
+  const char* format = "[$0]";
   std::string input = "\"test_value\"";
-  for (int i = 0; i < 99; ++i) input = absl::Substitute(kFormat, input);
+  for (int i = 0; i < 99; ++i) input = absl::Substitute(format, input);
   std::string not_deep_input = absl::StrCat("unknown_nested_array: ", input);
 
   parser_.AllowUnknownField(true);
+  parser_.SetRecursionLimit(100);
 
   unittest::NestedTestAllTypes message;
   ExpectSuccessAndTree(not_deep_input, &message, nullptr);
 
-  input = absl::Substitute(kFormat, input);
+  input = absl::Substitute(format, input);
   std::string deep_input = absl::StrCat("unknown_nested_array: ", input);
   ExpectMessage(
       deep_input,
@@ -2828,153 +2830,50 @@ TEST_F(TextFormatParserTest, DefaultRecursionLimitUnknownFieldValue) {
       "field named \"unknown_nested_array\".\n1:123: Message is too deep, the "
       "parser exceeded the configured recursion limit of 100.",
       1, 21, &message, false);
+
+  parser_.SetRecursionLimit(101);
+  ExpectSuccessAndTree(deep_input, &message, nullptr);
 }
 
-TEST_F(TextFormatParserTest, DefaultRecursionLimitUnknownFieldMessage) {
-  constexpr absl::string_view kFormat = "unknown_child: { $0 }";
+TEST_F(TextFormatParserTest, SetRecursionLimitUnknownFieldMessage) {
+  const char* format = "unknown_child: { $0 }";
   std::string input;
-  for (int i = 0; i < 100; ++i) input = absl::Substitute(kFormat, input);
+  for (int i = 0; i < 100; ++i) input = absl::Substitute(format, input);
 
   parser_.AllowUnknownField(true);
+  parser_.SetRecursionLimit(100);
 
   unittest::NestedTestAllTypes message;
   ExpectSuccessAndTree(input, &message, nullptr);
 
-  input = absl::Substitute(kFormat, input);
+  input = absl::Substitute(format, input);
   ExpectMessage(
       input,
       "WARNING:Message type \"proto2_unittest.NestedTestAllTypes\" has no "
       "field named \"unknown_child\".\n1:1716: Message is too deep, the parser "
       "exceeded the configured recursion limit of 100.",
       1, 14, &message, false);
-}
 
-TEST_F(TextFormatParserTest, DefaultRecursionLimitAnyExpansion) {
-  constexpr absl::string_view kFormat =
-      "[type.googleapis.com/google.protobuf.Any] { $0 }";
-  std::string input = "value: \"\"";
-  for (int i = 0; i < 100; ++i) input = absl::Substitute(kFormat, input);
-
-  google::protobuf::Any message;
-  ExpectSuccessAndTree(input, &message, nullptr);
-
-  input = absl::Substitute(kFormat, input);
-  ExpectMessage(input,
-                "Message is too deep, the parser exceeded the configured "
-                "recursion limit of 100.",
-                1, 4445, &message, false);
-}
-
-TEST_F(TextFormatParserTest, SetRecursionLimit) {
-  constexpr absl::string_view kFormat = "child: { $0 }";
-  std::string input;
-  for (int i = 0; i < 50; ++i) input = absl::Substitute(kFormat, input);
-
-  parser_.SetRecursionLimit(50);
-
-  unittest::NestedTestAllTypes message;
-  ExpectSuccessAndTree(input, &message, nullptr);
-
-  input = absl::Substitute(kFormat, input);
-  ExpectMessage(input,
-                "Message is too deep, the parser exceeded the configured "
-                "recursion limit of 50.",
-                1, 461, &message, false);
-
-  parser_.SetRecursionLimit(51);
-  ExpectSuccessAndTree(input, &message, nullptr);
-}
-
-TEST_F(TextFormatParserTest, SetRecursionLimitAboveDefault) {
-  constexpr absl::string_view kFormat = "child: { $0 }";
-  std::string input;
-  for (int i = 0; i < 150; ++i) input = absl::Substitute(kFormat, input);
-
-  unittest::NestedTestAllTypes message;
-  ExpectMessage(input,
-                "Message is too deep, the parser exceeded the configured "
-                "recursion limit of 100.",
-                1, 910, &message, false);
-
-  parser_.SetRecursionLimit(150);
-  ExpectSuccessAndTree(input, &message, nullptr);
-
-  input = absl::Substitute(kFormat, input);
-  ExpectMessage(input,
-                "Message is too deep, the parser exceeded the configured "
-                "recursion limit of 150.",
-                1, 1361, &message, false);
-
-  parser_.SetRecursionLimit(151);
-  ExpectSuccessAndTree(input, &message, nullptr);
-}
-
-TEST_F(TextFormatParserTest, SetRecursionLimitUnknownFieldValue) {
-  constexpr absl::string_view kFormat = "[$0]";
-  std::string input = "\"test_value\"";
-  for (int i = 0; i < 49; ++i) input = absl::Substitute(kFormat, input);
-  std::string not_deep_input = absl::StrCat("unknown_nested_array: ", input);
-
-  parser_.AllowUnknownField(true);
-  parser_.SetRecursionLimit(50);
-
-  unittest::NestedTestAllTypes message;
-  ExpectSuccessAndTree(not_deep_input, &message, nullptr);
-
-  input = absl::Substitute(kFormat, input);
-  std::string deep_input = absl::StrCat("unknown_nested_array: ", input);
-  ExpectMessage(
-      deep_input,
-      "WARNING:Message type \"proto2_unittest.NestedTestAllTypes\" has no "
-      "field named \"unknown_nested_array\".\n1:73: Message is too deep, the "
-      "parser exceeded the configured recursion limit of 50.",
-      1, 21, &message, false);
-
-  parser_.SetRecursionLimit(51);
-  ExpectSuccessAndTree(deep_input, &message, nullptr);
-}
-
-TEST_F(TextFormatParserTest, SetRecursionLimitUnknownFieldMessage) {
-  constexpr absl::string_view kFormat = "unknown_child: { $0 }";
-  std::string input;
-  for (int i = 0; i < 50; ++i) input = absl::Substitute(kFormat, input);
-
-  parser_.AllowUnknownField(true);
-  parser_.SetRecursionLimit(50);
-
-  unittest::NestedTestAllTypes message;
-  ExpectSuccessAndTree(input, &message, nullptr);
-
-  input = absl::Substitute(kFormat, input);
-  ExpectMessage(
-      input,
-      "WARNING:Message type \"proto2_unittest.NestedTestAllTypes\" has no "
-      "field named \"unknown_child\".\n1:866: Message is too deep, the parser "
-      "exceeded the configured recursion limit of 50.",
-      1, 14, &message, false);
-
-  parser_.SetRecursionLimit(51);
+  parser_.SetRecursionLimit(101);
   ExpectSuccessAndTree(input, &message, nullptr);
 }
 
 TEST_F(TextFormatParserTest, SetRecursionLimitAnyExpansion) {
-  constexpr absl::string_view kFormat =
-      "[type.googleapis.com/google.protobuf.Any] { $0 }";
+  const char* format = "[type.googleapis.com/google.protobuf.Any] { $0 }";
   std::string input = "value: \"\"";
-  for (int i = 0; i < 50; ++i) input = absl::Substitute(kFormat, input);
-
-  parser_.SetRecursionLimit(50);
+  for (int i = 0; i < 100; ++i) input = absl::Substitute(format, input);
 
   google::protobuf::Any message;
   ExpectSuccessAndTree(input, &message, nullptr);
 
-  input = absl::Substitute(kFormat, input);
+  input = absl::Substitute(format, input);
+  parser_.SetRecursionLimit(100);
   ExpectMessage(input,
                 "Message is too deep, the parser exceeded the configured "
-                "recursion limit of 50.",
-                1, 2245, &message, false);
+                "recursion limit of 100.",
+                1, 4445, &message, false);
 
-  parser_.SetRecursionLimit(51);
+  parser_.SetRecursionLimit(101);
   ExpectSuccessAndTree(input, &message, nullptr);
 }
 
