@@ -108,9 +108,8 @@ public final class TextFormat {
     private static final int DEFAULT_UNKNOWN_FIELD_RECURSION_LIMIT = 10;
 
     // Maximum total nesting depth when expanding google.protobuf.Any payloads or speculatively
-    // parsing length-delimited unknown fields. Initially unbounded so the plumbing can land safely
-    // before lowering the default to 100.
-    private static final int DEFAULT_RECURSION_LIMIT = Integer.MAX_VALUE;
+    // parsing length-delimited unknown fields.
+    private static final int DEFAULT_RECURSION_LIMIT = 100;
 
     // Printer instance which escapes non-ASCII characters and prints in the text format.
     private static final Printer DEFAULT_TEXT_FORMAT =
