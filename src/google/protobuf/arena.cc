@@ -266,9 +266,8 @@ SerialArena::SerialArena(FirstSerialArena, SizedPtr mem,
     mem = AllocateBlock(&policy, 0, ThreadSafeArena::kAllocPolicySize);
   } else {
     // Set the user-owned bit in the `ThreadSafeArena`'s allocation policy.
-    // Note that full initialization of the `ThreadSafeArena` has not yet run,
-    // but default initialization has. And `ThreadSafeArena::Init` takes care to
-    // preserve policy flags.
+    // Note that `TaggedAllocationPolicyPtr::set_policy` called below preserves
+    // this bit.
     parent.alloc_policy_.set_is_user_owned_initial_block(true);
 
     if constexpr (internal::PerformDebugChecks()) {
@@ -281,7 +280,18 @@ SerialArena::SerialArena(FirstSerialArena, SizedPtr mem,
   ABSL_ANNOTATE_MEMORY_IS_UNINITIALIZED(mem.p, mem.n);
   ArenaBlock* head = new (mem.p) ArenaBlock{nullptr, mem.n};
 
-  Init(head, kBlockHeaderSize);
+  // A custom allocation policy is stored immediately after the block header,
+  // where `ThreadSafeArena::Reset()` expects to find it. We ensured above that
+  // the block has room for it.
+  size_t offset = kBlockHeaderSize;
+  if (!policy.IsDefault()) {
+    void* policy_mem = head->Pointer(kBlockHeaderSize);
+    ABSL_DCHECK(MemoryAlign::Of<AllocationPolicy>().IsAligned(policy_mem));
+    parent.alloc_policy_.set_policy(new (policy_mem) AllocationPolicy{policy});
+    offset += ThreadSafeArena::kAllocPolicySize;
+  }
+
+  Init(head, offset);
 }
 
 std::vector<void*> SerialArena::PeekCleanupListForTesting() {
@@ -637,35 +647,7 @@ ThreadSafeArena::ThreadSafeArena(char* mem, size_t size)
 ThreadSafeArena::ThreadSafeArena(void* mem, size_t size,
                                  const AllocationPolicy& policy)
     : first_arena_(FirstSerialArena{}, SizedPtr{mem, size}, policy, *this) {
-  InitializeWithPolicy(policy);
-}
-
-void ThreadSafeArena::InitializeWithPolicy(const AllocationPolicy& policy) {
   Init();
-
-  if (policy.IsDefault()) return;
-
-#ifndef NDEBUG
-  // If there was a policy (e.g., in Reset()), make sure flags were preserved.
-  const bool old_has_policy = alloc_policy_.has_policy();
-  const uintptr_t old_tags = alloc_policy_.get_tags();
-#define ABSL_DCHECK_POLICY_FLAGS_() \
-  if (old_has_policy) ABSL_CHECK_EQ(old_tags, alloc_policy_.get_tags())
-#else
-#define ABSL_DCHECK_POLICY_FLAGS_()
-#endif  // NDEBUG
-
-  // We ensured enough space so this cannot fail.
-  auto res =
-      first_arena_
-          .AllocateNonMessageImpl<SerialArena::AllocationMode::kUnchecked>(
-              kAllocPolicySize);
-  new (res.ptr) AllocationPolicy{policy};
-  ABSL_DCHECK(MemoryAlign::Of<AllocationPolicy>().IsAligned(res.ptr));
-  alloc_policy_.set_policy(reinterpret_cast<AllocationPolicy*>(res.ptr));
-  ABSL_DCHECK_POLICY_FLAGS_();
-
-#undef ABSL_DCHECK_POLICY_FLAGS_
 }
 
 uint64_t ThreadSafeArena::GetNextLifeCycleId() {
