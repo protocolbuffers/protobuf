@@ -40,6 +40,11 @@ struct PrivateAccess {
     return msg._lazy_internal_mutable(std::integral_constant<int, number>{});
   }
 
+  template <int number, typename T>
+  static const auto* ConstLazy(const T& msg) {
+    return msg._lazy_internal_const(std::integral_constant<int, number>{});
+  }
+
   template <typename MessageT>
   static auto& GetInternalMetadata(MessageT& msg) {
     return msg._internal_metadata_;
