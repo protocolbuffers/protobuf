@@ -7,6 +7,8 @@
 
 #include "upb/wire/decode.h"
 
+#include <gtest/gtest.h>
+
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -18,7 +20,6 @@
 #include <utility>
 #include <vector>
 
-#include <gtest/gtest.h>
 #include "absl/log/absl_check.h"
 #include "absl/strings/ascii.h"
 #include "absl/strings/escaping.h"
@@ -35,6 +36,7 @@
 #include "upb/message/accessors.hpp"
 #include "upb/message/array.h"
 #include "upb/message/internal/accessors.h"
+#include "upb/message/internal/array.h"
 #include "upb/message/internal/map.h"  // IWYU pragma: keep
 #include "upb/message/internal/message.h"
 #include "upb/message/map.h"
@@ -985,6 +987,27 @@ TEST(RepeatedFieldTest, RepeatedMessagesRequiredFields) {
           << upb_DecodeStatus_String(result);
       EXPECT_TRUE(decoded == bad) << "missing=" << missing;
     }
+  }
+}
+
+TEST(RepeatedFieldTest, DecodeReserveOverflowOutOfMemory) {
+  Arena mt_arena;
+  auto [mt, field] =
+      test::MiniTable::MakeSingleFieldTable<test::field_types::Bool>(
+          1, kUpb_DecodeFast_Repeated, mt_arena.ptr());
+  const std::string payload = "\x08\x01";
+
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena arena;
+    upb_Message* msg = upb_Message_New(mt, arena.ptr());
+    upb_Array* arr =
+        upb_Message_GetOrCreateMutableArray(msg, field, arena.ptr());
+    UPB_PRIVATE(_upb_Array_SetCapacity)(arr, SIZE_MAX);
+    UPB_PRIVATE(_upb_Array_SetSize)(arr, SIZE_MAX);
+
+    EXPECT_EQ(upb_Decode(payload.data(), payload.size(), msg, mt, nullptr,
+                         options, arena.ptr()),
+              kUpb_DecodeStatus_OutOfMemory);
   }
 }
 
