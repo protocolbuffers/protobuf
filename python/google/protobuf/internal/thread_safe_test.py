@@ -1209,28 +1209,37 @@ class FreeThreadingTest(unittest.TestCase):
 
     self.assertEqual(errors, [])
 
-  @testing_refleaks.SkipReferenceLeakChecker(
-      'singlephase_test_ext import is not repeatable'
-  )
-  @unittest.skipIf(
-      getattr(sys, '_is_gil_enabled', lambda: True)(),
-      'Requires free-threaded Python (PYTHON_GIL=0).',
-  )
-  def testConcurrentPyStateFindModuleRace(self):
-    """Verifies protobuf operations do not race with single-phase imports.
 
-    In CPython 3.14 free-threaded builds, PyState_FindModule reads
-    interp->imports.modules_by_index without synchronization while finishing a
-    single-phase extension import resizes that list. None of the protobuf
-    runtime operations exercised below may call PyState_FindModule.
-    """
+@testing_refleaks.SkipReferenceLeakChecker(
+    'singlephase_test_ext import is not repeatable'
+)
+@unittest.skipIf(
+    getattr(sys, '_is_gil_enabled', lambda: True)(),
+    'Requires free-threaded Python (PYTHON_GIL=0).',
+)
+class PyStateFindModuleRaceTest(unittest.TestCase):
+  """Verifies protobuf operations do not race with single-phase imports.
+
+  In CPython 3.14 free-threaded builds, PyState_FindModule reads
+  interp->imports.modules_by_index without synchronization while finishing a
+  single-phase extension import resizes that list. None of the protobuf runtime
+  operations exercised below may call PyState_FindModule.
+  """
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
     ext_name = 'google.protobuf.internal.singlephase_test_ext'
-    self.assertNotIn(ext_name, sys.modules)
+    if ext_name in sys.modules:
+      raise AssertionError(f'{ext_name} was already imported')
 
     spec = importlib_util.find_spec(ext_name)
     if spec is None:
-      self.skipTest('singlephase_test_ext is not built in this environment')
-    self.assertIsNotNone(spec.loader)
+      raise unittest.SkipTest(
+          'singlephase_test_ext is not built in this environment'
+      )
+    if spec.loader is None:
+      raise AssertionError(f'Spec for {ext_name} has no loader')
     loader = spec.loader
 
     # Warm up protobuf modules/state so only modules_by_index remains
@@ -1247,7 +1256,7 @@ class FreeThreadingTest(unittest.TestCase):
     )
     enum_proto = msg_proto.enum_type.add(name='RaceEnum')
     enum_proto.value.add(name='VALUE', number=1)
-    serialized_file_proto = warmup_file_proto.SerializeToString()
+    cls._serialized_file_proto = warmup_file_proto.SerializeToString()
 
     unittest_pb2.TestAllTypes()
     unittest_pb2.TestAllExtensions()
@@ -1257,99 +1266,104 @@ class FreeThreadingTest(unittest.TestCase):
 
     # Signal create_module completion via list length (relaxed atomic, no
     # happens-before edge) and park the importer in os.read() so TSan with
-    # history_size=1 retains the list_resize write stack.
+    # history_size=1 retains the list_resize write stack across test methods.
     created = []
-    errors = []
-    resume_read_fd, resume_write_fd = os.pipe()
-    self.addCleanup(os.close, resume_read_fd)
-    self.addCleanup(os.close, resume_write_fd)
+    cls._errors = []
+    cls._resume_read_fd, cls._resume_write_fd = os.pipe()
+    cls.addClassCleanup(os.close, cls._resume_read_fd)
+    cls.addClassCleanup(os.close, cls._resume_write_fd)
 
     def CreateExtension():
       try:
         loader.create_module(spec)
-      # Record any worker-thread exception so the main thread asserts cleanly
-      # rather than leaving an unhandled thread failure.
+      # Record any worker-thread exception so tests assert cleanly rather than
+      # leaving an unhandled thread failure.
       except Exception as exc:  # pylint: disable=broad-exception-caught
-        errors.append(exc)
+        cls._errors.append(exc)
       finally:
         created.append(None)
-        os.read(resume_read_fd, 1)
+        os.read(cls._resume_read_fd, 1)
 
-    importer = threading.Thread(target=CreateExtension, name='importer')
-    importer.start()
+    cls._importer = threading.Thread(target=CreateExtension, name='importer')
+    cls._importer.start()
+
+    def StopImporter():
+      os.write(cls._resume_write_fd, b'x')
+      cls._importer.join()
+
+    cls.addClassCleanup(StopImporter)
     while not created:
       pass
 
-    try:
-      # Message creation, serialization, parsing, DiscardUnknownFields.
-      msg = unittest_pb2.TestAllTypes(optional_int32=1, optional_string='x')
-      data = msg.SerializeToString()
-      parsed = unittest_pb2.TestAllTypes()
-      parsed.ParseFromString(data)
-      parsed.DiscardUnknownFields()
-
-      # Repeated container extend + slice assignment.
-      other = unittest_pb2.TestAllTypes(repeated_int32=[1, 2, 3])
-      msg.repeated_int32.extend(other.repeated_int32)
-      msg.repeated_int32[0:1] = other.repeated_int32
-
-      # Map container iteration and MergeFrom.
-      map_msg = test_proto2_pb2.MessageWithRepeatedAndMap()
-      map_msg.scalar_map['k'] = 'v'
-      self.assertEqual(list(iter(map_msg.scalar_map)), ['k'])
-      map_msg.map_items['k'].value = 'v'
-      self.assertEqual(list(iter(map_msg.map_items)), ['k'])
-      map_msg2 = test_proto2_pb2.MessageWithRepeatedAndMap()
-      map_msg2.map_items.MergeFrom(map_msg.map_items)
-
-      # Extensions, extension iteration, and out-of-order ListFields sorting.
-      ext_msg = unittest_pb2.TestAllExtensions()
-      ext_msg.Extensions[unittest_pb2.optional_string_extension] = 's'
-      ext_msg.Extensions[unittest_pb2.optional_int32_extension] = 7
-      self.assertEqual(len(list(iter(ext_msg.Extensions))), 2)
-      self.assertEqual(len(ext_msg.ListFields()), 2)
-
-      # UnknownFieldSet with varint and nested group unknown fields.
-      unknown_msg = unittest_pb2.TestEmptyMessage()
-      unknown_msg.ParseFromString(b'\x88\x0f\x01\x93\x0f\x08\x01\x94\x0f')
-      self.assertEqual(len(unknown_fields.UnknownFieldSet(unknown_msg)), 2)
-
-      # Descriptor containers, options, frozen error, and type-check error path.
-      desc = unittest_pb2.TestAllTypes.DESCRIPTOR
-      opts = desc.GetOptions()
-      self.assertGreater(len(list(iter(desc.fields_by_name))), 0)
-      self.assertGreater(len(list(iter(desc.fields_by_number))), 0)
-      self.assertGreater(len(desc.fields), 0)
-      with self.assertRaises(message.FrozenInstanceError):
-        opts.deprecated = True
-      with self.assertRaises((TypeError, KeyError)):
-        _ = ext_msg.Extensions['not_a_descriptor']
-
-      # DescriptorPool creation, duplicate file check, MessageMeta subclassing,
-      # and dynamic enum lookup.
-      pool = descriptor_pool.DescriptorPool()
-      pool.AddSerializedFile(serialized_file_proto)
-      pool.AddSerializedFile(serialized_file_proto)
-      race_desc = pool.FindMessageTypeByName('RaceMsg')
-      # Call GetOptions() on a fresh descriptor so uncached options creation
-      # runs inside the race window.
-      race_opts = race_desc.GetOptions()
-      with self.assertRaises(message.FrozenInstanceError):
-        race_opts.deprecated = True
-      dyn_cls = reflection.GeneratedProtocolMessageType(
-          'RaceMsg', (message.Message,), {'DESCRIPTOR': race_desc}
-      )
-      self.assertEqual(dyn_cls.RaceEnum.VALUE, 1)
-      self.assertEqual(dyn_cls(x=42).x, 42)
-
-      if api_implementation.Type() == 'upb':
-        api_implementation._c_module.SetAllowOversizeProtos(False)  # pylint: disable=protected-access
-    finally:
-      os.write(resume_write_fd, b'x')
-      importer.join()
-
-    self.assertEqual(errors, [])
+  def tearDown(self):
+    self.assertEqual(self._errors, [])
     self.assertFalse(sys._is_gil_enabled())  # pylint: disable=protected-access
+    super().tearDown()
+
+  def testMessageOps(self):
+    msg = unittest_pb2.TestAllTypes(optional_int32=1, optional_string='x')
+    data = msg.SerializeToString()
+    parsed = unittest_pb2.TestAllTypes()
+    parsed.ParseFromString(data)
+    parsed.DiscardUnknownFields()
+
+  def testRepeatedContainerOps(self):
+    msg = unittest_pb2.TestAllTypes()
+    other = unittest_pb2.TestAllTypes(repeated_int32=[1, 2, 3])
+    msg.repeated_int32.extend(other.repeated_int32)
+    msg.repeated_int32[0:1] = other.repeated_int32
+
+  def testMapContainerOps(self):
+    map_msg = test_proto2_pb2.MessageWithRepeatedAndMap()
+    map_msg.scalar_map['k'] = 'v'
+    self.assertEqual(list(iter(map_msg.scalar_map)), ['k'])
+    map_msg.map_items['k'].value = 'v'
+    self.assertEqual(list(iter(map_msg.map_items)), ['k'])
+    map_msg2 = test_proto2_pb2.MessageWithRepeatedAndMap()
+    map_msg2.map_items.MergeFrom(map_msg.map_items)
+
+  def testExtensionOps(self):
+    ext_msg = unittest_pb2.TestAllExtensions()
+    ext_msg.Extensions[unittest_pb2.optional_string_extension] = 's'
+    ext_msg.Extensions[unittest_pb2.optional_int32_extension] = 7
+    self.assertEqual(len(list(iter(ext_msg.Extensions))), 2)
+    self.assertEqual(len(ext_msg.ListFields()), 2)
+    with self.assertRaises((TypeError, KeyError)):
+      _ = ext_msg.Extensions['not_a_descriptor']
+
+  def testUnknownFieldSet(self):
+    unknown_msg = unittest_pb2.TestEmptyMessage()
+    unknown_msg.ParseFromString(b'\x88\x0f\x01\x93\x0f\x08\x01\x94\x0f')
+    self.assertEqual(len(unknown_fields.UnknownFieldSet(unknown_msg)), 2)
+
+  def testDescriptorContainersAndOptions(self):
+    desc = unittest_pb2.TestAllTypes.DESCRIPTOR
+    opts = desc.GetOptions()
+    self.assertGreater(len(list(iter(desc.fields_by_name))), 0)
+    self.assertGreater(len(list(iter(desc.fields_by_number))), 0)
+    self.assertGreater(len(desc.fields), 0)
+    with self.assertRaises(message.FrozenInstanceError):
+      opts.deprecated = True
+
+  def testDescriptorPoolAndDynamicMessage(self):
+    pool = descriptor_pool.DescriptorPool()
+    pool.AddSerializedFile(self._serialized_file_proto)
+    pool.AddSerializedFile(self._serialized_file_proto)
+    race_desc = pool.FindMessageTypeByName('RaceMsg')
+    # Call GetOptions() on a fresh descriptor so uncached options creation runs
+    # inside the race window.
+    race_opts = race_desc.GetOptions()
+    with self.assertRaises(message.FrozenInstanceError):
+      race_opts.deprecated = True
+    dyn_cls = reflection.GeneratedProtocolMessageType(
+        'RaceMsg', (message.Message,), {'DESCRIPTOR': race_desc}
+    )
+    self.assertEqual(dyn_cls.RaceEnum.VALUE, 1)
+    self.assertEqual(dyn_cls(x=42).x, 42)
+
+  def testSetAllowOversizeProtos(self):
+    if api_implementation.Type() == 'upb':
+      api_implementation._c_module.SetAllowOversizeProtos(False)  # pylint: disable=protected-access
 
 
 if __name__ == '__main__':
