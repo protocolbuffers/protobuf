@@ -413,6 +413,22 @@ public final class Internal {
     public int size() {
       return fromList.size();
     }
+
+    @Override
+    public Object[] toArray() {
+      if (fromList instanceof IntArrayList) {
+        return ((IntArrayList) fromList).toConvertedArray(converter);
+      }
+      return super.toArray();
+    }
+
+    @Override
+    public <U> U[] toArray(U[] a) {
+      if (fromList instanceof IntArrayList) {
+        return ((IntArrayList) fromList).toConvertedArray(a, converter);
+      }
+      return super.toArray(a);
+    }
   }
 
   /**
