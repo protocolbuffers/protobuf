@@ -580,6 +580,8 @@ class DescriptorTest(unittest.TestCase):
     with self.assertRaises(message.FrozenInstanceError):
       frozen.child.MergeFrom(frozen)
     with self.assertRaises(message.FrozenInstanceError):
+      frozen.MergeFrom(frozen.child)
+    with self.assertRaises(message.FrozenInstanceError):
       frozen.child_map['a'].child_map.MergeFrom(frozen.child_map)
 
   def testSimpleCustomOptions(self):

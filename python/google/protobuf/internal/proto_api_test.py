@@ -87,6 +87,8 @@ class ProtoApiTest(unittest.TestCase):
       with self.assertRaises(AssertionError):
         ext1.child.MergeFrom(ext1)
       with self.assertRaises(AssertionError):
+        ext1.MergeFrom(ext1.child)
+      with self.assertRaises(AssertionError):
         ext1.child_map['k'].child_map.MergeFrom(ext1.child_map)
 
     proto_api_test_ext.call_with_externally_owned_messages(check)

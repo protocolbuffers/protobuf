@@ -50,6 +50,7 @@
 #include "google/protobuf/text_format.h"
 #include "google/protobuf/unknown_field_set.h"
 #include "google/protobuf/util/message_differencer.h"
+#include "google/protobuf/breaking_changes.h"
 #include "google/protobuf/pyext/container_base.h"
 #include "google/protobuf/pyext/descriptor.h"
 #include "google/protobuf/pyext/descriptor_pool.h"
@@ -2272,6 +2273,9 @@ PyObject* MergeFrom(CMessage* self, PyObject* arg) {
         std::string(other_message->GetDescriptor()->full_name()).c_str());
     return nullptr;
   }
+#if !PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+  bool warn_descendant_src = false;
+#endif
   bool ok = self->WithRead(false, [&](const ReadAccess& r) {
     if (CheckFrozen(self, r, "Message is immutable.") < 0) return false;
     if (other_message == self) {
@@ -2286,9 +2290,27 @@ PyObject* MergeFrom(CMessage* self, PyObject* arg) {
                       "Cannot merge a message into a submessage of itself.");
       return false;
     }
+    if (HasAncestor(other_message, self, r)) {
+#if PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+      PyErr_SetString(PyExc_AssertionError,
+                      "Cannot merge a submessage into an ancestor of itself.");
+      return false;
+#else
+      warn_descendant_src = true;
+#endif
+    }
     return true;
   });
   if (!ok) return nullptr;
+#if !PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+  if (warn_descendant_src &&
+      PyErr_WarnEx(PyExc_FutureWarning,
+                   "Merging a submessage into an ancestor of itself will raise "
+                   "AssertionError in a future release.",
+                   1) < 0) {
+    return nullptr;
+  }
+#endif
   return CMessage::WithWriteRead(
       self, other_message, nullptr,
       [&](const WriteAccess& w, const ReadAccess& r) -> PyObject* {

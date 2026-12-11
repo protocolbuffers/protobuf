@@ -1699,6 +1699,20 @@ PyObject* PyUpb_Message_MergeFrom(PyObject* self, PyObject* arg) {
     }
 #endif  // PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
   }
+  if (PyUpb_Message_IsDescendantOf((PyUpb_Message*)arg, (PyUpb_Message*)self)) {
+#if PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+    PyErr_SetString(PyExc_AssertionError,
+                    "Cannot merge a submessage into an ancestor of itself.");
+    return NULL;
+#else
+    if (PyErr_WarnEx(PyExc_FutureWarning,
+                     "Merging a submessage into an ancestor of itself will "
+                     "raise AssertionError in a future release.",
+                     1) < 0) {
+      return NULL;
+    }
+#endif  // PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+  }
   // OPT: exit if src is empty.
   PyObject* subargs = PyTuple_New(0);
   PyObject* serialized =

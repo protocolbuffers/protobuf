@@ -32,6 +32,7 @@ from io import BytesIO
 import math
 import struct
 import sys
+import warnings
 import weakref
 
 from google.protobuf import descriptor as descriptor_mod
@@ -1491,6 +1492,13 @@ def _AddMergeFromMethod(cls):
     if containers._IsDescendantOf(self, msg):  # pylint: disable=protected-access
       raise AssertionError(
           'Cannot merge a message into a submessage of itself.'
+      )
+    if containers._IsDescendantOf(msg, self):  # pylint: disable=protected-access
+      warnings.warn(
+          'Merging a submessage into an ancestor of itself will raise'
+          ' AssertionError in a future release.',
+          category=FutureWarning,
+          stacklevel=2,
       )
     self._Modified()
 
