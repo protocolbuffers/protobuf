@@ -50,7 +50,7 @@ typedef struct {
   PyObject_HEAD
   PyObject* arena;
   // clang-format on
-  // The field descriptor (PyObject*).
+  // The field (const upb_FieldDef*), kept alive by the arena's pool.
   // The low bit indicates whether the container is reified (see ptr below).
   //   - low bit set: repeated field is a stub (no underlying data).
   //   - low bit clear: repeated field is reified (points to upb_Array).
@@ -59,21 +59,19 @@ typedef struct {
     PyObject* parent;  // stub: owning pointer to parent message.
     upb_Array* arr;    // reified: the data for this array.
   } ptr;
+  // For repeated message fields, the message class of the elements (we own a
+  // ref), so that element access doesn't need a lookup in the pool's shared
+  // obj_cache. NULL for repeated scalar fields.
+  PyObject* elem_class;
 } PyUpb_RepeatedContainer;
 
 static bool PyUpb_RepeatedContainer_IsStub(PyUpb_RepeatedContainer* self) {
   return self->field & 1;
 }
 
-static PyObject* PyUpb_RepeatedContainer_GetFieldDescriptor(
-    PyUpb_RepeatedContainer* self) {
-  return (PyObject*)(self->field & ~(uintptr_t)1);
-}
-
 static const upb_FieldDef* PyUpb_RepeatedContainer_GetField(
     PyUpb_RepeatedContainer* self) {
-  return PyUpb_FieldDescriptor_GetDef(
-      PyUpb_RepeatedContainer_GetFieldDescriptor(self));
+  return (const upb_FieldDef*)(self->field & ~(uintptr_t)1);
 }
 
 static PyObject* PyUpb_RepeatedContainer_GetPool(
@@ -166,7 +164,7 @@ static void PyUpb_RepeatedContainer_Dealloc(PyObject* _self) {
     PyUpb_Arena_CacheEraseIfEqual(self->arena, self->ptr.arr, _self);
   }
   Py_XDECREF(self->arena);
-  Py_XDECREF(PyUpb_RepeatedContainer_GetFieldDescriptor(self));
+  Py_XDECREF(self->elem_class);
   PyUpb_Dealloc(self);
 }
 
@@ -187,45 +185,50 @@ static Py_ssize_t PyUpb_RepeatedContainer_Length(PyObject* self) {
 PyObject* PyUpb_RepeatedContainer_NewStub(PyObject* parent,
                                           const upb_FieldDef* f,
                                           PyObject* arena) {
+  PyObject* elem_class = NULL;
+  if (upb_FieldDef_IsSubMessage(f)) {
+    elem_class = PyUpb_MessageMeta_GetSubClass(parent, f);
+    if (!elem_class) return NULL;
+  }
   PyTypeObject* cls = PyUpb_RepeatedContainer_GetClass(arena, f);
   PyUpb_RepeatedContainer* repeated = (void*)PyType_GenericAlloc(cls, 0);
-  if (repeated == NULL) return NULL;
-  PyObject* field = PyUpb_FieldDescriptor_Get(PyUpb_Arena_GetPool(arena), f);
-  if (!field) {
-    Py_DECREF(repeated);
+  if (repeated == NULL) {
+    Py_XDECREF(elem_class);
     return NULL;
   }
+  repeated->elem_class = elem_class;
   repeated->arena = arena;
-  repeated->field = (uintptr_t)field | 1;
+  repeated->field = (uintptr_t)f | 1;
   repeated->ptr.parent = parent;
   Py_INCREF(arena);
-  // Note: `field` is already an owned reference returned by
-  // PyUpb_FieldDescriptor_Get(), so we do not INCREF it again here.
   Py_INCREF(parent);
   return &repeated->ob_base;
 }
 
-PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(upb_Array* arr,
+PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(PyObject* parent,
+                                                     upb_Array* arr,
                                                      const upb_FieldDef* f,
                                                      PyObject* arena) {
   PyObject* ret = PyUpb_Arena_CacheGet(arena, arr);
   if (ret) return ret;
 
+  PyObject* elem_class = NULL;
+  if (upb_FieldDef_IsSubMessage(f)) {
+    elem_class = PyUpb_MessageMeta_GetSubClass(parent, f);
+    if (!elem_class) return NULL;
+  }
   PyTypeObject* cls = PyUpb_RepeatedContainer_GetClass(arena, f);
   PyUpb_RepeatedContainer* repeated = (void*)PyType_GenericAlloc(cls, 0);
-  if (repeated == NULL) return NULL;
-  PyObject* field = PyUpb_FieldDescriptor_Get(PyUpb_Arena_GetPool(arena), f);
-  if (!field) {
-    Py_DECREF(repeated);
+  if (repeated == NULL) {
+    Py_XDECREF(elem_class);
     return NULL;
   }
+  repeated->elem_class = elem_class;
   repeated->arena = arena;
-  repeated->field = (uintptr_t)field;
+  repeated->field = (uintptr_t)f;
   repeated->ptr.arr = arr;
   ret = &repeated->ob_base;
   Py_INCREF(arena);
-  // Note: `field` is already an owned reference returned by
-  // PyUpb_FieldDescriptor_Get(), so we do not INCREF it again here.
   if (!PyUpb_Arena_CacheAdd(arena, arr, &ret)) {
     Py_DECREF(ret);
     return NULL;
@@ -244,9 +247,9 @@ PyObject* PyUpb_RepeatedContainer_DeepCopy(PyObject* _self, PyObject* value) {
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   clone->arena = PyUpb_Arena_New(PyUpb_RepeatedContainer_GetPool(self));
   if (clone->arena == NULL) goto err;
-  clone->field = (uintptr_t)PyUpb_FieldDescriptor_Get(
-      PyUpb_RepeatedContainer_GetPool(self), f);
-  if (!clone->field) goto err;
+  clone->field = (uintptr_t)f;
+  clone->elem_class = self->elem_class;
+  Py_XINCREF(clone->elem_class);
   clone->ptr.arr =
       upb_Array_New(PyUpb_Arena_Get(clone->arena), upb_FieldDef_CType(f));
   if (clone->ptr.arr == NULL) {
@@ -611,6 +614,17 @@ PyObject* PyUpb_RepeatedContainer_Extend(PyObject* _self, PyObject* value) {
   Py_RETURN_NONE;
 }
 
+// Converts element `val` of this container to a Python object.
+static PyObject* PyUpb_RepeatedContainer_ElemToPy(PyUpb_RepeatedContainer* self,
+                                                  upb_MessageValue val,
+                                                  const upb_FieldDef* f) {
+  if (self->elem_class) {
+    return PyUpb_Message_GetWithClass(self->elem_class,
+                                      (upb_Message*)val.msg_val, self->arena);
+  }
+  return PyUpb_UpbToPy(val, f, self->arena);
+}
+
 static PyObject* PyUpb_RepeatedContainer_Item(PyObject* _self,
                                               Py_ssize_t index) {
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
@@ -621,7 +635,7 @@ static PyObject* PyUpb_RepeatedContainer_Item(PyObject* _self,
     return NULL;
   }
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
-  return PyUpb_UpbToPy(upb_Array_Get(arr, index), f, self->arena);
+  return PyUpb_RepeatedContainer_ElemToPy(self, upb_Array_Get(arr, index), f);
 }
 
 PyObject* PyUpb_RepeatedContainer_ToList(PyObject* _self) {
@@ -633,7 +647,8 @@ PyObject* PyUpb_RepeatedContainer_ToList(PyObject* _self) {
   size_t n = upb_Array_Size(arr);
   PyObject* list = PyList_New(n);
   for (size_t i = 0; i < n; i++) {
-    PyObject* val = PyUpb_UpbToPy(upb_Array_Get(arr, i), f, self->arena);
+    PyObject* val =
+        PyUpb_RepeatedContainer_ElemToPy(self, upb_Array_Get(arr, i), f);
     if (!val) {
       Py_DECREF(list);
       return NULL;
@@ -680,12 +695,12 @@ static PyObject* PyUpb_RepeatedContainer_Subscript(PyObject* _self,
   if (!PyUpb_IndexToRange(key, size, &idx, &count, &step)) return NULL;
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   if (step == 0) {
-    return PyUpb_UpbToPy(upb_Array_Get(arr, idx), f, self->arena);
+    return PyUpb_RepeatedContainer_ElemToPy(self, upb_Array_Get(arr, idx), f);
   } else {
     PyObject* list = PyList_New(count);
     for (Py_ssize_t i = 0; i < count; i++, idx += step) {
       upb_MessageValue msgval = upb_Array_Get(arr, idx);
-      PyObject* item = PyUpb_UpbToPy(msgval, f, self->arena);
+      PyObject* item = PyUpb_RepeatedContainer_ElemToPy(self, msgval, f);
       if (!item) {
         Py_DECREF(list);
         return NULL;
@@ -1146,8 +1161,8 @@ static PyObject* PyUpb_RepeatedCompositeContainer_NewMessage(
     return NULL;
   }
   *msg_out = msg;
-  return PyUpb_Message_Get(PyUpb_RepeatedContainer_GetPool(self), msg, m,
-                           self->arena);
+  assert(self->elem_class);
+  return PyUpb_Message_GetWithClass(self->elem_class, msg, self->arena);
 }
 
 PyObject* PyUpb_RepeatedCompositeContainer_Add(PyObject* _self, PyObject* args,
