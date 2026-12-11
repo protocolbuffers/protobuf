@@ -239,11 +239,19 @@ const upb_FieldDef* PyUpb_Message_GetFieldDef(PyUpb_Message* msg) {
 // Returns the maximum nesting depth for operations that recurse through
 // submessages (parsing, serialization, and DiscardUnknownFields()). Honors
 // `allow_oversize_protos` and otherwise uses the upb wire format default.
-static uint16_t PyUpb_Message_GetMaxDepth(void) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
+static uint16_t PyUpb_Message_GetMaxDepth(PyUpb_ModuleState* state) {
   return state->allow_oversize_protos
              ? UINT16_MAX
              : upb_EncodeOptions_GetEffectiveMaxDepth(0);
+}
+
+// Returns the module state, reached cheaply through the message's arena.
+static PyUpb_ModuleState* _PyUpb_Message_GetModuleState(PyUpb_Message* msg) {
+  return PyUpb_Arena_GetModuleState(msg->arena);
+}
+
+PyUpb_ModuleState* PyUpb_Message_GetModuleState(PyObject* self) {
+  return _PyUpb_Message_GetModuleState((PyUpb_Message*)self);
 }
 
 static const upb_MessageDef* _PyUpb_Message_GetMsgdef(PyUpb_Message* msg) {
@@ -263,11 +271,21 @@ static upb_Message* PyUpb_Message_GetMsg(PyUpb_Message* self) {
   return self->ptr.msg;
 }
 
+static void PyUpb_MessageMeta_Dealloc(PyObject* self);
+
+// Returns true if `meta` is our MessageMeta type. All message classes are
+// created with exactly MessageMeta as their metaclass (see
+// PyUpb_MessageMeta_DoCreateClass()), so identifying it by its tp_dealloc slot
+// is equivalent to comparing against the module state's `message_meta_type`,
+// without looking up the module state.
+static bool PyUpb_IsMessageMeta(PyTypeObject* meta) {
+  return (destructor)PyType_GetSlot(meta, Py_tp_dealloc) ==
+         &PyUpb_MessageMeta_Dealloc;
+}
+
 bool PyUpb_Message_TryCheck(PyObject* self) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_MaybeGet();
-  if (!state) return false;
   PyObject* type = (PyObject*)Py_TYPE(self);
-  return Py_TYPE(type) == state->message_meta_type;
+  return PyUpb_IsMessageMeta(Py_TYPE(type));
 }
 
 bool PyUpb_Message_Verify(PyObject* self) {
@@ -751,7 +769,8 @@ static bool PyUpb_Message_SetField(PyUpb_Message* parent, const upb_FieldDef* f,
  */
 bool PyUpb_Message_AssureWritable(PyUpb_Message* self) {
   if (PyUpb_Message_IsFrozen((PyObject*)self)) {
-    if (!PyUpb_CheckFrozen(true, "Message is immutable.")) {
+    if (!PyUpb_CheckFrozen(_PyUpb_Message_GetModuleState(self), true,
+                           "Message is immutable.")) {
       return false;
     }
   }
@@ -1565,8 +1584,8 @@ static PyObject* PyUpb_Message_CheckCalledFromGeneratedFile(
   return NULL;
 }
 
-static bool PyUpb_Message_SortFieldList(PyObject* list) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
+static bool PyUpb_Message_SortFieldList(PyUpb_ModuleState* state,
+                                        PyObject* list) {
   bool ok = false;
   PyObject* args = PyTuple_New(0);
   PyObject* kwargs = PyDict_New();
@@ -1622,7 +1641,10 @@ static PyObject* PyUpb_Message_ListFields(PyObject* _self, PyObject* arg) {
   }
 
   // Users rely on fields being returned in field number order.
-  if (!in_order && !PyUpb_Message_SortFieldList(list)) goto err;
+  if (!in_order &&
+      !PyUpb_Message_SortFieldList(PyUpb_Message_GetModuleState(_self), list)) {
+    goto err;
+  }
 
   return list;
 
@@ -1642,7 +1664,8 @@ PyObject* PyUpb_Message_MergeFrom(PyObject* self, PyObject* arg) {
                  Py_TYPE(self), Py_TYPE(arg));
     return NULL;
   }
-  if (!PyUpb_CheckFrozen(PyUpb_Message_IsFrozen(self),
+  if (!PyUpb_CheckFrozen(PyUpb_Message_GetModuleState(self),
+                         PyUpb_Message_IsFrozen(self),
                          "Message is immutable.")) {
     return NULL;
   }
@@ -1701,7 +1724,8 @@ static PyObject* PyUpb_Message_CopyFrom(PyObject* _self, PyObject* arg) {
   if (_self == arg) {
     Py_RETURN_NONE;
   }
-  if (!PyUpb_CheckFrozen(PyUpb_Message_IsFrozen(_self),
+  if (!PyUpb_CheckFrozen(_PyUpb_Message_GetModuleState(self),
+                         PyUpb_Message_IsFrozen(_self),
                          "Message is immutable.")) {
     return NULL;
   }
@@ -1807,8 +1831,8 @@ PyObject* PyUpb_Message_MergeFromString(PyObject* _self, PyObject* arg) {
       upb_DefPool_ExtensionRegistry(upb_FileDef_Pool(file));
   const upb_MiniTable* layout = upb_MessageDef_MiniTable(msgdef);
   upb_Arena* arena = PyUpb_Arena_Get(self->arena);
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
-  int options = upb_DecodeOptions_MaxDepth(PyUpb_Message_GetMaxDepth());
+  PyUpb_ModuleState* state = _PyUpb_Message_GetModuleState(self);
+  int options = upb_DecodeOptions_MaxDepth(PyUpb_Message_GetMaxDepth(state));
   upb_DecodeStatus status =
       upb_Decode(buf, size, self->ptr.msg, layout, extreg, options, arena);
   Py_XDECREF(mv_contiguous);
@@ -1969,8 +1993,9 @@ static PyObject* PyUpb_Message_DiscardUnknownFields(PyUpb_Message* self,
   if (!PyUpb_Message_AssureWritable(self)) return NULL;
   const upb_MessageDef* msgdef = _PyUpb_Message_GetMsgdef(self);
   const upb_DefPool* ext_pool = upb_FileDef_Pool(upb_MessageDef_File(msgdef));
-  if (!upb_Message_DiscardUnknown(self->ptr.msg, msgdef, ext_pool,
-                                  PyUpb_Message_GetMaxDepth())) {
+  if (!upb_Message_DiscardUnknown(
+          self->ptr.msg, msgdef, ext_pool,
+          PyUpb_Message_GetMaxDepth(_PyUpb_Message_GetModuleState(self)))) {
     PyErr_SetString(PyExc_RecursionError, "Messages nested too deeply.");
     return NULL;
   }
@@ -2114,10 +2139,10 @@ PyObject* PyUpb_Message_SerializeInternal(PyObject* _self, PyObject* args,
   }
 
   const upb_MessageDef* msgdef = _PyUpb_Message_GetMsgdef(self);
+  PyUpb_ModuleState* state = _PyUpb_Message_GetModuleState(self);
   if (PyUpb_Message_IsStub(self)) {
     // Nothing to serialize, but we do have to check whether the message is
     // initialized.
-    PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
     PyObject* errors = PyUpb_Message_FindInitializationErrors(_self, NULL);
     if (!errors) return NULL;
     if (PyList_Size(errors) == 0) {
@@ -2136,7 +2161,7 @@ PyObject* PyUpb_Message_SerializeInternal(PyObject* _self, PyObject* args,
   }
   const upb_MiniTable* layout = upb_MessageDef_MiniTable(msgdef);
   size_t size = 0;
-  int options = upb_EncodeOptions_MaxDepth(PyUpb_Message_GetMaxDepth());
+  int options = upb_EncodeOptions_MaxDepth(PyUpb_Message_GetMaxDepth(state));
   if (check_required) options |= kUpb_EncodeOption_CheckRequired;
   if (deterministic) options |= kUpb_EncodeOption_Deterministic;
   char* pb;
@@ -2150,7 +2175,6 @@ PyObject* PyUpb_Message_SerializeInternal(PyObject* _self, PyObject* args,
     } else if (status == kUpb_EncodeStatus_MaxDepthExceeded) {
       PyErr_SetString(PyExc_RecursionError, "Messages nested too deeply.");
     } else {
-      PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
       PyObject* errors = PyUpb_Message_FindInitializationErrors(_self, NULL);
       if (PyList_Size(errors) != 0) {
         PyUpb_Message_ReportInitializationErrors(msgdef, errors,
@@ -2352,10 +2376,7 @@ typedef struct {
 // MessageMeta instances.  This means that we get our instances of this struct
 // by adding the appropriate number of bytes.
 static PyUpb_MessageMeta* PyUpb_GetMessageMeta(PyObject* cls) {
-#ifndef NDEBUG
-  PyUpb_ModuleState* state = PyUpb_ModuleState_MaybeGet();
-  assert(!state || Py_TYPE(cls) == state->message_meta_type);
-#endif
+  assert(PyUpb_IsMessageMeta(Py_TYPE(cls)));
   return (PyUpb_MessageMeta*)((char*)cls + cpython_bits.type_basicsize);
 }
 
@@ -2388,15 +2409,14 @@ static const upb_MessageDef* PyUpb_MessageMeta_GetMsgdef(PyObject* cls) {
 
 PyObject* PyUpb_MessageMeta_DoCreateClass(PyObject* py_descriptor,
                                           PyObject* name, PyObject* dict) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
-  PyTypeObject* descriptor_type = state->descriptor_types[kPyUpb_Descriptor];
-  if (!PyObject_TypeCheck(py_descriptor, descriptor_type)) {
+  if (!PyUpb_Descriptor_Check(py_descriptor)) {
     return PyErr_Format(PyExc_TypeError, "Expected a message Descriptor");
   }
 
   const upb_MessageDef* msgdef = PyUpb_Descriptor_GetDef(py_descriptor);
   assert(msgdef);
   PyObject* pool = PyUpb_AnyDescriptor_GetPool(py_descriptor);
+  PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(pool);
   assert(
       !PyUpb_DescriptorPool_CacheGet(pool, upb_MessageDef_MiniTable(msgdef)));
 
@@ -2409,7 +2429,8 @@ PyObject* PyUpb_MessageMeta_DoCreateClass(PyObject* py_descriptor,
   // Bases are either:
   //    (Message, Message)            # for regular messages
   //    (Message, Message, WktBase)   # For well-known types
-  PyObject* wkt_bases = PyUpb_GetWktBases(state);
+  PyObject* wkt_bases = PyUpb_GetWktBases(PyUpb_DescriptorPool_GetModule(pool));
+  if (!wkt_bases) return NULL;
   PyObject* wkt_base =
       PyDict_GetItemString(wkt_bases, upb_MessageDef_FullName(msgdef));
   PyObject* args;
@@ -2442,7 +2463,6 @@ PyObject* PyUpb_MessageMeta_DoCreateClass(PyObject* py_descriptor,
 
 static PyObject* PyUpb_MessageMeta_New(PyTypeObject* type, PyObject* args,
                                        PyObject* kwargs) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
   static const char* kwlist[] = {"name", "bases", "dict", 0};
   PyObject *name, *bases, *dict;
 
@@ -2452,6 +2472,21 @@ static PyObject* PyUpb_MessageMeta_New(PyTypeObject* type, PyObject* args,
                                    &dict)) {
     return NULL;
   }
+
+  // Check dict['DESCRIPTOR'] first so we can get module state from the
+  // descriptor's pool without looking up the module from `type` (which may be a
+  // Python subclass of MessageMeta).
+  PyObject* py_descriptor = PyDict_GetItemString(dict, "DESCRIPTOR");
+  if (py_descriptor == NULL) {
+    PyErr_SetString(PyExc_TypeError, "Message class has no DESCRIPTOR");
+    return NULL;
+  }
+
+  const upb_MessageDef* m = PyUpb_Descriptor_GetDef(py_descriptor);
+  // The error message has already been filled by the function above.
+  if (m == NULL) return NULL;
+  PyObject* pool = PyUpb_AnyDescriptor_GetPool(py_descriptor);
+  PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(pool);
 
   // Check bases: only (), or (message.Message,) are allowed
   Py_ssize_t size = PyTuple_Size(bases);
@@ -2463,17 +2498,6 @@ static PyObject* PyUpb_MessageMeta_New(PyTypeObject* type, PyObject* args,
     return NULL;
   }
 
-  // Check dict['DESCRIPTOR']
-  PyObject* py_descriptor = PyDict_GetItemString(dict, "DESCRIPTOR");
-  if (py_descriptor == NULL) {
-    PyErr_SetString(PyExc_TypeError, "Message class has no DESCRIPTOR");
-    return NULL;
-  }
-
-  const upb_MessageDef* m = PyUpb_Descriptor_GetDef(py_descriptor);
-  // The error message already been filled by the function above.
-  if (m == NULL) return NULL;
-  PyObject* pool = PyUpb_AnyDescriptor_GetPool(py_descriptor);
   PyObject* ret =
       PyUpb_DescriptorPool_CacheGet(pool, upb_MessageDef_MiniTable(m));
   if (ret) return ret;
@@ -2554,7 +2578,7 @@ static PyObject* PyUpb_MessageMeta_GetDynamicAttr(PyObject* self,
   if (nested) {
     ret = PyUpb_Descriptor_GetClass(pool, nested);
   } else if ((enumdef = upb_DefPool_FindEnumByName(symtab, key))) {
-    PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
+    PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(pool);
     PyObject* klass = state->enum_type_wrapper_class;
     ret = PyUpb_EnumDescriptor_Get(pool, enumdef);
     ret = PyObject_CallFunctionObjArgs(klass, ret, NULL);

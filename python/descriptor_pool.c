@@ -40,19 +40,18 @@ typedef struct {
   // clang-format on
   PyObject* db;  // The DescriptorDatabase underlying this pool.  May be NULL.
   PyUpb_WeakMap* obj_cache;
+  // The module that created this pool, and its state. We own a ref on `module`,
+  // which keeps `state` alive for the lifetime of the pool.
+  PyObject* module;
+  PyUpb_ModuleState* state;
 } PyUpb_DescriptorPool;
 
 static PyObject* PyUpb_DescriptorPool_AsPyObj(PyUpb_DescriptorPool* pool) {
   return pool ? &pool->ob_base : NULL;
 }
 
-PyObject* PyUpb_DescriptorPool_GetDefaultPool(void) {
-  PyUpb_ModuleState* s = PyUpb_ModuleState_Get();
-  return s->default_pool;
-}
-
-const upb_MessageDef* PyUpb_DescriptorPool_GetFileProtoDef(void) {
-  PyUpb_ModuleState* s = PyUpb_ModuleState_Get();
+static const upb_MessageDef* PyUpb_DescriptorPool_GetFileProtoDef(
+    PyUpb_ModuleState* s) {
   if (!s->c_descriptor_symtab) {
     s->c_descriptor_symtab = upb_DefPool_New();
   }
@@ -60,9 +59,13 @@ const upb_MessageDef* PyUpb_DescriptorPool_GetFileProtoDef(void) {
 }
 
 static PyObject* PyUpb_DescriptorPool_DoCreateWithCache(
-    PyTypeObject* type, PyObject* db, PyUpb_WeakMap* obj_cache) {
+    PyObject* module, PyTypeObject* type, PyObject* db,
+    PyUpb_WeakMap* obj_cache) {
   PyUpb_DescriptorPool* pool = (void*)PyType_GenericAlloc(type, 0);
   if (!pool) goto err;
+  pool->module = module;
+  Py_INCREF(pool->module);
+  pool->state = PyUpb_ModuleState_GetFromModule(module);
   pool->symtab = upb_DefPool_New();
   if (!pool->symtab) {
     PyErr_SetNone(PyExc_MemoryError);
@@ -89,17 +92,34 @@ err:
 
 static PyObject* PyUpb_DescriptorPool_DoCreate(PyTypeObject* type,
                                                PyObject* db) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
-  return PyUpb_DescriptorPool_DoCreateWithCache(type, db, state->obj_cache);
+  PyObject* module = PyType_GetModule(type);
+  if (!module) return NULL;
+  PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(module);
+  return PyUpb_DescriptorPool_DoCreateWithCache(module, type, db,
+                                                state->obj_cache);
 }
 
 upb_DefPool* PyUpb_DescriptorPool_GetSymtab(PyObject* pool) {
   return ((PyUpb_DescriptorPool*)pool)->symtab;
 }
 
+PyObject* PyUpb_DescriptorPool_GetModule(PyObject* pool) {
+  return ((PyUpb_DescriptorPool*)pool)->module;
+}
+
+PyUpb_ModuleState* PyUpb_DescriptorPool_GetModuleState(PyObject* pool) {
+  return ((PyUpb_DescriptorPool*)pool)->state;
+}
+
 static int PyUpb_DescriptorPool_Traverse(PyUpb_DescriptorPool* self,
                                          visitproc visit, void* arg) {
+  Py_VISIT(Py_TYPE(&self->ob_base));
   Py_VISIT(self->db);
+  // We deliberately don't clear `module` in tp_clear (it must stay valid until
+  // dealloc, because `state` points into it), but we report the edge so that
+  // the GC can see the cycle module -> module dict -> default_pool -> module
+  // and break it by clearing the module's dict.
+  Py_VISIT(self->module);
   return 0;
 }
 
@@ -108,30 +128,24 @@ static int PyUpb_DescriptorPool_Clear(PyUpb_DescriptorPool* self) {
   return 0;
 }
 
-PyObject* PyUpb_DescriptorPool_Get(const upb_DefPool* symtab) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
-  PyObject* pool = PyUpb_WeakMap_Get(state->obj_cache, symtab);
-  assert(pool
-#if PYUPB_MIN_PY_VERSION_HEX >= 0x030D0000  // >= 3.13
-         || Py_IsFinalizing()
-#endif
-  );
-  return pool;
-}
-
 static void PyUpb_DescriptorPool_Dealloc(PyUpb_DescriptorPool* self) {
 #if PYUPB_MIN_PY_VERSION_HEX >= 0x030C0000
   PyObject_ClearWeakRefs((PyObject*)self);
 #endif
   PyObject_GC_UnTrack(self);
   PyUpb_DescriptorPool_Clear(self);
-  PyUpb_ModuleState* state = PyUpb_ModuleState_MaybeGet();
-  if (state && state->obj_cache) {
-    PyUpb_WeakMap_EraseIfEqual(state->obj_cache, self->symtab, &self->ob_base);
+  // `symtab` may be NULL if creation failed on OOM before inserting into
+  // `obj_cache`.
+  PyObject* module = self->module;
+  if (module && self->symtab && self->state->obj_cache) {
+    PyUpb_WeakMap_EraseIfEqual(self->state->obj_cache, self->symtab,
+                               &self->ob_base);
   }
   PyUpb_WeakMap_Free(self->obj_cache);
   upb_DefPool_Free(self->symtab);
   PyUpb_Dealloc(self);
+  // Release the module last, since `self->state` points into it.
+  Py_XDECREF(module);
 }
 
 bool PyUpb_DescriptorPool_CacheAdd(PyObject* pool, const void* key,
@@ -421,14 +435,14 @@ static google_protobuf_FileDescriptorProto* PyUpb_DescriptorPool_ParseSerialized
 }
 
 static bool PyUpb_DescriptorPool_FileEqualsExisting(
-    const upb_FileDef* file, google_protobuf_FileDescriptorProto* proto,
-    upb_Arena* arena, bool* equal) {
+    PyUpb_DescriptorPool* self, const upb_FileDef* file,
+    google_protobuf_FileDescriptorProto* proto, upb_Arena* arena, bool* equal) {
   google_protobuf_FileDescriptorProto* existing = upb_FileDef_ToProto(file, arena);
   if (!existing) {
     PyErr_SetNone(PyExc_MemoryError);
     return false;
   }
-  const upb_MessageDef* m = PyUpb_DescriptorPool_GetFileProtoDef();
+  const upb_MessageDef* m = PyUpb_DescriptorPool_GetFileProtoDef(self->state);
   const int options = kUpb_CompareOption_IncludeUnknownFields;
   *equal = upb_Message_IsEqualByDef(UPB_UPCAST(proto), UPB_UPCAST(existing), m,
                                     options);
@@ -493,7 +507,8 @@ static PyObject* PyUpb_DescriptorPool_DoAddSerializedFile(
     // If the existing file is equal to the new file, then silently ignore the
     // duplicate add.
     bool equal = false;
-    if (!PyUpb_DescriptorPool_FileEqualsExisting(file, proto, arena, &equal)) {
+    if (!PyUpb_DescriptorPool_FileEqualsExisting(self, file, proto, arena,
+                                                 &equal)) {
       goto done;
     }
     if (equal) {
@@ -1005,12 +1020,21 @@ bool PyUpb_InitDescriptorPool(PyObject* m) {
   state->obj_cache = PyUpb_WeakMap_New();
   if (!state->obj_cache) return false;
 
-  state->descriptor_pool_type = PyUpb_AddClass(m, &PyUpb_DescriptorPool_Spec);
-
-  if (!state->descriptor_pool_type) return false;
+  // Associate DescriptorPool with `m` so DescriptorPool.__new__() can recover
+  // the module via PyType_GetModule(type) without calling PyState_FindModule().
+  // Because PyUpb_DescriptorPool_Spec does not set Py_TPFLAGS_BASETYPE, `type`
+  // is always DescriptorPool itself (never a Python subclass).
+  PyObject* type =
+      PyType_FromModuleAndSpec(m, &PyUpb_DescriptorPool_Spec, NULL);
+  if (!type) return false;
+  if (PyModule_AddObject(m, "DescriptorPool", type) < 0) {
+    Py_DECREF(type);
+    return false;
+  }
+  state->descriptor_pool_type = (PyTypeObject*)type;
 
   state->default_pool = PyUpb_DescriptorPool_DoCreateWithCache(
-      state->descriptor_pool_type, NULL, state->obj_cache);
+      m, state->descriptor_pool_type, NULL, state->obj_cache);
   return state->default_pool &&
          PyModule_AddObject(m, "default_pool", state->default_pool) == 0;
 }

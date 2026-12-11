@@ -35,7 +35,7 @@ typedef struct {
 } PyUpb_ExtensionDict;
 
 PyObject* PyUpb_ExtensionDict_New(PyObject* msg) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
+  PyUpb_ModuleState* state = PyUpb_Message_GetModuleState(msg);
   PyUpb_ExtensionDict* ext_dict =
       (void*)PyType_GenericAlloc(state->extension_dict_type, 0);
   if (!ext_dict) return NULL;
@@ -149,7 +149,8 @@ static int PyUpb_ExtensionDict_AssignSubscript(PyObject* _self, PyObject* key,
   const upb_FieldDef* f = PyUpb_Message_GetExtensionDef(self->msg, key);
   if (!f) return -1;
   if (PyUpb_Message_IsFrozen(self->msg)) {
-    if (!PyUpb_CheckFrozen(true, "Message is immutable.")) {
+    PyUpb_ModuleState* state = PyUpb_Message_GetModuleState(self->msg);
+    if (!PyUpb_CheckFrozen(state, true, "Message is immutable.")) {
       return -1;
     }
   }
@@ -207,7 +208,7 @@ typedef struct {
 
 static PyObject* PyUpb_ExtensionIterator_New(PyObject* _ext_dict) {
   PyUpb_ExtensionDict* ext_dict = (PyUpb_ExtensionDict*)_ext_dict;
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
+  PyUpb_ModuleState* state = PyUpb_Message_GetModuleState(ext_dict->msg);
   PyUpb_ExtensionIterator* iter =
       (void*)PyType_GenericAlloc(state->extension_iterator_type, 0);
   if (!iter) return NULL;

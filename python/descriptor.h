@@ -51,6 +51,9 @@ PyObject* PyUpb_Descriptor_GetOrCreateWrapper(const upb_MessageDef* msg);
 PyObject* PyUpb_ServiceDescriptor_Get(PyObject* pool, const upb_ServiceDef* s);
 PyObject* PyUpb_MethodDescriptor_Get(PyObject* pool, const upb_MethodDef* s);
 
+// Returns true if `obj` is a message Descriptor object.
+bool PyUpb_Descriptor_Check(PyObject* obj);
+
 // Returns the underlying |def| for a given wrapper object. The caller must
 // have already verified that the given Python object is of the expected type.
 const upb_FileDef* PyUpb_FileDescriptor_GetDef(PyObject* file);
