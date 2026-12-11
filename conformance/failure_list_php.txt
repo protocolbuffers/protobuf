@@ -38,9 +38,6 @@ Required.Editions_Proto3.JsonInput.Uint32FieldNotInteger
 Required.Proto3.JsonInput.Uint32FieldNotInteger
 Required.Editions_Proto3.JsonInput.Uint64FieldNotInteger
 Required.Proto3.JsonInput.Uint64FieldNotInteger
-Recommended.*.JsonInput.ListValueDeepNesting200                                                                      # Should have failed to parse, but didn't.
-Recommended.*.JsonInput.StructDeepNesting200                                                                         # Should have failed to parse, but didn't.
-Recommended.*.JsonInput.ValueDeepNesting200                                                                          # Should have failed to parse, but didn't.
 Required.Editions_Proto3.ProtobufInput.ValidDataRepeated.FLOAT.PackedInput.JsonOutput
 Required.Proto3.ProtobufInput.ValidDataRepeated.FLOAT.PackedInput.JsonOutput
 Required.Editions_Proto3.ProtobufInput.ValidDataRepeated.FLOAT.UnpackedInput.JsonOutput
