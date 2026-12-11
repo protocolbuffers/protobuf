@@ -55,7 +55,7 @@ import java.util.Set;
 @SuppressWarnings("unchecked") // entries is known to contain Entry objects.)
 class SmallSortedMap<K extends FieldSet.FieldDescriptorLite<K>> extends AbstractMap<K, Object> {
 
-  static final int DEFAULT_FIELD_MAP_ARRAY_SIZE = 16;
+  static final int DEFAULT_FIELD_MAP_ARRAY_SIZE = 2;
   private static final int MAX_ARRAY_SIZE = Integer.MAX_VALUE - 8;
 
   // Only has Entry elements inside.
@@ -86,8 +86,14 @@ class SmallSortedMap<K extends FieldSet.FieldDescriptorLite<K>> extends Abstract
   }
 
   SmallSortedMap(int initialCapacity) {
+    if (initialCapacity < 0) {
+      throw new IllegalArgumentException("Illegal capacity: " + initialCapacity);
+    }
+    if (initialCapacity > MAX_ARRAY_SIZE) {
+      throw new OutOfMemoryError("Required array size too large");
+    }
     isImmutable = false;
-    entries = new Object[initialCapacity];
+    entries = initialCapacity == 0 ? null : new Object[initialCapacity];
     size = 0;
     isSortedAndDeduped = true;
   }
@@ -101,7 +107,9 @@ class SmallSortedMap<K extends FieldSet.FieldDescriptorLite<K>> extends Abstract
       return;
     }
     ensureSortedAndDeduplicated();
-    if (entries != null) {
+    if (size == 0) {
+      entries = null;
+    } else if (entries != null) {
       for (int i = 0; i < size; i++) {
         Entry entry = (Entry) entries[i];
         if (entry.getKey().isRepeated()) {
@@ -124,7 +132,7 @@ class SmallSortedMap<K extends FieldSet.FieldDescriptorLite<K>> extends Abstract
    */
   public Map.Entry<K, Object> getArrayEntryAt(int index) {
     ensureSortedAndDeduplicated();
-    if (index >= size) {
+    if (index < 0 || index >= size) {
       throw new ArrayIndexOutOfBoundsException(index);
     }
     return (Entry) entries[index];
@@ -173,20 +181,30 @@ class SmallSortedMap<K extends FieldSet.FieldDescriptorLite<K>> extends Abstract
   @Override
   public void putAll(Map<? extends K, ?> map) {
     checkMutable();
+    if (map == this) {
+      return;
+    }
     if (map instanceof SmallSortedMap) {
       // Avoid iterator allocation if map is also a SmallSortedMap.
       SmallSortedMap<? extends K> smallSortedMap = (SmallSortedMap<? extends K>) map;
+      smallSortedMap.ensureSortedAndDeduplicated();
+      int otherSize = smallSortedMap.size;
+      if (otherSize == 0) {
+        return;
+      }
 
-      // Avoid sorting and deduplicating the input map by accessing its internal array directly.
-      ensureCapacity(size + smallSortedMap.size);
-      final int thisMapSize = size;
-      final int limit = size + smallSortedMap.size;
-      for (int i = thisMapSize; i < limit; i++) {
-        final Entry entry = (Entry) smallSortedMap.entries[i - thisMapSize];
+      // Access the sorted, deduplicated internal array directly to avoid iterator allocation.
+      ensureCapacityForAdditional(otherSize);
+      for (int i = 0; i < otherSize; i++) {
+        final Entry entry = (Entry) smallSortedMap.entries[i];
         put(entry.getKey(), entry.getValue());
       }
     } else {
-      ensureCapacity(size + map.size());
+      int otherSize = map.size();
+      if (otherSize == 0) {
+        return;
+      }
+      ensureCapacityForAdditional(otherSize);
       for (Map.Entry<? extends K, ?> entry : map.entrySet()) {
         put((K) entry.getKey(), (Object) entry.getValue());
       }
@@ -199,27 +217,71 @@ class SmallSortedMap<K extends FieldSet.FieldDescriptorLite<K>> extends Abstract
   public Object put(K key, Object value) {
     checkMutable();
     requireNonNull(key);
-
-    // ensureCapacity relies on the original putSorted to work correctly, so defer updating it until
-    // after the call to ensureCapacity().
-    boolean putSorted = isSortedAndDeduped;
-
-    if (size > 0) {
-      int comp = key.compareTo(((Entry) entries[size - 1]).getKey());
-      if (comp < 0) {
-        putSorted = false;
-      } else if (comp == 0) {
-        // Overwrite existing value.
-        ((Entry) entries[size - 1]).setValue(value);
-        // We could choose to return the previous value here, but we don't for consistency with
-        // the code below.
-        return null;
-      }
+    // Hot path, kept small so the JIT can inline put() into callers: append a key greater than the
+    // last key into spare capacity. This leaves the sorted state unchanged, so it skips the
+    // volatile write of isSortedAndDeduped. Everything else is handled out of line by putSlow().
+    Object[] currentEntries = entries;
+    int currentSize = size;
+    if (currentEntries != null
+        && currentSize < currentEntries.length
+        && (currentSize == 0
+            || key.compareTo(((Entry) currentEntries[currentSize - 1]).getKey()) > 0)) {
+      currentEntries[currentSize] = new Entry(key, value);
+      size = currentSize + 1;
+      return null;
     }
-    ensureCapacity(size + 1);
-    entries[size++] = new Entry(key, value);
-    isSortedAndDeduped = putSorted;
+    putSlow(key, value);
     return null; // Note: doesn't return previous value to optimize for insertion speed
+  }
+
+  private void putSlow(K key, Object value) {
+    // Check for in-place overwrite before ensuring capacity; if ensureCapacityForAdditional
+    // triggers lazy deduplication (flipping isSortedAndDeduped from false to true), re-check
+    // against the deduplicated sorted entries so existing keys overwrite in place without reverting
+    // sortedness.
+    boolean wasSorted = isSortedAndDeduped;
+    int comp = overwriteExistingOrCompareLast(key, value, wasSorted);
+    if (comp == 0) {
+      return;
+    }
+    ensureCapacityForAdditional(1);
+    if (!wasSorted && isSortedAndDeduped) {
+      comp = overwriteExistingOrCompareLast(key, value, true);
+      if (comp == 0) {
+        return;
+      }
+      wasSorted = true;
+    }
+    entries[size++] = new Entry(key, value);
+    isSortedAndDeduped = wasSorted && comp > 0;
+  }
+
+  /**
+   * Overwrites an existing entry matching {@code key} when {@code key} equals the last entry or
+   * (while sorted) appears earlier via binary search; otherwise returns {@code key.compareTo(last)}
+   * (or {@code 1} when empty).
+   */
+  private int overwriteExistingOrCompareLast(K key, Object value, boolean isSorted) {
+    if (size == 0) {
+      return 1;
+    }
+    Entry lastEntry = (Entry) entries[size - 1];
+    int comp = key.compareTo(lastEntry.getKey());
+    if (comp == 0) {
+      lastEntry.setValue(value);
+      return 0;
+    }
+    if (comp > 0 || !isSorted || size <= 1) {
+      return comp;
+    }
+    // While sorted, overwrite an existing key in place (e.g. toBuilder().setExtension())
+    // instead of appending a duplicate that forces a later grow, sort, and deduplication.
+    int index = binarySearch(key);
+    if (index >= 0) {
+      ((Entry) entries[index]).setValue(value);
+      return 0;
+    }
+    return comp;
   }
 
   @Override
@@ -254,34 +316,52 @@ class SmallSortedMap<K extends FieldSet.FieldDescriptorLite<K>> extends Abstract
     return oldValue;
   }
 
-  private void ensureCapacity(int minCapacity) {
-    if (entries == null || entries.length == 0) {
+  void ensureCapacityForAdditional(int additionalEntries) {
+    checkMutable();
+    if (additionalEntries <= 0) {
+      return;
+    }
+    if (additionalEntries > MAX_ARRAY_SIZE - size) {
+      ensureSortedAndDeduplicated();
+      if (additionalEntries > MAX_ARRAY_SIZE - size) {
+        throw new OutOfMemoryError("Required array size too large");
+      }
+    }
+    int minCapacity = size + additionalEntries;
+    if (entries == null) {
       entries = new Object[Math.max(DEFAULT_FIELD_MAP_ARRAY_SIZE, minCapacity)];
       return;
     }
-    if (minCapacity > entries.length) {
-      // Catch before growing: if we are out of order, we might be full due to duplicates.
-      // Sorting and deduplicating in-place will collapse duplicates and free up capacity.
-      if (!isSortedAndDeduped) {
-        ensureSortedAndDeduplicated();
-        // If deduplication collapsed the size enough to satisfy minCapacity, return without
-        // growing.
-        if (minCapacity <= entries.length) {
-          return;
-        }
-      }
-
-      int oldCapacity = entries.length;
-      int newCapacity = oldCapacity + (oldCapacity >> 1);
-      if (newCapacity - minCapacity < 0) {
-        newCapacity = minCapacity;
-      }
-      if (newCapacity - MAX_ARRAY_SIZE > 0) {
-        newCapacity = MAX_ARRAY_SIZE;
-      }
-
-      entries = Arrays.copyOf(entries, newCapacity);
+    int oldCapacity = entries.length;
+    if (minCapacity <= oldCapacity) {
+      return;
     }
+    // Catch before growing: if we are out of order, we might be full due to duplicates.
+    // Sorting and deduplicating in-place will collapse duplicates and free up capacity.
+    if (!isSortedAndDeduped) {
+      ensureSortedAndDeduplicated();
+      minCapacity = size + additionalEntries;
+      // Skip resize only if substantial spare headroom (at least floor(capacity / 4), minimum 1
+      // entry) remains after adding additionalEntries, preventing thrashing at size == capacity.
+      if (minCapacity <= oldCapacity - Math.max(1, oldCapacity >>> 2)
+          || (oldCapacity >= MAX_ARRAY_SIZE && minCapacity <= oldCapacity)) {
+        return;
+      }
+    }
+
+    growEntries(oldCapacity, minCapacity);
+  }
+
+  private void growEntries(int oldCapacity, int minCapacity) {
+    // Double small capacities (2 -> 4 -> 8 -> 16) to minimize resizes, then grow by 1.5x.
+    int newCapacity = oldCapacity < 16 ? oldCapacity << 1 : oldCapacity + (oldCapacity >> 1);
+    if (newCapacity < 0 || newCapacity > MAX_ARRAY_SIZE) {
+      newCapacity = MAX_ARRAY_SIZE;
+    }
+    if (newCapacity < minCapacity) {
+      newCapacity = minCapacity;
+    }
+    entries = Arrays.copyOf(entries, newCapacity);
   }
 
   /**
@@ -303,8 +383,7 @@ class SmallSortedMap<K extends FieldSet.FieldDescriptorLite<K>> extends Abstract
       return;
     }
     if (size <= 1) {
-      // No need to sort or deduplicate if the map has 0 or 1 elements.
-      // However, this is effectively unreached, since isSortedAndDeduped is true only for size > 1.
+      isSortedAndDeduped = true;
       return;
     }
 
