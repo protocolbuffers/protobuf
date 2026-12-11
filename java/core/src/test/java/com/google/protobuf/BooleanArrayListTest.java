@@ -108,7 +108,7 @@ public class BooleanArrayListTest {
   @Test
   public void testGetBoolean() {
     assertThat(TERTIARY_LIST.getBoolean(0)).isEqualTo(true);
-    assertThat(TERTIARY_LIST.getBoolean(1)).isEqualTo(false);
+    assertThat(TERTIARY_LIST.getBoolean(1)).isFalse();
     assertThat(TERTIARY_LIST.getBoolean(2)).isEqualTo(true);
 
     try {
