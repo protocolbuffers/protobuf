@@ -4323,6 +4323,46 @@ class OversizeProtosTest(unittest.TestCase):
     self.addCleanup(api_implementation._c_module.SetAllowOversizeProtos, False)
     self.assertGreater(msg.ByteSize(), 0)
 
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Merge depth limit is only enforced in upb.',
+  )
+  def testMergeFromExceedingDefaultDepth(self):
+    def make_chain(depth, value):
+      msg = unittest_pb2.TestRecursiveMessage()
+      sub = msg
+      for _ in range(depth):
+        sub = sub.a
+      sub.i = value
+      return msg
+
+    def leaf_value(msg, depth):
+      sub = msg
+      for _ in range(depth):
+        sub = sub.a
+      return sub.i
+
+    api_implementation._c_module.SetAllowOversizeProtos(False)
+    src_ok = make_chain(100, 42)
+    dst_ok = unittest_pb2.TestRecursiveMessage()
+    dst_ok.MergeFrom(src_ok)
+    self.assertEqual(leaf_value(dst_ok, 100), 42)
+
+    src_deep = make_chain(101, 7)
+    dst_deep = unittest_pb2.TestRecursiveMessage()
+    with self.assertRaises(RecursionError):
+      dst_deep.MergeFrom(src_deep)
+
+    api_implementation._c_module.SetAllowOversizeProtos(True)
+    self.addCleanup(api_implementation._c_module.SetAllowOversizeProtos, False)
+    dst_empty = unittest_pb2.TestRecursiveMessage()
+    dst_empty.MergeFrom(src_deep)
+    self.assertEqual(leaf_value(dst_empty, 101), 7)
+
+    dst_full = make_chain(101, 1)
+    dst_full.MergeFrom(src_deep)
+    self.assertEqual(leaf_value(dst_full, 101), 7)
+
   def testRecursionMap(self):
     depth = 50
     msg = more_messages_pb2.TestRecursiveMapMessage()
