@@ -512,3 +512,10 @@ message Proto2MessageWithMaps {
   map<uint64, uint32> field_map_uint64_uint32_203 = 203;
   map<uint64, uint64> field_map_uint64_uint64_204 = 204;
 }
+
+message Proto2NegativeZeroDefaults {
+  float pos_zero_f = 1 [default = 0.0];
+  float neg_zero_f = 2 [default = -0.0];
+  double pos_zero_d = 3 [default = 0.0];
+  double neg_zero_d = 4 [default = -0.0];
+}

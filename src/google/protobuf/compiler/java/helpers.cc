@@ -12,6 +12,7 @@
 #include "google/protobuf/compiler/java/helpers.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -554,9 +555,11 @@ bool IsDefaultValueJavaDefault(const FieldDescriptor* field) {
     case FieldDescriptor::CPPTYPE_UINT64:
       return field->default_value_uint64() == 0L;
     case FieldDescriptor::CPPTYPE_DOUBLE:
-      return field->default_value_double() == 0.0;
+      return field->default_value_double() == 0.0 &&
+             !std::signbit(field->default_value_double());
     case FieldDescriptor::CPPTYPE_FLOAT:
-      return field->default_value_float() == 0.0;
+      return field->default_value_float() == 0.0f &&
+             !std::signbit(field->default_value_float());
     case FieldDescriptor::CPPTYPE_BOOL:
       return field->default_value_bool() == false;
     case FieldDescriptor::CPPTYPE_ENUM:
