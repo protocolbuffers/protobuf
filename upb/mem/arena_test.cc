@@ -9,6 +9,10 @@
 
 #include <stddef.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -275,7 +279,7 @@ TEST(OverheadTest, SingleMassiveBlockThenLittle) {
     test.Alloc(64);
   }
   if (!UPB_ASAN) {
-#ifdef __ANDROID__
+#if UPB_DEFAULT_MAX_BLOCK_SIZE == 8192
     EXPECT_NEAR(test.WastePct(), 0.075, 0.025);
     EXPECT_NEAR(test.AmortizedAlloc(), 0.09, 0.025);
 #else
@@ -327,7 +331,7 @@ TEST(OverheadTest, SmallBlocksLargerThanInitial_many) {
     test.Alloc(initial_block_size * 2 + 1);
   }
   if (!UPB_ASAN && sizeof(upb_Xsan) == 0) {
-#ifdef __ANDROID__
+#if UPB_DEFAULT_MAX_BLOCK_SIZE == 8192
     EXPECT_NEAR(test.WastePct(), 0.09, 0.025);
     EXPECT_NEAR(test.AmortizedAlloc(), 0.12, 0.025);
 #else
@@ -339,7 +343,7 @@ TEST(OverheadTest, SmallBlocksLargerThanInitial_many) {
     test.Alloc(initial_block_size * 2 + 1);
   }
   if (!UPB_ASAN) {
-#ifdef __ANDROID__
+#if UPB_DEFAULT_MAX_BLOCK_SIZE == 8192
     EXPECT_NEAR(test.WastePct(), 0.05, 0.03);
     EXPECT_NEAR(test.AmortizedAlloc(), 0.08, 0.025);
 #else
@@ -350,6 +354,13 @@ TEST(OverheadTest, SmallBlocksLargerThanInitial_many) {
 }
 
 TEST(OverheadTest, DefaultMaxBlockSize) {
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+  static_assert(UPB_PRIVATE(kUpbDefaultMaxBlockSize) == 8192,
+                "Expected 8 KiB default max block size on mobile");
+#else
+  static_assert(UPB_PRIVATE(kUpbDefaultMaxBlockSize) == 32768,
+                "Expected 32 KiB default max block size on non-mobile");
+#endif
   OverheadTest test;
   // Perform 600 1k allocations (600k total) and ensure that the amount of
   // memory allocated does not exceed 700k.
