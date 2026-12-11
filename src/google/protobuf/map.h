@@ -858,6 +858,12 @@ class KeyMapBase : public UntypedMapBase {
     }
   }
 
+#if defined(ABSL_HAVE_MEMORY_SANITIZER)
+  // Prevent LLVM from speculatively hoisting BucketNumber/bucket loads across
+  // std::optional::has_value() checks in callers, which triggers MSan
+  // use-of-uninitialized-value on std::nullopt payloads.
+  PROTOBUF_NOINLINE
+#endif
   NodeAndBucket FindHelper(typename TS::ViewType k) const {
     AssertLoadFactor();
     auto b = FindBucket(k);
