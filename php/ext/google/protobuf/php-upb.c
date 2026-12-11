@@ -8783,13 +8783,6 @@ upb_alloc upb_alloc_global = {&upb_global_allocfunc, NULL};
 
 // Must be last.
 
-static UPB_ATOMIC(size_t) g_max_block_size = UPB_DEFAULT_MAX_BLOCK_SIZE;
-
-void upb_Arena_SetMaxBlockSize(size_t max) {
-  UPB_ASSERT(max <= UINT32_MAX);
-  upb_Atomic_Store(&g_max_block_size, max, memory_order_relaxed);
-}
-
 typedef struct upb_MemBlock {
   struct upb_MemBlock* next;
   // Size of the actual allocation.
@@ -8797,6 +8790,21 @@ typedef struct upb_MemBlock {
   size_t size;
   // Data follows.
 } upb_MemBlock;
+
+static const size_t kUpb_MemblockReserve =
+    UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
+
+// Maximum payload size of an arena block. The upb_MemBlock header is subtracted
+// up front so the whole allocation fits within the configured max block size.
+static UPB_ATOMIC(size_t) g_max_block_size =
+    UPB_DEFAULT_MAX_BLOCK_SIZE - UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
+
+void upb_Arena_SetMaxBlockSize(size_t max) {
+  // Block sizes are tracked as uint32_t; the payload must be at least 1 byte.
+  size_t payload = UPB_MIN(max, (size_t)UINT32_MAX);
+  payload = payload > kUpb_MemblockReserve ? payload - kUpb_MemblockReserve : 1;
+  upb_Atomic_Store(&g_max_block_size, payload, memory_order_relaxed);
+}
 
 // A special block type that indicates a reference to another arena.
 // When this arena is freed, a ref is released on the referenced arena.
@@ -8879,9 +8887,6 @@ typedef struct {
   upb_ArenaInternal* root;
   uintptr_t tagged_count;
 } upb_ArenaRoot;
-
-static const size_t kUpb_MemblockReserve =
-    UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
 
 static const size_t kUpb_ArenaStateReserve =
     UPB_ALIGN_MALLOC(sizeof(upb_ArenaState));
