@@ -31,6 +31,7 @@
 #include "google/protobuf/io/test_zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
+#include "google/protobuf/port.h"
 #include "google/protobuf/stubs/status_macros.h"
 
 // Must be included last.
@@ -528,6 +529,11 @@ TEST(LexerTest, BadKeys) {
 }
 
 TEST(LexerTest, NestedObject) {
+  // TODO: b/595222554 - Remove once Linux aarch64 GHA jobs run on native ARM
+  // runners.
+  if (internal::SkipSlowTestsOnEmulatedAarch64()) {
+    GTEST_SKIP() << "Test is too slow on emulated Linux aarch64.";
+  }
   absl::string_view json = R"json(
     {
       "t": true,

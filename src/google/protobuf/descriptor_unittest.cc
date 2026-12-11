@@ -1652,6 +1652,11 @@ TEST(PublicImportClosureTest, LazyDependenciesResolveOnDemandAndHandleCycles) {
 }
 
 TEST(PublicImportClosureTest, DeepChainDoesNotOverflowStack) {
+  // TODO: b/595222554 - Remove once Linux aarch64 GHA jobs run on native ARM
+  // runners.
+  if (internal::SkipSlowTestsOnEmulatedAarch64()) {
+    GTEST_SKIP() << "Test is too slow on emulated Linux aarch64.";
+  }
   constexpr int kChainLength = 4000;
   DescriptorPool pool;
   const FileDescriptor* prev = nullptr;
