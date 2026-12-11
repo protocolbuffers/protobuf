@@ -10,9 +10,11 @@
 
 #include "google/protobuf/pyext/repeated_composite_container.h"
 
+#include <cstdint>
 #include <optional>
 #include <utility>
 
+#include "absl/cleanup/cleanup.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/reflection.h"
@@ -388,9 +390,21 @@ static PyObject* ToStr(PyObject* pself) {
 // ---------------------------------------------------------------------
 // sort()
 
+// Writes the order of `child_list` back into the field. `child_list` is a
+// sorted snapshot of the field, taken when `tree` had completed `write_count`
+// write sections.
 static int ReorderAttached(RepeatedCompositeContainer* self,
-                           PyObject* child_list) {
+                           PyObject* child_list, MessageTree* tree,
+                           uint64_t write_count) {
   return self->WithWrite(-1, [&](const WriteAccess& w) -> int {
+    // The snapshot is only valid if nothing was written to the tree since it
+    // was taken (e.g. by the sort key, or by another thread). Otherwise
+    // child_list may hold messages that this field no longer owns.
+    if (self->GetTree() != tree || tree->write_count(w) != write_count) {
+      PyErr_SetString(PyExc_ValueError,
+                      "RepeatedCompositeContainer modified during sort");
+      return -1;
+    }
     Message* message = self->TargetMessage(w);
     const Reflection* reflection = message->GetReflection();
     const FieldDescriptor* descriptor = self->parent_field_descriptor;
@@ -422,7 +436,21 @@ static int SortPythonMessages(RepeatedCompositeContainer* self, PyObject* args,
   if (full_slice == nullptr) {
     return -1;
   }
-  ScopedPyObjectPtr child_list(Subscript(self, full_slice.get()));
+  // Take the snapshot and record the tree's write count in a single read
+  // section. Holding a reference to the tree keeps ReorderAttached()'s pointer
+  // comparison from matching a new tree allocated at the same address.
+  MessageTree* tree = nullptr;
+  uint64_t write_count = 0;
+  ScopedPyObjectPtr child_list(
+      self->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
+        tree = self->GetTree()->Ref();
+        write_count = tree->write_count(r);
+        // Subscript() takes its own (nested) read lock on the same tree.
+        return Subscript(self, full_slice.get());
+      }));
+  absl::Cleanup unref_tree = [&] {
+    if (tree != nullptr) tree->Unref();
+  };
   if (child_list == nullptr) {
     return -1;
   }
@@ -430,7 +458,7 @@ static int SortPythonMessages(RepeatedCompositeContainer* self, PyObject* args,
   if (m == nullptr) return -1;
   if (ScopedPyObjectPtr(PyObject_Call(m.get(), args, kwds)) == nullptr)
     return -1;
-  return ReorderAttached(self, child_list.get());
+  return ReorderAttached(self, child_list.get(), tree, write_count);
 }
 
 static PyObject* Sort(PyObject* pself, PyObject* args, PyObject* kwds) {
