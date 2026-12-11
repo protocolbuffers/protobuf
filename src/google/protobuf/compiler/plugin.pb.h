@@ -146,7 +146,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Version final : publi
 
  public:
   Version() : Version(nullptr) {}
-  ~Version() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~Version() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~Version() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Version* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -370,7 +374,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
 
  public:
   CodeGeneratorResponse_File() : CodeGeneratorResponse_File(nullptr) {}
-  ~CodeGeneratorResponse_File() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~CodeGeneratorResponse_File() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~CodeGeneratorResponse_File() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(CodeGeneratorResponse_File* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -608,7 +616,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
 
  public:
   CodeGeneratorResponse() : CodeGeneratorResponse(nullptr) {}
-  ~CodeGeneratorResponse() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~CodeGeneratorResponse() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~CodeGeneratorResponse() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(CodeGeneratorResponse* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -870,7 +882,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorRequest 
 
  public:
   CodeGeneratorRequest() : CodeGeneratorRequest(nullptr) {}
-  ~CodeGeneratorRequest() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~CodeGeneratorRequest() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~CodeGeneratorRequest() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(CodeGeneratorRequest* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {

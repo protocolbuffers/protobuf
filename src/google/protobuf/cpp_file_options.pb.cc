@@ -238,10 +238,12 @@ PROTOBUF_NDEBUG_INLINE CppFileOptions::Impl_::Impl_(
 inline void CppFileOptions::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 CppFileOptions::~CppFileOptions() {
   // @@protoc_insertion_point(destructor:pb.file.CppFileOptions)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void CppFileOptions::SharedDtor(
     MessageLite& self) {
   CppFileOptions& this_ = static_cast<CppFileOptions&>(self);

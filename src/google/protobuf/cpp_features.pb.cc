@@ -281,10 +281,12 @@ inline void CppFeatures::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, string_type_) +
                sizeof(Impl_::repeated_type_));
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 CppFeatures::~CppFeatures() {
   // @@protoc_insertion_point(destructor:pb.CppFeatures)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void CppFeatures::SharedDtor(
     MessageLite& self) {
   CppFeatures& this_ = static_cast<CppFeatures&>(self);

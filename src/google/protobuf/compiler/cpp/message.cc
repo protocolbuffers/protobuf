@@ -1742,7 +1742,11 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
              if (HasSimpleBaseClass(descriptor_, options_)) return;
 
              p->Emit(R"cc(
-               ~$Msg$() PROTOBUF_FINAL;
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+               PROTOBUF_ALWAYS_INLINE ~$Msg$() { SharedDtor(*this); }
+#else   // PROTOBUF_CUSTOM_VTABLE
+               ~$Msg$() final;
+#endif  // PROTOBUF_CUSTOM_VTABLE
              )cc");
            }},
           {"decl_annotate", [&] { GenerateAnnotationDecl(p); }},
@@ -3168,10 +3172,12 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
   } else {
     p->Emit(
         R"cc(
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
           $Msg$::~$Msg$() {
             // @@protoc_insertion_point(destructor:$full_name$)
             SharedDtor(*this);
           }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
         )cc");
   }
 

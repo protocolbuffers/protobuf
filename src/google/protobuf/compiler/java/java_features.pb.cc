@@ -435,10 +435,12 @@ inline void JavaFeatures::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, utf8_validation_) +
                sizeof(Impl_::nest_in_file_class_));
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 JavaFeatures::~JavaFeatures() {
   // @@protoc_insertion_point(destructor:pb.JavaFeatures)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void JavaFeatures::SharedDtor(
     MessageLite& self) {
   JavaFeatures& this_ = static_cast<JavaFeatures&>(self);

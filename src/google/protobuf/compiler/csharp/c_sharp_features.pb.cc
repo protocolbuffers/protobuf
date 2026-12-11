@@ -222,10 +222,12 @@ inline void CSharpFeatures::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.nullable_reference_types_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 CSharpFeatures::~CSharpFeatures() {
   // @@protoc_insertion_point(destructor:pb.CSharpFeatures)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void CSharpFeatures::SharedDtor(
     MessageLite& self) {
   CSharpFeatures& this_ = static_cast<CSharpFeatures&>(self);
