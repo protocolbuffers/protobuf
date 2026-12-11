@@ -102,7 +102,8 @@ class UnsetFieldsMetadataMessageDifferencerTestUtil;
 //
 // Unlike the Binary and ProtoJSON formats, Text Format is not designed to be
 // used as a wire format; instead it is intended for human-in-the-loop
-// configuration use-cases.
+// configuration use-cases. It does not enforce a depth limit on parse time by
+// default.
 //
 // Systems processing untrusted inputs should strongly prefer to use
 // Binary format instead. If a textual format of untrusted inputs is required,
@@ -812,8 +813,14 @@ class PROTOBUF_EXPORT TextFormat {
 
     void AllowFieldNumber(bool allow) { allow_field_number_ = allow; }
 
-    // Sets maximum recursion depth which parser can use. Defaults to 100
-    // (matching binary wire format and ProtoJSON).
+    // Sets maximum recursion depth which parser can use.
+    //
+    // Note: The default recursion limit is unlimited. Because
+    // Text Format is typically used on trusted inputs, and to maintain
+    // backwards compatibility, no depth limit is enforced by default.
+    // For better consistency with what messages will successfully round trip
+    // through binary wire format, or for the discouraged case of processing
+    // untrusted Text Format inputs, setting a limit of 100 is recommended.
     void SetRecursionLimit(int limit) { recursion_limit_ = limit; }
 
     // Metadata representing all the fields that were explicitly unset in
