@@ -30,9 +30,6 @@
 #error "port_def.inc included multiple times"
 #endif
 #define PROTOBUF_PORT_
-
-#include <cstdint>
-
 #include "absl/base/attributes.h"
 #include "absl/base/config.h"
 #include "absl/base/macros.h"
