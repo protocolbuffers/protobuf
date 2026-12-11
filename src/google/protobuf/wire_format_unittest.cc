@@ -365,6 +365,54 @@ TEST(WireFormatTest, ParseMessageSetItemInvalidInputAllocatesHuge) {
       WireFormat::ParseAndMergeMessageSetItem(&coded_input, &message_set));
 }
 
+TEST(WireFormatTest, ComputeUnknownMessageSetItemsSizeTwoGiB) {
+  if (sizeof(size_t) < 8 || !RunLargeMemoryTests() || HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  proto2_wireformat_unittest::TestMessageSet message_set;
+  constexpr int kTypeId = 12345;
+  constexpr size_t kTwoGiB = size_t{1} << 31;
+  message_set.mutable_unknown_fields()->AddLengthDelimited(
+      kTypeId, std::string(kTwoGiB, 'x'));
+
+  const size_t type_id_size = io::CodedOutputStream::VarintSize32(kTypeId);
+  // Unsigned 32-bit varint length prefix for 2 GiB is 5 bytes.
+  constexpr size_t kLengthPrefixSize = 5;
+  const size_t expected_unknown_size = WireFormatLite::kMessageSetItemTagsSize +
+                                       type_id_size + kLengthPrefixSize +
+                                       kTwoGiB;
+  EXPECT_EQ(WireFormat::ComputeUnknownMessageSetItemsSize(
+                message_set.unknown_fields()),
+            expected_unknown_size);
+  EXPECT_EQ(message_set.ByteSizeLong(), expected_unknown_size);
+  EXPECT_EQ(WireFormat::ByteSize(message_set), expected_unknown_size);
+}
+
+TEST(WireFormatTest, UnknownMessageSetItemTwoGiBDoesNotCancelExtension) {
+  if (sizeof(size_t) < 8 || !RunLargeMemoryTests() || HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  // Verify that a 2 GiB unknown MessageSet item cannot cancel a >=2 GiB
+  // MessageSet extension to wrap ByteSizeLong() <= INT_MAX.
+  proto2_wireformat_unittest::TestMessageSet message_set;
+  constexpr int kTypeId = 12345;
+  constexpr size_t kTwoGiB = size_t{1} << 31;
+  message_set.mutable_unknown_fields()->AddLengthDelimited(
+      kTypeId, std::string(kTwoGiB, 'x'));
+  message_set
+      .MutableExtension(
+          proto2_unittest::TestMessageSetExtension2::message_set_extension)
+      ->set_str(std::string(kTwoGiB, 'y'));
+
+  constexpr uint64_t kFourGiB = uint64_t{1} << 32;
+  EXPECT_GT(static_cast<uint64_t>(WireFormat::ByteSize(message_set)), kFourGiB);
+  ASSERT_GT(static_cast<uint64_t>(message_set.ByteSizeLong()), kFourGiB);
+  std::string out;
+  EXPECT_FALSE(message_set.SerializeToString(&out));
+}
+
 // ZeroCopyOutputStream that discards output into a small scratch buffer until
 // Capture() is called, allowing >2 GiB / >4 GiB offsets to be reached cheaply.
 class TailCapturingOutputStream final : public io::ZeroCopyOutputStream {
