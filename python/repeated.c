@@ -1080,7 +1080,9 @@ static PyObject* PyUpb_RepeatedContainer_Sort(PyObject* pself, PyObject* args,
   return ret;
 }
 
-static PyObject* PyUpb_RepeatedContainer_Reverse(PyObject* _self) {
+static PyObject* PyUpb_RepeatedContainer_Reverse(PyObject* _self,
+                                                 PyObject* arg) {
+  UPB_UNUSED(arg);
   upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
   if (!arr) return NULL;
   size_t n = upb_Array_Size(arr);
@@ -1095,7 +1097,8 @@ static PyObject* PyUpb_RepeatedContainer_Reverse(PyObject* _self) {
   Py_RETURN_NONE;
 }
 
-static PyObject* PyUpb_RepeatedContainer_Clear(PyObject* _self) {
+static PyObject* PyUpb_RepeatedContainer_Clear(PyObject* _self, PyObject* arg) {
+  UPB_UNUSED(arg);
   Py_ssize_t size = PyUpb_RepeatedContainer_Length(_self);
   // TODO: b/517235198 - Reify even for empty sequences.
   if (size == 0) Py_RETURN_NONE;
@@ -1262,9 +1265,9 @@ static PyMethodDef PyUpb_RepeatedCompositeContainer_Methods[] = {
      "Removes an object from the repeated container."},
     {"sort", (PyCFunction)PyUpb_RepeatedContainer_Sort,
      METH_VARARGS | METH_KEYWORDS, "Sorts the repeated container."},
-    {"reverse", (PyCFunction)PyUpb_RepeatedContainer_Reverse, METH_NOARGS,
+    {"reverse", PyUpb_RepeatedContainer_Reverse, METH_NOARGS,
      "Reverses elements order of the repeated container."},
-    {"clear", (PyCFunction)PyUpb_RepeatedContainer_Clear, METH_NOARGS,
+    {"clear", PyUpb_RepeatedContainer_Clear, METH_NOARGS,
      "Clears repeated container."},
     {"MergeFrom", PyUpb_RepeatedContainer_MergeFrom, METH_O,
      "Adds objects to the repeated container."},
@@ -1549,9 +1552,9 @@ static PyMethodDef PyUpb_RepeatedScalarContainer_Methods[] = {
      "Removes an object from the repeated container."},
     {"sort", (PyCFunction)PyUpb_RepeatedContainer_Sort,
      METH_VARARGS | METH_KEYWORDS, "Sorts the repeated container."},
-    {"reverse", (PyCFunction)PyUpb_RepeatedContainer_Reverse, METH_NOARGS,
+    {"reverse", PyUpb_RepeatedContainer_Reverse, METH_NOARGS,
      "Reverses elements order of the repeated container."},
-    {"clear", (PyCFunction)PyUpb_RepeatedContainer_Clear, METH_NOARGS,
+    {"clear", PyUpb_RepeatedContainer_Clear, METH_NOARGS,
      "Clears repeated container."},
     {"MergeFrom", PyUpb_RepeatedContainer_MergeFrom, METH_O,
      "Merges a repeated container into the current container."},

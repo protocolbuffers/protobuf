@@ -223,7 +223,7 @@ typedef struct PyUpb_Message {
 } PyUpb_Message;
 
 static PyObject* PyUpb_Message_GetAttr(PyObject* _self, PyObject* attr);
-static PyObject* PyUpb_Message_Clear(PyUpb_Message* self);
+static PyObject* PyUpb_Message_Clear(PyUpb_Message* self, PyObject* arg);
 
 static PyObject* PyUpb_Message_AsPyObj(PyUpb_Message* msg) {
   return &msg->ob_base;
@@ -449,7 +449,7 @@ static bool PyUpb_Message_InitWKTOrMerge(const upb_MessageDef* msgdef,
       if (PyDict_Contains(value, fields_str)) {
         // Fall back to init as normal message field.
         PyErr_Clear();
-        PyObject* tmp = PyUpb_Message_Clear((PyUpb_Message*)msg);
+        PyObject* tmp = PyUpb_Message_Clear((PyUpb_Message*)msg, NULL);
         if (!tmp) return false;
         Py_DECREF(tmp);
         ok = PyUpb_Message_InitAttributes(msg, NULL, value) >= 0;
@@ -533,7 +533,7 @@ err:
   return ok;
 }
 
-static PyObject* PyUpb_Message_Clear(PyUpb_Message* self);
+static PyObject* PyUpb_Message_Clear(PyUpb_Message* self, PyObject* arg);
 
 static bool PyUpb_Message_InitMessageAttribute(PyObject* _self, PyObject* name,
                                                const upb_FieldDef* field,
@@ -1723,7 +1723,7 @@ static PyObject* PyUpb_Message_CopyFrom(PyObject* _self, PyObject* arg) {
       return NULL;
     }
   } else {
-    PyObject* tmp = PyUpb_Message_Clear(self);
+    PyObject* tmp = PyUpb_Message_Clear(self, NULL);
     if (!tmp) return NULL;
     Py_DECREF(tmp);
   }
@@ -1827,7 +1827,7 @@ PyObject* PyUpb_Message_MergeFromString(PyObject* _self, PyObject* arg) {
 }
 
 static PyObject* PyUpb_Message_ParseFromString(PyObject* self, PyObject* arg) {
-  PyObject* tmp = PyUpb_Message_Clear((PyUpb_Message*)self);
+  PyObject* tmp = PyUpb_Message_Clear((PyUpb_Message*)self, NULL);
   if (!tmp) return NULL;
   Py_DECREF(tmp);
   return PyUpb_Message_MergeFromString(self, arg);
@@ -1849,7 +1849,8 @@ static PyObject* PyUpb_Message_ByteSize(PyObject* self, PyObject* args) {
   return PyLong_FromSize_t(size);
 }
 
-static PyObject* PyUpb_Message_Clear(PyUpb_Message* self) {
+static PyObject* PyUpb_Message_Clear(PyUpb_Message* self, PyObject* arg) {
+  (void)arg;
   if (!PyUpb_Message_AssureWritable(self)) return NULL;
   const upb_MessageDef* msgdef = _PyUpb_Message_GetMsgdef(self);
   PyUpb_WeakMap* subobj_map = PyUpb_LazyPtr_RawGet(&self->unset_subobj_map);
