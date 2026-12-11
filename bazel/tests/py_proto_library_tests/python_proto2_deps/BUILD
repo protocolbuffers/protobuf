@@ -32,6 +32,7 @@ py_binary(
     name = "proto2_deps_bin",
     srcs = ["proto2_deps_bin.py"],
     tags = PREVENT_IMPLICIT_BUILDING_TAGS,
+    type_checking = False,
     deps = [":file_proto_py_pb2"],
 )
 
