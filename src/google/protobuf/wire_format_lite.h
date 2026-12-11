@@ -565,7 +565,20 @@ class PROTOBUF_EXPORT WireFormatLite {
       int field_number, const MessageLite& value, int cached_size,
       uint8_t* target, io::EpsCopyOutputStream* stream);
 
-  // Like above, but de-virtualize the call to SerializeWithCachedSizes().
+  // Like InternalWriteGroup/InternalWriteMessage, but call the concrete type's
+  // _InternalSerialize() directly instead of dispatching through MessageLite.
+  template <typename MessageType>
+  [[nodiscard]] PROTOBUF_NDEBUG_INLINE static uint8_t* InternalWriteGroupDirect(
+      int field_number, const MessageType& value, uint8_t* target,
+      io::EpsCopyOutputStream* stream);
+  template <typename MessageType>
+  [[nodiscard]] PROTOBUF_NDEBUG_INLINE static uint8_t*
+  InternalWriteMessageDirect(int field_number, const MessageType& value,
+                             int cached_size, uint8_t* target,
+                             io::EpsCopyOutputStream* stream);
+
+  // Like InternalWriteGroup/InternalWriteMessage, but write directly to an
+  // array and devirtualize the call to SerializeWithCachedSizesToArray().
   template <typename MessageType>
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD PROTOBUF_NDEBUG_INLINE static uint8_t*
   InternalWriteGroupNoVirtualToArray(int field_number, const MessageType& value,
@@ -1511,6 +1524,36 @@ inline uint8_t* WireFormatLite::WriteBytesToArray(int field_number,
   return io::CodedOutputStream::WriteStringWithSizeToArray(value, target);
 }
 
+
+template <typename MessageType>
+inline uint8_t* WireFormatLite::InternalWriteGroupDirect(
+    int field_number, const MessageType& value, uint8_t* target,
+    io::EpsCopyOutputStream* stream) {
+  static_assert(is_concrete_proto_message_v<MessageType>,
+                "Must be called with a concrete generated message type.");
+  if (ABSL_PREDICT_FALSE(!stream->HasSpace(target))) {
+    return InternalWriteGroup(field_number, value, target, stream);
+  }
+  target = WriteTagToArray(field_number, WIRETYPE_START_GROUP, target);
+  target = value._InternalSerialize(target, stream);
+  target = stream->EnsureSpace(target);
+  return WriteTagToArray(field_number, WIRETYPE_END_GROUP, target);
+}
+template <typename MessageType>
+inline uint8_t* WireFormatLite::InternalWriteMessageDirect(
+    int field_number, const MessageType& value, int cached_size,
+    uint8_t* target, io::EpsCopyOutputStream* stream) {
+  static_assert(is_concrete_proto_message_v<MessageType>,
+                "Must be called with a concrete generated message type.");
+  if (ABSL_PREDICT_FALSE(!stream->HasSpace(target))) {
+    return InternalWriteMessage(field_number, value, cached_size, target,
+                                stream);
+  }
+  target = WriteTagToArray(field_number, WIRETYPE_LENGTH_DELIMITED, target);
+  target = io::CodedOutputStream::WriteVarint32ToArray(
+      static_cast<uint32_t>(cached_size), target);
+  return value._InternalSerialize(target, stream);
+}
 
 // See comment on ReadGroupNoVirtual to understand the need for this template
 // parameter name.

@@ -41,6 +41,13 @@ std::vector<Sub> Vars(const FieldDescriptor* field, const Options& opts,
                       bool is_weak, bool use_base_class) {
   bool split = ShouldSplit(field, opts);
   bool is_foreign = IsCrossFileMessage(field);
+  // !is_weak && !use_base_class ensure a concrete child type;
+  // HasGeneratedMethods skips reflection-only CODE_SIZE children; !split skips
+  // split fields (cold under PDProto, or forced split).
+  bool direct_serialize =
+      !is_weak && !use_base_class && !split &&
+      HasGeneratedMethods(field->message_type()->file(), opts) &&
+      IsSerializeHot(field, opts);
   std::string field_name = FieldMemberName(field, split);
   std::string qualified_type = FieldMessageTypeName(field, opts);
 
@@ -51,6 +58,11 @@ std::vector<Sub> Vars(const FieldDescriptor* field, const Options& opts,
   return {
       {"Submsg", qualified_type},
       {"MemberType", use_base_class ? base : qualified_type},
+      {"MethodSuffix", absl::StrCat(DeclaredTypeMethodName(field->type()),
+                                    direct_serialize ? "Direct" : "")},
+      Sub("group_ensure_space",
+          direct_serialize ? "" : "target = stream->EnsureSpace(target);")
+          .WithSuffix(";"),
       {"kDefaultRef",
        absl::Substitute(
            "*::google::protobuf::internal::MessageGlobalsBase::ToDefaultInstance<$0>(&$"
@@ -389,14 +401,14 @@ void SingularMessage::GenerateSerializeWithCachedSizesToArray(
     p->Emit(R"cc(
       {
         auto* sub = this_.$field_$;
-        target = $pbi$::WireFormatLite::InternalWrite$DeclaredType$(
+        target = $pbi$::WireFormatLite::InternalWrite$MethodSuffix$(
             $number$, *sub, sub->GetCachedSize(), target, stream);
       }
     )cc");
   } else {
     p->Emit(R"cc(
-      target = stream->EnsureSpace(target);
-      target = $pbi$::WireFormatLite::InternalWrite$DeclaredType$(
+      $group_ensure_space$;
+      target = $pbi$::WireFormatLite::InternalWrite$MethodSuffix$(
           $number$, *this_.$field_$, target, stream);
     )cc");
   }
@@ -946,14 +958,14 @@ void RepeatedMessage::GenerateSerializeWithCachedSizesToArray(
           if (field_->type() == FieldDescriptor::TYPE_MESSAGE) {
             p->Emit(
                 R"cc(
-                  target = $pbi$::WireFormatLite::InternalWrite$DeclaredType$(
+                  target = $pbi$::WireFormatLite::InternalWrite$MethodSuffix$(
                       $number$, sub, sub.GetCachedSize(), target, stream);
                 )cc");
           } else {
             p->Emit(
                 R"cc(
-                  target = stream->EnsureSpace(target);
-                  target = $pbi$::WireFormatLite::InternalWrite$DeclaredType$(
+                  $group_ensure_space$;
+                  target = $pbi$::WireFormatLite::InternalWrite$MethodSuffix$(
                       $number$, sub, target, stream);
                 )cc");
           }

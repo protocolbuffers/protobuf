@@ -390,6 +390,10 @@ PROTOC_EXPORT bool IsRarelyPresent(const FieldDescriptor* field,
 // Returns true if `field` is likely to be present based on PDProto profile.
 bool IsLikelyPresent(const FieldDescriptor* field, const Options& options);
 
+// Returns true if `field` is present frequently enough during serialization
+// (based on PDProto profile) to justify concrete-type serialization.
+bool IsSerializeHot(const FieldDescriptor* field, const Options& options);
+
 enum class PresenceType {
   kSerialize,
   kParse,

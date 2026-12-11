@@ -34,6 +34,7 @@
 #include "google/protobuf/port.h"
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/test_protos/lazy_field_test.pb.h"
+#include "google/protobuf/testing/protobuf_test.h"
 #include "google/protobuf/text_format.h"
 #include "google/protobuf/unittest.pb.h"
 #include "google/protobuf/unittest_import.pb.h"
@@ -292,6 +293,53 @@ TEST(WireFormatLiteTest, ReadPackedPrimitiveInvalidInputAllocatesHuge) {
   EXPECT_LT(values.Capacity(), 1000);
 
   coded_input.PopLimit(limit);
+}
+
+PB_TEST(WireFormatLiteDirectTest, InternalWriteMessageAndGroup) {
+  // Test both full-buffer (HasSpace fast path) and block_size=1 (fallback).
+  const int block_size =
+      PB_TEST_CHOOSE_VALUE((-1, 1), {"full_buffer", "one_byte"});
+
+  proto2_unittest::TestAllTypes::NestedMessage nested;
+  nested.set_bb(42);
+  (void)nested.ByteSizeLong();
+  proto2_unittest::TestAllTypes::OptionalGroup group;
+  group.set_a(777);
+  (void)group.ByteSizeLong();
+  proto2_unittest::TestEmptyMessage empty;
+  (void)empty.ByteSizeLong();
+
+  auto serialize = [&](bool direct) {
+    char buf[128] = {};
+    io::ArrayOutputStream array_out(buf, sizeof(buf), block_size);
+    {
+      io::CodedOutputStream out(&array_out);
+      if (direct) {
+        out.SetCur(WireFormatLite::InternalWriteMessageDirect(
+            18, nested, nested.GetCachedSize(), out.Cur(), out.EpsCopy()));
+        out.SetCur(WireFormatLite::InternalWriteGroupDirect(
+            16, group, out.Cur(), out.EpsCopy()));
+        out.SetCur(WireFormatLite::InternalWriteMessageDirect(
+            99, empty, empty.GetCachedSize(), out.Cur(), out.EpsCopy()));
+      } else {
+        out.SetCur(WireFormatLite::InternalWriteMessage(
+            18, nested, nested.GetCachedSize(), out.Cur(), out.EpsCopy()));
+        out.SetCur(WireFormatLite::InternalWriteGroup(16, group, out.Cur(),
+                                                      out.EpsCopy()));
+        out.SetCur(WireFormatLite::InternalWriteMessage(
+            99, empty, empty.GetCachedSize(), out.Cur(), out.EpsCopy()));
+      }
+    }
+    return std::string(buf, static_cast<size_t>(array_out.ByteCount()));
+  };
+
+  const std::string bytes = serialize(/*direct=*/true);
+  EXPECT_FALSE(bytes.empty());
+  EXPECT_EQ(bytes, serialize(/*direct=*/false));
+  proto2_unittest::TestAllTypes parsed;
+  ASSERT_TRUE(parsed.ParseFromString(bytes));
+  EXPECT_EQ(parsed.optional_nested_message().bb(), 42);
+  EXPECT_EQ(parsed.optionalgroup().a(), 777);
 }
 
 TEST(WireFormatTest, ParseMessageSetItemInvalidInputAllocatesHuge) {

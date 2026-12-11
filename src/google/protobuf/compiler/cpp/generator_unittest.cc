@@ -24,6 +24,7 @@ namespace compiler {
 namespace cpp {
 namespace {
 
+
 class CppGeneratorTest : public CommandLineInterfaceTester {
  protected:
   CppGeneratorTest() {

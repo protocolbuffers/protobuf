@@ -1042,6 +1042,10 @@ bool IsLikelyPresent(const FieldDescriptor* field, const Options& options) {
   return false;
 }
 
+bool IsSerializeHot(const FieldDescriptor* field, const Options& options) {
+  return false;
+}
+
 std::optional<float> GetPresenceProbability(const FieldDescriptor* field,
                                             const Options& options) {
   return std::nullopt;
