@@ -425,6 +425,42 @@ TEST_F(ArenaTest, InitialBlockTooSmall) {
   }
 }
 
+TEST_F(ArenaTest, InitialBlockConstructorEdgeCases) {
+  {
+    Arena arena(nullptr, 1024);
+    EXPECT_EQ(arena.SpaceAllocated(), 0);
+    EXPECT_EQ(arena.Reset(), 0);
+    EXPECT_NE(Arena::CreateArray<char>(&arena, 16), nullptr);
+  }
+
+  for (size_t size = 0; size <= internal::SerialArena::kBlockHeaderSize + 16;
+       ++size) {
+    alignas(8) char arena_block[internal::SerialArena::kBlockHeaderSize + 16];
+    Arena arena(arena_block, size);
+    uintptr_t arena_start = reinterpret_cast<uintptr_t>(arena_block);
+    uintptr_t arena_end = arena_start + sizeof(arena_block);
+
+    if (size <= internal::SerialArena::kBlockHeaderSize) {
+      EXPECT_EQ(arena.SpaceAllocated(), 0);
+      EXPECT_EQ(arena.Reset(), 0);
+    } else {
+      EXPECT_EQ(arena.SpaceAllocated(), size);
+      EXPECT_EQ(arena.Reset(), size);
+      if (size >= internal::SerialArena::kBlockHeaderSize + 8) {
+        char* small = Arena::CreateArray<char>(&arena, 8);
+        uintptr_t small_addr = reinterpret_cast<uintptr_t>(small);
+        EXPECT_GE(small_addr, arena_start);
+        EXPECT_LT(small_addr, arena_start + size);
+      }
+    }
+
+    char* p = Arena::CreateArray<char>(&arena, 96);
+    uintptr_t allocation = reinterpret_cast<uintptr_t>(p);
+    EXPECT_FALSE(allocation >= arena_start && allocation < arena_end);
+    memset(p, '\0', 96);
+  }
+}
+
 TEST(TaggedAllocationPolicyPtr, PreservesTagsWhenPolicyChanges) {
   alignas(8) unsigned char storage[2 * sizeof(internal::AllocationPolicy)];
   auto* first = reinterpret_cast<internal::AllocationPolicy*>(storage);

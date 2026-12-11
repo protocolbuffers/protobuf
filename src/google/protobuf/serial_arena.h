@@ -368,8 +368,10 @@ class PROTOBUF_EXPORT SerialArena {
   // Constructor is private as only New() should be used.
   inline SerialArena(ArenaBlock* b, ThreadSafeArena& parent);
 
+  // Constructor for the first SerialArena. `policy` is null to use the default
+  // allocation policy.
   inline SerialArena(FirstSerialArena, SizedPtr mem,
-                     const AllocationPolicy& policy, ThreadSafeArena& parent);
+                     const AllocationPolicy* policy, ThreadSafeArena& parent);
 
   AllocationResult MaybeAllocateString();
   AllocationResult AllocateFromStringBlockFallback();
