@@ -5931,6 +5931,161 @@ extend .google.protobuf.FileOptions {
       descriptor->DebugString());
 }
 
+TEST(CustomOptions, SelfReferentialOptions) {
+  const Descriptor* msg = proto2_unittest::SelfRefMessage::descriptor();
+  const FileDescriptor* file = msg->file();
+
+  // File option.
+  EXPECT_EQ(file->options().GetExtension(proto2_unittest::self_file_option).x(),
+            1);
+
+  // Direct scalar self-reference.
+  const FieldDescriptor* self_ref_option =
+      file->FindExtensionByName("self_ref_option");
+  ASSERT_NE(self_ref_option, nullptr);
+  EXPECT_EQ(
+      self_ref_option->options().GetExtension(proto2_unittest::self_ref_option),
+      99999);
+
+  // Mutually recursive scalar FieldOptions.
+  const FieldDescriptor* mutual_a =
+      file->FindExtensionByName("mutual_option_a");
+  ASSERT_NE(mutual_a, nullptr);
+  EXPECT_EQ(mutual_a->options().GetExtension(proto2_unittest::mutual_option_b),
+            10);
+
+  const FieldDescriptor* mutual_b =
+      file->FindExtensionByName("mutual_option_b");
+  ASSERT_NE(mutual_b, nullptr);
+  EXPECT_EQ(mutual_b->options().GetExtension(proto2_unittest::mutual_option_a),
+            20);
+
+  // Message-typed self-referential FieldOptions (aggregate and sub-field).
+  const FieldDescriptor* self_msg_option =
+      file->FindExtensionByName("self_msg_option");
+  ASSERT_NE(self_msg_option, nullptr);
+  EXPECT_EQ(self_msg_option->options()
+                .GetExtension(proto2_unittest::self_msg_option)
+                .x(),
+            123);
+  EXPECT_EQ(self_msg_option->options()
+                .GetExtension(proto2_unittest::self_msg_option)
+                .GetExtension(proto2_unittest::ext_x),
+            456);
+
+  const FieldDescriptor* self_msg_sub =
+      file->FindExtensionByName("self_msg_sub");
+  ASSERT_NE(self_msg_sub, nullptr);
+  EXPECT_EQ(
+      self_msg_sub->options().GetExtension(proto2_unittest::self_msg_sub).x(),
+      77);
+
+  // Parent-wrapped self-referential FieldOptions (aggregate and sub-field).
+  const FieldDescriptor* self_parent_field_option =
+      file->FindExtensionByName("self_parent_field_option");
+  ASSERT_NE(self_parent_field_option, nullptr);
+  EXPECT_EQ(self_parent_field_option->options()
+                .GetExtension(proto2_unittest::self_parent_field_option)
+                .self_ref_message()
+                .x(),
+            27);
+  EXPECT_EQ(self_parent_field_option->options()
+                .GetExtension(proto2_unittest::self_parent_field_option)
+                .self_ref_message()
+                .GetExtension(proto2_unittest::ext_x),
+            28);
+
+  const FieldDescriptor* self_parent_field_sub =
+      file->FindExtensionByName("self_parent_field_sub");
+  ASSERT_NE(self_parent_field_sub, nullptr);
+  EXPECT_EQ(self_parent_field_sub->options()
+                .GetExtension(proto2_unittest::self_parent_field_sub)
+                .self_ref_message()
+                .x(),
+            29);
+
+  // Extension of SelfRefMessage referencing itself in its own FieldOptions.
+  const FieldDescriptor* ext_x = file->FindExtensionByName("ext_x");
+  ASSERT_NE(ext_x, nullptr);
+  EXPECT_EQ(ext_x->options()
+                .GetExtension(proto2_unittest::self_msg_option)
+                .GetExtension(proto2_unittest::ext_x),
+            99);
+
+  // Message, field, oneof, and extension-range options.
+  EXPECT_EQ(
+      msg->options().GetExtension(proto2_unittest::self_message_option).x(), 7);
+  EXPECT_EQ(msg->options()
+                .GetExtension(proto2_unittest::self_parent_message_option)
+                .self_ref_message()
+                .x(),
+            17);
+  EXPECT_EQ(msg->options()
+                .GetExtension(proto2_unittest::self_parent_message_option)
+                .self_ref_message()
+                .GetExtension(proto2_unittest::ext_x),
+            18);
+
+  const FieldDescriptor* x_field = msg->FindFieldByName("x");
+  ASSERT_NE(x_field, nullptr);
+  EXPECT_EQ(
+      x_field->options().GetExtension(proto2_unittest::self_msg_option).x(),
+      42);
+  EXPECT_EQ(x_field->options()
+                .GetExtension(proto2_unittest::self_msg_option)
+                .GetExtension(proto2_unittest::ext_x),
+            55);
+
+  const OneofDescriptor* my_oneof = msg->FindOneofByName("my_oneof");
+  ASSERT_NE(my_oneof, nullptr);
+  EXPECT_EQ(
+      my_oneof->options().GetExtension(proto2_unittest::self_oneof_option).y(),
+      11);
+
+  ASSERT_EQ(msg->extension_range_count(), 1);
+  EXPECT_EQ(msg->extension_range(0)
+                ->options()
+                .GetExtension(proto2_unittest::self_ext_range_option)
+                .GetExtension(proto2_unittest::ext_x),
+            88);
+
+  // Enum and enum-value options.
+  const EnumDescriptor* enm = proto2_unittest::SelfRefEnum_descriptor();
+  ASSERT_NE(enm, nullptr);
+  EXPECT_EQ(enm->options().GetExtension(proto2_unittest::self_enum_option),
+            proto2_unittest::SELF_REF_SECOND);
+  EXPECT_EQ(enm->options()
+                .GetExtension(proto2_unittest::self_parent_enum_option)
+                .self_ref_enum(),
+            proto2_unittest::SELF_REF_SECOND);
+
+  const EnumValueDescriptor* first =
+      enm->FindValueByName("SELF_REF_UNSPECIFIED");
+  ASSERT_NE(first, nullptr);
+  EXPECT_EQ(
+      first->options().GetExtension(proto2_unittest::self_enum_val_option),
+      proto2_unittest::SELF_REF_UNSPECIFIED);
+
+  const EnumValueDescriptor* second = enm->FindValueByName("SELF_REF_SECOND");
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(
+      second->options().GetExtension(proto2_unittest::self_enum_val_option),
+      proto2_unittest::SELF_REF_UNSPECIFIED);
+
+  // Service and method options.
+  const ServiceDescriptor* service = file->FindServiceByName("SelfRefService");
+  ASSERT_NE(service, nullptr);
+  EXPECT_EQ(
+      service->options().GetExtension(proto2_unittest::self_service_option).x(),
+      2);
+
+  const MethodDescriptor* method = service->FindMethodByName("Call");
+  ASSERT_NE(method, nullptr);
+  EXPECT_EQ(
+      method->options().GetExtension(proto2_unittest::self_method_option).x(),
+      3);
+}
+
 TEST(CustomOptions, FeatureSupportInvalidDeprecatedAfterRemoved) {
   DescriptorPool pool;
   pool.EnforceFeatureSupportValidation(true);
