@@ -618,6 +618,27 @@ TEST(ArenaTest, MaxBlockSize) {
   upb_Arena_Free(arena);
 }
 
+TEST(ArenaTest, MaxBlockSizeIncludesHeader) {
+  // Block allocations (header included) must never exceed the max block size,
+  // otherwise capped blocks spill into the next allocator size class.
+  absl::flat_hash_map<void*, Size> sizes;
+  SizeTracker tracker;
+  tracker.alloc.func = size_checking_allocfunc;
+  tracker.delegate_alloc = &upb_alloc_global;
+  tracker.sizes = &sizes;
+
+  upb_Arena* arena = upb_Arena_Init(nullptr, 0, &tracker.alloc);
+  for (int i = 0; i < 600; ++i) {
+    ASSERT_NE(upb_Arena_Malloc(arena, 1024), nullptr);
+  }
+  size_t max_requested = 0;
+  for (const auto& [ptr, size] : sizes) {
+    max_requested = std::max(max_requested, size.requested);
+  }
+  EXPECT_EQ(max_requested, UPB_PRIVATE(kUpbDefaultMaxBlockSize));
+  upb_Arena_Free(arena);
+}
+
 #ifndef UPB_SUPPRESS_MISSING_ATOMICS
 
 TEST(ArenaTest, FuzzFuseFreeRace) {
