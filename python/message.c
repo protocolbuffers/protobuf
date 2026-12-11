@@ -31,6 +31,7 @@
 #include "upb/message/compare.h"
 #include "upb/message/copy.h"
 #include "upb/message/map.h"
+#include "upb/message/merge.h"
 #include "upb/message/message.h"
 #include "upb/mini_table/extension_registry.h"
 #include "upb/mini_table/message.h"
@@ -237,8 +238,9 @@ const upb_FieldDef* PyUpb_Message_GetFieldDef(PyUpb_Message* msg) {
 }
 
 // Returns the maximum nesting depth for operations that recurse through
-// submessages (parsing, serialization, and DiscardUnknownFields()). Honors
-// `allow_oversize_protos` and otherwise uses the upb wire format default.
+// submessages (parsing, serialization, merging, and DiscardUnknownFields()).
+// Honors `allow_oversize_protos` and otherwise uses the upb wire format
+// default.
 static uint16_t PyUpb_Message_GetMaxDepth(PyUpb_ModuleState* state) {
   return state->allow_oversize_protos
              ? UINT16_MAX
@@ -1713,17 +1715,53 @@ PyObject* PyUpb_Message_MergeFrom(PyObject* self, PyObject* arg) {
     }
 #endif  // PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
   }
-  // OPT: exit if src is empty.
-  PyObject* subargs = PyTuple_New(0);
-  PyObject* serialized =
-      PyUpb_Message_SerializePartialToString(arg, subargs, NULL);
-  Py_DECREF(subargs);
-  if (!serialized) return NULL;
-  PyObject* ret = PyUpb_Message_MergeFromString(self, serialized);
-  Py_DECREF(serialized);
-  if (!ret) return NULL;
-  Py_DECREF(ret);
-  Py_RETURN_NONE;
+  PyUpb_Message* dst = (PyUpb_Message*)self;
+#if !PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+  // When self-merge and ancestor/descendant merge only warn instead of raising,
+  // `src` and `dst` on the same arena may overlap. Keep the serialize+parse
+  // fallback (which snapshots `src` before mutating `dst`) for that case. Once
+  // PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES is unconditionally enabled, this
+  // fallback can be deleted.
+  if (((PyUpb_Message*)arg)->arena == dst->arena) {
+    // OPT: exit if src is empty.
+    PyObject* subargs = PyTuple_New(0);
+    PyObject* serialized =
+        PyUpb_Message_SerializePartialToString(arg, subargs, NULL);
+    Py_DECREF(subargs);
+    if (!serialized) return NULL;
+    PyObject* ret = PyUpb_Message_MergeFromString(self, serialized);
+    Py_DECREF(serialized);
+    if (!ret) return NULL;
+    Py_DECREF(ret);
+    Py_RETURN_NONE;
+  }
+#endif  // !PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+
+  if (!PyUpb_Message_AssureWritable(dst)) return NULL;
+  upb_Message* src_msg = PyUpb_Message_GetIfReified(arg);
+  if (!src_msg) Py_RETURN_NONE;  // An unset message has nothing to merge.
+  const upb_MiniTable* layout =
+      upb_MessageDef_MiniTable(_PyUpb_Message_GetMsgdef(dst));
+  int options = upb_MergeOptions_MaxDepth(
+      PyUpb_Message_GetMaxDepth(_PyUpb_Message_GetModuleState(dst)));
+  upb_MergeStatus status =
+      upb_Message_MergeFrom(PyUpb_Message_GetMsg(dst), src_msg, layout, options,
+                            PyUpb_Arena_Get(dst->arena));
+  if (!PyUpb_Message_SyncSubobjs(dst)) return NULL;
+  switch (status) {
+    case kUpb_MergeStatus_Ok:
+      Py_RETURN_NONE;
+    case kUpb_MergeStatus_OutOfMemory:
+      PyErr_SetNone(PyExc_MemoryError);
+      return NULL;
+    case kUpb_MergeStatus_MaxDepthExceeded:
+      PyErr_SetString(PyExc_RecursionError, "Messages nested too deeply.");
+      return NULL;
+    default:
+      PyErr_Format(PyExc_SystemError, "Unexpected merge status %d",
+                   (int)status);
+      return NULL;
+  }
 }
 
 static PyObject* PyUpb_Message_CopyFrom(PyObject* _self, PyObject* arg) {

@@ -6,6 +6,7 @@ $LOAD_PATH.unshift(File.expand_path(File.dirname(__FILE__)))
 require 'test/unit'
 require 'objspace'
 require 'basic_test_pb'
+require 'generated_code_pb'
 require 'test_import_pb'
 
 return if defined?(JRUBY_VERSION) || Google::Protobuf::IMPLEMENTATION != :NATIVE
@@ -126,5 +127,38 @@ class MemoryTest < Test::Unit::TestCase
 
     out = map.inspect
     assert_include out, '=>12345.5}'
+  end
+
+  def test_objspace_memsize_of_fused_arena
+    long_lived = A::B::C::TestMessage.new
+    arena = ObjectSpace.reachable_objects_from(long_lived).grep(Google::Protobuf::Internal::Arena).first
+    refute_nil arena
+    short_lived = Array.new(1_000) { A::B::C::TestMessage.new(optional_msg: long_lived) }
+    shared = ObjectSpace.memsize_of(arena)
+    short_lived.clear
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    assert_operator shared * 10, :<, ObjectSpace.memsize_of(arena)
+  end
+
+  def test_objspace_memsize_of_fused_arenas_shared_between_live_arenas
+    long_lived_a = A::B::C::TestMessage.new
+    long_lived_b = A::B::C::TestMessage.new(optional_msg: long_lived_a)
+    arena_a = ObjectSpace.reachable_objects_from(long_lived_a).grep(Google::Protobuf::Internal::Arena).first
+    arena_b = ObjectSpace.reachable_objects_from(long_lived_b).grep(Google::Protobuf::Internal::Arena).first
+    refute_nil arena_a
+    refute_nil arena_b
+    refute_same arena_a, arena_b
+
+    short_lived = Array.new(1_000) { A::B::C::TestMessage.new(optional_msg: long_lived_a) }
+    shared = ObjectSpace.memsize_of(arena_a)
+    short_lived.clear
+    GC.start(full_mark: true, immediate_sweep: true)
+
+    memsize_a = ObjectSpace.memsize_of(arena_a)
+    memsize_b = ObjectSpace.memsize_of(arena_b)
+    assert_operator shared * 10, :<, memsize_a
+    assert_operator shared * 10, :<, memsize_b
+    assert_equal memsize_a, memsize_b
   end
 end
