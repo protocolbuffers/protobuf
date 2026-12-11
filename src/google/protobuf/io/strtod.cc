@@ -21,6 +21,7 @@
 #include "absl/strings/charconv.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_format.h"
+#include "absl/types/span.h"
 
 namespace google {
 namespace protobuf {
@@ -126,32 +127,53 @@ inline bool IsValidFloatChar(char c) {
   return ('0' <= c && c <= '9') || c == 'e' || c == 'E' || c == '+' || c == '-';
 }
 
-void DelocalizeRadix(char *buffer) {
-  // Fast check:  if the buffer has a normal decimal point, assume no
+// Rewrites the locale-specific radix character in `buffer` to '.'.
+//
+// `buffer` is a bounded span so that every access below is bounds-checked at
+// compile time rather than relying on pointer walking. Callers always pass a
+// fully sized stack buffer that is NUL terminated by the preceding SNPrintF.
+void DelocalizeRadix(absl::Span<char> buffer) {
+  if (buffer.empty()) return;
+
+  // Fast check: if the buffer has a normal decimal point, assume no
   // translation is needed.
-  if (strchr(buffer, '.') != nullptr) return;
+  size_t pos = 0;
+  for (; pos < buffer.size() && buffer[pos] != '\0'; ++pos) {
+    if (buffer[pos] == '.') return;
+  }
 
   // Find the first unknown character.
-  while (IsValidFloatChar(*buffer)) ++buffer;
+  pos = 0;
+  while (pos < buffer.size() && IsValidFloatChar(buffer[pos])) ++pos;
 
-  if (*buffer == '\0') {
+  if (pos >= buffer.size() || buffer[pos] == '\0') {
     // No radix character found.
     return;
   }
 
   // We are now pointing at the locale-specific radix character.  Replace it
   // with '.'.
-  *buffer = '.';
-  ++buffer;
+  buffer[pos] = '.';
+  ++pos;
 
-  if (!IsValidFloatChar(*buffer) && *buffer != '\0') {
+  if (pos < buffer.size() && !IsValidFloatChar(buffer[pos]) &&
+      buffer[pos] != '\0') {
     // It appears the radix was a multi-byte character.  We need to remove the
-    // extra bytes.
-    char *target = buffer;
-    do {
-      ++buffer;
-    } while (!IsValidFloatChar(*buffer) && *buffer != '\0');
-    memmove(target, buffer, strlen(buffer) + 1);
+    // extra bytes.  The first byte after the radix is skipped unconditionally,
+    // matching the original `do { ++p; } while (...)` loop, then we advance
+    // while the byte is not a valid float character and not the NUL.
+    const size_t target = pos;
+    size_t from = pos + 1;
+    while (from < buffer.size() && !IsValidFloatChar(buffer[from]) &&
+           buffer[from] != '\0') {
+      ++from;
+    }
+    if (from < buffer.size()) {
+      size_t tail = from;
+      while (tail < buffer.size() && buffer[tail] != '\0') ++tail;
+      if (tail < buffer.size()) ++tail;  // include the terminating NUL
+      for (size_t i = from; i < tail; ++i) buffer[target + (i - from)] = buffer[i];
+    }
   }
 }
 
@@ -196,7 +218,7 @@ char *FloatToBuffer(float value, char *buffer) {
     ABSL_DCHECK(snprintf_result > 0 && snprintf_result < kFloatToBufferSize);
   }
 
-  DelocalizeRadix(buffer);
+  DelocalizeRadix(absl::MakeSpan(buffer, kFloatToBufferSize));
   return buffer;
 }
 
@@ -240,7 +262,7 @@ char *DoubleToBuffer(double value, char *buffer) {
     ABSL_DCHECK(snprintf_result > 0 && snprintf_result < kDoubleToBufferSize);
   }
 
-  DelocalizeRadix(buffer);
+  DelocalizeRadix(absl::MakeSpan(buffer, kDoubleToBufferSize));
   return buffer;
 }
 }  // namespace
