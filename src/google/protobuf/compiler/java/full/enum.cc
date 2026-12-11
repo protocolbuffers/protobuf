@@ -188,6 +188,8 @@ void EnumNonLiteGenerator::Generate(io::Printer* printer) {
   if (google::protobuf::internal::IsOss()) {
     printer->Print(
         "/**\n"
+        " * Returns the enum value of the specified numeric wire value.\n"
+        " *\n"
         " * @param value The numeric wire value of the corresponding enum "
         "entry.\n"
         " * @return The enum associated with the given numeric wire value.\n"
@@ -202,6 +204,8 @@ void EnumNonLiteGenerator::Generate(io::Printer* printer) {
   }
   printer->Print(
       "/**\n"
+      " * Returns the enum value of the specified numeric wire value.\n"
+      " *\n"
       " * @param value The numeric wire value of the corresponding enum "
       "entry.\n"
       " * @return The enum associated with the given numeric wire value.\n"

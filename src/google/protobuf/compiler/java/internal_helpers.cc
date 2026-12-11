@@ -337,6 +337,8 @@ void GenerateLarge(io::Printer* printer, const EnumDescriptor* descriptor,
           if (google::protobuf::internal::IsOss()) {
             printer->Emit(R"(
               /**
+               * Returns the enum value of the specified numeric wire value.
+               *
                * @param value The numeric wire value of the corresponding enum entry.
                * @return The enum associated with the given numeric wire value.
                * @deprecated Use {@link #forNumber(int)} instead.
@@ -560,6 +562,8 @@ void GenerateLarge(io::Printer* printer, const EnumDescriptor* descriptor,
           }
 
           /**
+           * Returns the enum value of the specified numeric wire value.
+           *
            * @param value The numeric wire value of the corresponding enum entry.
            * @return The enum associated with the given numeric wire value.
            */
@@ -569,6 +573,8 @@ void GenerateLarge(io::Printer* printer, const EnumDescriptor* descriptor,
           }
 
           /**
+           * Returns the enum value of the specified name.
+           *
            * @param name The string name of the corresponding enum entry.
            * @return The enum associated with the given string name.
            */
@@ -772,6 +778,8 @@ void GenerateLarge(io::Printer* printer, const EnumDescriptor* descriptor,
             $enums$
 
             /**
+             * Returns the enum value of the specified numeric wire value.
+             *
              * @param value The numeric wire value of the corresponding enum entry.
              * @return The enum associated with the given numeric wire value.
              */
@@ -781,6 +789,8 @@ void GenerateLarge(io::Printer* printer, const EnumDescriptor* descriptor,
             }
 
             /**
+             * Returns the enum value of the specified name.
+             *
              * @param name The string name of the corresponding enum entry.
              * @return The enum associated with the given string name.
              */

@@ -825,9 +825,9 @@ void ImmutableMessageGenerator::GenerateIsInitialized(io::Printer* printer) {
   if (!HasRequiredFields(descriptor_)) {
     printer->Print(
         "/**\n"
-        "  * @deprecated This always returns true for this type as it \n"
-        "  *   does not transitively contain any required fields.\n"
-        "  */\n"
+        " * @deprecated This always returns true for this type as it\n"
+        " *     does not transitively contain any required fields.\n"
+        " */\n"
         "@java.lang.Deprecated\n"
         "@java.lang.Override\n"
         "public final boolean isInitialized() {\n"

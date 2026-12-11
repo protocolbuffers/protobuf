@@ -45,19 +45,133 @@ TEST_F(KotlinGeneratorTest, KdocTripleBackticksInComment) {
       "$tmpdir/kdoc_fence.proto");
   ExpectNoErrors();
 
-  // TODO: Inner ``` prematurely closes the outer KDoc code fence;
-  // use a longer fence (e.g. ````) when the comment contains backtick runs.
   ExpectFileContentContainsSubstring("com/example/bar/FooKt.kt",
                                      "/**\n"
-                                     " * ```\n"
+                                     " * ````\n"
                                      " * Example:\n"
                                      " * ```\n"
                                      " * foo = 1\n"
                                      " * ```\n"
-                                     " * ```\n"
+                                     " * ````\n"
                                      " *\n"
                                      " * Protobuf type `bar.Foo`\n"
                                      " */\n");
+}
+
+TEST_F(KotlinGeneratorTest, KdocFenceBoundaryCases) {
+  CreateTempFile("kdoc_fence_bounds.proto",
+                 "syntax = \"proto3\";\n"
+                 "package bar;\n"
+                 "option java_package = \"com.example.bar\";\n"
+                 "// Plain comment without backticks.\n"
+                 "message Plain {\n"
+                 "  int32 x = 1 [deprecated = true];\n"
+                 "}\n"
+                 "// Inline `code` and ``pair``.\n"
+                 "message InlineBackticks {\n"
+                 "  int32 x = 1;\n"
+                 "}\n"
+                 "// Four backticks: ````\n"
+                 "message FourBackticks {\n"
+                 "  int32 x = 1;\n"
+                 "}\n");
+
+  RunProtoc(
+      "protocol_compiler --kotlin_out=$tmpdir -I$tmpdir "
+      "$tmpdir/kdoc_fence_bounds.proto");
+  ExpectNoErrors();
+
+  ExpectFileContentContainsSubstring("com/example/bar/PlainKt.kt",
+                                     "/**\n"
+                                     " * ```\n"
+                                     " * Plain comment without backticks.\n"
+                                     " * ```\n"
+                                     " *\n"
+                                     " * Protobuf type `bar.Plain`\n"
+                                     " */\n");
+  // Exercises BlockTagWriter's zero-tag path (CLEARER, builder=false,
+  // kdoc=true): no blank `*` separator line and no `@deprecated` tag.
+  ExpectFileContentContainsSubstring(
+      "com/example/bar/PlainKt.kt",
+      "    /**\n"
+      "     * `int32 x = 1 [deprecated = true];`\n"
+      "     */\n"
+      "    public fun clearX() {\n");
+  ExpectFileContentContainsSubstring("com/example/bar/InlineBackticksKt.kt",
+                                     "/**\n"
+                                     " * ```\n"
+                                     " * Inline `code` and ``pair``.\n"
+                                     " * ```\n"
+                                     " *\n"
+                                     " * Protobuf type `bar.InlineBackticks`\n"
+                                     " */\n");
+  ExpectFileContentContainsSubstring("com/example/bar/FourBackticksKt.kt",
+                                     "/**\n"
+                                     " * `````\n"
+                                     " * Four backticks: ````\n"
+                                     " * `````\n"
+                                     " *\n"
+                                     " * Protobuf type `bar.FourBackticks`\n"
+                                     " */\n");
+}
+
+TEST_F(KotlinGeneratorTest, KdocPreservesIndentation) {
+  CreateTempFile("kdoc_indent.proto",
+                 "syntax = \"proto3\";\n"
+                 "package bar;\n"
+                 "option java_package = \"com.example.bar\";\n"
+                 "//   Top-level line.\n"
+                 "//\n"
+                 "//     Indented line.\n"
+                 "message Indented {\n"
+                 "  int32 x = 1;\n"
+                 "}\n");
+
+  RunProtoc(
+      "protocol_compiler --kotlin_out=$tmpdir -I$tmpdir "
+      "$tmpdir/kdoc_indent.proto");
+  ExpectNoErrors();
+
+  ExpectFileContentContainsSubstring("com/example/bar/IndentedKt.kt",
+                                     "/**\n"
+                                     " * ```\n"
+                                     " * Top-level line.\n"
+                                     " *\n"
+                                     " *   Indented line.\n"
+                                     " * ```\n"
+                                     " *\n"
+                                     " * Protobuf type `bar.Indented`\n"
+                                     " */\n");
+}
+
+TEST_F(KotlinGeneratorTest, KdocRepeatedOpenEnumAdderThrows) {
+  CreateTempFile("kdoc_enum.proto",
+                 "syntax = \"proto3\";\n"
+                 "package bar;\n"
+                 "option java_package = \"com.example.bar\";\n"
+                 "enum MyEnum {\n"
+                 "  MY_ENUM_UNSPECIFIED = 0;\n"
+                 "}\n"
+                 "message Foo {\n"
+                 "  repeated MyEnum items = 1;\n"
+                 "}\n");
+
+  RunProtoc(
+      "protocol_compiler --kotlin_out=$tmpdir -I$tmpdir "
+      "$tmpdir/kdoc_enum.proto");
+  ExpectNoErrors();
+
+  ExpectFileContentContainsSubstring(
+      "com/example/bar/FooKt.kt",
+      "    /**\n"
+      "     * `repeated .bar.MyEnum items = 1;`\n"
+      "     *\n"
+      "     * @param value The items to add.\n"
+      "     * @throws IllegalArgumentException if UNRECOGNIZED is provided.\n"
+      "     */\n"
+      "    @kotlin.jvm.JvmSynthetic\n"
+      "@kotlin.jvm.JvmName(\"addItems\")\n"
+      "    public fun com.google.protobuf.kotlin.DslList<");
 }
 
 }  // namespace

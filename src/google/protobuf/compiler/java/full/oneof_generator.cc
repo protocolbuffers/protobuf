@@ -225,6 +225,8 @@ void OneofGenerator::GenerateMembers(io::Printer* printer) const {
     printer->Print(
         variables_,
         "/**\n"
+        " * Returns the enum value of the specified field number.\n"
+        " *\n"
         " * @param value The number of the enum to look for.\n"
         " * @return The enum associated with the given number.\n"
         " * @deprecated Use {@link #forNumber(int)} instead.\n"
