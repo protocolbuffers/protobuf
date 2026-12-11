@@ -181,7 +181,6 @@ class PROTOBUF_EXPORT ThreadSafeArena {
                 "SerialArena needs to be trivially destructible.");
 
   const AllocationPolicy* AllocPolicy() const { return alloc_policy_.get(); }
-  void InitializeWithPolicy(const AllocationPolicy& policy);
   AllocationResult AllocateAlignedWithCleanupFallback(
       size_t n, size_t align, void (*destructor)(void*));
 
