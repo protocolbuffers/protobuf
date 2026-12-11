@@ -1488,7 +1488,8 @@ def _AddMergeFromMethod(cls):
           )
       )
 
-    assert msg is not self
+    if msg is self:
+      raise AssertionError('Cannot merge a message into itself.')
     if containers._IsDescendantOf(self, msg):  # pylint: disable=protected-access
       raise AssertionError(
           'Cannot merge a message into a submessage of itself.'
