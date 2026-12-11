@@ -204,7 +204,10 @@ class PROTOBUF_EXPORT InlinedStringField {
   // ScopedCheckInvariants checks all string in-variants at destruction.
   class ScopedCheckInvariants;
 
-  void Destruct() { get_mutable()->~basic_string(); }
+  void Destruct() {
+    get_mutable()->~basic_string();
+  }
+  void DestructSlow();
 
   PROTOBUF_NDEBUG_INLINE std::string* get_mutable();
   PROTOBUF_NDEBUG_INLINE const std::string* get_const() const;

@@ -109,6 +109,10 @@ void InlinedStringField::DestroyArenaString(void* p) {
   ::new (p) std::string();
 }
 
+void InlinedStringField::DestructSlow() {
+  get_mutable()->~basic_string();
+}
+
 std::string* InlinedStringField::MutableSlow(::google::protobuf::Arena* arena) {
   if (arena != nullptr) {
     RegisterForDestruction(arena, get_mutable());
