@@ -51,7 +51,7 @@ proto_lang_toolchain(
     command_line = "--cpp_out=$(OUT)",
     progress_message = "Generating C++ proto_library %{label}",
     tags = PREVENT_IMPLICIT_BUILDING_TAGS,
-    toolchain_type = "//bazel/private:cc_toolchain_type",
+    toolchain_type = "//:cc_toolchain_type",
 )
 
 mock_cc_runtime_library(

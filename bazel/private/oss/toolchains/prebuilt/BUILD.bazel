@@ -18,7 +18,7 @@ load(":tool_integrity.bzl", "RELEASED_BINARY_INTEGRITY", "RELEASE_VERSION")
         # Bazel does not follow this attribute during analysis, so the referenced repo
         # will only be fetched if this toolchain is selected.
         toolchain = "@prebuilt_protoc.{}//:prebuilt_protoc_toolchain".format(platform.replace("-", "_")),
-        toolchain_type = "@com_google_protobuf//bazel/private:proto_toolchain_type",
+        toolchain_type = "@com_google_protobuf//:proto_toolchain_type",
     )
     for platform, meta in PROTOBUF_PLATFORMS.items()
     if release_version_to_artifact_name(RELEASE_VERSION, platform) in RELEASED_BINARY_INTEGRITY
