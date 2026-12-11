@@ -6062,15 +6062,19 @@ TEST(CustomOptions, SelfReferentialOptions) {
   const EnumValueDescriptor* first =
       enm->FindValueByName("SELF_REF_UNSPECIFIED");
   ASSERT_NE(first, nullptr);
+  EXPECT_TRUE(
+      first->options().HasExtension(proto2_unittest::self_enum_val_option));
   EXPECT_EQ(
       first->options().GetExtension(proto2_unittest::self_enum_val_option),
       proto2_unittest::SELF_REF_UNSPECIFIED);
 
   const EnumValueDescriptor* second = enm->FindValueByName("SELF_REF_SECOND");
   ASSERT_NE(second, nullptr);
+  EXPECT_TRUE(
+      second->options().HasExtension(proto2_unittest::self_enum_val_option));
   EXPECT_EQ(
       second->options().GetExtension(proto2_unittest::self_enum_val_option),
-      proto2_unittest::SELF_REF_UNSPECIFIED);
+      proto2_unittest::SELF_REF_SECOND);
 
   // Service and method options.
   const ServiceDescriptor* service = file->FindServiceByName("SelfRefService");
