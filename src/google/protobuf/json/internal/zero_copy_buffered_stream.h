@@ -41,9 +41,16 @@ class BufferingGuard {
   ~BufferingGuard();
 
   BufferingGuard(const BufferingGuard& other) : BufferingGuard(other.owner_) {}
+  BufferingGuard(BufferingGuard&& other) noexcept
+      : owner_(std::exchange(other.owner_, nullptr)) {}
   BufferingGuard& operator=(const BufferingGuard& other) {
-    this->~BufferingGuard();
-    new (this) BufferingGuard(other);
+    BufferingGuard tmp(other);
+    std::swap(owner_, tmp.owner_);
+    return *this;
+  }
+  BufferingGuard& operator=(BufferingGuard&& other) noexcept {
+    BufferingGuard tmp(std::move(other));
+    std::swap(owner_, tmp.owner_);
     return *this;
   }
 
@@ -63,7 +70,7 @@ class MaybeOwnedString {
   explicit MaybeOwnedString(std::string value) : data_(std::move(value)) {}
   MaybeOwnedString(ZeroCopyBufferedStream* stream, size_t start, size_t len,
                    BufferingGuard token)
-      : data_(StreamOwned{stream, start, len}), token_(token) {}
+      : data_(StreamOwned{stream, start, len}), token_(std::move(token)) {}
 
   // Returns the string as a view, regardless of whether it is owned or not.
   absl::string_view AsView() const {
@@ -148,7 +155,7 @@ class ZeroCopyBufferedStream {
 
     size_t start = cursor_;
     RETURN_IF_ERROR(Advance(len));
-    return MaybeOwnedString(this, start, len, *buffering);
+    return MaybeOwnedString(this, start, len, std::move(*buffering));
   }
 
   // Takes characters to form a string, according to the given predicate. Stops
@@ -312,7 +319,7 @@ absl::StatusOr<MaybeOwnedString> ZeroCopyBufferedStream::TakeWhile(Pred p) {
     }
   }
 
-  return MaybeOwnedString(this, start, cursor_ - start, guard);
+  return MaybeOwnedString(this, start, cursor_ - start, std::move(guard));
 }
 
 inline absl::string_view ZeroCopyBufferedStream::RawBuffer(size_t start,

@@ -8,6 +8,7 @@
 #include "google/protobuf/json/internal/zero_copy_buffered_stream.h"
 
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -150,6 +151,63 @@ TEST(ZcBufferTest, MarkBuffered) {
   ASSERT_OK(stream.Advance(5));
   EXPECT_TRUE(stream.IsBuffering());
   EXPECT_THAT(mark.UpToUnread(), "oobar");
+}
+
+TEST(ZcBufferTest, Traits) {
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<BufferingGuard>);
+  EXPECT_TRUE(std::is_nothrow_move_assignable_v<BufferingGuard>);
+  EXPECT_TRUE(std::is_nothrow_move_constructible_v<MaybeOwnedString>);
+  EXPECT_TRUE(std::is_nothrow_move_assignable_v<MaybeOwnedString>);
+}
+
+TEST(ZcBufferTest, MoveTransfersOwnership) {
+  io::internal::TestZeroCopyInputStream in{"foo", "bar", "baz"};
+  ZeroCopyBufferedStream stream(&in);
+
+  auto chunk = stream.Take(4);
+  EXPECT_TRUE(stream.IsBuffering());
+  EXPECT_THAT(chunk, IsOkAndHolds("foob"));
+
+  auto moved = std::move(chunk);
+  EXPECT_THAT(moved, IsOkAndHolds("foob"));
+
+  // Releasing the destination must drop the only live borrow even while the
+  // moved-from StatusOr stays in scope.
+  moved = MaybeOwnedString("released");
+  EXPECT_FALSE(stream.IsBuffering());
+}
+
+TEST(ZcBufferTest, MoveAssignTransfersOwnership) {
+  io::internal::TestZeroCopyInputStream in{"foo", "bar", "baz"};
+  ZeroCopyBufferedStream stream(&in);
+
+  auto chunk1 = stream.Take(4);
+  auto chunk2 = stream.Take(2);
+  ASSERT_OK(chunk1);
+  ASSERT_OK(chunk2);
+  EXPECT_TRUE(stream.IsBuffering());
+
+  *chunk1 = *std::move(chunk2);
+  EXPECT_THAT(chunk1, IsOkAndHolds("ar"));
+
+  *chunk1 = MaybeOwnedString("released");
+  EXPECT_FALSE(stream.IsBuffering());
+}
+
+TEST(ZcBufferTest, SelfMovePreservesOwnership) {
+  io::internal::TestZeroCopyInputStream in{"foo", "bar", "baz"};
+  ZeroCopyBufferedStream stream(&in);
+
+  {
+    auto guard = stream.BufferAtLeast(4);
+    ASSERT_OK(guard);
+    EXPECT_TRUE(stream.IsBuffering());
+
+    auto& alias = *guard;
+    *guard = std::move(alias);
+    EXPECT_TRUE(stream.IsBuffering());
+  }
+  EXPECT_FALSE(stream.IsBuffering());
 }
 }  // namespace
 }  // namespace json_internal

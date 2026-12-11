@@ -182,6 +182,7 @@ cc_library(
     strip_include_prefix = "/src",
     deps = [
         ":message_path",
+        ":status_macros",
         ":zero_copy_buffered_stream",
         "//src/google/protobuf",
         "//src/google/protobuf:port",

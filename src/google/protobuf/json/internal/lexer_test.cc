@@ -107,13 +107,16 @@ struct Value {
       }
       case JsonLexer::kObj: {
         std::vector<std::pair<std::string, Value>> obj;
-        absl::Status s = lex.VisitObject(
-            [&obj, &lex](LocationWith<MaybeOwnedString>& key) -> absl::Status {
-              absl::StatusOr<Value> val = Value::Parse(lex);
-              RETURN_IF_ERROR(val.status());
-              obj.emplace_back(std::move(key.value.ToString()),
-                               *std::move(val));
-              return absl::OkStatus();
+        absl::Status s =
+            lex.VisitObject([&obj, &lex](auto consume_key) -> absl::Status {
+              return consume_key(
+                  [&](LocationWith<MaybeOwnedString>& key) -> absl::Status {
+                    absl::StatusOr<Value> val = Value::Parse(lex);
+                    RETURN_IF_ERROR(val.status());
+                    obj.emplace_back(std::move(key.value.ToString()),
+                                     *std::move(val));
+                    return absl::OkStatus();
+                  });
             });
         RETURN_IF_ERROR(s);
         return Value{std::move(obj)};

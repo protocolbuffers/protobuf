@@ -22,8 +22,8 @@
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/json/internal/message_path.h"
+#include "google/protobuf/json/internal/status_macros.h"
 #include "google/protobuf/json/internal/zero_copy_buffered_stream.h"
-#include "google/protobuf/stubs/status_macros.h"
 
 
 // Must be included last.
@@ -114,9 +114,9 @@ class JsonLexer {
   // exactly `literal`. If they are, consumes them; otherwise returns an error.
   absl::Status Expect(absl::string_view literal,
                       SourceLocation sl = SourceLocation::current()) {
-    RETURN_IF_ERROR(SkipToToken());
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(SkipToToken());
     auto buffering = stream_.BufferAtLeast(literal.size());
-    RETURN_IF_ERROR(buffering.status());
+    PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(buffering);
 
     if (!absl::StartsWith(stream_.Unread(), literal)) {
       return Invalid(
@@ -175,9 +175,23 @@ class JsonLexer {
   template <typename F>
   absl::Status VisitArray(F f);
 
-  // Walks over an object, calling `f` just after parsing each `:`.
+  // Walks over an object, calling `f` for each entry before parsing its key.
   //
-  // `f` should have type `(absl::string_view) -> absl::Status`.
+  // Calling `consume_key(cb)` parses the key, consumes `:`, and passes the key
+  // (`LocationWith<MaybeOwnedString>&`) to `cb`. Deferring key parsing keeps
+  // its `StatusOr` storage scoped to `consume_key`'s stack frame instead of
+  // living on `VisitObject` or across value parsing.
+  //
+  // Example:
+  //   return lex.VisitObject([&](auto consume_key) -> absl::Status {
+  //     const Field* field = nullptr;
+  //     PB_JSON_INTERNAL_RETURN_IF_ERROR(consume_key(
+  //         [&](LocationWith<MaybeOwnedString>& key) -> absl::Status {
+  //           field = LookupField(key.value.AsView());
+  //           return absl::OkStatus();
+  //         }));
+  //     return ParseFieldValue(field);  // Stream is at the entry's value.
+  //   });
   template <typename F>
   absl::Status VisitObject(F f);
 
@@ -196,7 +210,7 @@ class JsonLexer {
   absl::StatusOr<LocationWith<MaybeOwnedString>> Take(size_t len) {
     JsonLocation loc = json_loc_;
     auto taken = stream_.Take(len);
-    RETURN_IF_ERROR(taken.status());
+    PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(taken);
     json_loc_.offset += len;
     json_loc_.col += len;
     return LocationWith<MaybeOwnedString>{*std::move(taken), loc};
@@ -206,7 +220,7 @@ class JsonLexer {
   absl::StatusOr<LocationWith<MaybeOwnedString>> TakeWhile(Pred p) {
     JsonLocation loc = json_loc_;
     auto taken = stream_.TakeWhile(std::move(p));
-    RETURN_IF_ERROR(taken.status());
+    PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(taken);
     size_t len = taken->AsView().size();
     json_loc_.offset += len;
     json_loc_.col += len;
@@ -243,7 +257,7 @@ class JsonLexer {
   absl::StatusOr<LocationWith<MaybeOwnedString>> ParseBareWord();
 
   absl::Status Advance(size_t bytes) {
-    RETURN_IF_ERROR(stream_.Advance(bytes));
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(stream_.Advance(bytes));
     json_loc_.offset += static_cast<int>(bytes);
     json_loc_.col += static_cast<int>(bytes);
     return absl::OkStatus();
@@ -263,8 +277,8 @@ class JsonLexer {
 
 template <typename F>
 PROTOBUF_ALWAYS_INLINE absl::Status JsonLexer::VisitArray(F f) {
-  RETURN_IF_ERROR(Expect("["));
-  RETURN_IF_ERROR(Push());
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(Expect("["));
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(Push());
 
   if (Peek("]")) {
     Pop();
@@ -276,7 +290,7 @@ PROTOBUF_ALWAYS_INLINE absl::Status JsonLexer::VisitArray(F f) {
     if (!has_comma) {
       return Invalid("expected ','");
     }
-    RETURN_IF_ERROR(f());
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(f());
     has_comma = Peek(",");
   } while (!Peek("]"));
 
@@ -288,13 +302,11 @@ PROTOBUF_ALWAYS_INLINE absl::Status JsonLexer::VisitArray(F f) {
   return absl::OkStatus();
 }
 
-// Walks over an object, calling `f` just after parsing each `:`.
-//
-// `f` should have type `(MaybeOwnedString&) -> absl::Status`.
+// Walks over an object, calling `f` before parsing each key.
 template <typename F>
 absl::Status JsonLexer::VisitObject(F f) {
-  RETURN_IF_ERROR(Expect("{"));
-  RETURN_IF_ERROR(Push());
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(Expect("{"));
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(Push());
 
   if (Peek("}")) {
     Pop();
@@ -306,20 +318,23 @@ absl::Status JsonLexer::VisitObject(F f) {
     if (!has_comma) {
       return Invalid("expected ','");
     }
-    RETURN_IF_ERROR(SkipToToken());
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(SkipToToken());
 
-    absl::StatusOr<LocationWith<MaybeOwnedString>> key;
-    if (stream_.PeekChar() == '"' || stream_.PeekChar() == '\'') {
-      key = ParseUtf8();
-    } else if (options_.allow_legacy_nonconformant_behavior) {
-      key = ParseBareWord();
-    } else {
-      return Invalid("expected '\"'");
-    }
+    const auto consume_key = [this](auto cb) -> absl::Status {
+      absl::StatusOr<LocationWith<MaybeOwnedString>> key;
+      if (stream_.PeekChar() == '"' || stream_.PeekChar() == '\'') {
+        key = ParseUtf8();
+      } else if (options_.allow_legacy_nonconformant_behavior) {
+        key = ParseBareWord();
+      } else {
+        return Invalid("expected '\"'");
+      }
+      PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(key);
+      PB_JSON_INTERNAL_RETURN_IF_ERROR(Expect(":"));
+      return cb(*key);
+    };
 
-    RETURN_IF_ERROR(key.status());
-    RETURN_IF_ERROR(Expect(":"));
-    RETURN_IF_ERROR(f(*key));
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(f(consume_key));
     has_comma = Peek(",");
   } while (!Peek("}"));
   Pop();
