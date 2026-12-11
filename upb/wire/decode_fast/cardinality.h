@@ -549,6 +549,23 @@ const char* upb_DecodeFast_MessageData(upb_EpsCopyInputStream* st,
   return ptr;
 }
 
+// Calls `func` on the `size` bytes of delimited data at `ptr`, with the limit
+// set to the end of the data. Returns NULL if `func` fails.
+UPB_FORCEINLINE
+const char* upb_DecodeFast_ParseDelimited(
+    upb_Decoder* d, const char* ptr, uint32_t size,
+    upb_EpsCopyInputStream_ParseDelimitedFunc* func, void* ctx) {
+  if (upb_EpsCopyInputStream_TryParseDelimitedFast(&d->input, &ptr, size, func,
+                                                   ctx)) {
+    return ptr;
+  }
+  ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(EPS(d), ptr, size);
+  ptr = func(&d->input, ptr, size, ctx);
+  if (UPB_UNLIKELY(ptr == NULL)) return NULL;
+  upb_EpsCopyInputStream_PopLimit(&d->input, ptr, delta);
+  return ptr;
+}
+
 UPB_FORCEINLINE
 bool upb_DecodeFast_Delimited(upb_Decoder* d, const char** ptr,
                               upb_EpsCopyInputStream_ParseDelimitedFunc* func,
@@ -558,25 +575,17 @@ bool upb_DecodeFast_Delimited(upb_Decoder* d, const char** ptr,
 
   if (!upb_DecodeFast_DecodeSize(d, &p, &size, ret)) return false;
 
-  if (upb_EpsCopyInputStream_TryParseDelimitedFast(&d->input, &p, size, func,
-                                                   ctx)) {
-    if (UPB_UNLIKELY(p == NULL)) goto fail;
-  } else {
-    ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(EPS(d), p, size);
-    p = func(&d->input, p, size, ctx);
-    if (UPB_UNLIKELY(p == NULL)) goto fail;
-    upb_EpsCopyInputStream_PopLimit(&d->input, p, delta);
+  p = upb_DecodeFast_ParseDelimited(d, p, size, func, ctx);
+  if (UPB_UNLIKELY(p == NULL)) {
+    // We can't fall back to the mini table here because we may have already
+    // advanced past the previous buffer.
+    UPB_ASSERT(*ret != kUpb_DecodeFastNext_FallbackToMiniTable);
+    *ptr = NULL;
+    return false;
   }
 
   *ptr = p;
   return true;
-
-fail:
-  // We can't fall back to the mini table here because we may have already
-  // advanced past the previous buffer.
-  UPB_ASSERT(*ret != kUpb_DecodeFastNext_FallbackToMiniTable);
-  *ptr = NULL;
-  return false;
 }
 
 UPB_FORCEINLINE

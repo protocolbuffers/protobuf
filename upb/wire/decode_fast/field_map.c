@@ -278,18 +278,10 @@ bool upb_DecodeFast_ParseMapEntry(upb_Decoder* d, const char** ptr,
         }
         upb_DecodeFast_MessageContext ctx = {map_ctx->sub_table, false,
                                              sub_msg};
-        if (upb_EpsCopyInputStream_TryParseDelimitedFast(
-                EPS(d), &p, vlen, &upb_DecodeFast_MessageData, &ctx)) {
-          if (UPB_UNLIKELY(p == NULL)) {
-            return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
-          }
-        } else {
-          ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(EPS(d), p, vlen);
-          p = upb_DecodeFast_MessageData(EPS(d), p, vlen, &ctx);
-          if (UPB_UNLIKELY(p == NULL)) {
-            return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
-          }
-          upb_EpsCopyInputStream_PopLimit(EPS(d), p, delta);
+        p = upb_DecodeFast_ParseDelimited(d, p, vlen,
+                                          &upb_DecodeFast_MessageData, &ctx);
+        if (UPB_UNLIKELY(p == NULL)) {
+          return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
         }
         tabval = upb_value_ptr(sub_msg);
       } else {

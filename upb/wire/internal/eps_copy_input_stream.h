@@ -379,7 +379,7 @@ UPB_FORCEINLINE bool upb_EpsCopyInputStream_TryParseDelimitedFast(
     struct upb_EpsCopyInputStream* e, const char** ptr, size_t size,
     upb_EpsCopyInputStream_ParseDelimitedFunc* func, void* ctx) {
   UPB_ASSERT(size <= PTRDIFF_MAX);
-  if ((ptrdiff_t)size > e->limit_ptr - *ptr) {
+  if (UPB_UNLIKELY((ptrdiff_t)size > e->limit_ptr - *ptr)) {
     return false;
   }
 
