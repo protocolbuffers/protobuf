@@ -11,6 +11,7 @@ import static com.google.protobuf.Internal.checkNotNull;
 import static java.lang.Math.max;
 
 import com.google.protobuf.Internal.IntList;
+import java.lang.reflect.Array;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.RandomAccess;
@@ -163,6 +164,36 @@ final class IntArrayList extends AbstractProtobufList<Integer>
   @Override
   public int size() {
     return size;
+  }
+
+  Object[] toConvertedArray(Internal.IntListAdapter.IntConverter<?> converter) {
+    int n = size;
+    if (n == 0) {
+      return new Object[0];
+    }
+    int[] arr = array;
+    Object[] result = new Object[n];
+    for (int i = 0; i < n; i++) {
+      result[i] = converter.convert(arr[i]);
+    }
+    return result;
+  }
+
+  // Array.newInstance matches a's runtime component type; JVM array store checks enforce U[].
+  @SuppressWarnings("unchecked")
+  <U> U[] toConvertedArray(U[] a, Internal.IntListAdapter.IntConverter<?> converter) {
+    int n = size;
+    if (a.length < n) {
+      a = (U[]) Array.newInstance(a.getClass().getComponentType(), n);
+    }
+    int[] arr = array;
+    for (int i = 0; i < n; i++) {
+      a[i] = (U) converter.convert(arr[i]);
+    }
+    if (a.length > n) {
+      a[n] = null;
+    }
+    return a;
   }
 
   @Override
