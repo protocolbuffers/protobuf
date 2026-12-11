@@ -70,7 +70,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Duration final : pu
 
  public:
   Duration() : Duration(nullptr) {}
-  ~Duration() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~Duration() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~Duration() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Duration* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {

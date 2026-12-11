@@ -86,7 +86,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Mixin final : publi
 
  public:
   Mixin() : Mixin(nullptr) {}
-  ~Mixin() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~Mixin() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~Mixin() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Mixin* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -293,7 +297,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Method final : publ
 
  public:
   Method() : Method(nullptr) {}
-  ~Method() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~Method() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~Method() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Method* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -571,7 +579,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Api final : public 
 
  public:
   Api() : Api(nullptr) {}
-  ~Api() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~Api() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~Api() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Api* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {

@@ -126,7 +126,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED UInt64Value final :
 
  public:
   UInt64Value() : UInt64Value(nullptr) {}
-  ~UInt64Value() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~UInt64Value() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~UInt64Value() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(UInt64Value* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -314,7 +318,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED UInt32Value final :
 
  public:
   UInt32Value() : UInt32Value(nullptr) {}
-  ~UInt32Value() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~UInt32Value() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~UInt32Value() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(UInt32Value* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -502,7 +510,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED StringValue final :
 
  public:
   StringValue() : StringValue(nullptr) {}
-  ~StringValue() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~StringValue() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~StringValue() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(StringValue* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -695,7 +707,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Int64Value final : 
 
  public:
   Int64Value() : Int64Value(nullptr) {}
-  ~Int64Value() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~Int64Value() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~Int64Value() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Int64Value* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -883,7 +899,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Int32Value final : 
 
  public:
   Int32Value() : Int32Value(nullptr) {}
-  ~Int32Value() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~Int32Value() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~Int32Value() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Int32Value* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -1071,7 +1091,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FloatValue final : 
 
  public:
   FloatValue() : FloatValue(nullptr) {}
-  ~FloatValue() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~FloatValue() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~FloatValue() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(FloatValue* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -1259,7 +1283,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DoubleValue final :
 
  public:
   DoubleValue() : DoubleValue(nullptr) {}
-  ~DoubleValue() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~DoubleValue() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~DoubleValue() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(DoubleValue* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -1447,7 +1475,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED BytesValue final : 
 
  public:
   BytesValue() : BytesValue(nullptr) {}
-  ~BytesValue() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~BytesValue() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~BytesValue() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(BytesValue* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -1640,7 +1672,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED BoolValue final : p
 
  public:
   BoolValue() : BoolValue(nullptr) {}
-  ~BoolValue() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~BoolValue() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~BoolValue() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(BoolValue* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {

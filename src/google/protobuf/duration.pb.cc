@@ -233,10 +233,12 @@ inline void Duration::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, seconds_) +
                sizeof(Impl_::nanos_));
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Duration::~Duration() {
   // @@protoc_insertion_point(destructor:google.protobuf.Duration)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Duration::SharedDtor(
     MessageLite& self) {
   Duration& this_ = static_cast<Duration&>(self);

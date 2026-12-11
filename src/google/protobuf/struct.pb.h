@@ -142,7 +142,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ListValue final : p
 
  public:
   ListValue() : ListValue(nullptr) {}
-  ~ListValue() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~ListValue() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~ListValue() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(ListValue* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -337,7 +341,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Struct final : publ
 
  public:
   Struct() : Struct(nullptr) {}
-  ~Struct() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~Struct() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~Struct() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Struct* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -529,7 +537,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Value final : publi
 
  public:
   Value() : Value(nullptr) {}
-  ~Value() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  PROTOBUF_ALWAYS_INLINE ~Value() { SharedDtor(*this); }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ~Value() final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Value* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {

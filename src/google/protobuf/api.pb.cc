@@ -722,10 +722,12 @@ inline void Api::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, source_context_) +
                sizeof(Impl_::syntax_));
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Api::~Api() {
   // @@protoc_insertion_point(destructor:google.protobuf.Api)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Api::SharedDtor(
     MessageLite& self) {
   Api& this_ = static_cast<Api&>(self);
@@ -1147,10 +1149,12 @@ inline void Method::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, request_streaming_) +
                sizeof(Impl_::syntax_));
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Method::~Method() {
   // @@protoc_insertion_point(destructor:google.protobuf.Method)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Method::SharedDtor(
     MessageLite& self) {
   Method& this_ = static_cast<Method&>(self);
@@ -1526,10 +1530,12 @@ PROTOBUF_NDEBUG_INLINE Mixin::Impl_::Impl_(
 inline void Mixin::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Mixin::~Mixin() {
   // @@protoc_insertion_point(destructor:google.protobuf.Mixin)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Mixin::SharedDtor(
     MessageLite& self) {
   Mixin& this_ = static_cast<Mixin&>(self);

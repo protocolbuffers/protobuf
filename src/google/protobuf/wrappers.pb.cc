@@ -1143,10 +1143,12 @@ inline void DoubleValue::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.value_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 DoubleValue::~DoubleValue() {
   // @@protoc_insertion_point(destructor:google.protobuf.DoubleValue)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void DoubleValue::SharedDtor(
     MessageLite& self) {
   DoubleValue& this_ = static_cast<DoubleValue&>(self);
@@ -1306,10 +1308,12 @@ inline void FloatValue::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.value_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 FloatValue::~FloatValue() {
   // @@protoc_insertion_point(destructor:google.protobuf.FloatValue)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FloatValue::SharedDtor(
     MessageLite& self) {
   FloatValue& this_ = static_cast<FloatValue&>(self);
@@ -1469,10 +1473,12 @@ inline void Int64Value::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.value_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Int64Value::~Int64Value() {
   // @@protoc_insertion_point(destructor:google.protobuf.Int64Value)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Int64Value::SharedDtor(
     MessageLite& self) {
   Int64Value& this_ = static_cast<Int64Value&>(self);
@@ -1633,10 +1639,12 @@ inline void UInt64Value::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.value_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 UInt64Value::~UInt64Value() {
   // @@protoc_insertion_point(destructor:google.protobuf.UInt64Value)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void UInt64Value::SharedDtor(
     MessageLite& self) {
   UInt64Value& this_ = static_cast<UInt64Value&>(self);
@@ -1797,10 +1805,12 @@ inline void Int32Value::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.value_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Int32Value::~Int32Value() {
   // @@protoc_insertion_point(destructor:google.protobuf.Int32Value)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Int32Value::SharedDtor(
     MessageLite& self) {
   Int32Value& this_ = static_cast<Int32Value&>(self);
@@ -1961,10 +1971,12 @@ inline void UInt32Value::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.value_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 UInt32Value::~UInt32Value() {
   // @@protoc_insertion_point(destructor:google.protobuf.UInt32Value)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void UInt32Value::SharedDtor(
     MessageLite& self) {
   UInt32Value& this_ = static_cast<UInt32Value&>(self);
@@ -2125,10 +2137,12 @@ inline void BoolValue::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.value_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 BoolValue::~BoolValue() {
   // @@protoc_insertion_point(destructor:google.protobuf.BoolValue)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void BoolValue::SharedDtor(
     MessageLite& self) {
   BoolValue& this_ = static_cast<BoolValue&>(self);
@@ -2299,10 +2313,12 @@ PROTOBUF_NDEBUG_INLINE StringValue::Impl_::Impl_(
 inline void StringValue::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 StringValue::~StringValue() {
   // @@protoc_insertion_point(destructor:google.protobuf.StringValue)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void StringValue::SharedDtor(
     MessageLite& self) {
   StringValue& this_ = static_cast<StringValue&>(self);
@@ -2483,10 +2499,12 @@ PROTOBUF_NDEBUG_INLINE BytesValue::Impl_::Impl_(
 inline void BytesValue::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 BytesValue::~BytesValue() {
   // @@protoc_insertion_point(destructor:google.protobuf.BytesValue)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void BytesValue::SharedDtor(
     MessageLite& self) {
   BytesValue& this_ = static_cast<BytesValue&>(self);

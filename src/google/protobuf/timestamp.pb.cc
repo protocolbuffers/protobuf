@@ -233,10 +233,12 @@ inline void Timestamp::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, seconds_) +
                sizeof(Impl_::nanos_));
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Timestamp::~Timestamp() {
   // @@protoc_insertion_point(destructor:google.protobuf.Timestamp)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Timestamp::SharedDtor(
     MessageLite& self) {
   Timestamp& this_ = static_cast<Timestamp&>(self);

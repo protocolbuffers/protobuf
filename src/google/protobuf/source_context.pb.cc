@@ -234,10 +234,12 @@ PROTOBUF_NDEBUG_INLINE SourceContext::Impl_::Impl_(
 inline void SourceContext::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 SourceContext::~SourceContext() {
   // @@protoc_insertion_point(destructor:google.protobuf.SourceContext)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void SourceContext::SharedDtor(
     MessageLite& self) {
   SourceContext& this_ = static_cast<SourceContext&>(self);

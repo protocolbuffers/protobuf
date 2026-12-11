@@ -1087,10 +1087,12 @@ inline void Type::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, source_context_) +
                sizeof(Impl_::syntax_));
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Type::~Type() {
   // @@protoc_insertion_point(destructor:google.protobuf.Type)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Type::SharedDtor(
     MessageLite& self) {
   Type& this_ = static_cast<Type&>(self);
@@ -1480,10 +1482,12 @@ inline void Field::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, kind_) +
                sizeof(Impl_::packed_));
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Field::~Field() {
   // @@protoc_insertion_point(destructor:google.protobuf.Field)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Field::SharedDtor(
     MessageLite& self) {
   Field& this_ = static_cast<Field&>(self);
@@ -1942,10 +1946,12 @@ inline void Enum::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
                offsetof(Impl_, source_context_) +
                sizeof(Impl_::syntax_));
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Enum::~Enum() {
   // @@protoc_insertion_point(destructor:google.protobuf.Enum)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Enum::SharedDtor(
     MessageLite& self) {
   Enum& this_ = static_cast<Enum&>(self);
@@ -2289,10 +2295,12 @@ inline void EnumValue::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.number_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 EnumValue::~EnumValue() {
   // @@protoc_insertion_point(destructor:google.protobuf.EnumValue)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void EnumValue::SharedDtor(
     MessageLite& self) {
   EnumValue& this_ = static_cast<EnumValue&>(self);
@@ -2541,10 +2549,12 @@ inline void Option::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
   _impl_.value_ = {};
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Option::~Option() {
   // @@protoc_insertion_point(destructor:google.protobuf.Option)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Option::SharedDtor(
     MessageLite& self) {
   Option& this_ = static_cast<Option&>(self);

@@ -262,10 +262,12 @@ PROTOBUF_NDEBUG_INLINE Any::Impl_::Impl_(
 inline void Any::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Any::~Any() {
   // @@protoc_insertion_point(destructor:google.protobuf.Any)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Any::SharedDtor(
     MessageLite& self) {
   Any& this_ = static_cast<Any&>(self);

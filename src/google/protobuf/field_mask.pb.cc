@@ -246,10 +246,12 @@ PROTOBUF_NDEBUG_INLINE FieldMask::Impl_::Impl_(
 inline void FieldMask::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 FieldMask::~FieldMask() {
   // @@protoc_insertion_point(destructor:google.protobuf.FieldMask)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void FieldMask::SharedDtor(
     MessageLite& self) {
   FieldMask& this_ = static_cast<FieldMask&>(self);

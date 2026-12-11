@@ -682,10 +682,12 @@ PROTOBUF_NDEBUG_INLINE Struct::Impl_::Impl_(
 inline void Struct::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Struct::~Struct() {
   // @@protoc_insertion_point(destructor:google.protobuf.Struct)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Struct::SharedDtor(
     MessageLite& self) {
   Struct& this_ = static_cast<Struct&>(self);
@@ -931,10 +933,12 @@ PROTOBUF_NDEBUG_INLINE Value::Impl_::Impl_(
 inline void Value::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 Value::~Value() {
   // @@protoc_insertion_point(destructor:google.protobuf.Value)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void Value::SharedDtor(
     MessageLite& self) {
   Value& this_ = static_cast<Value&>(self);
@@ -1271,10 +1275,12 @@ PROTOBUF_NDEBUG_INLINE ListValue::Impl_::Impl_(
 inline void ListValue::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   new (&_impl_) Impl_(internal_visibility(), arena);
 }
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
 ListValue::~ListValue() {
   // @@protoc_insertion_point(destructor:google.protobuf.ListValue)
   SharedDtor(*this);
 }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
 PROTOBUF_NO_CUSTOM_VTABLE_INLINE void ListValue::SharedDtor(
     MessageLite& self) {
   ListValue& this_ = static_cast<ListValue&>(self);
