@@ -547,10 +547,6 @@ class PROTOBUF_EXPORT
     struct Rank0 {};
     struct Rank1 : Rank0 {};
 
-    static void InternalSwap(T* PROTOBUF_NONNULL a, T* PROTOBUF_NONNULL b) {
-      a->InternalSwap(b);
-    }
-
     static Arena* PROTOBUF_NULLABLE GetArena(T* PROTOBUF_NONNULL p) {
       return GetArena(Rank1{}, p);
     }

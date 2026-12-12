@@ -425,16 +425,6 @@ bool IsCrossFileMaybeMap(const FieldDescriptor* field) {
   return IsCrossFileMessage(field);
 }
 
-bool HasNonSplitOptionalString(const Descriptor* desc, const Options& options) {
-  for (const auto* field : internal::FieldRange(desc)) {
-    if (IsString(field) && !field->is_repeated() &&
-        !field->real_containing_oneof() && !ShouldSplit(field, options)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 
 using Sub = ::google::protobuf::io::Printer::Sub;
 std::vector<Sub> ClassVars(const Descriptor* desc, Options opts) {
@@ -3429,100 +3419,109 @@ void MessageGenerator::GenerateOneofClear(io::Printer* p) {
 
 void MessageGenerator::GenerateSwap(io::Printer* p) {
   if (HasSimpleBaseClass(descriptor_, options_)) return;
-  Formatter format(p);
 
-  format(
-      "void $Msg$::InternalSwap($Msg$* PROTOBUF_RESTRICT "
-      "$nonnull$ other) {\n");
-  format.Indent();
-  format("using ::std::swap;\n");
-  format("$WeakDescriptorSelfPin$");
+  p->Emit(
+      {{"swap_fields",
+        [&] {
+          if (!HasGeneratedMethods(descriptor_->file(), options_)) {
+            p->Emit(R"cc(
+              GetReflection()->Swap(this, other);
+            )cc");
+            return;
+          }
 
-  if (HasGeneratedMethods(descriptor_->file(), options_)) {
-    if (descriptor_->extension_range_count() > 0) {
-      format(
-          "$extensions$.InternalSwap(&other->$extensions$);"
-          "\n");
-    }
+          if (descriptor_->extension_range_count() > 0) {
+            p->Emit(R"cc(
+              $extensions$.InternalSwap(&other->$extensions$);
+            )cc");
+          }
 
-    if (HasNonSplitOptionalString(descriptor_, options_)) {
-      p->Emit(R"cc(
-        auto* arena = GetArena();
-        ABSL_DCHECK_EQ(arena, other->GetArena());
+          p->Emit(R"cc(
+            auto* arena = GetArena();
+            ABSL_DCHECK_EQ(arena, other->GetArena());
+            _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+          )cc");
+
+          if (field_layout_.HasHasbits()) {
+            for (size_t i = 0;
+                 i < static_cast<size_t>(field_layout_.HasBitsSize()); ++i) {
+              p->Emit({{"index", i}}, R"cc(
+                swap($has_bits$[$index$], (*other).$has_bits$[$index$]);
+              )cc");
+            }
+          }
+
+          // If possible, we swap several fields at once, including padding.
+          const RunMap runs = FindRuns(field_layout_.optimized_order(),
+                                       [this](const FieldDescriptor* field) {
+                                         return !ShouldSplit(field, options_) &&
+                                                HasTrivialSwap(field, options_);
+                                       });
+
+          const auto optimized_order = field_layout_.optimized_order();
+          for (size_t i = 0; i < optimized_order.size(); ++i) {
+            const FieldDescriptor* field = optimized_order[i];
+            if (ShouldSplit(field, options_)) {
+              continue;
+            }
+            const auto it = runs.find(field);
+
+            // We only apply the memswap technique to runs of more than one
+            // field, as `swap(field_, other.field_)` is better than
+            // `memswap<...>(&field_, &other.field_)` for generated code
+            // readability.
+            if (it != runs.end() && it->second > 1) {
+              // Use a memswap, then skip run_length fields.
+              const size_t run_length = it->second;
+              const std::string first_field_name =
+                  FieldMemberName(field, /*split=*/false);
+              const std::string last_field_name = FieldMemberName(
+                  optimized_order[i + run_length - 1], /*split=*/false);
+
+              auto v = p->WithVars({
+                  {"first", first_field_name},
+                  {"last", last_field_name},
+              });
+
+              p->Emit(R"cc(
+                $pbi$::memswap<PROTOBUF_FIELD_OFFSET($Msg$, $last$) +
+                               sizeof($Msg$::$last$) -
+                               PROTOBUF_FIELD_OFFSET($Msg$, $first$)>(
+                    reinterpret_cast<char*>(&$first$),
+                    reinterpret_cast<char*>(&other->$first$));
+              )cc");
+
+              i += run_length - 1;
+              // ++i at the top of the loop.
+            } else {
+              field_generators_.get(field).GenerateSwappingCode(p);
+            }
+          }
+          if (ShouldSplit(descriptor_, options_)) {
+            p->Emit(R"cc(
+              swap($split$, other->$split$);
+            )cc");
+          }
+
+          for (auto oneof : OneOfRange(descriptor_)) {
+            p->Emit({{"name", oneof->name()}}, R"cc(
+              swap(_impl_.$name$_, other->_impl_.$name$_);
+            )cc");
+          }
+
+          for (int i = 0; i < descriptor_->real_oneof_decl_count(); ++i) {
+            p->Emit({{"index", i}}, R"cc(
+              swap($oneof_case$[$index$], (*other).$oneof_case$[$index$]);
+            )cc");
+          }
+        }}},
+      R"cc(
+        void $Msg$::InternalSwap($Msg$* PROTOBUF_RESTRICT $nonnull$ other) {
+          using ::std::swap;
+          $WeakDescriptorSelfPin$;
+          $swap_fields$;
+        }
       )cc");
-    }
-    format("_internal_metadata_.InternalSwap(&other->_internal_metadata_);\n");
-
-    if (field_layout_.HasHasbits()) {
-      for (size_t i = 0; i < static_cast<size_t>(field_layout_.HasBitsSize());
-           ++i) {
-        format("swap($has_bits$[$1$], other->$has_bits$[$1$]);\n", i);
-      }
-    }
-
-    // If possible, we swap several fields at once, including padding.
-    const RunMap runs = FindRuns(
-        field_layout_.optimized_order(), [this](const FieldDescriptor* field) {
-          return !ShouldSplit(field, options_) &&
-                 HasTrivialSwap(field, options_);
-        });
-
-    const auto optimized_order = field_layout_.optimized_order();
-    for (size_t i = 0; i < optimized_order.size(); ++i) {
-      const FieldDescriptor* field = optimized_order[i];
-      if (ShouldSplit(field, options_)) {
-        continue;
-      }
-      const auto it = runs.find(field);
-
-      // We only apply the memswap technique to runs of more than one field, as
-      // `swap(field_, other.field_)` is better than
-      // `memswap<...>(&field_, &other.field_)` for generated code readability.
-      if (it != runs.end() && it->second > 1) {
-        // Use a memswap, then skip run_length fields.
-        const size_t run_length = it->second;
-        const std::string first_field_name =
-            FieldMemberName(field, /*split=*/false);
-        const std::string last_field_name = FieldMemberName(
-            optimized_order[i + run_length - 1], /*split=*/false);
-
-        auto v = p->WithVars({
-            {"first", first_field_name},
-            {"last", last_field_name},
-        });
-
-        format(
-            "$pbi$::memswap<\n"
-            "    PROTOBUF_FIELD_OFFSET($Msg$, $last$)\n"
-            "    + sizeof($Msg$::$last$)\n"
-            "    - PROTOBUF_FIELD_OFFSET($Msg$, $first$)>(\n"
-            "        reinterpret_cast<char*>(&$first$),\n"
-            "        reinterpret_cast<char*>(&other->$first$));\n");
-
-        i += run_length - 1;
-        // ++i at the top of the loop.
-      } else {
-        field_generators_.get(field).GenerateSwappingCode(p);
-      }
-    }
-    if (ShouldSplit(descriptor_, options_)) {
-      format("swap($split$, other->$split$);\n");
-    }
-
-    for (auto oneof : OneOfRange(descriptor_)) {
-      format("swap(_impl_.$1$_, other->_impl_.$1$_);\n", oneof->name());
-    }
-
-    for (int i = 0; i < descriptor_->real_oneof_decl_count(); ++i) {
-      format("swap($oneof_case$[$1$], other->$oneof_case$[$1$]);\n", i);
-    }
-
-  } else {
-    format("GetReflection()->Swap(this, other);");
-  }
-
-  format.Outdent();
-  format("}\n");
 }
 
 MessageGenerator::NewOpRequirements MessageGenerator::GetNewOp() const {
