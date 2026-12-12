@@ -104,6 +104,26 @@ TEST(RustGenerator, GetImportPathToCrateNameMapInvalidFormat) {
   EXPECT_THAT(result.status().message(),
               Eq("Couldn't parse number of import paths in mapping file"));
 }
+TEST(RustGenerator, GetImportPathToCrateNameMapErrorsOnFileEndingAfterCrate) {
+  // The mapping file ends right after the crate name: the line holding the
+  // number of import paths is missing.
+  std::string mapping_file_path = WriteStringToTempFile("crate");
+  const Options opts = {Kernel::kUpb, mapping_file_path};
+  auto result = GetImportPathToCrateNameMap(&opts);
+  EXPECT_FALSE(result.ok());
+  EXPECT_THAT(result.status().code(), Eq(absl::StatusCode::kInvalidArgument));
+}
+
+TEST(RustGenerator, GetImportPathToCrateNameMapErrorsOnTooFewImportPaths) {
+  // Two import paths are announced but only one is listed.
+  std::string mapping_file_path =
+      WriteStringToTempFile("crate\n2\na.proto\n");
+  const Options opts = {Kernel::kUpb, mapping_file_path};
+  auto result = GetImportPathToCrateNameMap(&opts);
+  EXPECT_FALSE(result.ok());
+  EXPECT_THAT(result.status().code(), Eq(absl::StatusCode::kInvalidArgument));
+}
+
 }  // namespace
 }  // namespace rust
 }  // namespace compiler
