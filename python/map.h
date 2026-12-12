@@ -20,7 +20,7 @@
 // Creates a new repeated field stub for field `f` of message object `parent`.
 // Precondition: `parent` must be a stub.
 PyObject* PyUpb_MapContainer_NewStub(PyObject* parent, const upb_FieldDef* f,
-                                     PyObject* arena);
+                                     PyUpb_TreeArena* arena);
 
 // Returns a map object wrapping `map`, of field type `f`, which must be on
 // `arena`.  If an existing wrapper object exists, it will be returned,
@@ -28,7 +28,7 @@ PyObject* PyUpb_MapContainer_NewStub(PyObject* parent, const upb_FieldDef* f,
 // returned value.
 PyObject* PyUpb_MapContainer_GetOrCreateWrapper(upb_Map* map,
                                                 const upb_FieldDef* f,
-                                                PyObject* arena);
+                                                PyUpb_TreeArena* arena);
 
 // Reifies a map stub to point to the concrete data in `map`.
 // If `map` is NULL, an appropriate empty map will be constructed.

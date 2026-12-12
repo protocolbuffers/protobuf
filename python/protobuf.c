@@ -153,15 +153,6 @@ PyObject* PyUpb_GetWktBases(PyObject* module) {
 // Arena
 // -----------------------------------------------------------------------------
 
-typedef struct {
-  // clang-format off
-  PyObject_HEAD
-  upb_Arena* arena;
-  // clang-format on
-  PyObject* pool;
-  PyUpb_WeakMap* obj_cache;
-} PyUpb_Arena;
-
 #ifdef __GLIBC__
 #include <malloc.h>  // malloc_trim()
 #endif
@@ -196,7 +187,7 @@ static void* upb_trim_allocfunc(upb_alloc* alloc, void* ptr, size_t oldsize,
 static upb_alloc trim_alloc = {&upb_trim_allocfunc};
 static upb_alloc* global_alloc = &trim_alloc;
 
-static upb_Arena* PyUpb_NewArena(void) {
+upb_Arena* PyUpb_NewUpbArena(void) {
   upb_Arena* arena = upb_Arena_Init(NULL, 0, global_alloc);
   if (!arena) {
     PyErr_SetNone(PyExc_MemoryError);
@@ -204,97 +195,9 @@ static upb_Arena* PyUpb_NewArena(void) {
   return arena;
 }
 
-PyObject* PyUpb_Arena_New(PyObject* pool) {
-  assert(pool != NULL);
-  PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(pool);
-  PyUpb_Arena* arena = (void*)PyType_GenericAlloc(state->arena_type, 0);
-  if (!arena) return NULL;
-  arena->arena = PyUpb_NewArena();
-  if (!arena->arena) {
-    PyErr_SetNone(PyExc_MemoryError);
-    Py_DECREF(arena);
-    return NULL;
-  }
-  arena->obj_cache = PyUpb_WeakMap_New();
-  if (!arena->obj_cache) {
-    PyErr_SetNone(PyExc_MemoryError);
-    Py_DECREF(arena);
-    return NULL;
-  }
-  arena->pool = pool;
-  Py_INCREF(pool);
-  return &arena->ob_base;
+PyUpb_ModuleState* PyUpb_TreeArena_GetModuleState(PyUpb_TreeArena* arena) {
+  return PyUpb_DescriptorPool_GetModuleState(PyUpb_TreeArena_GetPool(arena));
 }
-
-PyObject* PyUpb_Arena_GetPool(PyObject* self) {
-  PyUpb_Arena* me = (PyUpb_Arena*)self;
-  assert(me->pool != NULL);
-  return me->pool;
-}
-
-PyUpb_ModuleState* PyUpb_Arena_GetModuleState(PyObject* self) {
-  return PyUpb_DescriptorPool_GetModuleState(PyUpb_Arena_GetPool(self));
-}
-
-static void PyUpb_Arena_Dealloc(PyObject* self) {
-  PyUpb_Arena* me = (PyUpb_Arena*)self;
-  if (me->obj_cache) {
-    PyUpb_WeakMap_Free(me->obj_cache);
-  }
-  Py_XDECREF(me->pool);
-  upb_Arena* arena = PyUpb_Arena_Get(self);
-  if (arena) {
-    upb_Arena_Free(arena);
-  }
-  PyUpb_Dealloc(self);
-}
-
-upb_Arena* PyUpb_Arena_Get(PyObject* arena) {
-  return ((PyUpb_Arena*)arena)->arena;
-}
-
-bool PyUpb_Arena_CacheAdd(PyObject* _arena, const void* key,
-                          PyObject** py_obj) {
-  PyUpb_Arena* arena = (PyUpb_Arena*)_arena;
-  return PyUpb_WeakMap_Add(arena->obj_cache, key, py_obj);
-}
-
-bool PyUpb_Arena_CacheUniqueAdd(PyObject* _arena, const void* key,
-                                PyObject* py_obj) {
-  PyUpb_Arena* arena = (PyUpb_Arena*)_arena;
-  return PyUpb_WeakMap_UniqueAdd(arena->obj_cache, key, py_obj);
-}
-
-PyObject* PyUpb_Arena_CacheGet(PyObject* _arena, const void* key) {
-  PyUpb_Arena* arena = (PyUpb_Arena*)_arena;
-  return PyUpb_WeakMap_Get(arena->obj_cache, key);
-}
-
-bool PyUpb_Arena_CacheEraseIfEqual(PyObject* _arena, const void* key,
-                                   PyObject* obj) {
-  PyUpb_Arena* arena = (PyUpb_Arena*)_arena;
-  return PyUpb_WeakMap_EraseIfEqual(arena->obj_cache, key, obj);
-}
-
-static PyType_Slot PyUpb_Arena_Slots[] = {
-    {Py_tp_dealloc, PyUpb_Arena_Dealloc},
-    {0, NULL},
-};
-
-static PyType_Spec PyUpb_Arena_Spec = {
-    PYUPB_MODULE_NAME ".Arena",
-    sizeof(PyUpb_Arena),
-    0,  // itemsize
-    Py_TPFLAGS_DEFAULT,
-    PyUpb_Arena_Slots,
-};
-
-static bool PyUpb_InitArena(PyObject* m) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(m);
-  state->arena_type = PyUpb_AddClass(m, &PyUpb_Arena_Spec);
-  return state->arena_type;
-}
-
 // -----------------------------------------------------------------------------
 // Utilities
 // -----------------------------------------------------------------------------
@@ -444,9 +347,8 @@ PyMODINIT_FUNC PyInit__message(void) {
   state->c_descriptor_symtab = NULL;
 
   if (!PyUpb_InitDescriptorContainers(m) || !PyUpb_InitDescriptorPool(m) ||
-      !PyUpb_InitDescriptor(m) || !PyUpb_InitArena(m) ||
-      !PyUpb_InitExtensionDict(m) || !PyUpb_Map_Init(m) ||
-      !PyUpb_InitMessage(m) || !PyUpb_Repeated_Init(m) ||
+      !PyUpb_InitDescriptor(m) || !PyUpb_InitExtensionDict(m) ||
+      !PyUpb_Map_Init(m) || !PyUpb_InitMessage(m) || !PyUpb_Repeated_Init(m) ||
       !PyUpb_UnknownFields_Init(m)) {
     Py_DECREF(m);
     return NULL;
