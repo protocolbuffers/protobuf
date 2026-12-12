@@ -566,6 +566,57 @@ TEST_F(CppGeneratorTest, GenericServicesGeneratedWithLegacyOption) {
   ExpectFileContentContainsSubstring("foo.pb.cc", "TestService_Stub");
 }
 
+TEST_F(CppGeneratorTest, LiteEnumEntriesUseOffsetsInsteadOfPointers) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto2";
+    option optimize_for = LITE_RUNTIME;
+    enum TestEnum {
+      TEST_ENUM_ALPHA = 1;
+      TEST_ENUM_MIN = -2147483648;
+      TEST_ENUM_MAX = 2147483647;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir foo.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("foo.pb.cc",
+                                     "EnumEntry TestEnum_entries[] = {");
+  ExpectFileContentNotContainsSubstring("foo.pb.cc", "&TestEnum_names[");
+  // Sorted lexicographically:
+  // "TEST_ENUM_ALPHA" (0, 15), "TEST_ENUM_MAX" (15, 13),
+  // "TEST_ENUM_MIN" (28, 13).
+  ExpectFileContentContainsSubstring("foo.pb.cc", "{0u, 15u, 1},");
+  ExpectFileContentContainsSubstring("foo.pb.cc", "{15u, 13u, 2147483647},");
+  ExpectFileContentContainsSubstring("foo.pb.cc",
+                                     "{28u, 13u, -2147483647 - 1},");
+  ExpectFileContentContainsSubstring("foo.pb.cc",
+                                     "TestEnum_entries, TestEnum_names,");
+}
+
+TEST_F(CppGeneratorTest, LiteEnumEdition2024StringViewUsesOffsets) {
+  CreateTempFile("foo.proto", R"schema(
+    edition = "2024";
+    option optimize_for = LITE_RUNTIME;
+    enum TestEnum {
+      TEST_ENUM_ZERO = 0;
+      TEST_ENUM_ONE = 1;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir foo.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("foo.pb.cc",
+                                     "EnumEntry TestEnum_entries[] = {");
+  ExpectFileContentNotContainsSubstring("foo.pb.cc", "&TestEnum_names[");
+  // Sorted lexicographically:
+  // "TEST_ENUM_ONE" (0, 13), "TEST_ENUM_ZERO" (13, 14).
+  ExpectFileContentContainsSubstring("foo.pb.cc", "{0u, 13u, 1},");
+  ExpectFileContentContainsSubstring("foo.pb.cc", "{13u, 14u, 0},");
+  ExpectFileContentContainsSubstring("foo.pb.cc", ".name(TestEnum_names)");
+}
+
 
 }  // namespace
 }  // namespace cpp
