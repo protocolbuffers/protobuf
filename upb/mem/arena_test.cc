@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -1139,6 +1140,65 @@ TEST(ArenaDeathTest, ArenaRefFuseCycle) {
 
 #endif  // DEBUG
 
+TEST(ArenaTest, FuzzFuseExcludeSpaceAllocatedRace) {
+  constexpr size_t kRootCount = 50;
+  constexpr size_t kThreadCount = 8;
+  constexpr size_t kFusesPerThread = 200;
+
+  std::vector<upb_Arena*> roots(kRootCount);
+  for (size_t i = 0; i < kRootCount; ++i) {
+    roots[i] = upb_Arena_New();
+    ASSERT_NE(roots[i], nullptr);
+    ASSERT_NE(upb_Arena_Malloc(roots[i], 64), nullptr);
+  }
+
+  std::atomic<size_t> remaining_workers{kThreadCount};
+  std::vector<std::thread> threads;
+  threads.reserve(kThreadCount);
+  for (size_t t = 0; t < kThreadCount; ++t) {
+    threads.emplace_back([&]() {
+      for (size_t i = 0; i < kRootCount; ++i) {
+        for (size_t j = 0; j < kFusesPerThread; ++j) {
+          upb_Arena* tmp = upb_Arena_New();
+          ASSERT_NE(tmp, nullptr);
+          ASSERT_NE(upb_Arena_Malloc(tmp, 64), nullptr);
+          if (j % 2 == 0) {
+            EXPECT_TRUE(upb_Arena_Fuse(roots[i], tmp));
+            upb_Arena_ExcludeFromFusedCount(tmp);
+          } else {
+            upb_Arena_ExcludeFromFusedCount(tmp);
+            EXPECT_TRUE(upb_Arena_Fuse(roots[i], tmp));
+          }
+          upb_Arena_Free(tmp);
+        }
+      }
+      remaining_workers.fetch_sub(1, std::memory_order_release);
+    });
+  }
+
+  while (remaining_workers.load(std::memory_order_acquire) > 0) {
+    for (upb_Arena* root : roots) {
+      size_t count = 0;
+      uintptr_t space = upb_Arena_SpaceAllocated(root, &count);
+      EXPECT_GE(count, 1);
+      EXPECT_GT(space, 0);
+      EXPECT_GE(upb_Arena_SpaceAllocated(root, nullptr), space);
+    }
+  }
+
+  for (auto& thread : threads) {
+    thread.join();
+  }
+
+  for (upb_Arena* root : roots) {
+    size_t count = 0;
+    uintptr_t space = upb_Arena_SpaceAllocated(root, &count);
+    EXPECT_EQ(count, 1);
+    EXPECT_GT(space, 0);
+    upb_Arena_Free(root);
+  }
+}
+
 #endif  // UPB_SUPPRESS_MISSING_ATOMICS
 
 TEST(ArenaTest, AllocationCountFailureInjection) {
@@ -1219,5 +1279,166 @@ TEST(ArenaTest, PoolMultiSizeReuse) {
   }
 
   upb_Arena_Free(arena);
+}
+
+TEST(ArenaTest, ExcludeFromFusedCountSingleArena) {
+  upb_Arena* arena = upb_Arena_New();
+  ASSERT_NE(arena, nullptr);
+  ASSERT_NE(upb_Arena_Malloc(arena, 64), nullptr);
+
+  size_t count = 0;
+  uintptr_t space = upb_Arena_SpaceAllocated(arena, &count);
+  EXPECT_EQ(count, 1);
+  EXPECT_GT(space, 0);
+
+  upb_Arena_ExcludeFromFusedCount(arena);
+  EXPECT_EQ(upb_Arena_SpaceAllocated(arena, &count), space);
+  EXPECT_EQ(count, 0);
+
+  // Calling ExcludeFromFusedCount again is idempotent.
+  upb_Arena_ExcludeFromFusedCount(arena);
+  EXPECT_EQ(upb_Arena_SpaceAllocated(arena, &count), space);
+  EXPECT_EQ(count, 0);
+
+  upb_Arena_Free(arena);
+}
+
+TEST(ArenaTest, ExcludeFromFusedCountInitialBlock) {
+  char buf[1024];
+  upb_Arena* arena = upb_Arena_Init(buf, sizeof(buf), &upb_alloc_global);
+  ASSERT_NE(arena, nullptr);
+  ASSERT_NE(upb_Arena_Malloc(arena, 2000), nullptr);
+
+  size_t count = 0;
+  uintptr_t space = upb_Arena_SpaceAllocated(arena, &count);
+  EXPECT_EQ(count, 1);
+  EXPECT_GT(space, 0);
+
+  upb_Arena_ExcludeFromFusedCount(arena);
+  EXPECT_EQ(upb_Arena_SpaceAllocated(arena, &count), space);
+  EXPECT_EQ(count, 0);
+
+  upb_Arena_Free(arena);
+}
+
+TEST(ArenaTest, ExcludeFromFusedCountFusedGroup) {
+  std::array<upb_Arena*, 3> arenas = {upb_Arena_New(), upb_Arena_New(),
+                                      upb_Arena_New()};
+  std::sort(arenas.begin(), arenas.end());
+  upb_Arena* a0 = arenas[0];
+  upb_Arena* a1 = arenas[1];
+  upb_Arena* a2 = arenas[2];
+
+  ASSERT_NE(upb_Arena_Malloc(a1, 512), nullptr);
+  ASSERT_NE(upb_Arena_Malloc(a2, 1024), nullptr);
+
+  uintptr_t expected_space = upb_Arena_SpaceAllocated(a0, nullptr) +
+                             upb_Arena_SpaceAllocated(a1, nullptr) +
+                             upb_Arena_SpaceAllocated(a2, nullptr);
+
+  ASSERT_TRUE(upb_Arena_Fuse(a0, a1));
+  ASSERT_TRUE(upb_Arena_Fuse(a1, a2));
+
+  for (upb_Arena* a : arenas) {
+    size_t count = 0;
+    EXPECT_EQ(upb_Arena_SpaceAllocated(a, &count), expected_space);
+    EXPECT_EQ(count, 3);
+  }
+
+  // Exclude and free the root arena (a0).
+  upb_Arena_ExcludeFromFusedCount(a0);
+  upb_Arena_Free(a0);
+
+  size_t count = 0;
+  EXPECT_EQ(upb_Arena_SpaceAllocated(a1, &count), expected_space);
+  EXPECT_EQ(count, 2);
+  EXPECT_EQ(upb_Arena_SpaceAllocated(a2, &count), expected_space);
+  EXPECT_EQ(count, 2);
+
+  // Exclude and free a non-root arena (a2).
+  upb_Arena_ExcludeFromFusedCount(a2);
+  upb_Arena_Free(a2);
+
+  EXPECT_EQ(upb_Arena_SpaceAllocated(a1, &count), expected_space);
+  EXPECT_EQ(count, 1);
+
+  upb_Arena_Free(a1);
+}
+
+TEST(ArenaTest, ExcludeFromFusedCountPreservedAcrossSubsequentFuses) {
+  std::array<upb_Arena*, 4> arenas = {upb_Arena_New(), upb_Arena_New(),
+                                      upb_Arena_New(), upb_Arena_New()};
+  std::sort(arenas.begin(), arenas.end());
+  upb_Arena* a0 = arenas[0];
+  upb_Arena* a1 = arenas[1];
+  upb_Arena* a2 = arenas[2];
+  upb_Arena* a3 = arenas[3];
+
+  ASSERT_NE(upb_Arena_Malloc(a0, 512), nullptr);
+  ASSERT_NE(upb_Arena_Malloc(a1, 1024), nullptr);
+  ASSERT_NE(upb_Arena_Malloc(a2, 2048), nullptr);
+  ASSERT_NE(upb_Arena_Malloc(a3, 4096), nullptr);
+
+  uintptr_t s0 = upb_Arena_SpaceAllocated(a0, nullptr);
+  uintptr_t s1 = upb_Arena_SpaceAllocated(a1, nullptr);
+  uintptr_t s2 = upb_Arena_SpaceAllocated(a2, nullptr);
+  uintptr_t s3 = upb_Arena_SpaceAllocated(a3, nullptr);
+
+  // Fuse a1 and a2 -> a1 is the root. Exclude and free a1 so it stays root.
+  ASSERT_TRUE(upb_Arena_Fuse(a1, a2));
+  upb_Arena_ExcludeFromFusedCount(a1);
+  upb_Arena_Free(a1);
+
+  // Fuse a2 and a3 -> root a1 (< a3) is parent in _upb_Arena_UpdateParentTail.
+  ASSERT_TRUE(upb_Arena_Fuse(a2, a3));
+  size_t count = 0;
+  EXPECT_EQ(upb_Arena_SpaceAllocated(a2, &count), s1 + s2 + s3);
+  EXPECT_EQ(count, 2);
+  EXPECT_EQ(upb_Arena_SpaceAllocated(a3, &count), s1 + s2 + s3);
+  EXPECT_EQ(count, 2);
+
+  // Fuse a2 and a0 -> root a1 (> a0) is child in _upb_Arena_LinkBackward.
+  ASSERT_TRUE(upb_Arena_Fuse(a2, a0));
+  uintptr_t total_space = s0 + s1 + s2 + s3;
+  EXPECT_EQ(upb_Arena_SpaceAllocated(a0, &count), total_space);
+  EXPECT_EQ(count, 3);
+  EXPECT_EQ(upb_Arena_SpaceAllocated(a2, &count), total_space);
+  EXPECT_EQ(count, 3);
+  EXPECT_EQ(upb_Arena_SpaceAllocated(a3, &count), total_space);
+  EXPECT_EQ(count, 3);
+  EXPECT_EQ(upb_Arena_SpaceAllocated(a0, nullptr), total_space);
+
+  upb_Arena_Free(a0);
+  upb_Arena_Free(a2);
+  upb_Arena_Free(a3);
+}
+
+TEST(ArenaTest, ExcludeFromFusedCountIndependentOfRefCount) {
+  upb_Arena* a = upb_Arena_New();
+  upb_Arena* b = upb_Arena_New();
+  upb_Arena* holder = upb_Arena_New();
+  ASSERT_NE(a, nullptr);
+  ASSERT_NE(b, nullptr);
+  ASSERT_NE(holder, nullptr);
+
+  ASSERT_TRUE(upb_Arena_Fuse(a, b));
+  ASSERT_TRUE(upb_Arena_IncRefFor(a, nullptr));
+  ASSERT_TRUE(upb_Arena_RefArena(holder, a));
+  EXPECT_EQ(upb_Arena_DebugRefCount(a), 4);
+
+  size_t count = 0;
+  upb_Arena_SpaceAllocated(a, &count);
+  EXPECT_EQ(count, 2);
+
+  upb_Arena_ExcludeFromFusedCount(b);
+  upb_Arena_Free(b);
+
+  EXPECT_EQ(upb_Arena_DebugRefCount(a), 3);
+  upb_Arena_SpaceAllocated(a, &count);
+  EXPECT_EQ(count, 1);
+
+  upb_Arena_DecRefFor(a, nullptr);
+  upb_Arena_Free(holder);
+  upb_Arena_Free(a);
 }
 }  // namespace

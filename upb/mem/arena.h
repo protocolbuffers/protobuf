@@ -108,8 +108,16 @@ UPB_NODISCARD bool upb_Arena_RefArena(upb_Arena* from, const upb_Arena* to);
 bool upb_Arena_HasRef(const upb_Arena* from, const upb_Arena* to);
 #endif
 
+// Returns the total bytes allocated across `a` and all arenas fused with it.
+// If `fused_count` is non-NULL, stores the number of fused arenas (excluding
+// any marked via `upb_Arena_ExcludeFromFusedCount`).
 // This operation is safe to use concurrently from multiple threads.
 uintptr_t upb_Arena_SpaceAllocated(const upb_Arena* a, size_t* fused_count);
+// Marks `a` to be excluded from the `fused_count` reported by
+// `upb_Arena_SpaceAllocated` (its allocated space is still included).
+// Once excluded, an arena cannot be re-included.
+// This operation is safe to use concurrently from multiple threads.
+void upb_Arena_ExcludeFromFusedCount(const upb_Arena* a);
 // This operation is safe to use concurrently from multiple threads.
 uint32_t upb_Arena_DebugRefCount(const upb_Arena* a);
 
