@@ -742,26 +742,25 @@ class PROTOBUF_EXPORT ExtensionSet {
     };
 
     template <typename T>
-    static inline constexpr auto kUnionMember = std::get<T Extension::*>(
+    static constexpr auto kUnionMember = std::get<T Extension::*>(
         std::tuple{&Extension::int32_t_value, &Extension::int64_t_value,
                    &Extension::uint32_t_value, &Extension::uint64_t_value,
                    &Extension::float_value, &Extension::double_value,
                    &Extension::bool_value});
 
     template <typename T>
-    static inline constexpr auto kPtrUnionMember =
-        std::get<T Pointer::*>(std::tuple{
-            // we omit message fields because those have custom behavior.
-            &Pointer::string_value, &Pointer::repeated_int32_t_value,
-            &Pointer::repeated_int64_t_value, &Pointer::repeated_uint32_t_value,
-            &Pointer::repeated_uint64_t_value, &Pointer::repeated_float_value,
-            &Pointer::repeated_double_value, &Pointer::repeated_bool_value,
-            &Pointer::repeated_string_value, &Pointer::repeated_message_value});
+    static constexpr auto kPtrUnionMember = std::get<T Pointer::*>(std::tuple{
+        // we omit message fields because those have custom behavior.
+        &Pointer::string_value, &Pointer::repeated_int32_t_value,
+        &Pointer::repeated_int64_t_value, &Pointer::repeated_uint32_t_value,
+        &Pointer::repeated_uint64_t_value, &Pointer::repeated_float_value,
+        &Pointer::repeated_double_value, &Pointer::repeated_bool_value,
+        &Pointer::repeated_string_value, &Pointer::repeated_message_value});
 
     void* raw_ptr() const { return absl::bit_cast<void*>(ptr); }
 
     template <typename T>
-    static inline constexpr bool kUsesPointer = !std::is_arithmetic_v<T>;
+    static constexpr bool kUsesPointer = !std::is_arithmetic_v<T>;
 
     template <typename T>
     void VerifyType() const {
@@ -1038,7 +1037,7 @@ class PROTOBUF_EXPORT ExtensionSet {
       Arena* arena, Extension& dst_extension, const MessageLite* extendee,
       int number, const Extension& other_extension, Arena* other_arena);
 
-  inline static bool is_packable(WireFormatLite::WireType type) {
+  static bool is_packable(WireFormatLite::WireType type) {
     switch (type) {
       case WireFormatLite::WIRETYPE_VARINT:
       case WireFormatLite::WIRETYPE_FIXED64:
@@ -1768,9 +1767,7 @@ class ExtensionIdentifier {
                                 typename TypeTraits::InitType default_value)
       : number_(number), default_value_(default_value) {}
 
-  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD inline int number() const {
-    return number_;
-  }
+  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD int number() const { return number_; }
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD typename TypeTraits::ConstType
   default_value() const {
     return TypeTraits::FromInitType(default_value_);
