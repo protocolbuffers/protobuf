@@ -219,8 +219,6 @@ typedef struct PyUpb_Message {
   // a parent message *and* a upb_FieldDef to uniquely identify a subobject, but
   // a cache can only be keyed by a single pointer.
   PYUPB_LAZYPTR(PyUpb_WeakMap) unset_subobj_map;
-
-  int version;
 } PyUpb_Message;
 
 static PyObject* PyUpb_Message_GetAttr(PyObject* _self, PyObject* attr);
@@ -321,7 +319,6 @@ static PyObject* PyUpb_Message_New(PyObject* cls, PyObject* unused_args,
     goto err1;
   }
   msg->unset_subobj_map = NULL;
-  msg->version = 0;
 
   PyObject* ret = &msg->ob_base;
   if (!PyUpb_Arena_CacheAdd(msg->arena, msg->ptr.msg, &ret)) goto err2;
@@ -650,7 +647,6 @@ static PyObject* PyUpb_Message_NewStub(PyObject* parent, const upb_FieldDef* f,
   msg->arena = arena;
   msg->ptr.parent = (PyUpb_Message*)parent;
   msg->unset_subobj_map = NULL;
-  msg->version = 0;
 
   Py_DECREF(cls);
   Py_INCREF(parent);
@@ -805,7 +801,6 @@ bool PyUpb_Message_AssureWritable(PyUpb_Message* self) {
 
   // Releases ref previously owned by child->ptr.parent of our child.
   Py_DECREF(child);
-  self->version++;
   return true;
 
 err2:
@@ -1173,7 +1168,6 @@ PyObject* PyUpb_Message_Get(PyObject* pool, upb_Message* u_msg,
   py_msg->def = (uintptr_t)m;
   py_msg->ptr.msg = u_msg;
   py_msg->unset_subobj_map = NULL;
-  py_msg->version = 0;
   ret = &py_msg->ob_base;
   Py_DECREF(cls);
   Py_INCREF(arena);
@@ -1356,11 +1350,6 @@ int PyUpb_Message_SetFieldValue(PyObject* _self, const upb_FieldDef* field,
     return -1;
   }
   return 0;
-}
-
-int PyUpb_Message_GetVersion(PyObject* _self) {
-  PyUpb_Message* self = (void*)_self;
-  return self->version;
 }
 
 bool PyUpb_Message_IsFrozen(PyObject* _self) {
