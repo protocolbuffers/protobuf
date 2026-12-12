@@ -389,6 +389,68 @@ class ThreadSafeTest(unittest.TestCase):
 
     self.RunConcurrently([Adder] + [Worker] * 4)
 
+  def testConcurrentReadsAfterMergeFromStringMapOverwrite(self):
+    src = test_proto2_pb2.MessageWithRepeatedAndMap()
+    src.map_items['a'].value = 'new_a'
+    src.map_items['c'].value = 'new_c'
+    payload = src.SerializeToString()
+
+    for _ in range(20):
+      msg = test_proto2_pb2.MessageWithRepeatedAndMap()
+      msg.map_items['a'].value = 'old_a'
+      msg.map_items['b'].value = 'old_b'
+      held_overwritten = msg.map_items['a']
+      held_kept = msg.map_items['b']
+      msg.MergeFromString(payload)
+
+      barrier = threading.Barrier(4)
+
+      def ReadHeld(
+          barrier=barrier,
+          held_overwritten=held_overwritten,
+          held_kept=held_kept,
+      ):
+        barrier.wait()
+        for _ in range(50):
+          self.assertEqual(held_overwritten.value, 'old_a')
+          self.assertEqual(held_kept.value, 'old_b')
+
+      def ReadMap(barrier=barrier, msg=msg):
+        barrier.wait()
+        for _ in range(50):
+          self.assertEqual(msg.map_items['a'].value, 'new_a')
+          self.assertEqual(msg.map_items['b'].value, 'old_b')
+          self.assertEqual(msg.map_items['c'].value, 'new_c')
+
+      self.RunConcurrently([ReadHeld, ReadHeld, ReadMap, ReadMap])
+
+  def testConcurrentMergeFromSharedParsedDynamicMap(self):
+    src = test_proto2_pb2.MessageWithRepeatedAndMap()
+    src.map_items['a'].value = 'from_src_a'
+    src.map_items['c'].value = 'from_src_c'
+    payload = src.SerializeToString()
+
+    for _ in range(20):
+      shared_parsed = test_proto2_pb2.MessageWithRepeatedAndMap()
+      shared_parsed.ParseFromString(payload)
+      barrier = threading.Barrier(4)
+
+      def MergeWorker(barrier=barrier, shared_parsed=shared_parsed):
+        dst = test_proto2_pb2.MessageWithRepeatedAndMap()
+        dst.map_items['a'].value = 'old_a'
+        dst.map_items['b'].value = 'old_b'
+        held_overwritten = dst.map_items['a']
+        held_kept = dst.map_items['b']
+        barrier.wait()
+        dst.MergeFrom(shared_parsed)
+        self.assertEqual(held_overwritten.value, 'old_a')
+        self.assertEqual(held_kept.value, 'old_b')
+        self.assertEqual(dst.map_items['a'].value, 'from_src_a')
+        self.assertEqual(dst.map_items['b'].value, 'old_b')
+        self.assertEqual(dst.map_items['c'].value, 'from_src_c')
+
+      self.RunConcurrently([MergeWorker] * 4)
+
 
 class FreeThreadingTest(unittest.TestCase):
 
