@@ -77,7 +77,7 @@ def _py_proto_aspect_impl(target, ctx):
     generated_sources = []
     generated_stubs = []
     proto_info = target[ProtoInfo]
-    proto_root = proto_info.proto_source_root
+    proto_root = proto_info.internal_do_not_use.root_relative_proto_source_root
     if proto_info.direct_sources and proto_common.experimental_should_generate_code(
         proto_info,
         proto_lang_toolchain_info,
@@ -101,9 +101,6 @@ def _py_proto_aspect_impl(target, ctx):
         )
 
         # Handles multiple repository and virtual import cases
-        if proto_root.startswith(ctx.bin_dir.path):
-            proto_root = proto_root[len(ctx.bin_dir.path) + 1:]
-
         plugin_output = ctx.bin_dir.path + "/" + proto_root
 
         # Import path within the runfiles tree
