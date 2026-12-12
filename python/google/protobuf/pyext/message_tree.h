@@ -47,12 +47,10 @@
 
 #include <atomic>
 #include <cstddef>
-#include <cstdint>
 #include <utility>
 
 #include "absl/log/absl_check.h"
 #include "google/protobuf/pyext/free_threading/access_guard.h"
-#include "google/protobuf/pyext/free_threading/guarded.h"
 
 namespace google {
 namespace protobuf {
@@ -143,19 +141,6 @@ class MessageTree {
   // The guard protecting every node of this tree.
   AccessGuard& guard() { return guard_; }
 
-  // MessageTree::write_count() / NoteWriteDone()
-  //
-  // The number of write sections that have completed on this tree. An
-  // operation that has to release the lock part way through (e.g. to run
-  // arbitrary Python code) can record the count and later check whether
-  // anything was written to the tree in the meantime.
-  uint64_t write_count(const ReadAccess& access) const {
-    return write_count_.Get(access);
-  }
-  void NoteWriteDone(const WriteAccess& access) {
-    write_count_.Set(write_count_.Get(access) + 1, access);
-  }
-
   // MessageTree::Ref()
   //
   // Increments the reference count and returns this for convenience.
@@ -189,7 +174,6 @@ class MessageTree {
   ~MessageTree() = default;
 
   AccessGuard guard_;
-  Guarded<uint64_t> write_count_{0, guard_};
   std::atomic<size_t> refcount_{1};
 
   // Holds a reference to the tree this one was detached from (if any),

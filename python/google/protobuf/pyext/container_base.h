@@ -248,13 +248,7 @@ auto TreeLockable<Derived>::WithTreeAccess(OnFail&& on_fail, F&& f) const {
       AccessGuard::ReportConcurrentAccess();
       return free_threading_internal::Fail<RetT>(on_fail);
     }
-    if constexpr (std::is_same_v<Access, WriteAccess>) {
-      // Count the write section once f is done, whether or not it succeeded.
-      absl::Cleanup note_write = [&] { t->NoteWriteDone(access); };
-      return f(access);
-    } else {
-      return f(access);
-    }
+    return f(access);
   };
   if constexpr (std::is_same_v<Access, WriteAccess>) {
     return t->guard().WithWrite(on_fail, checked);
@@ -340,8 +334,6 @@ auto TreeLockable<Derived>::WithWriteRead(Derived* dst,
           AccessGuard::ReportConcurrentAccess();
           return free_threading_internal::Fail<RetT>(on_fail);
         }
-        // Count the write section once f is done, whether or not it succeeded.
-        absl::Cleanup note_write = [&] { dst_tree->NoteWriteDone(dst_access); };
         // src may only move to a tree split off from dst_access, which
         // src_access follows (see WithSplitTree()).
         absl::Cleanup check_src_followed = [&] {

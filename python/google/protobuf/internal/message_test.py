@@ -643,32 +643,6 @@ class MessageTest(unittest.TestCase):
       msg.repeated_int32.MergeFrom(msg.repeated_int32)
     self.assertEqual([1], msg.repeated_int32)
 
-  def testSortRepeatedCompositeFieldModifiedByKey(self, message_module):
-    msg = message_module.TestAllTypes()
-    for bb in (3, 1, 2):
-      msg.repeated_nested_message.add(bb=bb)
-
-    def key(m):
-      msg.repeated_nested_message.add(bb=0)
-      return m.bb
-
-    with self.assertRaises(ValueError):
-      msg.repeated_nested_message.sort(key=key)
-
-  def testSortRepeatedCompositeFieldShrunkByKey(self, message_module):
-    msg = message_module.TestAllTypes()
-    for bb in (3, 1, 2):
-      msg.repeated_nested_message.add(bb=bb)
-
-    def key(m):
-      msg.repeated_nested_message.pop()
-      return m.bb
-
-    # Pure Python raises IndexError: list.sort() empties the list while it
-    # runs, so pop() fails before the sort can notice the modification.
-    with self.assertRaises((ValueError, IndexError)):
-      msg.repeated_nested_message.sort(key=key)
-
   def testInsertRepeatedCompositeField(self, message_module):
     msg = message_module.TestAllTypes()
     msg.repeated_nested_message.insert(
