@@ -23,7 +23,10 @@ _PyProtoInfo = provider(
         "runfiles_from_proto_deps": """
             (depset[File]) Files from the transitive closure implicit proto
             dependencies""",
-        "transitive_sources": """(depset[File]) The Python sources.""",
+        "transitive_sources": """(depset[File]) The generated Python sources.""",
+        "transitive_sources_from_proto_deps": """
+            (depset[File]) Python sources from the transitive closure of
+            implicit proto runtime dependencies.""",
         "direct_pyi_files": """
             (depset[File]) Type definition files (usually `.pyi` files)
             for the Python modules provided by this target.""",
@@ -137,6 +140,10 @@ def _py_proto_aspect_impl(target, ctx):
         direct = python_sources,
         transitive = [dep.transitive_sources for dep in deps],
     )
+    transitive_sources_from_proto_deps = depset(
+        transitive = [dep[PyInfo].transitive_sources for dep in api_deps] +
+                     [dep.transitive_sources_from_proto_deps for dep in deps],
+    )
     direct_pyi_files = depset(
         direct = generated_stubs,
     )
@@ -159,6 +166,7 @@ def _py_proto_aspect_impl(target, ctx):
             ),
             runfiles_from_proto_deps = runfiles_from_proto_deps,
             transitive_sources = transitive_sources,
+            transitive_sources_from_proto_deps = transitive_sources_from_proto_deps,
             direct_pyi_files = direct_pyi_files,
             transitive_pyi_files = transitive_pyi_files,
         ),
@@ -213,7 +221,11 @@ def _py_proto_library_rule(ctx):
             default = depset(),
         ),
         PyInfo(
-            transitive_sources = default_outputs,
+            transitive_sources = depset(
+                transitive =
+                    [default_outputs] +
+                    [info.transitive_sources_from_proto_deps for info in pyproto_infos],
+            ),
             imports = depset(transitive = [info.imports for info in pyproto_infos]),
             direct_pyi_files = depset(direct = direct_pyi_files),
             transitive_pyi_files = transitive_pyi_files,
