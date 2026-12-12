@@ -68,6 +68,20 @@ struct MergeCodeChunk {
   std::string method_suffix;
 };
 
+// A oneof string field inlines a switch with intentional fall-through into
+// Builder.mergeFrom (or a partialMergeFrom subfunction), so the method needs
+// @SuppressWarnings("fallthrough").
+bool HasOneofStringField(const Descriptor* descriptor) {
+  for (int i = 0; i < descriptor->field_count(); i++) {
+    const FieldDescriptor* field = descriptor->field(i);
+    if (IsRealOneof(field) &&
+        field->type() == FieldDescriptor::TYPE_STRING) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::string MapValueImmutableClassdName(const Descriptor* descriptor,
                                         ClassNameResolver* name_resolver) {
   const FieldDescriptor* value_field = descriptor->map_value();
@@ -433,6 +447,9 @@ void MessageBuilderGenerator::GenerateBuilderMergeFromMethods(
       "\n",
       "classname", name_resolver_->GetImmutableClassName(descriptor_));
 
+  if (HasOneofStringField(descriptor_)) {
+    printer->Print("@SuppressWarnings(\"fallthrough\")\n");
+  }
   printer->Print(
       "public Builder mergeFrom($classname$ other) {\n"
       // Optimization:  If other is the default instance, we know none of its
@@ -535,6 +552,9 @@ void MessageBuilderGenerator::GenerateBuilderMergeFromMethods(
 void MessageBuilderGenerator::GenerateBuilderMergeFromSubfunction(
     io::Printer* printer, absl::Span<const std::string> merging_code_blocks,
     absl::string_view method_suffix) {
+  if (HasOneofStringField(descriptor_)) {
+    printer->Print("@SuppressWarnings(\"fallthrough\")\n");
+  }
   printer->Print("private void partialMergeFrom$suffix$($classname$ other) {\n",
                  "suffix", method_suffix, "classname",
                  name_resolver_->GetImmutableClassName(descriptor_));
