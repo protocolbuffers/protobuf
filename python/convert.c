@@ -29,7 +29,7 @@
 #include "upb/port/def.inc"
 
 PyObject* PyUpb_UpbToPy(upb_MessageValue val, const upb_FieldDef* f,
-                        PyObject* arena) {
+                        PyUpb_TreeArena* arena) {
   switch (upb_FieldDef_CType(f)) {
     case kUpb_CType_Enum:
     case kUpb_CType_Int32:
@@ -62,7 +62,7 @@ PyObject* PyUpb_UpbToPy(upb_MessageValue val, const upb_FieldDef* f,
       return ret;
     }
     case kUpb_CType_Message:
-      return PyUpb_Message_Get(PyUpb_Arena_GetPool(arena),
+      return PyUpb_Message_Get(PyUpb_TreeArena_GetPool(arena),
                                (upb_Message*)val.msg_val,
                                upb_FieldDef_MessageSubDef(f), arena);
     default:

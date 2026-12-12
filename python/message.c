@@ -202,7 +202,7 @@ err:
 typedef struct PyUpb_Message {
   // clang-format off
   PyObject_HEAD
-  PyObject* arena;
+  PyUpb_TreeArena* arena;
   // clang-format on
   uintptr_t def;  // Tagged, low bit 1 == upb_FieldDef*, else upb_MessageDef*
   union {
@@ -246,7 +246,7 @@ static uint16_t PyUpb_Message_GetMaxDepth(PyUpb_ModuleState* state) {
 
 // Returns the module state, reached cheaply through the message's arena.
 static PyUpb_ModuleState* _PyUpb_Message_GetModuleState(PyUpb_Message* msg) {
-  return PyUpb_Arena_GetModuleState(msg->arena);
+  return PyUpb_TreeArena_GetModuleState(msg->arena);
 }
 
 PyUpb_ModuleState* PyUpb_Message_GetModuleState(PyObject* self) {
@@ -310,9 +310,9 @@ static PyObject* PyUpb_Message_New(PyObject* cls, PyObject* unused_args,
   PyUpb_Message* msg = (void*)PyType_GenericAlloc((PyTypeObject*)cls, 0);
   if (!msg) return NULL;
   msg->def = (uintptr_t)msgdef;
-  msg->arena = PyUpb_Arena_New(PyUpb_MessageClass_GetPool((PyObject*)cls));
+  msg->arena = PyUpb_TreeArena_New(PyUpb_MessageClass_GetPool((PyObject*)cls));
   if (!msg->arena) goto err1;
-  msg->ptr.msg = upb_Message_New(layout, PyUpb_Arena_Get(msg->arena));
+  msg->ptr.msg = upb_Message_New(layout, PyUpb_TreeArena_Get(msg->arena));
   if (!msg->ptr.msg) {
     PyErr_SetNone(PyExc_MemoryError);
     goto err1;
@@ -320,11 +320,11 @@ static PyObject* PyUpb_Message_New(PyObject* cls, PyObject* unused_args,
   msg->unset_subobj_map = NULL;
 
   PyObject* ret = &msg->ob_base;
-  if (!PyUpb_Arena_CacheAdd(msg->arena, msg->ptr.msg, &ret)) goto err2;
+  if (!PyUpb_TreeArena_CacheAdd(msg->arena, msg->ptr.msg, &ret)) goto err2;
   return ret;
 
 err2:
-  Py_DECREF(msg->arena);
+  PyUpb_TreeArena_Unref(msg->arena);
 err1:
   Py_DECREF(msg);
   return NULL;
@@ -596,7 +596,7 @@ int PyUpb_Message_InitAttributes(PyObject* _self, PyObject* args,
   PyObject* value;
   if (!PyUpb_Message_AssureWritable(self)) return -1;
   upb_Message* msg = PyUpb_Message_GetMsg(self);
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
 
   while (PyDict_Next(kwargs, &pos, &name, &value)) {
     const upb_FieldDef* f;
@@ -633,7 +633,7 @@ static int PyUpb_Message_Init(PyObject* _self, PyObject* args,
 }
 
 static PyObject* PyUpb_Message_NewStub(PyObject* parent, const upb_FieldDef* f,
-                                       PyObject* arena) {
+                                       PyUpb_TreeArena* arena) {
   PyObject* cls = PyUpb_MessageMeta_GetSubClass(parent, f);
   if (!cls) return NULL;
 
@@ -647,7 +647,7 @@ static PyObject* PyUpb_Message_NewStub(PyObject* parent, const upb_FieldDef* f,
   msg->unset_subobj_map = NULL;
 
   Py_INCREF(parent);
-  Py_INCREF(arena);
+  PyUpb_TreeArena_Ref(arena);
   return &msg->ob_base;
 }
 
@@ -699,7 +699,7 @@ static const upb_FieldDef* PyUpb_Message_InitAsMsg(PyUpb_Message* m,
   m->ptr.msg = msg;
   m->def = (uintptr_t)m2;
   PyObject* py_m = &m->ob_base;
-  if (!PyUpb_Arena_CacheAdd(m->arena, m->ptr.msg, &py_m)) {
+  if (!PyUpb_TreeArena_CacheAdd(m->arena, m->ptr.msg, &py_m)) {
     return NULL;
   }
   return f;
@@ -772,7 +772,7 @@ bool PyUpb_Message_AssureWritable(PyUpb_Message* self) {
 
   if (!PyUpb_Message_IsStub(self)) return true;
 
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
 
   // This is a non-present message. We need to create a real upb_Message for
   // this object and every parent until we reach a present message.
@@ -826,13 +826,13 @@ static bool PyUpb_Message_Reify(PyUpb_Message* self, const upb_FieldDef* f,
   if (!msg) {
     const upb_MessageDef* msgdef = PyUpb_Message_GetMsgdef((PyObject*)self);
     const upb_MiniTable* layout = upb_MessageDef_MiniTable(msgdef);
-    msg = upb_Message_New(layout, PyUpb_Arena_Get(self->arena));
+    msg = upb_Message_New(layout, PyUpb_TreeArena_Get(self->arena));
     if (!msg) {
       PyErr_SetNone(PyExc_MemoryError);
       return false;
     }
   }
-  if (!PyUpb_Arena_CacheUniqueAdd(self->arena, msg, &self->ob_base)) {
+  if (!PyUpb_TreeArena_CacheUniqueAdd(self->arena, msg, &self->ob_base)) {
     return false;
   }
   PyObject* parent = &self->ptr.parent->ob_base;
@@ -891,7 +891,8 @@ static bool PyUpb_Message_SyncSubobj(PyUpb_Message* self, PyObject* obj,
  */
 static bool PyUpb_Message_DoSyncSubobjs(upb_Message* msg,
                                         const upb_MessageDef* msgdef,
-                                        PyObject* arena, PyUpb_Message* py_msg);
+                                        PyUpb_TreeArena* arena,
+                                        PyUpb_Message* py_msg);
 
 const upb_Message* PyUpb_Message_GetReifiedAncestor(PyObject* _self) {
   PyUpb_Message* curr = (PyUpb_Message*)_self;
@@ -978,7 +979,7 @@ static bool PyUpb_Message_IsDescendantOf(PyUpb_Message* self,
 
 static bool PyUpb_Message_SyncPresentSubobjs(upb_Message* msg,
                                              const upb_MessageDef* msgdef,
-                                             PyObject* arena) {
+                                             PyUpb_TreeArena* arena) {
   const upb_DefPool* symtab = upb_FileDef_Pool(upb_MessageDef_File(msgdef));
   size_t field_iter = kUpb_Message_Begin;
   const upb_FieldDef* f;
@@ -986,14 +987,14 @@ static bool PyUpb_Message_SyncPresentSubobjs(upb_Message* msg,
 
   while (upb_Message_Next(msg, msgdef, symtab, &f, &val, &field_iter)) {
     if (upb_FieldDef_IsMap(f)) {
-      PyObject* sub = PyUpb_Arena_CacheGet(arena, val.map_val);
+      PyObject* sub = PyUpb_TreeArena_CacheGet(arena, val.map_val);
       if (sub) {
         PyUpb_MapContainer_Invalidate(sub);
         Py_DECREF(sub);
       }
     } else if (upb_FieldDef_IsSubMessage(f) && !upb_FieldDef_IsRepeated(f)) {
       if (!val.msg_val) continue;
-      PyObject* sub = PyUpb_Arena_CacheGet(arena, val.msg_val);
+      PyObject* sub = PyUpb_TreeArena_CacheGet(arena, val.msg_val);
       bool ok = PyUpb_Message_DoSyncSubobjs((upb_Message*)val.msg_val,
                                             upb_FieldDef_MessageSubDef(f),
                                             arena, (PyUpb_Message*)sub);
@@ -1007,7 +1008,7 @@ static bool PyUpb_Message_SyncPresentSubobjs(upb_Message* msg,
 
 static bool PyUpb_Message_SyncStubSubobjs(PyUpb_Message* self,
                                           const upb_MessageDef* msgdef,
-                                          PyObject* arena) {
+                                          PyUpb_TreeArena* arena) {
   // `self` can be NULL when a present C submessage has no live Python wrapper
   // in `arena->obj_cache` (because the user dropped their reference to the
   // intermediate submessage wrapper), while a deeper descendant still has a
@@ -1047,7 +1048,7 @@ static bool PyUpb_Message_SyncStubSubobjs(PyUpb_Message* self,
 
 static bool PyUpb_Message_DoSyncSubobjs(upb_Message* msg,
                                         const upb_MessageDef* msgdef,
-                                        PyObject* arena,
+                                        PyUpb_TreeArena* arena,
                                         PyUpb_Message* py_msg) {
   return PyUpb_Message_SyncStubSubobjs(py_msg, msgdef, arena) &&
          PyUpb_Message_SyncPresentSubobjs(msg, msgdef, arena);
@@ -1120,7 +1121,7 @@ bool PyUpb_Message_SetConcreteSubobj(PyObject* _self, const upb_FieldDef* f,
   if (!PyUpb_Message_AssureWritable(self)) return false;
   PyUpb_Message_CacheDelete(_self, f, py_subobj);
   if (!upb_Message_SetFieldByDef(self->ptr.msg, f, subobj,
-                                 PyUpb_Arena_Get(self->arena))) {
+                                 PyUpb_TreeArena_Get(self->arena))) {
     PyErr_SetNone(PyExc_MemoryError);
     return false;
   }
@@ -1135,7 +1136,7 @@ static void PyUpb_Message_Dealloc(PyObject* _self) {
                               PyUpb_Message_GetFieldDef(self), _self);
     Py_DECREF(self->ptr.parent);
   } else if (self->ptr.msg) {
-    PyUpb_Arena_CacheEraseIfEqual(self->arena, self->ptr.msg, _self);
+    PyUpb_TreeArena_CacheEraseIfEqual(self->arena, self->ptr.msg, _self);
   }
 
   PyUpb_WeakMap* map = PyUpb_LazyPtr_RawGet(&self->unset_subobj_map);
@@ -1143,7 +1144,7 @@ static void PyUpb_Message_Dealloc(PyObject* _self) {
     PyUpb_WeakMap_Free(map);
   }
 
-  Py_XDECREF(self->arena);
+  PyUpb_TreeArena_Unref(self->arena);
   PyUpb_Dealloc(self);
 }
 
@@ -1151,7 +1152,7 @@ static void PyUpb_Message_Dealloc(PyObject* _self) {
 // the arena's cache (or returns the existing wrapper if another thread added
 // one first).
 static PyObject* PyUpb_Message_NewWrapper(PyObject* cls, upb_Message* u_msg,
-                                          PyObject* arena) {
+                                          PyUpb_TreeArena* arena) {
   // It is not safe to use PyObject_{,GC}_New() due to:
   //    https://bugs.python.org/issue35810
   PyUpb_Message* py_msg = (void*)PyType_GenericAlloc((PyTypeObject*)cls, 0);
@@ -1161,8 +1162,8 @@ static PyObject* PyUpb_Message_NewWrapper(PyObject* cls, upb_Message* u_msg,
   py_msg->ptr.msg = u_msg;
   py_msg->unset_subobj_map = NULL;
   PyObject* ret = &py_msg->ob_base;
-  Py_INCREF(arena);
-  if (!PyUpb_Arena_CacheAdd(arena, u_msg, &ret)) {
+  PyUpb_TreeArena_Ref(arena);
+  if (!PyUpb_TreeArena_CacheAdd(arena, u_msg, &ret)) {
     Py_DECREF(ret);
     return NULL;
   }
@@ -1170,8 +1171,8 @@ static PyObject* PyUpb_Message_NewWrapper(PyObject* cls, upb_Message* u_msg,
 }
 
 PyObject* PyUpb_Message_Get(PyObject* pool, upb_Message* u_msg,
-                            const upb_MessageDef* m, PyObject* arena) {
-  PyObject* ret = PyUpb_Arena_CacheGet(arena, u_msg);
+                            const upb_MessageDef* m, PyUpb_TreeArena* arena) {
+  PyObject* ret = PyUpb_TreeArena_CacheGet(arena, u_msg);
   if (ret) return ret;
 
   PyObject* cls = PyUpb_Descriptor_GetClass(pool, m);
@@ -1182,8 +1183,8 @@ PyObject* PyUpb_Message_Get(PyObject* pool, upb_Message* u_msg,
 }
 
 PyObject* PyUpb_Message_GetWithClass(PyObject* cls, upb_Message* u_msg,
-                                     PyObject* arena) {
-  PyObject* ret = PyUpb_Arena_CacheGet(arena, u_msg);
+                                     PyUpb_TreeArena* arena) {
+  PyObject* ret = PyUpb_TreeArena_CacheGet(arena, u_msg);
   if (ret) return ret;
   return PyUpb_Message_NewWrapper(cls, u_msg, arena);
 }
@@ -1192,7 +1193,7 @@ PyObject* PyUpb_Message_GetWithClass(PyObject* cls, upb_Message* u_msg,
 static PyObject* PyUpb_Message_GetFieldMessage(PyUpb_Message* self,
                                                upb_Message* u_msg,
                                                const upb_FieldDef* f) {
-  PyObject* ret = PyUpb_Arena_CacheGet(self->arena, u_msg);
+  PyObject* ret = PyUpb_TreeArena_CacheGet(self->arena, u_msg);
   if (ret) return ret;
 
   PyObject* cls = PyUpb_MessageMeta_GetSubClass((PyObject*)self, f);
@@ -1248,8 +1249,8 @@ PyObject* PyUpb_Message_GetPresentWrapper(PyUpb_Message* self,
   if (PyUpb_Message_IsFrozen((PyObject*)self)) {
     val = upb_Message_GetFieldByDef(self->ptr.msg, field);
   } else {
-    upb_MutableMessageValue mutval =
-        upb_Message_Mutable(self->ptr.msg, field, PyUpb_Arena_Get(self->arena));
+    upb_MutableMessageValue mutval = upb_Message_Mutable(
+        self->ptr.msg, field, PyUpb_TreeArena_Get(self->arena));
     val.array_val = mutval.array;
   }
 
@@ -1366,7 +1367,7 @@ int PyUpb_Message_SetFieldValue(PyObject* _self, const upb_FieldDef* field,
   }
 
   upb_MessageValue val;
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
   if (!PyUpb_PyToUpb(value, field, &val, arena)) {
     return -1;
   }
@@ -1761,7 +1762,7 @@ PyObject* PyUpb_Message_MergeFrom(PyObject* self, PyObject* arg) {
       PyUpb_Message_GetMaxDepth(_PyUpb_Message_GetModuleState(dst)));
   upb_MergeStatus status =
       upb_Message_MergeFrom(PyUpb_Message_GetMsg(dst), src_msg, layout, options,
-                            PyUpb_Arena_Get(dst->arena));
+                            PyUpb_TreeArena_Get(dst->arena));
   if (!PyUpb_Message_SyncSubobjs(dst)) return NULL;
   switch (status) {
     case kUpb_MergeStatus_Ok:
@@ -1809,7 +1810,7 @@ static PyObject* PyUpb_Message_CopyFrom(PyObject* _self, PyObject* arg) {
     if (!upb_Message_DeepCopy(
             self->ptr.msg, other_msg,
             upb_MessageDef_MiniTable((const upb_MessageDef*)other->def),
-            PyUpb_Arena_Get(self->arena))) {
+            PyUpb_TreeArena_Get(self->arena))) {
       PyErr_SetNone(PyExc_MemoryError);
       return NULL;
     }
@@ -1897,7 +1898,7 @@ PyObject* PyUpb_Message_MergeFromString(PyObject* _self, PyObject* arg) {
   const upb_ExtensionRegistry* extreg =
       upb_DefPool_ExtensionRegistry(upb_FileDef_Pool(file));
   const upb_MiniTable* layout = upb_MessageDef_MiniTable(msgdef);
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
   PyUpb_ModuleState* state = _PyUpb_Message_GetModuleState(self);
   int options = upb_DecodeOptions_MaxDepth(PyUpb_Message_GetMaxDepth(state));
   upb_DecodeStatus status =
@@ -2288,20 +2289,20 @@ PyObject* PyUpb_Message_Clone(PyObject* _self, PyObject* args) {
   upb_Message* msg = PyUpb_Message_GetIfReified(_self);
   const upb_MessageDef* def = PyUpb_Message_GetMsgdef(_self);
   const upb_MiniTable* mini_table = upb_MessageDef_MiniTable(def);
-  PyObject* arena = PyUpb_Arena_New(PyUpb_Message_GetPool(_self));
+  PyUpb_TreeArena* arena = PyUpb_TreeArena_New(PyUpb_Message_GetPool(_self));
   if (!arena) return NULL;
-  upb_Arena* upb_arena = PyUpb_Arena_Get(arena);
+  upb_Arena* upb_arena = PyUpb_TreeArena_Get(arena);
 
   upb_Message* clone = msg ? upb_Message_DeepClone(msg, mini_table, upb_arena)
                            : upb_Message_New(mini_table, upb_arena);
   if (!clone) {
-    Py_DECREF(arena);
+    PyUpb_TreeArena_Unref(arena);
     PyErr_SetNone(PyExc_MemoryError);
     return NULL;
   }
   PyObject* ret =
       PyUpb_Message_GetWithClass((PyObject*)Py_TYPE(_self), clone, arena);
-  Py_DECREF(arena);
+  PyUpb_TreeArena_Unref(arena);
 
   return ret;
 }
