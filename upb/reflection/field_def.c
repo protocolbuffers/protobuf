@@ -17,6 +17,7 @@
 #include "upb/base/descriptor_constants.h"
 #include "upb/base/string_view.h"
 #include "upb/base/upcast.h"
+#include "upb/lex/strtod.h"
 #include "upb/mem/arena.h"
 #include "upb/message/accessors.h"
 #include "upb/mini_descriptor/decode.h"
@@ -429,7 +430,8 @@ static str_t* unescape(upb_DefBuilder* ctx, const upb_FieldDef* f,
 static void parse_default(upb_DefBuilder* ctx, const char* str, size_t len,
                           upb_FieldDef* f) {
   char* end;
-  char nullz[64];
+  enum { kNullzSize = 64 };
+  char nullz[kNullzSize + kUpb_NoLocaleStrtodPadding];
   errno = 0;
 
   switch (upb_FieldDef_CType(f)) {
@@ -440,7 +442,7 @@ static void parse_default(upb_DefBuilder* ctx, const char* str, size_t len,
     case kUpb_CType_Double:
     case kUpb_CType_Float:
       // Standard C number parsing functions expect null-terminated strings.
-      if (len >= sizeof(nullz) - 1) {
+      if (len >= kNullzSize - 1) {
         _upb_DefBuilder_Errf(ctx, "Default too long: %.*s", (int)len, str);
       }
       memcpy(nullz, str, len);
@@ -495,7 +497,8 @@ static void parse_default(upb_DefBuilder* ctx, const char* str, size_t len,
       break;
     }
     case kUpb_CType_Double: {
-      double val = strtod(str, &end);
+      double val;
+      end = nullz + upb_NoLocaleStrtod(nullz, sizeof(nullz), &val);
       if (errno == ERANGE || *end) {
         goto invalid;
       }
@@ -503,7 +506,8 @@ static void parse_default(upb_DefBuilder* ctx, const char* str, size_t len,
       break;
     }
     case kUpb_CType_Float: {
-      float val = strtof(str, &end);
+      float val;
+      end = nullz + upb_NoLocaleStrtof(nullz, sizeof(nullz), &val);
       if (errno == ERANGE || *end) {
         goto invalid;
       }
