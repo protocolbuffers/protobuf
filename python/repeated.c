@@ -1022,18 +1022,6 @@ static bool PyUpb_RepeatedContainer_Assign(PyObject* _self, PyObject* list) {
   return true;
 }
 
-// A helper function used only for Sort(): fails if the container changed size
-// while `list`, a sorted snapshot of it, was being sorted (e.g. by the sort
-// key). Assigning `list` back would otherwise write past the end of `arr`.
-static bool PyUpb_RepeatedContainer_CheckUnmodified(upb_Array* arr,
-                                                    PyObject* list) {
-  if ((Py_ssize_t)upb_Array_Size(arr) != PyList_Size(list)) {
-    PyErr_SetString(PyExc_ValueError, "RepeatedContainer modified during sort");
-    return false;
-  }
-  return true;
-}
-
 static PyObject* PyUpb_RepeatedContainer_Sort(PyObject* pself, PyObject* args,
                                               PyObject* kwds) {
   // Support the old sort_function argument for backwards
@@ -1072,7 +1060,6 @@ static PyObject* PyUpb_RepeatedContainer_Sort(PyObject* pself, PyObject* args,
       (list = PyUpb_RepeatedContainer_Subscript(pself, full_slice)) &&
       (m = PyObject_GetAttrString(list, "sort")) &&
       (res = PyObject_Call(m, args, kwds)) &&
-      PyUpb_RepeatedContainer_CheckUnmodified(arr, list) &&
       PyUpb_RepeatedContainer_Assign(pself, list)) {
     Py_INCREF(Py_None);
     ret = Py_None;
