@@ -135,6 +135,11 @@
 // Owner: cknittel@
 #define PROTOBUF_FUTURE_DELETE_UFS_MERGE_TO_MESSAGE 1
 
+// Deletes DescriptorPool::internal_set_underlay (deferred past 2027Q1 for
+// pybind11_protobuf OSS compatibility).
+// Owner: sbenza@
+#define PROTOBUF_FUTURE_DELETE_INTERNAL_SET_UNDERLAY 1
+
 #endif
 
 // Migration-only annotations for existing APIs whose callers are still being
