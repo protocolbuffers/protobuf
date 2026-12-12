@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [25.x, 33.x, 37.x]
+        branch: [25.x, 33.x, 37.x, 38.x]
     runs-on: ubuntu-26.04
     permissions:
       actions: write
