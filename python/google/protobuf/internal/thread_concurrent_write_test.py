@@ -1107,5 +1107,55 @@ class ThreadConcurrentWriteTest(unittest.TestCase):
     )
 
 
+@testing_refleaks.TestCase
+class DescriptorIteratorConcurrentTest(unittest.TestCase):
+  """Tests concurrent next() calls on shared descriptor container iterators."""
+
+  @classmethod
+  def setUpClass(cls):
+    # Explicit 2-arg super() because @testing_refleaks.TestCase recreates the
+    # class under -DPy_DEBUG, invalidating zero-arg super()'s __class__ cell.
+    super(DescriptorIteratorConcurrentTest, cls).setUpClass()
+    api_implementation._InternalForceEnableAccessGuard()  # pylint: disable=protected-access
+
+  def _run_concurrent_iterator(self, make_iter):
+    unexpected_errors = []
+    for _ in range(50):
+      it = make_iter()
+      barrier = threading.Barrier(4)
+
+      def worker(it=it, barrier=barrier):
+        try:
+          barrier.wait()
+          while True:
+            try:
+              next(it)
+            except StopIteration:
+              break
+            except RuntimeError as e:
+              if 'Concurrent message access detected' not in str(e):
+                raise
+        # Capture unexpected worker thread exceptions to re-raise on the main
+        # test thread.
+        except Exception as e:  # pylint: disable=broad-exception-caught
+          unexpected_errors.append(e)
+
+      threads = [threading.Thread(target=worker) for _ in range(4)]
+      for thread in threads:
+        thread.start()
+      for thread in threads:
+        thread.join()
+      if unexpected_errors:
+        raise unexpected_errors[0]
+
+  def testConcurrentByNameIterator(self):
+    desc = test_proto2_pb2.TestProto2.DESCRIPTOR
+    self._run_concurrent_iterator(lambda: iter(desc.fields_by_name))
+
+  def testConcurrentByNumberIterator(self):
+    desc = test_proto2_pb2.TestProto2.DESCRIPTOR
+    self._run_concurrent_iterator(lambda: iter(desc.fields_by_number))
+
+
 if __name__ == '__main__':
   unittest.main()

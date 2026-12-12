@@ -103,6 +103,8 @@ filegroup(
         "descriptor_pool.h",
         "extension_dict.c",
         "extension_dict.h",
+        "free_threading/access_guard.c",
+        "free_threading/access_guard.h",
         "free_threading/lazy_ptr.c",
         "free_threading/lazy_ptr.h",
         "free_threading/mutex.h",

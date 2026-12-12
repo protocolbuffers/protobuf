@@ -16,6 +16,7 @@
 #include "python/descriptor_containers.h"
 #include "python/descriptor_pool.h"
 #include "python/extension_dict.h"
+#include "python/free_threading/access_guard.h"
 #include "python/free_threading/weak_map.h"
 #include "python/map.h"
 #include "python/message.h"
@@ -80,9 +81,20 @@ PyObject* PyUpb_AllocationCount_FailOn(PyObject* self, PyObject* arg) {
   Py_RETURN_NONE;
 }
 
+static PyObject* PyUpb_InternalForceEnableAccessGuard(PyObject* self,
+                                                      PyObject* unused) {
+  (void)self;
+  (void)unused;
+  PyUpb_AccessGuard_SetEnabledInTsanForTesting(true);
+  Py_RETURN_NONE;
+}
+
 static PyMethodDef PyUpb_ModuleMethods[] = {
     {"SetAllowOversizeProtos", PyUpb_SetAllowOversizeProtos, METH_O,
      "Enable/disable oversize proto parsing."},
+    {"_InternalForceEnableAccessGuard", PyUpb_InternalForceEnableAccessGuard,
+     METH_NOARGS,
+     "Internal-only: Force-enable AccessGuard in TSan builds for testing."},
     {"_AllocationCount_IsAvailable", PyUpb_AllocationCount_IsAvailable,
      METH_NOARGS, "Returns whether allocation count debugging is available."},
     {"_AllocationCount_Get", PyUpb_AllocationCount_Get, METH_NOARGS,

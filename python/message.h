@@ -95,10 +95,6 @@ int PyUpb_Message_SetFieldValue(PyObject* _self, const upb_FieldDef* field,
 PyObject* PyUpb_MessageMeta_DoCreateClass(PyObject* py_descriptor,
                                           PyObject* name, PyObject* dict);
 
-// Returns the version associated with this message.  The version will be
-// incremented when the message changes.
-int PyUpb_Message_GetVersion(PyObject* _self);
-
 // Returns true if the message or any of its parents is frozen.
 bool PyUpb_Message_IsFrozen(PyObject* self);
 
