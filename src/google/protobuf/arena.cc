@@ -92,8 +92,8 @@ SizedPtr AllocateMemory(const AllocationPolicy& policy, size_t size) {
 
 SizedPtr AllocateBlock(const AllocationPolicy* policy_ptr, size_t last_size,
                        size_t min_bytes) {
-  AllocationPolicy policy;  // default policy
-  if (policy_ptr) policy = *policy_ptr;
+  AllocationPolicy policy =
+      policy_ptr != nullptr ? *policy_ptr : AllocationPolicy{};
   size_t size =
       AllocationSize(last_size, policy.start_block_size, policy.max_block_size);
   // Verify that min_bytes + kBlockHeaderSize won't overflow.
@@ -132,9 +132,9 @@ class GetDeallocator {
   void (*dealloc_)(void*, size_t);
 };
 
-size_t SerialArenaHeaderSize(const AllocationPolicy& policy) {
+size_t SerialArenaHeaderSize(const AllocationPolicy* policy) {
   return ThreadSafeArena::kBlockHeaderSize +
-         (policy.IsDefault() ? 0 : ThreadSafeArena::kAllocPolicySize);
+         (policy == nullptr ? 0 : ThreadSafeArena::kAllocPolicySize);
 }
 
 }  // namespace
@@ -243,9 +243,9 @@ SerialArena::SerialArena(ArenaBlock* b, ThreadSafeArena& parent)
 }
 
 SerialArena::SerialArena(FirstSerialArena, SizedPtr mem,
-                         const AllocationPolicy& policy,
+                         const AllocationPolicy* policy,
                          ThreadSafeArena& parent)
-    : parent_(parent) {
+    : head_{SentryArenaBlock()}, parent_(parent) {
   ABSL_DCHECK(mem.p == nullptr || ArenaAlignDefault{}.IsAligned(mem.p));
 
   // If the user-provided block is no larger than the header, it is not suitable
@@ -257,13 +257,12 @@ SerialArena::SerialArena(FirstSerialArena, SizedPtr mem,
 
   // If we won't be using a user-provided block and we don't have a custom
   // allocation policy, we can delay allocation of the first block.
-  if (mem.p == nullptr && policy.IsDefault()) {
-    Init(SentryArenaBlock(), 0);
+  if (mem.p == nullptr && policy == nullptr) {
     return;
   }
 
   if (mem.p == nullptr) {
-    mem = AllocateBlock(&policy, 0, ThreadSafeArena::kAllocPolicySize);
+    mem = AllocateBlock(policy, 0, ThreadSafeArena::kAllocPolicySize);
   } else {
     // Set the user-owned bit in the `ThreadSafeArena`'s allocation policy.
     // Note that `TaggedAllocationPolicyPtr::set_policy` called below preserves
@@ -284,14 +283,16 @@ SerialArena::SerialArena(FirstSerialArena, SizedPtr mem,
   // where `ThreadSafeArena::Reset()` expects to find it. We ensured above that
   // the block has room for it.
   size_t offset = kBlockHeaderSize;
-  if (!policy.IsDefault()) {
+  if (policy != nullptr) {
     void* policy_mem = head->Pointer(kBlockHeaderSize);
     ABSL_DCHECK(MemoryAlign::Of<AllocationPolicy>().IsAligned(policy_mem));
-    parent.alloc_policy_.set_policy(new (policy_mem) AllocationPolicy{policy});
+    parent.alloc_policy_.set_policy(new (policy_mem) AllocationPolicy{*policy});
     offset += ThreadSafeArena::kAllocPolicySize;
   }
 
-  Init(head, offset);
+  head_.store(head, std::memory_order_relaxed);
+  space_allocated_.store(head->size, std::memory_order_relaxed);
+  set_range(head->Pointer(offset), head->Limit());
 }
 
 std::vector<void*> SerialArena::PeekCleanupListForTesting() {
@@ -639,14 +640,21 @@ PROTOBUF_CONSTINIT PROTOBUF_THREAD_LOCAL
 #endif
 
 ThreadSafeArena::ThreadSafeArena()
-    : ThreadSafeArena(/*mem=*/nullptr, /*size=*/0, /*policy=*/{}) {}
+    : first_arena_(FirstSerialArena{}, SizedPtr{nullptr, 0}, /*policy=*/nullptr,
+                   *this) {
+  Init();
+}
 
 ThreadSafeArena::ThreadSafeArena(char* mem, size_t size)
-    : ThreadSafeArena(mem, size, /*policy=*/{}) {}
+    : first_arena_(FirstSerialArena{}, SizedPtr{mem, size}, /*policy=*/nullptr,
+                   *this) {
+  Init();
+}
 
 ThreadSafeArena::ThreadSafeArena(void* mem, size_t size,
                                  const AllocationPolicy& policy)
-    : first_arena_(FirstSerialArena{}, SizedPtr{mem, size}, policy, *this) {
+    : first_arena_(FirstSerialArena{}, SizedPtr{mem, size},
+                   policy.IsDefault() ? nullptr : &policy, *this) {
   Init();
 }
 
