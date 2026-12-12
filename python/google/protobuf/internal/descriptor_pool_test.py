@@ -1923,6 +1923,80 @@ class FallBackDBTest(unittest.TestCase):
     extensions = self.bad_pool.FindAllExtensions(message_desc)
     self.assertEqual(len(extensions), 0)
 
+  @unittest.skipIf(
+      api_implementation.Type() != 'python',
+      'Pure-Python DescriptorPool fallback exception handling',
+  )
+  def testPropagatesBaseExceptionFromFallbackDB(self):
+    class InterruptingDB(descriptor_database.DescriptorDatabase):
+
+      def FindAllExtensionNumbers(self, extendee_name):
+        raise KeyboardInterrupt()
+
+      def FindFileContainingExtension(self, extendee_name, extension_number):
+        raise KeyboardInterrupt()
+
+    db = InterruptingDB()
+    db.Add(self.factory_test1_fd)
+    pool = descriptor_pool.DescriptorPool(db)
+    file_desc = pool.FindFileByName(
+        'google/protobuf/internal/factory_test1.proto'
+    )
+    message_desc = file_desc.message_types_by_name['Factory1Message']
+
+    with self.assertRaises(KeyboardInterrupt):
+      pool.FindAllExtensions(message_desc)
+    with self.assertRaises(KeyboardInterrupt):
+      pool.FindExtensionByNumber(message_desc, 1001)
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'python',
+      'Pure-Python DescriptorPool fallback exception handling',
+  )
+  def testConversionFallbackWarnsOnErrorAndPropagatesBaseException(self):
+    class ConversionFallbackDB(descriptor_database.DescriptorDatabase):
+
+      def __init__(self, dep_name):
+        super().__init__()
+        self._dep_name = dep_name
+
+      def FindFileContainingExtension(self, extendee_name, extension_number):
+        return descriptor_pb2.FileDescriptorProto(
+            name='broken_ext.proto',
+            dependency=[self._dep_name],
+        )
+
+      def FindFileByName(self, name):
+        if name == 'interrupt.proto':
+          raise SystemExit(2)
+        return super().FindFileByName(name)
+
+    warn_db = ConversionFallbackDB('missing_dep.proto')
+    warn_db.Add(self.factory_test1_fd)
+    warn_pool = descriptor_pool.DescriptorPool(warn_db)
+    file_desc = warn_pool.FindFileByName(
+        'google/protobuf/internal/factory_test1.proto'
+    )
+    message_desc = file_desc.message_types_by_name['Factory1Message']
+
+    with warnings.catch_warnings(record=True) as caught:
+      warnings.simplefilter('always', RuntimeWarning)
+      with self.assertRaises(KeyError):
+        warn_pool.FindExtensionByNumber(message_desc, 1001)
+    self.assertTrue(
+        any(issubclass(w.category, RuntimeWarning) for w in caught)
+    )
+
+    exit_db = ConversionFallbackDB('interrupt.proto')
+    exit_db.Add(self.factory_test1_fd)
+    exit_pool = descriptor_pool.DescriptorPool(exit_db)
+    exit_file_desc = exit_pool.FindFileByName(
+        'google/protobuf/internal/factory_test1.proto'
+    )
+    exit_message_desc = exit_file_desc.message_types_by_name['Factory1Message']
+    with self.assertRaises(SystemExit):
+      exit_pool.FindExtensionByNumber(exit_message_desc, 1001)
+
 
 class DescriptorPoolParaTest(parameterized.TestCase):
 
