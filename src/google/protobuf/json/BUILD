@@ -151,6 +151,7 @@ cc_library(
         "//src/google/protobuf:port",
         "//src/google/protobuf/io",
         "//src/google/protobuf/stubs",
+        "//third_party/gloop/util/status:status_macros",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/status",
@@ -167,7 +168,7 @@ cc_test(
     deps = [
         ":zero_copy_buffered_stream",
         "//src/google/protobuf/io:test_zero_copy_stream",
-        "//src/google/protobuf/stubs",
+        "//third_party/gloop/util/status:status_macros",
         "@abseil-cpp//absl/strings",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
