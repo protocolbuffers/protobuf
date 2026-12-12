@@ -1903,10 +1903,10 @@ void FileDescriptorTables::FieldsByLowercaseNamesLazyInitInternal() const {
     const FieldDescriptor* field = Resolve(symbol).field_descriptor();
     if (!field) continue;
     auto [it, inserted] = set->insert(field);
-    if (!inserted) {
-      // If we already have a field with this lowercase name, keep the last one.
-      // Since conflicts are rare, we resolve this inline by erasing and
-      // inserting.
+    if (!inserted && (*it)->number() > field->number()) {
+      // If we already have a field with this lowercase name, keep the field
+      // with the smallest field number. This way we get a deterministic
+      // mapping, matching FieldsByCamelcaseNamesLazyInitInternal().
       set->erase(it);
       set->insert(field);
     }
