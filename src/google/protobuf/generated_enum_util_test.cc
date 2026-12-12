@@ -14,6 +14,7 @@
 #include <limits>
 #include <ostream>
 #include <string>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -22,8 +23,10 @@
 #include "absl/container/btree_set.h"
 #include "absl/flags/marshalling.h"
 #include "absl/strings/str_format.h"
+#include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "google/protobuf/descriptor.h"
+#include "google/protobuf/explicitly_constructed.h"
 #include "google/protobuf/unittest.pb.h"
 #include "google/protobuf/unittest_lite.pb.h"
 
@@ -445,6 +448,94 @@ TEST(ValidateEnumTest, GenerateEnumDataWithOverflowOnBoth) {
                   Gt(0)));
 
   TestRoundTrip(values, __LINE__);
+}
+
+TEST(EnumEntryTest, LayoutAndTraits) {
+  static_assert(sizeof(EnumEntry) == 12,
+                "EnumEntry should be 12 bytes without pointers");
+  static_assert(alignof(EnumEntry) == 4);
+  static_assert(std::is_trivially_copyable_v<EnumEntry>);
+  static_assert(std::is_standard_layout_v<EnumEntry>);
+
+  static constexpr char kNames[] =
+      "ALPHA"
+      "BETA";
+  static constexpr EnumEntry kEntries[] = {
+      {0u, 5u, 1},
+      {5u, 4u, 2},
+  };
+  EXPECT_EQ(kEntries[0].name(kNames), "ALPHA");
+  EXPECT_EQ(kEntries[1].name(kNames), "BETA");
+}
+
+TEST(EnumEntryTest, LookUpEnumValueAndName) {
+  static constexpr char kNames[] =
+      "ALIAS_ONE"
+      "BETA"
+      "MAX_VAL"
+      "MIN_VAL"
+      "ONE";
+  static constexpr EnumEntry kEntries[] = {
+      {0u, 9u, 1},                                     // ALIAS_ONE -> 1
+      {9u, 4u, 0},                                     // BETA -> 0
+      {13u, 7u, std::numeric_limits<int32_t>::max()},  // MAX_VAL
+      {20u, 7u, std::numeric_limits<int32_t>::min()},  // MIN_VAL
+      {27u, 3u, 1},                                    // ONE -> 1
+  };
+  static constexpr int kSortedIndices[] = {
+      3,  // INT32_MIN -> MIN_VAL
+      1,  // 0 -> BETA
+      0,  // 1 -> ALIAS_ONE (canonical)
+      2,  // INT32_MAX -> MAX_VAL
+  };
+
+  int value = -99;
+  EXPECT_TRUE(LookUpEnumValue(kEntries, kNames, 5, "ALIAS_ONE", &value));
+  EXPECT_EQ(value, 1);
+  EXPECT_TRUE(LookUpEnumValue(kEntries, kNames, 5, "ONE", &value));
+  EXPECT_EQ(value, 1);
+  EXPECT_TRUE(LookUpEnumValue(kEntries, kNames, 5, "BETA", &value));
+  EXPECT_EQ(value, 0);
+  EXPECT_TRUE(LookUpEnumValue(kEntries, kNames, 5, "MIN_VAL", &value));
+  EXPECT_EQ(value, std::numeric_limits<int32_t>::min());
+  EXPECT_TRUE(LookUpEnumValue(kEntries, kNames, 5, "MAX_VAL", &value));
+  EXPECT_EQ(value, std::numeric_limits<int32_t>::max());
+
+  // Missing names: before first, between entries, after last,
+  // prefix/superstring, and empty string.
+  value = 42;
+  EXPECT_FALSE(LookUpEnumValue(kEntries, kNames, 5, "", &value));
+  EXPECT_FALSE(LookUpEnumValue(kEntries, kNames, 5, "AAA", &value));
+  EXPECT_FALSE(LookUpEnumValue(kEntries, kNames, 5, "BET", &value));
+  EXPECT_FALSE(LookUpEnumValue(kEntries, kNames, 5, "BETAX", &value));
+  EXPECT_FALSE(LookUpEnumValue(kEntries, kNames, 5, "ZZZ", &value));
+  EXPECT_EQ(value, 42);
+
+  // Empty table.
+  EXPECT_FALSE(LookUpEnumValue(nullptr, nullptr, 0, "ONE", &value));
+  EXPECT_EQ(LookUpEnumName(nullptr, nullptr, 0, 1), -1);
+  EXPECT_TRUE(InitializeEnumStrings(nullptr, nullptr, nullptr, 0, nullptr));
+
+  // LookUpEnumName returns index into kSortedIndices.
+  EXPECT_EQ(LookUpEnumName(kEntries, kSortedIndices, 4,
+                           std::numeric_limits<int32_t>::min()),
+            0);
+  EXPECT_EQ(LookUpEnumName(kEntries, kSortedIndices, 4, 0), 1);
+  EXPECT_EQ(LookUpEnumName(kEntries, kSortedIndices, 4, 1), 2);
+  EXPECT_EQ(LookUpEnumName(kEntries, kSortedIndices, 4,
+                           std::numeric_limits<int32_t>::max()),
+            3);
+  EXPECT_EQ(LookUpEnumName(kEntries, kSortedIndices, 4, -1), -1);
+  EXPECT_EQ(LookUpEnumName(kEntries, kSortedIndices, 4, 2), -1);
+
+  static ExplicitlyConstructed<std::string> enum_strings[4] = {};
+  static const bool kInit =
+      InitializeEnumStrings(kEntries, kNames, kSortedIndices, 4, enum_strings);
+  EXPECT_TRUE(kInit);
+  EXPECT_EQ(enum_strings[0].get(), "MIN_VAL");
+  EXPECT_EQ(enum_strings[1].get(), "BETA");
+  EXPECT_EQ(enum_strings[2].get(), "ALIAS_ONE");
+  EXPECT_EQ(enum_strings[3].get(), "MAX_VAL");
 }
 
 
