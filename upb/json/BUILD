@@ -55,6 +55,8 @@ cc_test(
         ":test_upb_proto",
         ":test_upb_proto_reflection",
         "//:any_upb_proto",
+        "//:duration_upb_proto",
+        "//:duration_upb_reflection_proto",
         "//:field_mask_upb_proto",
         "//:struct_upb_proto",
         "//:timestamp_upb_proto",
