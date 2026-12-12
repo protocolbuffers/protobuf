@@ -624,3 +624,8 @@ about your project (name and website) so we can add an entry for you.
 
     *   Website: https://github.com/cybozu/protobuf
     *   Extensions: 1392-1393
+
+1.  Provet
+
+    *   Website: https://github.com/novabyte/provet
+    *   Extensions: 1395-1396
