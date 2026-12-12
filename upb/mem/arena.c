@@ -392,12 +392,13 @@ static void* _upb_Arena_AllocBlockInternal(upb_alloc* alloc, size_t* size) {
 
 void* UPB_PRIVATE(_upb_Arena_AllocBlock)(upb_Arena* a, size_t* size) {
   upb_ArenaInternal* ai = upb_Arena_Internal(a);
+  upb_alloc* alloc = _upb_ArenaInternal_BlockAlloc(ai);
+  if (!alloc) return NULL;
 #if UPB_HWASAN
   if (UPB_UNLIKELY(*size > SIZE_MAX - (UPB_MALLOC_ALIGN - 1))) return NULL;
   *size = UPB_ALIGN_UP(*size, UPB_MALLOC_ALIGN);
 #endif
-  void* ret =
-      _upb_Arena_AllocBlockInternal(_upb_ArenaInternal_BlockAlloc(ai), size);
+  void* ret = _upb_Arena_AllocBlockInternal(alloc, size);
 #if UPB_HWASAN
   if (ret) *size = UPB_ALIGN_DOWN(*size, UPB_MALLOC_ALIGN);
 #endif

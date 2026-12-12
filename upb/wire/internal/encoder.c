@@ -863,13 +863,21 @@ upb_EncodeStatus UPB_PRIVATE(_upb_Encode_Field)(upb_encstate* e,
   return e->status;
 }
 
+char* UPB_PRIVATE(_upb_Encode_ExtensionToBuffer)(char* ptr, upb_encstate* e,
+                                                 const upb_MiniTableField* f,
+                                                 upb_MessageValue ext_val,
+                                                 bool is_message_set,
+                                                 int options) {
+  e->options = options;
+  e->depth = upb_EncodeOptions_GetEffectiveMaxDepth(options);
+  return encode_ext(ptr, e, f, ext_val, is_message_set);
+}
+
 upb_EncodeStatus UPB_PRIVATE(_upb_Encode_Extension)(
     upb_encstate* e, const upb_MiniTableField* f, upb_MessageValue ext_val,
     bool is_message_set, char** buf, size_t* size, int options) {
-  e->options = options;
-  e->depth = upb_EncodeOptions_GetEffectiveMaxDepth(options);
-  char* ptr = *buf;
-  ptr = encode_ext(ptr, e, f, ext_val, is_message_set);
+  char* ptr = UPB_PRIVATE(_upb_Encode_ExtensionToBuffer)(
+      *buf, e, f, ext_val, is_message_set, options);
   *size = upb_BackAlloc_Finish(&e->alloc, ptr);
   *buf = ptr;
   return e->status;

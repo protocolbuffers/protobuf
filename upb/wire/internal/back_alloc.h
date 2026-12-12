@@ -25,17 +25,20 @@ typedef struct {
   upb_Arena* arena;
   char *buf, *limit;
   bool standalone;
+  bool one_off;
 } upb_BackAlloc;
 
 // Needed because C doesn't allow NULL - NULL.
 extern char upb_BackAlloc_sentinel;
 
 char* upb_BackAlloc_Grow(upb_BackAlloc* a, char* ptr, size_t need);
+char* upb_BackAlloc_CompactSlow(upb_BackAlloc* a, char* ptr, size_t size);
 
 UPB_INLINE void _upb_BackAlloc_Reset(upb_BackAlloc* a) {
   a->buf = &upb_BackAlloc_sentinel;
   a->limit = &upb_BackAlloc_sentinel;
   a->standalone = false;
+  a->one_off = false;
 }
 
 UPB_INLINE char* upb_BackAlloc_Init(upb_BackAlloc* a, upb_Arena* arena) {
@@ -65,6 +68,24 @@ UPB_INLINE size_t upb_BackAlloc_Finish(upb_BackAlloc* a, const char* ptr) {
   size_t size = a->limit - ptr;
   _upb_BackAlloc_Reset(a);
   return size;
+}
+
+// Like upb_BackAlloc_Finish, except that if the buffer lives in a one-off
+// standalone growth block with substantial unused prefix slack, performs a
+// best-effort copy into a tight block and frees the oversized growth block,
+// updating `*ptr`. Organic arena growth blocks (`!a->one_off`) are kept as the
+// arena's next active block. Falls back to keeping the existing block if
+// allocation fails or does not shrink the block.
+UPB_INLINE size_t upb_BackAlloc_FinishCompact(upb_BackAlloc* a, char** ptr) {
+  char* p = *ptr;
+  size_t size = a->limit - p;
+  size_t slack = p - a->buf;
+  if (UPB_UNLIKELY(a->one_off && size > 0 && slack >= 4096 &&
+                   slack >= size / 4)) {
+    *ptr = upb_BackAlloc_CompactSlow(a, p, size);
+    return size;
+  }
+  return upb_BackAlloc_Finish(a, p);
 }
 
 UPB_FORCEINLINE bool upb_BackAlloc_HasBytes(const upb_BackAlloc* a,

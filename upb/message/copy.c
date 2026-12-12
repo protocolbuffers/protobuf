@@ -419,8 +419,8 @@ static upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
         }
       }
       upb_StringView encoded;
-      upb_EncodeStatus encode_status =
-          upb_EncodeExtension(msg_ext, arena, &encoded, encode_options);
+      upb_EncodeStatus encode_status = UPB_PRIVATE(_upb_EncodeExtensionCompact)(
+          msg_ext, arena, &encoded, encode_options);
       if (encode_status != kUpb_EncodeStatus_Ok) {
         if (encode_status == kUpb_EncodeStatus_MaxDepthExceeded) {
           upb_Copy_SetMaxDepthExceeded(status);

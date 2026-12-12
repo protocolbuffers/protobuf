@@ -71,6 +71,16 @@ upb_EncodeStatus UPB_PRIVATE(_upb_Encode_Field)(upb_encstate* e,
                                                 char** buf, size_t* size,
                                                 int options);
 
+// Encodes a single extension entry described by `f` with value `ext_val` into
+// the back_alloc buffer without finishing it, configuring `e->options` and
+// `e->depth` from `options`. Returns the updated buffer pointer (pointing to
+// the start of encoded data).
+char* UPB_PRIVATE(_upb_Encode_ExtensionToBuffer)(char* ptr, upb_encstate* e,
+                                                 const upb_MiniTableField* f,
+                                                 upb_MessageValue ext_val,
+                                                 bool is_message_set,
+                                                 int options);
+
 // Internal version of upb_Encode that encodes a single extension entry
 // described by `f` with value `ext_val`, as a MessageSet item if
 // `is_message_set`. For an entry stored in a message, `is_message_set` should
