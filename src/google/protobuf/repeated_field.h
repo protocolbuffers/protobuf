@@ -1706,8 +1706,8 @@ class RepeatedIterator {
   // Allows "upcasting" from RepeatedIterator<T**> to
   // RepeatedIterator<const T*const*>.
   template <typename OtherElement,
-            typename std::enable_if<std::is_convertible<
-                OtherElement*, pointer>::value>::type* = nullptr>
+            std::enable_if_t<std::is_convertible_v<OtherElement*, pointer>>* =
+                nullptr>
   constexpr RepeatedIterator(
       const RepeatedIterator<OtherElement>& other) noexcept
       : it_(other.it_) {}

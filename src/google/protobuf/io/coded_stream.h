@@ -1090,8 +1090,8 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodedOutputStream {
  public:
   // Creates a CodedOutputStream that writes to the given `stream`.
   // The provided stream must publicly derive from `ZeroCopyOutputStream`.
-  template <class Stream, class = typename std::enable_if<std::is_base_of<
-                              ZeroCopyOutputStream, Stream>::value>::type>
+  template <class Stream, class = std::enable_if_t<
+                              std::is_base_of_v<ZeroCopyOutputStream, Stream>>>
   explicit CodedOutputStream(Stream* stream);
 
   // Creates a CodedOutputStream that writes to the given `stream`, and does

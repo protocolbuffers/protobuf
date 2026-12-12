@@ -910,7 +910,7 @@ PROTOBUF_FUTURE_ADD_EARLY_NODISCARD T UnalignedLoad(const char* p) {
   return res;
 }
 template <typename T, typename Void,
-          typename = std::enable_if_t<std::is_same<Void, void>::value>>
+          typename = std::enable_if_t<std::is_same_v<Void, void>>>
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD T UnalignedLoad(const Void* p) {
   return UnalignedLoad<T>(reinterpret_cast<const char*>(p));
 }
