@@ -148,7 +148,7 @@ public class NestedBuildersTest {
             .addWheel(Wheel.newBuilder().setRadius(2).build())
             .build();
 
-    Vehicle vehicle2 = Vehicle.newBuilder().mergeFrom(vehicle1).build();
+    Vehicle vehicle2 = vehicle1.toBuilder().build();
     // List should be the same -- no allocation
     assertThat(vehicle1.getWheelList()).isSameInstanceAs(vehicle2.getWheelList());
 
