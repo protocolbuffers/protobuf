@@ -61,7 +61,11 @@ void SingularString::InMsgImpl(Context& ctx, const FieldDescriptor& field,
                              .AnnotatedAs(&field)},
                         R"rs(
                   pub fn $getter_fn_name$($view_self$) -> $pb$::View<$view_lifetime$, $proxied_type$> {
-                    let str_view = unsafe { $getter_thunk$(self.raw_msg()) };
+                    let mut len = $std$::mem::MaybeUninit::<usize>::uninit();
+                    let str_view = unsafe {
+                      let ptr = $getter_thunk$(self.raw_msg(), len.as_mut_ptr());
+                      $pbr$::PtrAndLen { ptr, len: len.assume_init() }
+                    };
                     $transform_view$
                   })rs");
              } else {
@@ -152,7 +156,7 @@ void SingularString::InExternC(Context& ctx,
            }},
       },
       R"rs(
-          fn $getter_thunk$(raw_msg: $pbr$::RawMessage) -> $pbr$::PtrAndLen;
+          fn $getter_thunk$(raw_msg: $pbr$::RawMessage, out_len: *mut usize) -> *const u8;
           $setter$
         )rs");
 }
@@ -173,9 +177,10 @@ void SingularString::InThunkCc(Context& ctx,
           {"setter_thunk", ThunkName(ctx, field, "set")},
       },
       R"cc(
-        ::google::protobuf::rust::PtrAndLen $getter_thunk$(const $QualifiedMsg$* msg) {
+        const char* $getter_thunk$(const $QualifiedMsg$* msg, size_t* out_len) {
           absl::string_view val = msg->$field$();
-          return ::google::protobuf::rust::PtrAndLen{val.data(), val.size()};
+          *out_len = val.size();
+          return val.data();
         }
         void $setter_thunk$($QualifiedMsg$* msg, std::string* s) {
           msg->set_$field$(std::move(*s));

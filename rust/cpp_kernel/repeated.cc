@@ -85,10 +85,12 @@ expose_repeated_field_methods(int64_t, i64);
       google::protobuf::RepeatedPtrField<std::string>* r) {                    \
     return r->size();                                                \
   }                                                                  \
-  google::protobuf::rust::PtrAndLen proto2_rust_RepeatedField_##ty##_get(      \
-      google::protobuf::RepeatedPtrField<std::string>* r, size_t index) {      \
+  const char* proto2_rust_RepeatedField_##ty##_get(                  \
+      google::protobuf::RepeatedPtrField<std::string>* r, size_t index,        \
+      size_t* out_len) {                                             \
     const std::string& s = r->Get(index);                            \
-    return google::protobuf::rust::PtrAndLen{s.data(), s.size()};              \
+    *out_len = s.size();                                             \
+    return s.data();                                                 \
   }                                                                  \
   void proto2_rust_RepeatedField_##ty##_set(                         \
       google::protobuf::RepeatedPtrField<std::string>* r, size_t index,        \

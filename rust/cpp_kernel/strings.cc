@@ -46,13 +46,14 @@ RustStringRawParts::RustStringRawParts(std::string src) {
 }  // namespace google
 
 extern "C" {
-std::string* proto2_rust_cpp_new_string(google::protobuf::rust::PtrAndLen src) {
-  return new std::string(src.CopyToString());
+std::string* proto2_rust_cpp_new_string(const char* ptr, size_t len) {
+  return new std::string(google::protobuf::rust::PtrAndLen{ptr, len}.CopyToString());
 }
 
 void proto2_rust_cpp_delete_string(std::string* str) { delete str; }
 
-google::protobuf::rust::PtrAndLen proto2_rust_cpp_string_to_view(std::string* str) {
-  return google::protobuf::rust::PtrAndLen{str->data(), str->length()};
+const char* proto2_rust_cpp_string_to_view(std::string* str, size_t* out_len) {
+  *out_len = str->length();
+  return str->data();
 }
 }
