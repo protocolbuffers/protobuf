@@ -552,6 +552,59 @@ PB_TEST(ReadPackedFixedTest, HugeLengthReserveIsCapped) {
   EXPECT_EQ(space_allocated(2 * uint32_t{kSafeStringSize}), at_cap);
 }
 
+PB_TEST(CordParseTest, LengthPastLimitIsNotReserved) {
+  const bool use_large_flat =
+      PB_TEST_CHOOSE_VALUE((false, true), {"fragmented_small", "flat_gt_512"});
+  std::string wire;
+  if (use_large_flat) {
+    // Exceed ParseContext::kMaxCordBytesToCopy (512 bytes) with a valid string
+    // field so SourceWrapper<absl::Cord> takes the io::CordInputStream path
+    // even for a flat Cord.
+    proto2_unittest::TestAllTypes prefix;
+    prefix.set_optional_bytes(std::string(600, 'a'));
+    ASSERT_TRUE(prefix.SerializeToString(&wire));
+  }
+  // Append a truncated packed fixed32 field claiming kSafeStringSize bytes.
+  wire.append(TruncatedPackedFixed<uint32_t>(uint32_t{kSafeStringSize}));
+
+  absl::Cord cord;
+  if (use_large_flat) {
+    cord = absl::Cord(wire);
+    ASSERT_TRUE(cord.TryFlat().has_value());
+    ASSERT_GT(cord.size(), size_t{ParseContext::kMaxCordBytesToCopy});
+  } else {
+    constexpr size_t kChunkSize = 4;
+    for (size_t i = 0; i < wire.size(); i += kChunkSize) {
+      cord.Append(absl::MakeCordFromExternal(
+          absl::string_view(wire).substr(i, kChunkSize),
+          [](absl::string_view) {}));
+    }
+    ASSERT_FALSE(cord.TryFlat().has_value());
+  }
+
+  Arena arena;
+  auto* msg = Arena::Create<proto2_unittest::TestPackedTypes>(&arena);
+  EXPECT_FALSE(msg->ParseFromString(cord));
+  EXPECT_LT(arena.SpaceAllocated(), uint64_t{kSafeStringSize});
+}
+
+TEST(BoundedZeroCopyStreamTest, RejectsSizeAboveLengthDelimitedLimit) {
+  // A first chunk shorter than kSlopBytes makes InitFrom(zcis, limit) add up to
+  // 16 to `limit`, which overflowed for INT_MAX.
+  const std::string wire = "\x08\x01";  // optional_int32: 1
+  io::ArrayInputStream input(wire.data(), static_cast<int>(wire.size()),
+                             /*block_size=*/1);
+  proto2_unittest::TestAllTypes msg;
+  EXPECT_FALSE(msg.ParseFromBoundedZeroCopyStream(&input, INT_MAX));
+}
+
+TEST(BoundedZeroCopyStreamTest, RejectsNegativeSize) {
+  const std::string wire = "\x08\x01";  // optional_int32: 1
+  io::ArrayInputStream input(wire.data(), static_cast<int>(wire.size()));
+  proto2_unittest::TestAllTypes msg;
+  EXPECT_FALSE(msg.ParseFromBoundedZeroCopyStream(&input, -2));
+}
+
 // Wraps TestZeroCopyInputStream to leave *data untouched or set *data = nullptr
 // on legal size == 0 chunks.
 class EmptyChunkInputStream final : public io::ZeroCopyInputStream {
