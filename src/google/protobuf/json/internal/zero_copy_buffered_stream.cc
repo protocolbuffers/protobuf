@@ -19,7 +19,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "google/protobuf/stubs/status_macros.h"
+#include "third_party/gloop/util/status/status_macros.h"
 
 // Must be included last.
 #include "google/protobuf/port_def.inc"
