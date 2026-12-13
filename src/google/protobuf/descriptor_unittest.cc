@@ -5804,6 +5804,53 @@ TEST(CustomOptions, UnusedOptionImportError) {
       error_collector.text_);
 }
 
+// A custom option set as an unknown field marks the file that defines the
+// extension as used, also when the options message comes from an underlay.
+TEST(CustomOptions, UnknownFieldOptionUsesImportWithUnderlay) {
+  DescriptorPool pool(DescriptorPool::generated_pool());
+
+  FileDescriptorProto opt_proto;
+  ASSERT_TRUE(TextFormat::ParseFromString(
+      R"pb(
+        name: "opt.proto"
+        package: "proto2_unittest"
+        dependency: "google/protobuf/descriptor.proto"
+        extension {
+          name: "my_flag"
+          number: 50001
+          label: LABEL_OPTIONAL
+          type: TYPE_BOOL
+          extendee: ".google.protobuf.FieldOptions"
+        }
+      )pb",
+      &opt_proto));
+  ASSERT_NE(pool.BuildFile(opt_proto), nullptr);
+
+  FileDescriptorProto main_proto;
+  ASSERT_TRUE(TextFormat::ParseFromString(
+      R"pb(
+        name: "main.proto"
+        package: "proto2_unittest"
+        dependency: "opt.proto"
+        message_type {
+          name: "Foo"
+          field { name: "bar" number: 1 label: LABEL_OPTIONAL type: TYPE_INT32 }
+        }
+      )pb",
+      &main_proto));
+  main_proto.mutable_message_type(0)
+      ->mutable_field(0)
+      ->mutable_options()
+      ->mutable_unknown_fields()
+      ->AddVarint(50001, 1);
+
+  pool.AddDirectInputFile("main.proto", true);
+  MockErrorCollector error_collector;
+  EXPECT_NE(pool.BuildFileCollectingErrors(main_proto, &error_collector),
+            nullptr);
+  EXPECT_EQ(error_collector.text_, "");
+}
+
 // Verifies that proto files can correctly be parsed, even if the
 // custom options defined in the file are incompatible with those
 // compiled in the binary. See http://b/19276250.
