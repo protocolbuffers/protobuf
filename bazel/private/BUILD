@@ -40,6 +40,7 @@ bzl_library(
         "native.bzl",
     ],
     visibility = ["//bazel:__subpackages__"],
+    deps = ["@proto_bazel_features//:features"],
 )
 
 bzl_library(
@@ -79,6 +80,7 @@ bzl_library(
         "//bazel/common:proto_common_bzl",
         "//bazel/common:proto_info_bzl",
         "@rules_java//java/common",
+        "@rules_java//java/private:proto_support",
     ],
 )
 
@@ -107,6 +109,7 @@ bzl_library(
         "//bazel/common:proto_common_bzl",
         "//bazel/common:proto_info_bzl",
         "@rules_java//java/common",
+        "@rules_java//java/private:proto_support",
     ],
 )
 
@@ -131,6 +134,7 @@ bzl_library(
         ":toolchain_helpers_bzl",
         "//bazel/common:proto_common_bzl",
         "//bazel/common:proto_lang_toolchain_info_bzl",
+        "@bazel_skylib//rules:common_settings",
     ],
 )
 
@@ -145,6 +149,7 @@ bzl_library(
         "//bazel/common:proto_common_bzl",
         "//bazel/common:proto_info_bzl",
         "//bazel/common:proto_lang_toolchain_info_bzl",
+        "@bazel_skylib//rules:common_settings",
         "@proto_bazel_features//:features",
     ],
 )
@@ -192,7 +197,13 @@ bzl_library(
     name = "compat_flag_bzl",
     srcs = ["compat_flag.bzl"],
     visibility = ["//visibility:private"],
-    deps = ["@bazel_skylib//rules:common_settings"],
+    deps = [
+        ":native_bzl",
+        "//bazel/common:proto_lang_toolchain_info_bzl",
+        "@bazel_skylib//rules:common_settings",
+        "@rules_cc//cc/common",
+        "@rules_java//java/common",
+    ],
 )
 
 filegroup(
