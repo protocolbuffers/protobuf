@@ -523,6 +523,13 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
                      "optional_int32: 019");
   ExpectParseFailure("Int32FieldOctalWithDecimalPoint", REQUIRED,
                      "optional_int32: 01.5");
+  // Numeric literals cannot be immediately followed by an identifier.
+  ExpectParseFailure("Int32FieldFollowedByIdentifier", REQUIRED,
+                     "optional_int32: 5optional_int64: 6");
+  ExpectParseFailure("Int32FieldHexFollowedByIdentifier", REQUIRED,
+                     "optional_int32: 0x10optional_int64: 6");
+  ExpectParseFailure("Int32FieldOctalFollowedByIdentifier", REQUIRED,
+                     "optional_int32: 010optional_int64: 6");
 
   // Floating point fields
   for (const auto& suffix : std::vector<std::string>{"", "f", "F"}) {
@@ -624,6 +631,13 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
                      "optional_float: 1e+");
   ExpectParseFailure("DoubleFieldExponentSignNoDigits", REQUIRED,
                      "optional_double: 1e-");
+  // Numeric literals cannot be immediately followed by an identifier.
+  ExpectParseFailure("FloatFieldFollowedByIdentifier", REQUIRED,
+                     "optional_float: 1.5optional_int32: 1");
+  ExpectParseFailure("FloatFieldSuffixFollowedByIdentifier", REQUIRED,
+                     "optional_float: 1.5foptional_int32: 1");
+  ExpectParseFailure("FloatFieldExponentFollowedByIdentifier", REQUIRED,
+                     "optional_float: 1e2optional_int32: 1");
   // https://protobuf.dev/reference/protobuf/textformat-spec/#value says
   // overflows are mapped to infinity/-infinity.
   RunValidTextFormatTestWithExpected("FloatFieldOverflowInfinity", REQUIRED,
