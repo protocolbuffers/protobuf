@@ -7,6 +7,8 @@
 
 package com.google.protobuf.kotlin
 
+import kotlin.concurrent.Volatile
+
 /**
  * A simple wrapper around a [List] with an extra generic parameter that can be used to disambiguate
  * extension methods.
@@ -19,7 +21,9 @@ package com.google.protobuf.kotlin
 class DslList<E, P : DslProxy> : List<E> {
   private val delegateSupplier: (() -> List<E>)?
   // null means uncomputed; an empty list is a valid memoized value.
-  @field:Suppress("AvoidNullableCollections") private var memoizedDelegate: List<E>?
+  @Volatile
+  @field:Suppress("AvoidNullableCollections")
+  private var memoizedDelegate: List<E>?
 
   @OnlyForUseByGeneratedProtoCode
   constructor(delegate: List<E>) {
