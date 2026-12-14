@@ -4550,6 +4550,19 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForStruct() {
       "StructDeepNesting200", RECOMMENDED,
       absl::StrCat(R"({"optionalStruct": {)", str_repeat(R"("n": {)", 200),
                    R"("value": 1)", std::string(200, '}'), "}}"));
+
+  // https://protobuf.dev/programming-guides/json/
+  // Struct numbers map to JSON numbers (RFC 8259), which cannot represent NaN
+  // or Infinity.
+  ExpectSerializeFailureForJson(
+      "StructRejectNanNumberValue", RECOMMENDED,
+      R"(optional_struct: { fields: { key: "k" value: { number_value: nan } } })");
+  ExpectSerializeFailureForJson(
+      "StructRejectInfNumberValue", RECOMMENDED,
+      R"(optional_struct: { fields: { key: "k" value: { number_value: inf } } })");
+  ExpectSerializeFailureForJson(
+      "StructRejectNegInfNumberValue", RECOMMENDED,
+      R"(optional_struct: { fields: { key: "k" value: { number_value: -inf } } })");
 }
 
 template <typename MessageType>
@@ -4640,6 +4653,17 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForValue() {
                                 "optional_value: { number_value: nan}");
   ExpectSerializeFailureForJson("ValueRejectInfNumberValue", RECOMMENDED,
                                 "optional_value: { number_value: inf}");
+  ExpectSerializeFailureForJson("ValueRejectNegInfNumberValue", RECOMMENDED,
+                                "optional_value: { number_value: -inf}");
+  ExpectSerializeFailureForJson(
+      "ListValueRejectNanNumberValue", RECOMMENDED,
+      "repeated_list_value: { values: { number_value: nan } }");
+  ExpectSerializeFailureForJson(
+      "ListValueRejectInfNumberValue", RECOMMENDED,
+      "repeated_list_value: { values: { number_value: inf } }");
+  ExpectSerializeFailureForJson(
+      "ListValueRejectNegInfNumberValue", RECOMMENDED,
+      "repeated_list_value: { values: { number_value: -inf } }");
   RunValidJsonTest("ListValueDeepNesting25", RECOMMENDED,
                    absl::StrCat(R"({"optionalValue": )", std::string(25, '['),
                                 "1", std::string(25, ']'), "}"),
