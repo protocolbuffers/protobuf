@@ -242,7 +242,7 @@ const upb_FieldDef* PyUpb_Message_GetFieldDef(PyUpb_Message* msg) {
 // Honors `allow_oversize_protos` and otherwise uses the upb wire format
 // default.
 static uint16_t PyUpb_Message_GetMaxDepth(PyUpb_ModuleState* state) {
-  return state->allow_oversize_protos
+  return upb_Atomic_Load(&state->allow_oversize_protos, memory_order_relaxed)
              ? UINT16_MAX
              : upb_EncodeOptions_GetEffectiveMaxDepth(0);
 }

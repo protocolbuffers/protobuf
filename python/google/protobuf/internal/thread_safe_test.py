@@ -1351,6 +1351,48 @@ class FreeThreadingTest(unittest.TestCase):
     self.assertEqual(errors, [])
     self.assertFalse(sys._is_gil_enabled())  # pylint: disable=protected-access
 
+  def testConcurrentSetAllowOversizeProtosAndParse(self):
+    if api_implementation.Type() == 'python':
+      self.skipTest('SetAllowOversizeProtos is only defined on C extensions.')
+    c_module = api_implementation._c_module  # pylint: disable=protected-access
+    payload = unittest_pb2.TestAllTypes(
+        optional_int32=42, optional_string='hello'
+    ).SerializeToString()
+    barrier = threading.Barrier(4)
+    stop = threading.Event()
+    errors = []
+
+    def Toggle():
+      try:
+        barrier.wait()
+        for i in range(2000):
+          c_module.SetAllowOversizeProtos(bool(i & 1))
+      except Exception as exc:  # pylint: disable=broad-exception-caught
+        errors.append(exc)
+      finally:
+        stop.set()
+
+    def Parse():
+      try:
+        barrier.wait()
+        msg = unittest_pb2.TestAllTypes()
+        while not stop.is_set():
+          msg.ParseFromString(payload)
+      except Exception as exc:  # pylint: disable=broad-exception-caught
+        errors.append(exc)
+
+    threads = [threading.Thread(target=Toggle)] + [
+        threading.Thread(target=Parse) for _ in range(3)
+    ]
+    try:
+      for thread in threads:
+        thread.start()
+      for thread in threads:
+        thread.join()
+    finally:
+      c_module.SetAllowOversizeProtos(False)
+    self.assertEqual(errors, [])
+
 
 if __name__ == '__main__':
   unittest.main()

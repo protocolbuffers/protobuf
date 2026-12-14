@@ -24,6 +24,7 @@
 #include "python/unknown_fields.h"
 #include "upb/mem/alloc.h"
 #include "upb/mem/arena.h"
+#include "upb/port/atomic.h"
 
 // Must be last.
 #include "upb/port/def.inc"
@@ -43,7 +44,8 @@ PyObject* PyUpb_SetAllowOversizeProtos(PyObject* m, PyObject* arg) {
     return NULL;
   }
   PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(m);
-  state->allow_oversize_protos = PyObject_IsTrue(arg);
+  upb_Atomic_Store(&state->allow_oversize_protos, PyObject_IsTrue(arg) ? 1 : 0,
+                   memory_order_relaxed);
   Py_INCREF(arg);
   return arg;
 }
@@ -421,7 +423,7 @@ PyMODINIT_FUNC PyInit__message(void) {
 
   PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(m);
 
-  state->allow_oversize_protos = false;
+  upb_Atomic_Init(&state->allow_oversize_protos, 0);
   state->wkt_bases = NULL;
   state->c_descriptor_symtab = NULL;
 
