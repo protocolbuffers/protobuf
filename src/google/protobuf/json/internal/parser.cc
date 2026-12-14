@@ -538,7 +538,9 @@ PROTOBUF_NOINLINE absl::Status ParseSingular(JsonLexer& lex,
 }
 
 template <typename Traits>
-absl::Status EmitNull(JsonLexer& lex, Field<Traits> field, Msg<Traits>& msg) {
+PROTOBUF_NOINLINE absl::Status EmitNull(JsonLexer& lex, Field<Traits> field,
+                                        Msg<Traits>& msg) {
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.Expect("null"));
   switch (Traits::FieldType(field)) {
     case FieldDescriptor::TYPE_FLOAT:
       Traits::SetFloat(field, msg, 0);
@@ -662,37 +664,34 @@ absl::Status ParseArray(JsonLexer& lex, Field<Traits> field, Msg<Traits>& msg) {
     return lex.Expect("null");
   }
 
+  MessageType type = ClassifyMessage(Traits::FieldTypeName(field));
+  // Note that this is sufficient to catch when we are inside of a ListValue,
+  // because a ListValue's sole field is of type Value. Thus, we only need to
+  // classify cases in which we are inside of an array and parsing messages
+  // that like looking like arrays.
+  //
+  // This will also correctly handle e.g. writing out a ListValue with the
+  // legacy syntax of `{"values": [[0], [1], [2]]}`, which does not go through
+  // the custom parser handler.
+  const bool can_flatten = lex.options().allow_legacy_nonconformant_behavior &&
+                           type != MessageType::kValue &&
+                           type != MessageType::kList;
+
   return lex.VisitArray([&]() -> absl::Status {
     lex.path().NextRepeated();
-    MessageType type = ClassifyMessage(Traits::FieldTypeName(field));
 
     if (lex.Peek(JsonLexer::kNull)) {
-      if (type == MessageType::kValue) {
-        return ParseSingular<Traits>(lex, field, msg);
-      }
-      if (type == MessageType::kNull) {
+      if (type == MessageType::kValue || type == MessageType::kNull) {
         return ParseSingular<Traits>(lex, field, msg);
       }
 
       if (lex.options().allow_legacy_nonconformant_behavior) {
-        PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.Expect("null"));
         return EmitNull<Traits>(lex, field, msg);
       }
       return lex.Invalid("null cannot occur inside of repeated fields");
     }
 
-    // Note that this is sufficient to catch when we are inside of a ListValue,
-    // because a ListValue's sole field is of type Value. Thus, we only need to
-    // classify cases in which we are inside of an array and parsing messages
-    // that like looking like arrays.
-    //
-    // This will also correctly handle e.g. writing out a ListValue with the
-    // legacy syntax of `{"values": [[0], [1], [2]]}`, which does not go through
-    // the custom parser handler.
-    bool can_flatten =
-        type != MessageType::kValue && type != MessageType::kList;
-    if (can_flatten && lex.options().allow_legacy_nonconformant_behavior &&
-        lex.Peek(JsonLexer::kArr)) {
+    if (can_flatten && lex.Peek(JsonLexer::kArr)) {
       // You read that right. In legacy mode, if we encounter an array within
       // an array, we just flatten it as part of the current array!
       //
