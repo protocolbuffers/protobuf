@@ -744,9 +744,7 @@ public class ByteStringTest {
   @Test
   public void testToString_long() {
     String toString =
-        ByteString.copyFrom(
-                "123456789012345678901234567890123456789012345678901234567890"
-                    .getBytes(StandardCharsets.UTF_8))
+        ByteString.copyFromUtf8("123456789012345678901234567890123456789012345678901234567890")
             .toString();
     assertWithMessage(toString).that(toString.contains("size=60")).isTrue();
     assertWithMessage(toString)

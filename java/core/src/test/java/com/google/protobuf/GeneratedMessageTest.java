@@ -1676,7 +1676,7 @@ public class GeneratedMessageTest {
     TestOneof2.Builder builder = TestOneof2.newBuilder();
     TestOneof2 message =
         builder.setFooMessage(TestOneof2.NestedMessage.newBuilder().setMooInt(234).build()).build();
-    TestOneof2 message2 = TestOneof2.newBuilder().mergeFrom(message).build();
+    TestOneof2 message2 = message.toBuilder().build();
     assertThat(message2.hasFooMessage()).isTrue();
     assertThat(message2.getFooMessage().getMooInt()).isEqualTo(234);
   }

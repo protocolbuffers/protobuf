@@ -89,7 +89,7 @@ public class LazyStringEndToEndTest {
     assertThat(proto.getRepeatedString(1)).isSameInstanceAs(c);
 
     // Ensure serialization keeps strings cached.
-    ByteString unused = proto.toByteString();
+    var _ = proto.toByteString();
 
     // And now the string should stay cached.
     assertThat(proto.getOptionalString()).isSameInstanceAs(a);

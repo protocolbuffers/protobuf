@@ -1336,7 +1336,7 @@ public class DescriptorsTest {
       assertThat(bamField.getEnumType().isPlaceholder()).isTrue();
       assertThat(bazField.hasDefaultValue()).isFalse();
       assertThat(bamField.hasDefaultValue()).isTrue();
-      assertThat(bamField.getDefaultValue()).isEqualTo(null);
+      assertThat(bamField.getDefaultValue()).isNull();
     }
 
     @Test
