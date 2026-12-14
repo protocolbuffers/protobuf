@@ -738,6 +738,21 @@
   XCTAssertTrue([[group fields:100] firstObject] != [[groupCopied fields:100] firstObject]);
   XCTAssertTrue(subGroup != [[groupCopied fields:100] firstObject].group);
   XCTAssertEqualObjects(subGroup, [[groupCopied fields:100] firstObject].group);
+
+  // Confirm mutations to the copy (including nested groups) do not affect the original.
+  [ufs2 addFieldNumber:6 varint:6];
+  [groupCopied addFieldNumber:11 varint:11];
+  XCTAssertNil([ufs fields:6]);
+  XCTAssertNil([group fields:11]);
+
+  // Empty copy should also produce an independent mutable instance.
+  GPBUnknownFields* emptyUfs = [[[GPBUnknownFields alloc] init] autorelease];
+  GPBUnknownFields* emptyCopy = [[emptyUfs copy] autorelease];
+  XCTAssertTrue(emptyUfs != emptyCopy);
+  XCTAssertEqualObjects(emptyUfs, emptyCopy);
+  [emptyCopy addFieldNumber:1 varint:42];
+  XCTAssertTrue(emptyUfs.empty);
+  XCTAssertEqual(emptyCopy.count, (NSUInteger)1);
 }
 
 - (void)testInvalidFieldNumbers {
