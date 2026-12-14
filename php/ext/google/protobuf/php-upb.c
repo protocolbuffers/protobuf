@@ -12330,12 +12330,14 @@ static bool upb_Array_Merge(upb_MergeCtx* ctx, upb_Array** dst_arr_ptr,
   } else {
     size_t src_size = upb_Array_Size(src_arr);
     size_t dst_size = upb_Array_Size(dst_arr);
-    if (!upb_Array_Resize(dst_arr, dst_size + src_size, ctx->arena)) {
+    // Reserve up front and advance size after each element clone succeeds.
+    if (!upb_Array_Reserve(dst_arr, dst_size + src_size, ctx->arena)) {
       upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
     }
     for (size_t i = 0; i < src_size; ++i) {
       upb_MessageValue val = upb_Array_Get(src_arr, i);
       upb_Merge_CloneOrAliasMessageValue(ctx, &val, type, sub_mt);
+      UPB_PRIVATE(_upb_Array_SetSize)(dst_arr, dst_size + i + 1);
       upb_Array_Set(dst_arr, dst_size + i, val);
     }
   }
@@ -12349,56 +12351,48 @@ static void upb_Message_MergeExtension(upb_MergeCtx* ctx, upb_Message* dst,
                                        const upb_MiniTableExtension* ext_def,
                                        upb_MessageValue msg_ext_val) {
   const upb_MiniTableField* ext_field = &ext_def->UPB_PRIVATE(field);
-
-  if (!upb_MiniTableField_IsScalar(ext_field)) {
-    UPB_ASSERT(upb_MiniTableField_IsArray(ext_field));
+  upb_CType type = upb_MiniTableField_CType(ext_field);
+  if (upb_MiniTableField_IsArray(ext_field)) {
     const upb_Array* src_arr = (const upb_Array*)msg_ext_val.array_val;
     if (src_arr == NULL || upb_Array_Size(src_arr) == 0) return;
+  } else {
+    UPB_ASSERT(upb_MiniTableField_IsScalar(ext_field));
+    if (type == kUpb_CType_Message && msg_ext_val.msg_val == NULL) return;
   }
 
-  upb_CType type = upb_MiniTableField_CType(ext_field);
   const upb_MiniTable* sub_mt = upb_MiniTableExtension_GetSubMessage(ext_def);
   upb_AuxField* dst_ext =
       (upb_AuxField*)UPB_PRIVATE(_upb_Message_Getext)(dst, ext_def);
 
-  if (dst_ext) {
-    // We might need to merge instead of just copying/aliasing.
-    if (upb_MiniTableField_IsArray(ext_field)) {
-      upb_Array* dst_arr = upb_Extension_GetMutableArray(dst_ext);
-      if (upb_Array_Merge(ctx, &dst_arr, msg_ext_val.array_val, ext_field,
-                          sub_mt)) {
-        upb_Extension_SetArray(dst_ext, dst_arr);
-      }
+  // Clone or merge the value before attaching a new extension entry.
+  upb_MessageValue val = msg_ext_val;
+  if (upb_MiniTableField_IsArray(ext_field)) {
+    upb_Array* dst_arr =
+        dst_ext ? upb_Extension_GetMutableArray(dst_ext) : NULL;
+    if (!upb_Array_Merge(ctx, &dst_arr, msg_ext_val.array_val, ext_field,
+                         sub_mt)) {
       return;
-    } else if (type == kUpb_CType_Message) {
-      upb_Message* dst_sub =
-          (upb_Message*)upb_Extension_GetValue(dst_ext).msg_val;
+    }
+    val.array_val = dst_arr;
+  } else {
+    if (type == kUpb_CType_Message && dst_ext) {
+      upb_Message* dst_sub = upb_Extension_GetMutableMessage(dst_ext);
       if (dst_sub) {
-        if (msg_ext_val.msg_val != NULL) {
-          upb_Message_MergeSubMessage(ctx, dst_sub, msg_ext_val.msg_val,
-                                      sub_mt);
-        }
+        upb_Message_MergeSubMessage(ctx, dst_sub, msg_ext_val.msg_val, sub_mt);
         return;
       }
     }
-  }
-
-  // Simple copy/alias.
-  dst_ext =
-      UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(dst, ext_def, ctx->arena);
-  if (!dst_ext) {
-    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
-  }
-
-  if (upb_MiniTableField_IsArray(ext_field)) {
-    upb_Extension_SetArray(
-        dst_ext,
-        upb_Merge_CloneOrAliasArray(ctx, msg_ext_val.array_val, type, sub_mt));
-  } else {
-    upb_MessageValue val = msg_ext_val;
     upb_Merge_CloneOrAliasMessageValue(ctx, &val, type, sub_mt);
-    upb_Extension_SetValue(dst_ext, val);
   }
+
+  if (!dst_ext) {
+    dst_ext = UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(dst, ext_def,
+                                                             ctx->arena);
+    if (!dst_ext) {
+      upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+    }
+  }
+  upb_Extension_SetValue(dst_ext, val);
 }
 
 // Copies a non-canonical aux field (an unknown field in parsed form) from the
