@@ -2398,6 +2398,14 @@ PyObject* SetAllowOversizeProtos(PyObject* m, PyObject* arg) {
   }
 }
 
+// Internal test-only hook: must be called single-threaded during test setup
+// before spawning worker threads (same contract as
+// AccessGuard::SetEnabledInTsanForTesting).
+PyObject* InternalForceEnableAccessGuard(PyObject* m, PyObject* unused) {
+  AccessGuard::SetEnabledInTsanForTesting(true);
+  Py_RETURN_NONE;
+}
+
 static PyObject* MergeFromStringImpl(CMessage* self, PyObject* arg,
                                      bool is_cleared) {
   Py_buffer data;
