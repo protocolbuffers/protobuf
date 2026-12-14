@@ -259,18 +259,20 @@ static void ReadValue(GPBCodedInputStream *stream, GPBGenericValue *valueToFill,
       valueToFill->valueInt64 = GPBCodedInputStreamReadSInt64(&stream->state_);
       break;
     case GPBDataTypeBytes:
+      // Clear before reading so GPBDictionaryReadEntry's @finally does not double-release on throw.
       [valueToFill->valueData release];
+      valueToFill->valueData = nil;
       valueToFill->valueData = GPBCodedInputStreamReadRetainedBytes(&stream->state_);
       break;
     case GPBDataTypeString:
       [valueToFill->valueString release];
+      valueToFill->valueString = nil;
       valueToFill->valueString = GPBCodedInputStreamReadRetainedString(&stream->state_);
       break;
     case GPBDataTypeMessage: {
-      GPBMessage *message = [[field.msgClass alloc] init];
-      [stream readMessage:message extensionRegistry:registry];
       [valueToFill->valueMessage release];
-      valueToFill->valueMessage = message;
+      valueToFill->valueMessage = [[field.msgClass alloc] init];
+      [stream readMessage:valueToFill->valueMessage extensionRegistry:registry];
       break;
     }
     case GPBDataTypeGroup:
@@ -298,74 +300,76 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   uint32_t valueTag =
       GPBWireFormatMakeTag(kMapValueFieldNumber, GPBWireFormatForType(valueDataType, NO));
 
-  BOOL hitError = NO;
-  while (YES) {
-    uint32_t tag = GPBCodedInputStreamReadTag(state);
-    if (tag == keyTag) {
-      ReadValue(stream, &key, keyDataType, registry, field);
-    } else if (tag == valueTag) {
-      ReadValue(stream, &value, valueDataType, registry, field);
-    } else if (tag == 0) {
-      // zero signals EOF / limit reached
-      break;
-    } else {  // Unknown
-      if (![stream skipField:tag]) {
-        hitError = YES;
+  @try {
+    BOOL hitError = NO;
+    while (YES) {
+      uint32_t tag = GPBCodedInputStreamReadTag(state);
+      if (tag == keyTag) {
+        ReadValue(stream, &key, keyDataType, registry, field);
+      } else if (tag == valueTag) {
+        ReadValue(stream, &value, valueDataType, registry, field);
+      } else if (tag == 0) {
+        // zero signals EOF / limit reached
         break;
+      } else {  // Unknown
+        if (![stream skipField:tag]) {
+          hitError = YES;
+          break;
+        }
       }
     }
-  }
 
-  if (!hitError) {
-    // Handle the special defaults and/or missing key/value.
-    if ((keyDataType == GPBDataTypeString) && (key.valueString == nil)) {
-      key.valueString = [@"" retain];
-    }
-    if (GPBDataTypeIsObject(valueDataType) && value.valueString == nil) {
+    if (!hitError) {
+      // Handle the special defaults and/or missing key/value.
+      if ((keyDataType == GPBDataTypeString) && (key.valueString == nil)) {
+        key.valueString = [@"" retain];
+      }
+      if (GPBDataTypeIsObject(valueDataType) && value.valueString == nil) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wswitch-enum"
-      switch (valueDataType) {
-        case GPBDataTypeString:
-          value.valueString = [@"" retain];
-          break;
-        case GPBDataTypeBytes:
-          value.valueData = [GPBEmptyNSData() retain];
-          break;
-        case GPBDataTypeMessage: {
-          value.valueMessage = [[field.msgClass alloc] init];
-          break;
+        switch (valueDataType) {
+          case GPBDataTypeString:
+            value.valueString = [@"" retain];
+            break;
+          case GPBDataTypeBytes:
+            value.valueData = [GPBEmptyNSData() retain];
+            break;
+          case GPBDataTypeMessage: {
+            value.valueMessage = [[field.msgClass alloc] init];
+            break;
+          }
+          default:
+            // Nothing
+            break;
         }
-        default:
-          // Nothing
-          break;
-      }
 #pragma clang diagnostic pop
-    }
+      }
 
-    if ((keyDataType == GPBDataTypeString) && GPBDataTypeIsObject(valueDataType)) {
-      // mapDictionary is an NSMutableDictionary
-      [(NSMutableDictionary *)mapDictionary setObject:value.valueString forKey:key.valueString];
-    } else {
-      if (valueDataType == GPBDataTypeEnum) {
-        if ([field.enumDescriptor isOpenOrValidValue:value.valueEnum]) {
-          [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
-        } else {
-          NSData *data = [mapDictionary serializedDataForUnknownValue:value.valueEnum
-                                                               forKey:&key
-                                                          keyDataType:keyDataType];
-          [parentMessage addUnknownMapEntry:GPBFieldNumber(field) value:data];
-        }
+      if ((keyDataType == GPBDataTypeString) && GPBDataTypeIsObject(valueDataType)) {
+        // mapDictionary is an NSMutableDictionary
+        [(NSMutableDictionary *)mapDictionary setObject:value.valueString forKey:key.valueString];
       } else {
-        [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
+        if (valueDataType == GPBDataTypeEnum) {
+          if ([field.enumDescriptor isOpenOrValidValue:value.valueEnum]) {
+            [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
+          } else {
+            NSData *data = [mapDictionary serializedDataForUnknownValue:value.valueEnum
+                                                                 forKey:&key
+                                                            keyDataType:keyDataType];
+            [parentMessage addUnknownMapEntry:GPBFieldNumber(field) value:data];
+          }
+        } else {
+          [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
+        }
       }
     }
-  }
-
-  if (GPBDataTypeIsObject(keyDataType)) {
-    [key.valueString release];
-  }
-  if (GPBDataTypeIsObject(valueDataType)) {
-    [value.valueString release];
+  } @finally {
+    if (GPBDataTypeIsObject(keyDataType)) {
+      [key.valueString release];
+    }
+    if (GPBDataTypeIsObject(valueDataType)) {
+      [value.valueString release];
+    }
   }
 }
 

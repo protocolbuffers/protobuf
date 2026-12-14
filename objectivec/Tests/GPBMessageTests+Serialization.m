@@ -1272,6 +1272,205 @@
   XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidSubsectionLimit);
 }
 
+- (void)testMap_CorruptedWireFormatWithObjectKeyAndValues {
+  // Use 20-byte ASCII payloads so NSString / NSData allocations are heap-backed (not tagged
+  // pointers), exercising release and nil-reset paths when GPBDictionaryReadEntry throws.
+  const uint8_t kHeapKey[] = "heap_allocated_key_1";
+  const uint8_t kHeapVal[] = "heap_allocated_val_1";
+
+  // Helper to wrap raw map-entry bytes under a given field tag (1 or 2 bytes).
+  NSData * (^wrapEntry)(const uint8_t *, size_t, NSData *) =
+      ^NSData *(const uint8_t *tagBytes, size_t tagLen, NSData *entryBody) {
+        NSMutableData *out = [NSMutableData dataWithBytes:tagBytes length:tagLen];
+        uint8_t len = (uint8_t)entryBody.length;
+        [out appendBytes:&len length:1];
+        [out appendData:entryBody];
+        return out;
+      };
+
+  // Field 14: map<string, string> (tag 0x72).
+  const uint8_t kStrStrTag[] = {0x72};
+  {
+    // Valid key followed by invalid UTF-8 value.
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyHdr[] = {0x0a, 20};
+    [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+    [entry appendBytes:kHeapKey length:20];
+    const uint8_t badVal[] = {0x12, 0x02, 0xff, 0xfe};
+    [entry appendBytes:badVal length:sizeof(badVal)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrStrTag, sizeof(kStrStrTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
+  }
+
+  {
+    // Duplicate key: first valid, second invalid UTF-8 (guards against double-release on throw).
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyHdr[] = {0x0a, 20};
+    [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+    [entry appendBytes:kHeapKey length:20];
+    const uint8_t badKey[] = {0x0a, 0x01, 0xff};
+    [entry appendBytes:badKey length:sizeof(badKey)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrStrTag, sizeof(kStrStrTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
+  }
+
+  {
+    // Reverse order: valid value followed by invalid UTF-8 key.
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t valHdr[] = {0x12, 20};
+    [entry appendBytes:valHdr length:sizeof(valHdr)];
+    [entry appendBytes:kHeapVal length:20];
+    const uint8_t badKey[] = {0x0a, 0x01, 0xff};
+    [entry appendBytes:badKey length:sizeof(badKey)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrStrTag, sizeof(kStrStrTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
+  }
+
+  {
+    // Valid key and value followed by malformed unknown field (truncated varint).
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyHdr[] = {0x0a, 20};
+    [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+    [entry appendBytes:kHeapKey length:20];
+    const uint8_t valHdr[] = {0x12, 20};
+    [entry appendBytes:valHdr length:sizeof(valHdr)];
+    [entry appendBytes:kHeapVal length:20];
+    const uint8_t badUnknown[] = {0x18, 0x80};
+    [entry appendBytes:badUnknown length:sizeof(badUnknown)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrStrTag, sizeof(kStrStrTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+  }
+
+  // Field 15: map<int32, bytes> (tag 0x7a).
+  const uint8_t kIntBytesTag[] = {0x7a};
+  {
+    // Duplicate bytes value: first valid, second truncated (guards against double-release on
+    // throw).
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyAndVal1Hdr[] = {0x08, 0x01, 0x12, 20};
+    [entry appendBytes:keyAndVal1Hdr length:sizeof(keyAndVal1Hdr)];
+    [entry appendBytes:kHeapVal length:20];
+    const uint8_t truncatedVal2[] = {0x12, 0x20, 'x'};
+    [entry appendBytes:truncatedVal2 length:sizeof(truncatedVal2)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kIntBytesTag, sizeof(kIntBytesTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+  }
+
+  // Field 18: map<string, ForeignMessage> (tag 0x92, 0x01).
+  // Track ForeignMessage allocations and deallocations so these subcases fail if
+  // GPBDictionaryReadEntry or ReadValue leaks a submessage when wire parsing throws.
+  const uint8_t kStrMsgTag[] = {0x92, 0x01};
+  __block NSInteger allocatedForeignMessages = 0;
+  __block NSInteger deallocatedForeignMessages = 0;
+  Class foreignClass = [ForeignMessage class];
+  Method initMethod = class_getInstanceMethod(foreignClass, @selector(init));
+  Method deallocMethod = class_getInstanceMethod(foreignClass, @selector(dealloc));
+  IMP origInit = method_getImplementation(initMethod);
+  IMP origDealloc = method_getImplementation(deallocMethod);
+  const char *initTypes = method_getTypeEncoding(initMethod);
+  const char *deallocTypes = method_getTypeEncoding(deallocMethod);
+  IMP trackingInit = imp_implementationWithBlock(^id(id msgSelf) {
+    id result = ((id (*)(id, SEL))origInit)(msgSelf, @selector(init));
+    if (result) {
+      ++allocatedForeignMessages;
+    }
+    return result;
+  });
+  IMP trackingDealloc = imp_implementationWithBlock(^void(id msgSelf) {
+    ++deallocatedForeignMessages;
+    ((void (*)(id, SEL))origDealloc)(msgSelf, @selector(dealloc));
+  });
+  class_replaceMethod(foreignClass, @selector(init), trackingInit, initTypes);
+  class_replaceMethod(foreignClass, @selector(dealloc), trackingDealloc, deallocTypes);
+  @try {
+    {
+      // Valid key followed by submessage with truncated varint.
+      allocatedForeignMessages = 0;
+      deallocatedForeignMessages = 0;
+      @autoreleasepool {
+        NSMutableData *entry = [NSMutableData data];
+        const uint8_t keyHdr[] = {0x0a, 20};
+        [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+        [entry appendBytes:kHeapKey length:20];
+        const uint8_t badSubMsg[] = {0x12, 0x02, 0x08, 0x80};
+        [entry appendBytes:badSubMsg length:sizeof(badSubMsg)];
+
+        NSError *error = nil;
+        XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
+                                      error:&error]);
+        XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+      }
+      XCTAssertEqual(allocatedForeignMessages, 1);
+      XCTAssertEqual(deallocatedForeignMessages, 1);
+    }
+
+    {
+      // Valid key + valid submessage followed by throwing duplicate submessage.
+      allocatedForeignMessages = 0;
+      deallocatedForeignMessages = 0;
+      @autoreleasepool {
+        NSMutableData *entry = [NSMutableData data];
+        const uint8_t keyHdr[] = {0x0a, 20};
+        [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+        [entry appendBytes:kHeapKey length:20];
+        const uint8_t goodThenBadSubMsg[] = {0x12, 0x02, 0x08, 0x01, 0x12, 0x02, 0x08, 0x80};
+        [entry appendBytes:goodThenBadSubMsg length:sizeof(goodThenBadSubMsg)];
+
+        NSError *error = nil;
+        XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
+                                      error:&error]);
+        XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+      }
+      XCTAssertEqual(allocatedForeignMessages, 2);
+      XCTAssertEqual(deallocatedForeignMessages, 2);
+    }
+
+    {
+      // Valid submessage followed by throwing invalid UTF-8 key.
+      allocatedForeignMessages = 0;
+      deallocatedForeignMessages = 0;
+      @autoreleasepool {
+        NSMutableData *entry = [NSMutableData data];
+        const uint8_t goodSubMsg[] = {0x12, 0x02, 0x08, 0x01};
+        [entry appendBytes:goodSubMsg length:sizeof(goodSubMsg)];
+        const uint8_t badKey[] = {0x0a, 0x01, 0xff};
+        [entry appendBytes:badKey length:sizeof(badKey)];
+
+        NSError *error = nil;
+        XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
+                                      error:&error]);
+        XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+        XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
+      }
+      XCTAssertEqual(allocatedForeignMessages, 1);
+      XCTAssertEqual(deallocatedForeignMessages, 1);
+    }
+  } @finally {
+    class_replaceMethod(foreignClass, @selector(init), origInit, initTypes);
+    class_replaceMethod(foreignClass, @selector(dealloc), origDealloc, deallocTypes);
+    imp_removeBlock(trackingInit);
+    imp_removeBlock(trackingDealloc);
+  }
+}
+
 // TEST(GeneratedMapFieldTest, Proto2UnknownEnum)
 - (void)testMap_Proto2UnknownEnum {
   TestEnumMapPlusExtra *orig = [[TestEnumMapPlusExtra alloc] init];
