@@ -565,7 +565,20 @@ class PROTOBUF_EXPORT WireFormatLite {
       int field_number, const MessageLite& value, int cached_size,
       uint8_t* target, io::EpsCopyOutputStream* stream);
 
-  // Like above, but de-virtualize the call to SerializeWithCachedSizes().
+  // Like InternalWriteGroup/InternalWriteMessage, but call the concrete type's
+  // _InternalSerialize() directly instead of dispatching through MessageLite.
+  template <typename MessageType>
+  [[nodiscard]] PROTOBUF_NDEBUG_INLINE static uint8_t* InternalWriteGroupDirect(
+      int field_number, const MessageType& value, uint8_t* target,
+      io::EpsCopyOutputStream* stream);
+  template <typename MessageType>
+  [[nodiscard]] PROTOBUF_NDEBUG_INLINE static uint8_t*
+  InternalWriteMessageDirect(int field_number, const MessageType& value,
+                             int cached_size, uint8_t* target,
+                             io::EpsCopyOutputStream* stream);
+
+  // Like InternalWriteGroup/InternalWriteMessage, but write directly to an
+  // array and devirtualize the call to SerializeWithCachedSizesToArray().
   template <typename MessageType>
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD PROTOBUF_NDEBUG_INLINE static uint8_t*
   InternalWriteGroupNoVirtualToArray(int field_number, const MessageType& value,
@@ -774,7 +787,7 @@ inline int WireFormatLite::GetTagFieldNumber(uint32_t tag) {
 inline size_t WireFormatLite::TagSize(int field_number,
                                       WireFormatLite::FieldType type) {
   size_t result = io::CodedOutputStream::VarintSize32(
-      static_cast<uint32_t>(field_number << kTagTypeBits));
+      static_cast<uint32_t>(field_number) << kTagTypeBits);
   if (type == TYPE_GROUP) {
     // Groups have both a start and an end tag.
     return result * 2;
@@ -1141,7 +1154,7 @@ inline bool WireFormatLite::ReadPackedFixedSizePrimitive(
   if (new_bytes <= buffer_size) {
     // Fast-path that pre-allocates *values to the final size.
 #if defined(ABSL_IS_LITTLE_ENDIAN)
-    values->resize(old_entries + new_entries, /*value=*/0);
+    values->resize(internal::CheckedAdd(old_entries, new_entries), /*value=*/0);
     // values->mutable_data() may change after resize(), so do this after:
     void* dest = reinterpret_cast<void*>(values->mutable_data() + old_entries);
     if (!input->ReadRaw(dest, new_bytes)) {
@@ -1149,7 +1162,7 @@ inline bool WireFormatLite::ReadPackedFixedSizePrimitive(
       return false;
     }
 #else
-    values->Reserve(old_entries + new_entries);
+    values->Reserve(internal::CheckedAdd(old_entries, new_entries));
     CType value;
     for (int i = 0; i < new_entries; ++i) {
       if (!ReadPrimitive<CType, DeclaredType>(input, &value)) return false;
@@ -1511,6 +1524,36 @@ inline uint8_t* WireFormatLite::WriteBytesToArray(int field_number,
   return io::CodedOutputStream::WriteStringWithSizeToArray(value, target);
 }
 
+
+template <typename MessageType>
+inline uint8_t* WireFormatLite::InternalWriteGroupDirect(
+    int field_number, const MessageType& value, uint8_t* target,
+    io::EpsCopyOutputStream* stream) {
+  static_assert(is_concrete_proto_message_v<MessageType>,
+                "Must be called with a concrete generated message type.");
+  if (ABSL_PREDICT_FALSE(!stream->HasSpace(target))) {
+    return InternalWriteGroup(field_number, value, target, stream);
+  }
+  target = WriteTagToArray(field_number, WIRETYPE_START_GROUP, target);
+  target = value._InternalSerialize(target, stream);
+  target = stream->EnsureSpace(target);
+  return WriteTagToArray(field_number, WIRETYPE_END_GROUP, target);
+}
+template <typename MessageType>
+inline uint8_t* WireFormatLite::InternalWriteMessageDirect(
+    int field_number, const MessageType& value, int cached_size,
+    uint8_t* target, io::EpsCopyOutputStream* stream) {
+  static_assert(is_concrete_proto_message_v<MessageType>,
+                "Must be called with a concrete generated message type.");
+  if (ABSL_PREDICT_FALSE(!stream->HasSpace(target))) {
+    return InternalWriteMessage(field_number, value, cached_size, target,
+                                stream);
+  }
+  target = WriteTagToArray(field_number, WIRETYPE_LENGTH_DELIMITED, target);
+  target = io::CodedOutputStream::WriteVarint32ToArray(
+      static_cast<uint32_t>(cached_size), target);
+  return value._InternalSerialize(target, stream);
+}
 
 // See comment on ReadGroupNoVirtual to understand the need for this template
 // parameter name.

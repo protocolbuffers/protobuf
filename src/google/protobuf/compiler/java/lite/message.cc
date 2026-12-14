@@ -11,10 +11,8 @@
 
 #include "google/protobuf/compiler/java/lite/message.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,9 +36,7 @@
 #include "google/protobuf/compiler/java/lite/message_builder.h"
 #include "google/protobuf/compiler/java/name_resolver.h"
 #include "google/protobuf/descriptor.pb.h"
-#include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/printer.h"
-#include "google/protobuf/wire_format.h"
 
 // Must be last.
 #include "google/protobuf/port_def.inc"
@@ -254,6 +250,8 @@ void ImmutableMessageLiteGenerator::Generate(io::Printer* printer) {
       printer->Print(
           vars,
           "/**\n"
+          " * Returns the enum value of the specified field number.\n"
+          " *\n"
           " * @deprecated Use {@link #forNumber(int)} instead.\n"
           " */\n"
           "@java.lang.Deprecated\n"

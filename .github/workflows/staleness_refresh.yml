@@ -12,7 +12,7 @@ jobs:
     permissions:
       contents: write  #  for git push
 
-    if: github.repository == 'protocolbuffers/protobuf'
+    if: github.repository_owner == 'protocolbuffers'
     runs-on: ubuntu-26.04
     name: Refresh stale files
 

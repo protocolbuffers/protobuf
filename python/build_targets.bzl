@@ -457,11 +457,6 @@ def build_targets(name):
     )
 
     internal_py_test(
-        name = "service_reflection_test",
-        srcs = ["google/protobuf/internal/service_reflection_test.py"],
-    )
-
-    internal_py_test(
         name = "symbol_database_test",
         srcs = ["google/protobuf/internal/symbol_database_test.py"],
     )
@@ -535,7 +530,7 @@ def build_targets(name):
             ":use_fast_cpp_protos": ["@platforms//:incompatible"],
             "//conditions:default": [],
         }),
-        maximum_edition = "2023",
+        maximum_edition = "2026",
         testee = "//conformance:conformance_python",
         text_format_failure_list = "//conformance:text_format_failure_list_python.txt",
     )
@@ -549,7 +544,7 @@ def build_targets(name):
             ":use_fast_cpp_protos": [],
             "//conditions:default": ["@platforms//:incompatible"],
         }),
-        maximum_edition = "2023",
+        maximum_edition = "2026",
         testee = "//conformance:conformance_python",
         text_format_failure_list = "//conformance:text_format_failure_list_python.txt",
     )
@@ -562,7 +557,7 @@ def build_targets(name):
             ":use_fast_cpp_protos": ["@platforms//:incompatible"],
             "//conditions:default": [],
         }),
-        maximum_edition = "2023",
+        maximum_edition = "2026",
         testee = "//conformance:conformance_python",
         text_format_failure_list = "//conformance:text_format_failure_list_python.txt",
     )

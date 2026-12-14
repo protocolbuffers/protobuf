@@ -29,13 +29,6 @@
 // Must be last.
 #include "upb/port/def.inc"
 
-static UPB_ATOMIC(size_t) g_max_block_size = UPB_DEFAULT_MAX_BLOCK_SIZE;
-
-void upb_Arena_SetMaxBlockSize(size_t max) {
-  UPB_ASSERT(max <= UINT32_MAX);
-  upb_Atomic_Store(&g_max_block_size, max, memory_order_relaxed);
-}
-
 typedef struct upb_MemBlock {
   struct upb_MemBlock* next;
   // Size of the actual allocation.
@@ -43,6 +36,21 @@ typedef struct upb_MemBlock {
   size_t size;
   // Data follows.
 } upb_MemBlock;
+
+static const size_t kUpb_MemblockReserve =
+    UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
+
+// Maximum payload size of an arena block. The upb_MemBlock header is subtracted
+// up front so the whole allocation fits within the configured max block size.
+static UPB_ATOMIC(size_t) g_max_block_size =
+    UPB_DEFAULT_MAX_BLOCK_SIZE - UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
+
+void upb_Arena_SetMaxBlockSize(size_t max) {
+  // Block sizes are tracked as uint32_t; the payload must be at least 1 byte.
+  size_t payload = UPB_MIN(max, (size_t)UINT32_MAX);
+  payload = payload > kUpb_MemblockReserve ? payload - kUpb_MemblockReserve : 1;
+  upb_Atomic_Store(&g_max_block_size, payload, memory_order_relaxed);
+}
 
 // A special block type that indicates a reference to another arena.
 // When this arena is freed, a ref is released on the referenced arena.
@@ -125,9 +133,6 @@ typedef struct {
   upb_ArenaInternal* root;
   uintptr_t tagged_count;
 } upb_ArenaRoot;
-
-static const size_t kUpb_MemblockReserve =
-    UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
 
 static const size_t kUpb_ArenaStateReserve =
     UPB_ALIGN_MALLOC(sizeof(upb_ArenaState));
@@ -372,7 +377,11 @@ bool upb_Arena_HasRefChain(const upb_Arena* from, const upb_Arena* to) {
 #endif
 
 static void* _upb_Arena_AllocBlockInternal(upb_alloc* alloc, size_t* size) {
-  size_t sz = *size + kUpb_MemblockReserve;
+  size_t sz;
+  if (UPB_UNLIKELY(!UPB_PRIVATE(_upb_Arena_CheckedAdd)(
+          *size, kUpb_MemblockReserve, &sz))) {
+    return NULL;
+  }
   upb_SizedPtr alloc_result = upb_SizeReturningMalloc(alloc, sz);
   if (!alloc_result.p) return NULL;
   upb_MemBlock* block = alloc_result.p;
@@ -384,6 +393,7 @@ static void* _upb_Arena_AllocBlockInternal(upb_alloc* alloc, size_t* size) {
 void* UPB_PRIVATE(_upb_Arena_AllocBlock)(upb_Arena* a, size_t* size) {
   upb_ArenaInternal* ai = upb_Arena_Internal(a);
 #if UPB_HWASAN
+  if (UPB_UNLIKELY(*size > SIZE_MAX - (UPB_MALLOC_ALIGN - 1))) return NULL;
   *size = UPB_ALIGN_UP(*size, UPB_MALLOC_ALIGN);
 #endif
   void* ret =
@@ -492,6 +502,8 @@ void* UPB_PRIVATE(_upb_Arena_SlowMalloc)(upb_Arena* a, size_t span) {
 
   bool one_off = false;
   size_t block_size = UPB_PRIVATE(_upb_Arena_NextBlockSize)(a, span, &one_off);
+  size_t requested_block_size = block_size;
+  bool requested_one_off = one_off;
 
   void* block = UPB_PRIVATE(_upb_Arena_AllocBlock)(a, &block_size);
   if (!block) return NULL;
@@ -504,7 +516,10 @@ void* UPB_PRIVATE(_upb_Arena_SlowMalloc)(upb_Arena* a, size_t span) {
     one_off = false;
   }
 
-  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a, span, block_size, one_off);
+  // Grow based on requested block size, to avoid too-fast growth when the
+  // underlying allocator gives us more than we asked for.
+  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a, span, requested_block_size,
+                                            requested_one_off);
 
   if (one_off) {
     UPB_PRIVATE(upb_Xsan_PoisonRegion)(UPB_PTR_AT(block, size, void),
@@ -570,11 +585,17 @@ static upb_Arena* _upb_Arena_InitSlow(upb_alloc* alloc, size_t first_size) {
     return NULL;
   }
   if (!alloc) return NULL;
+  if (UPB_UNLIKELY(first_size > _UPB_ARENA_MAX_ALLOC_SIZE)) return NULL;
 
   // We need to malloc the initial block.
-  size_t block_size = kUpb_ArenaStateReserve +
-                      UPB_MAX(256, UPB_ALIGN_MALLOC(first_size) +
-                                       UPB_PRIVATE(kUpb_Asan_GuardSize));
+  size_t payload_size = UPB_MAX(
+      256, UPB_ALIGN_MALLOC(first_size) + UPB_PRIVATE(kUpb_Asan_GuardSize));
+  size_t block_size;
+  if (UPB_UNLIKELY(!UPB_PRIVATE(_upb_Arena_CheckedAdd)(
+          kUpb_ArenaStateReserve, payload_size, &block_size))) {
+    return NULL;
+  }
+  size_t requested_block_size = block_size;
   void* block = _upb_Arena_AllocBlockInternal(alloc, &block_size);
   if (!block) return NULL;
 
@@ -582,8 +603,8 @@ static upb_Arena* _upb_Arena_InitSlow(upb_alloc* alloc, size_t first_size) {
   // the block, because we can't yet call upb_Arena_Malloc.
   upb_ArenaState* a = block;
   a->body.block_alloc = _upb_Arena_MakeBlockAlloc(alloc, 0);
-  a->body.last_block_size = UPB_MIN(block_size, UINT32_MAX);
-  a->body.size_hint = UPB_MIN(block_size, UINT32_MAX);
+  a->body.last_block_size = UPB_MIN(requested_block_size, UINT32_MAX);
+  a->body.size_hint = UPB_MIN(requested_block_size, UINT32_MAX);
   a->head.UPB_ONLYBITS(ptr) = NULL;
   a->head.UPB_ONLYBITS(end) = NULL;
   a->head.UPB_ONLYBITS(pool) =

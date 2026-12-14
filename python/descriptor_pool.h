@@ -19,8 +19,12 @@
 // Given a Python DescriptorPool, returns the underlying symtab.
 upb_DefPool* PyUpb_DescriptorPool_GetSymtab(PyObject* pool);
 
-// Returns the default DescriptorPool (a global singleton).
-PyObject* PyUpb_DescriptorPool_GetDefaultPool(void);
+// Returns the extension module that created `pool` (borrowed reference).
+PyObject* PyUpb_DescriptorPool_GetModule(PyObject* pool);
+
+// Returns the state of the module that created `pool` (cheap, always valid
+// while `pool` is alive).
+PyUpb_ModuleState* PyUpb_DescriptorPool_GetModuleState(PyObject* pool);
 
 bool PyUpb_DescriptorPool_CacheAdd(PyObject* pool, const void* key,
                                    PyObject** py_obj);

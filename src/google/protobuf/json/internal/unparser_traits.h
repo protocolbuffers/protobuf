@@ -279,8 +279,10 @@ struct UnparseProto2Descriptor : Proto2Descriptor {
                                          absl::string_view data, F body) {
     DynamicMessageFactory factory;
     std::unique_ptr<Message> unerased(factory.GetPrototype(&desc)->New());
-    // TODO: Remove this suppression.
-    (void)unerased->ParsePartialFromString(data);
+    if (!unerased->ParsePartialFromString(data)) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("failed to parse Any payload as ", desc.full_name()));
+    }
 
     // Explicitly create a const reference, so that we do not accidentally pass
     // a mutable reference to `body`.
@@ -589,7 +591,12 @@ struct UnparseProto3Type : Proto3Type {
   static absl::StatusOr<const Msg*> GetMessage(Field f, const Msg& msg) {
     auto span = msg.Get<Msg>(f->proto().number());
     if (span.empty()) {
-      return GetMessage(f);
+      // Match Reflection::GetMessage by returning an empty default instance
+      // when a message field (such as a map entry's value) is absent on the
+      // wire.
+      auto type = f->MessageType();
+      RETURN_IF_ERROR(type.status());
+      return &(*type)->default_instance();
     }
     if (span.size() > 1) {
       return absl::InternalError(absl::StrCat(

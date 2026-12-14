@@ -38,6 +38,7 @@
 #include "upb/message/compare.h"
 #include "upb/message/compat.h"
 #include "upb/message/internal/accessors.h"
+#include "upb/message/internal/array.h"
 #include "upb/message/internal/extension.h"
 #include "upb/message/internal/message.h"
 #include "upb/message/map.h"
@@ -52,6 +53,7 @@
 #include "upb/mini_table/extension.h"
 #include "upb/mini_table/extension_registry.h"
 #include "upb/mini_table/field.h"
+#include "upb/mini_table/internal/field.h"
 #include "upb/mini_table/internal/message.h"
 #include "upb/mini_table/message.h"
 #include "upb/reflection/def.h"
@@ -296,6 +298,8 @@ TEST(MessageTest, LargeMessageSetExtension) {
   upb_MiniTableExtension ext;
   memset(&ext, 0, sizeof(ext));
   ext.UPB_PRIVATE(field).UPB_ONLYBITS(number) = (1 << 29) + 5;
+  ext.UPB_PRIVATE(field).UPB_ONLYBITS(mode) =
+      kUpb_FieldMode_Scalar | kUpb_LabelFlags_IsExtension;
   ext.UPB_PRIVATE(extendee) = &upb_0test__TestMessageSet_msg_init;
 
   EXPECT_EQ(upb_ExtensionRegistry_Add(reg, &ext),
@@ -347,6 +351,23 @@ TEST(MessageTest, NextExtensionField) {
                 msg, upb_MiniTableField_Number(msg_f)),
             msg_f);
   EXPECT_EQ(upb_Message_FindExtensionFieldByNumber(msg, 1), nullptr);
+
+  // Get by field.
+  int32_t int32_val = 0;
+  const int32_t int32_default = -1;
+  _upb_Message_GetExtensionField(msg, int32_f, &int32_default, &int32_val);
+  EXPECT_EQ(int32_val, 123);
+  const upb_Message* msg_val = nullptr;
+  const upb_Message* msg_default = nullptr;
+  _upb_Message_GetExtensionField(msg, msg_f, &msg_default, &msg_val);
+  EXPECT_EQ(msg_val, UPB_UPCAST(submsg));
+
+  // Absent extensions return the default.
+  upb_test_TestExtensions* empty = upb_test_TestExtensions_new(arena.ptr());
+  int32_val = 0;
+  _upb_Message_GetExtensionField(UPB_UPCAST(empty), int32_f, &int32_default,
+                                 &int32_val);
+  EXPECT_EQ(int32_val, -1);
 }
 
 TEST(MessageTest, MessageSet) {
@@ -1059,7 +1080,7 @@ TEST(MessageTest, DiscardUnknownsNonCanonicalExtensions) {
     bool has_non_canonical = false;
     bool has_bytes = false;
     while (upb_Message_NextUnknown2(UPB_UPCAST(msg), &data, &iter)) {
-      if (data.type == kUpb_MessageUnknownType_NonCanonicalExtension) {
+      if (data.type == kUpb_MessageUnknownType_AuxField) {
         has_non_canonical = true;
       } else if (data.type == kUpb_MessageUnknownType_StringView) {
         has_bytes = true;
@@ -1079,7 +1100,7 @@ TEST(MessageTest, DiscardUnknownsNonCanonicalExtensions) {
     bool has_non_canonical = false;
     bool has_bytes = false;
     while (upb_Message_NextUnknown2(UPB_UPCAST(msg), &data, &iter)) {
-      if (data.type == kUpb_MessageUnknownType_NonCanonicalExtension) {
+      if (data.type == kUpb_MessageUnknownType_AuxField) {
         has_non_canonical = true;
       } else if (data.type == kUpb_MessageUnknownType_StringView) {
         has_bytes = true;
@@ -1110,8 +1131,9 @@ TEST(MessageTest, AppendNonCanonicalExtensionDuplicates) {
   uintptr_t iter = kUpb_Message_UnknownBegin;
   upb_MessageUnknown unknown;
   while (upb_Message_NextUnknown2(msg, &unknown, &iter)) {
-    if (unknown.type == kUpb_MessageUnknownType_NonCanonicalExtension) {
-      if (upb_Extension_MiniTableExtension(unknown.value.extension) ==
+    if (unknown.type == kUpb_MessageUnknownType_AuxField) {
+      if (UPB_PRIVATE(_upb_Extension_MiniTableExtension)(
+              unknown.value.aux_field) ==
           upb_test_TestExtensions_optional_int32_ext_ext) {
         count++;
       }
@@ -1143,10 +1165,11 @@ TEST(MessageTest, CoexistCanonicalAndNonCanonicalExtension) {
     upb_MessageUnknown unknown;
     bool found = false;
     while (upb_Message_NextUnknown2(msg, &unknown, &iter)) {
-      if (unknown.type == kUpb_MessageUnknownType_NonCanonicalExtension) {
-        if (upb_Extension_MiniTableExtension(unknown.value.extension) ==
+      if (unknown.type == kUpb_MessageUnknownType_AuxField) {
+        if (UPB_PRIVATE(_upb_Extension_MiniTableExtension)(
+                unknown.value.aux_field) ==
             upb_test_TestExtensions_optional_int32_ext_ext) {
-          EXPECT_EQ(upb_Extension_GetInt32(unknown.value.extension), 42);
+          EXPECT_EQ(upb_Extension_GetInt32(unknown.value.aux_field), 42);
           found = true;
           break;
         }
@@ -1179,10 +1202,11 @@ TEST(MessageTest, CoexistCanonicalAndNonCanonicalExtensionReverse) {
     upb_MessageUnknown unknown;
     bool found = false;
     while (upb_Message_NextUnknown2(msg, &unknown, &iter)) {
-      if (unknown.type == kUpb_MessageUnknownType_NonCanonicalExtension) {
-        if (upb_Extension_MiniTableExtension(unknown.value.extension) ==
+      if (unknown.type == kUpb_MessageUnknownType_AuxField) {
+        if (UPB_PRIVATE(_upb_Extension_MiniTableExtension)(
+                unknown.value.aux_field) ==
             upb_test_TestExtensions_optional_int32_ext_ext) {
-          EXPECT_EQ(upb_Extension_GetInt32(unknown.value.extension), 42);
+          EXPECT_EQ(upb_Extension_GetInt32(unknown.value.aux_field), 42);
           found = true;
           break;
         }
@@ -1310,7 +1334,7 @@ TEST(MessageTest, ExtensionAccessors) {
       UPB_UPCAST(msg), upb_test_TestExtensions_optional_int32_ext_ext,
       arena.ptr());
   ASSERT_NE(int32_ext, nullptr);
-  EXPECT_EQ(upb_Extension_MiniTableExtension(int32_ext),
+  EXPECT_EQ(UPB_PRIVATE(_upb_Extension_MiniTableExtension)(int32_ext),
             upb_test_TestExtensions_optional_int32_ext_ext);
   EXPECT_EQ(upb_Extension_GetInt32(int32_ext), 0);
 
@@ -1415,12 +1439,11 @@ TEST(MessageTest, NextUnknown2AndDeleteUnknown2) {
         found_bytes = true;
         EXPECT_EQ(unknown.value.bytes.size, sizeof(region));
         EXPECT_EQ(memcmp(unknown.value.bytes.data, region, sizeof(region)), 0);
-      } else if (unknown.type ==
-                 kUpb_MessageUnknownType_NonCanonicalExtension) {
+      } else if (unknown.type == kUpb_MessageUnknownType_AuxField) {
         EXPECT_FALSE(found_ext);
         found_ext = true;
-        const upb_AuxField* ext = (const upb_AuxField*)unknown.value.extension;
-        EXPECT_EQ(upb_Extension_MiniTableExtension(ext),
+        const upb_AuxField* ext = (const upb_AuxField*)unknown.value.aux_field;
+        EXPECT_EQ(UPB_PRIVATE(_upb_Extension_MiniTableExtension)(ext),
                   upb_test_TestExtensions_optional_int32_ext_ext);
         EXPECT_EQ(upb_Extension_GetInt32(ext), 42);
       } else {
@@ -1443,7 +1466,7 @@ TEST(MessageTest, NextUnknown2AndDeleteUnknown2) {
 
     if (upb_Message_NextUnknown2(UPB_UPCAST(ext_msg), &unknown, &iter)) {
       do {
-        if (unknown.type == kUpb_MessageUnknownType_NonCanonicalExtension) {
+        if (unknown.type == kUpb_MessageUnknownType_AuxField) {
           upb_Message_DeleteUnknownStatus status = upb_Message_DeleteUnknown2(
               UPB_UPCAST(ext_msg), &unknown, &iter, arena.ptr());
           EXPECT_TRUE(status == kUpb_DeleteUnknown_IterUpdated ||
@@ -1466,8 +1489,7 @@ TEST(MessageTest, NextUnknown2AndDeleteUnknown2) {
     while (upb_Message_NextUnknown2(UPB_UPCAST(ext_msg), &unknown, &iter)) {
       if (unknown.type == kUpb_MessageUnknownType_StringView) {
         found_bytes = true;
-      } else if (unknown.type ==
-                 kUpb_MessageUnknownType_NonCanonicalExtension) {
+      } else if (unknown.type == kUpb_MessageUnknownType_AuxField) {
         found_ext = true;
       }
     }
@@ -1589,7 +1611,7 @@ TEST(MessageTest, DeleteUnknown2Partial) {
 
     // Third block (Extension)
     ASSERT_TRUE(upb_Message_NextUnknown2(UPB_UPCAST(ext_msg), &unknown, &iter));
-    EXPECT_EQ(unknown.type, kUpb_MessageUnknownType_NonCanonicalExtension);
+    EXPECT_EQ(unknown.type, kUpb_MessageUnknownType_AuxField);
 
     // No more blocks
     EXPECT_FALSE(
@@ -1919,4 +1941,60 @@ TEST(MessageTest, NextSerializableFieldProto3) {
   EXPECT_EQ(upb_MiniTableField_Number(f), 18u);
   EXPECT_FALSE(
       upb_Message_NextSerializableField(UPB_UPCAST(msg_sub), mt, &f, &iter));
+}
+TEST(MessageTest, ArrayMapAndExtensionRegistryOverflow) {
+  upb::Arena arena;
+
+  void* pooled = upb_Arena_AllocPool(arena.ptr(), 16);
+  ASSERT_NE(pooled, nullptr);
+  upb_Arena_FreePool(arena.ptr(), pooled, 16);
+
+  EXPECT_EQ(UPB_PRIVATE(_upb_Array_New)(arena.ptr(), (SIZE_MAX >> 3) + 1, 3),
+            nullptr);
+  EXPECT_EQ(UPB_PRIVATE(_upb_Array_New)(arena.ptr(), SIZE_MAX, 3), nullptr);
+
+  upb_Array* arr = UPB_PRIVATE(_upb_Array_New)(arena.ptr(), 4, 3);
+  ASSERT_NE(arr, nullptr);
+  size_t init_cap = upb_Array_Capacity(arr);
+  EXPECT_FALSE(UPB_PRIVATE(_upb_Array_TryFastRealloc)(arr, (SIZE_MAX >> 3) + 1,
+                                                      3, arena.ptr()));
+  EXPECT_FALSE(UPB_PRIVATE(_upb_Array_TryFastRealloc)(arr, SIZE_MAX >> 3, 3,
+                                                      arena.ptr()));
+  EXPECT_EQ(upb_Array_Capacity(arr), init_cap);
+
+  upb_MessageValue val;
+  val.uint64_val = 123;
+  ASSERT_TRUE(upb_Array_Append(arr, val, arena.ptr()));
+#ifdef NDEBUG
+  EXPECT_FALSE(upb_Array_Insert(arr, 0, SIZE_MAX, arena.ptr()));
+  EXPECT_EQ(upb_Array_Size(arr), 1u);
+#endif
+
+  upb_Map* int_map =
+      upb_Map_New(arena.ptr(), kUpb_CType_Int32, kUpb_CType_Int32);
+  ASSERT_NE(int_map, nullptr);
+  EXPECT_FALSE(upb_Map_Reserve(int_map, SIZE_MAX, arena.ptr()));
+  EXPECT_FALSE(
+      upb_Map_Reserve(int_map, SIZE_MAX - (SIZE_MAX / 7), arena.ptr()));
+#if SIZE_MAX > UINT32_MAX
+  EXPECT_FALSE(upb_Map_Reserve(int_map, (size_t)1 << 32, arena.ptr()));
+#endif
+
+  upb_Map* str_map =
+      upb_Map_New(arena.ptr(), kUpb_CType_String, kUpb_CType_Int32);
+  ASSERT_NE(str_map, nullptr);
+  EXPECT_FALSE(upb_Map_Reserve(str_map, SIZE_MAX, arena.ptr()));
+  EXPECT_FALSE(
+      upb_Map_Reserve(str_map, SIZE_MAX - (SIZE_MAX / 7), arena.ptr()));
+
+  upb_ExtensionRegistry* reg = upb_ExtensionRegistry_New(arena.ptr());
+  ASSERT_NE(reg, nullptr);
+  const upb_MiniTableExtension* ext =
+      upb_test_TestExtensions_optional_int32_ext_ext;
+  EXPECT_EQ(
+      upb_ExtensionRegistry_AddArray(reg, &ext, (SIZE_MAX / sizeof(ext)) + 1),
+      kUpb_ExtensionRegistryStatus_OutOfMemory);
+  EXPECT_EQ(upb_ExtensionRegistry_AddArray(reg, &ext, SIZE_MAX / sizeof(ext)),
+            kUpb_ExtensionRegistryStatus_OutOfMemory);
+  EXPECT_EQ(upb_ExtensionRegistry_Size(reg), 0u);
 }

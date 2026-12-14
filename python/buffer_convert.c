@@ -23,7 +23,7 @@
 #include "upb/port/def.inc"
 
 #define SOURCE_KINDS(M)         \
-  M(Bool, bool, UNSIGNED)       \
+  M(Bool, uint8_t, UNSIGNED)    \
   M(Int8, int8_t, SIGNED)       \
   M(UInt8, uint8_t, UNSIGNED)   \
   M(Int16, int16_t, SIGNED)     \
@@ -95,7 +95,9 @@ static const size_t kPyUpb_TargetSize[] = {
       if (!IN_RANGE(s[i], SourceSign, TargetSign, Min, Max)) {                \
         return kPyUpb_TryResult_Failure;                                      \
       }                                                                       \
-      t[i] = (TargetT)s[i];                                                   \
+      t[i] = kPyUpb_SourceKind_##Source == kPyUpb_SourceKind_Bool             \
+                 ? (TargetT)(s[i] != 0)                                       \
+                 : (TargetT)s[i];                                             \
     }                                                                         \
     return kPyUpb_TryResult_Success;                                          \
   }
@@ -286,7 +288,8 @@ PyUpb_TryResult PyUpb_TryConvertBuffer(const upb_FieldDef* field,
   if (src_is_float != dst_is_float) {
     return kPyUpb_TryResult_NotSupported;
   }
-  if (PyUpb_SourceKindFromCType(ctype) != src_kind) {
+  if (PyUpb_SourceKindFromCType(ctype) != src_kind ||
+      src_kind == kPyUpb_SourceKind_Bool) {
     *temp_buffer = PyMem_Malloc(count * kPyUpb_TargetSize[tgt_kind]);
     if (!*temp_buffer) {
       PyErr_NoMemory();

@@ -7,6 +7,7 @@
 
 package com.google.protobuf;
 
+import static com.google.protobuf.Internal.checkNotNull;
 import static com.google.protobuf.WireFormat.FIXED32_SIZE;
 import static com.google.protobuf.WireFormat.FIXED64_SIZE;
 import static com.google.protobuf.WireFormat.MAX_VARINT32_SIZE;
@@ -1058,9 +1059,7 @@ public abstract class CodedOutputStream extends ByteOutput {
     }
 
     ArrayEncoder(byte[] buffer, int offset, int length, ByteBufferFlusher flusher) {
-      if (buffer == null) {
-        throw new NullPointerException("buffer");
-      }
+      checkNotNull(buffer, "buffer");
       if ((offset | length | (buffer.length - (offset + length))) < 0) {
         throw new IllegalArgumentException(
             String.format(
@@ -1797,10 +1796,7 @@ public abstract class CodedOutputStream extends ByteOutput {
     private final OutputStream out;
 
     OutputStreamEncoder(OutputStream out, int bufferSize) {
-      if (out == null) {
-        throw new NullPointerException("out");
-      }
-      this.out = out;
+      this.out = checkNotNull(out, "out");
 
       if (bufferSize < 0) {
         throw new IllegalArgumentException("bufferSize must be >= 0");

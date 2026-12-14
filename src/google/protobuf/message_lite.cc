@@ -58,7 +58,7 @@ MessageLite* MessageLite::CopyConstruct(Arena* arena, const MessageLite& from) {
 
 void MessageLite::DestroyInstance() {
 #if defined(PROTOBUF_CUSTOM_VTABLE)
-  class_data()->destroy_message(*this);
+  class_data_prefix()->destroy_message(*this);
 #else   // PROTOBUF_CUSTOM_VTABLE
   this->~MessageLite();
 #endif  // PROTOBUF_CUSTOM_VTABLE
@@ -67,7 +67,7 @@ void MessageLite::DestroyInstance() {
 void MessageLite::DeleteInstance() {
   // Cache the size and pointer because we can't access them after the
   // destruction.
-  const size_t size = GetClassData()->allocation_size();
+  const size_t size = GetClassDataPrefix()->allocation_size();
   void* const ptr = this;
   DestroyInstance();
   internal::SizedDelete(ptr, size);
@@ -89,13 +89,13 @@ void MessageLite::CheckTypeAndMergeFrom(const MessageLite& other) {
 
 MessageLite* MessageLite::New(Arena* arena) const {
   auto* data = GetClassData();
-  void* mem = data->message_creator.AllocateMessage(arena);
+  auto res = data->message_creator.AllocateMessage(arena);
   // The `instance->New()` expression requires using the actual instance
   // instead of the prototype for the inner function call.
   // Certain custom instances have special per-instance state that needs to be
   // copied.
-  return data->message_creator.PlacementNew(this, data->default_instance(), mem,
-                                            arena);
+  return data->message_creator.PlacementNew(this, data->default_instance(),
+                                            res.ptr, arena);
 }
 
 bool MessageLite::IsInitialized() const {
@@ -170,7 +170,9 @@ std::string InitializationErrorMessage(absl::string_view action,
 }
 
 inline absl::string_view as_string_view(const void* data, int size) {
-  return absl::string_view(static_cast<const char*>(data), size);
+  ABSL_DCHECK_GE(size, 0);
+  return absl::string_view(static_cast<const char*>(data),
+                           static_cast<size_t>(size));
 }
 
 // Returns true if all required fields are present / have values.
@@ -428,10 +430,12 @@ bool MessageLite::ParsePartialFromString(absl::string_view data) {
 }
 
 bool MessageLite::ParseFromArray(const void* data, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParse>(as_string_view(data, size));
 }
 
 bool MessageLite::ParsePartialFromArray(const void* data, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParsePartial>(as_string_view(data, size));
 }
 
@@ -533,16 +537,17 @@ bool MessageLite::SerializePartialToCodedStream(
     return false;
   }
 
-  int original_byte_count = output->ByteCount();
+  const int64_t original_byte_count = internal::ByteCount64(output);
   SerializeWithCachedSizes(output);
   if (output->HadError()) {
     return false;
   }
-  int final_byte_count = output->ByteCount();
+  const int64_t final_byte_count = internal::ByteCount64(output);
 
   if (final_byte_count - original_byte_count != static_cast<int64_t>(size)) {
-    ByteSizeConsistencyError(size, ByteSizeLong(),
-                             final_byte_count - original_byte_count, *this);
+    ByteSizeConsistencyError(
+        size, ByteSizeLong(),
+        static_cast<size_t>(final_byte_count - original_byte_count), *this);
   }
 
   return true;

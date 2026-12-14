@@ -26,7 +26,6 @@ load(
 )
 
 visibility([
-    "//net/proto2/compiler/stubby/...",
     "//rust/...",
     "//third_party/crubit/rs_bindings_from_cc/...",
 ])
@@ -165,9 +164,9 @@ def _generate_rust_gencode(
     annotate_code = False
 
     additional_args.add(
-        "--rust_opt=experimental-codegen=enabled,kernel={},crate_mapping={},generated_entry_point_rs_file_name={},forced_lite_runtime={}{}".format(
+        crate_mapping,
+        format = "--rust_opt=experimental-codegen=enabled,kernel={},crate_mapping=%s,generated_entry_point_rs_file_name={},forced_lite_runtime={}{}".format(
             "upb" if is_upb else "cpp",
-            crate_mapping.path,
             entry_point_rs_output.basename,
             "true" if forced_lite_runtime else "false",
             ",annotate_code=true" if annotate_code else "",
@@ -224,8 +223,12 @@ def _compile_cc(
     """
     cc_info = cc_common.merge_cc_infos(direct_cc_infos = cc_infos)
 
+    # For external-repo targets, src.short_path starts with "../<repo>/", which
+    # fails Label.same_package_label(name) inside rules_cc.
+    name = src.short_path.removeprefix("../")
+
     (compilation_context, compilation_outputs) = cc_common.compile(
-        name = src.short_path,
+        name = name,
         actions = ctx.actions,
         feature_configuration = feature_configuration,
         cc_toolchain = cc_toolchain,
@@ -235,12 +238,16 @@ def _compile_cc(
     )
 
     (linking_context, _) = cc_common.create_linking_context_from_compilation_outputs(
-        name = src.short_path,
+        name = name,
         actions = ctx.actions,
         feature_configuration = feature_configuration,
         cc_toolchain = cc_toolchain,
         compilation_outputs = compilation_outputs,
         linking_contexts = [cc_info.linking_context],
+        disallow_dynamic_library = not cc_common.is_enabled(
+            feature_configuration = feature_configuration,
+            feature_name = "supports_dynamic_linker",
+        ),
     )
 
     return CcInfo(
@@ -266,7 +273,8 @@ def _compile_rust(ctx, attr, src, extra_srcs, deps, aliases, runtime):
       A DepVariantInfo provider.
     """
     toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]
-    output_hash = repr(hash(src.path))
+
+    output_hash = repr(hash(src.short_path))
 
     crate_name = label_to_crate_name(ctx, ctx.label, toolchain)
 
@@ -363,18 +371,17 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
     proto_srcs = target[ProtoInfo].direct_sources
     proto_deps = getattr(ctx.rule.attr, "deps", [])
     transitive_crate_mappings = []
-    for dep in proto_deps:
-        rust_proto_info = dep[RustProtoInfo]
-        transitive_crate_mappings.append(rust_proto_info.crate_mapping)
-
     dep_variant_infos = []
 
     # Infos of exports of dependencies.
     dep_exports_dep_variant_infos = []
 
     for dep in proto_deps:
-        dep_variant_infos += dep[RustProtoInfo].dep_variant_infos
-        dep_exports_dep_variant_infos += dep[RustProtoInfo].exports_dep_variant_infos
+        if RustProtoInfo in dep:
+            rust_proto_info = dep[RustProtoInfo]
+            transitive_crate_mappings.append(rust_proto_info.crate_mapping)
+            dep_variant_infos += rust_proto_info.dep_variant_infos
+            dep_exports_dep_variant_infos += rust_proto_info.exports_dep_variant_infos
 
     # If there are no srcs, then this is an alias library (which in Rust acts as a middle
     # library in a dependency chain). Don't generate any Rust code for it, but do propagate the
@@ -395,12 +402,12 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
     exported_proto_deps = getattr(ctx.rule.attr, "exports", [])
     exports_dep_variant_infos = []
     for d in exported_proto_deps:
-        exports_dep_variant_infos.extend(d[RustProtoInfo].dep_variant_infos)
-        exports_dep_variant_infos.extend(d[RustProtoInfo].exports_dep_variant_infos)
+        if RustProtoInfo in d:
+            exports_dep_variant_infos.extend(d[RustProtoInfo].dep_variant_infos)
+            exports_dep_variant_infos.extend(d[RustProtoInfo].exports_dep_variant_infos)
 
     proto_lang_toolchain = ctx.attr._proto_lang_toolchain[proto_common.ProtoLangToolchainInfo]
     cc_toolchain = find_cpp_toolchain(ctx)
-    toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]
 
     feature_configuration = cc_common.configure_features(
         ctx = ctx,
@@ -429,7 +436,8 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
     if not is_upb:
         dep_cc_infos = []
         for dep in proto_deps:
-            dep_cc_infos.append(dep[CcInfo])
+            if CcInfo in dep:
+                dep_cc_infos.append(dep[CcInfo])
 
         thunks_cc_info = cc_common.merge_cc_infos(cc_infos = [_compile_cc(
             feature_configuration = feature_configuration,

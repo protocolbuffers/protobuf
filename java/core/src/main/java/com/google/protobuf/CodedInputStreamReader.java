@@ -16,6 +16,7 @@ import static com.google.protobuf.WireFormat.WIRETYPE_LENGTH_DELIMITED;
 import static com.google.protobuf.WireFormat.WIRETYPE_START_GROUP;
 import static com.google.protobuf.WireFormat.WIRETYPE_VARINT;
 
+import com.google.protobuf.Internal.EnumVerifier;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -955,6 +956,68 @@ final class CodedInputStreamReader {
     }
   }
 
+  /**
+   * Reads a repeated enum field like {@link #readEnumList(List)}, except that values rejected by
+   * {@code enumVerifier} are stored as unknown fields instead of being added to {@code target}. A
+   * null {@code enumVerifier} accepts all values.
+   *
+   * @return {@code unknownFields}, or the unknown fields of {@code containerMessage} if {@code
+   *     unknownFields} was null and a value was rejected
+   */
+  public <UT, UB> UB readEnumList(
+      IntArrayList target,
+      Object containerMessage,
+      int number,
+      EnumVerifier enumVerifier,
+      UB unknownFields,
+      UnknownFieldSchema<UT, UB> unknownFieldSchema)
+      throws IOException {
+    if (enumVerifier == null) {
+      readEnumList(target);
+      return unknownFields;
+    }
+    switch (WireFormat.getTagWireType(tag)) {
+      case WIRETYPE_LENGTH_DELIMITED:
+        final int bytes = input.readUInt32();
+        int endPos = input.getTotalBytesRead() + bytes;
+        while (input.getTotalBytesRead() < endPos) {
+          int enumValue = input.readEnum();
+          if (enumVerifier.isInRange(enumValue)) {
+            target.addInt(enumValue);
+          } else {
+            unknownFields =
+                SchemaUtil.storeUnknownEnum(
+                    containerMessage, number, enumValue, unknownFields, unknownFieldSchema);
+          }
+        }
+        requirePosition(endPos);
+        break;
+      case WIRETYPE_VARINT:
+        while (true) {
+          int enumValue = input.readEnum();
+          if (enumVerifier.isInRange(enumValue)) {
+            target.addInt(enumValue);
+          } else {
+            unknownFields =
+                SchemaUtil.storeUnknownEnum(
+                    containerMessage, number, enumValue, unknownFields, unknownFieldSchema);
+          }
+          if (input.isAtEnd()) {
+            return unknownFields;
+          }
+          int nextTag = input.readTag();
+          if (nextTag != tag) {
+            // We've reached the end of the repeated field. Save the next tag value.
+            this.nextTag = nextTag;
+            return unknownFields;
+          }
+        }
+      default:
+        throw InvalidProtocolBufferException.invalidWireType();
+    }
+    return unknownFields;
+  }
+
   public void readSFixed32List(List<Integer> target) throws IOException {
     if (target instanceof IntArrayList) {
       IntArrayList plist = (IntArrayList) target;
@@ -1205,6 +1268,7 @@ final class CodedInputStreamReader {
     final int prevLimit = input.pushLimit(size);
     K key = metadata.defaultKey;
     V value = metadata.defaultValue;
+    Schema<V> valueSchema = null;
     try {
       while (true) {
         int number = getFieldNumber();
@@ -1214,13 +1278,19 @@ final class CodedInputStreamReader {
         try {
           switch (number) {
             case 1:
-              key = (K) readField(metadata.keyType, null, null);
+              key = (K) readField(metadata.keyType);
               break;
             case 2:
-              value =
-                  (V)
-                      readField(
-                          metadata.valueType, metadata.defaultValue.getClass(), extensionRegistry);
+              if (metadata.valueType == WireFormat.FieldType.MESSAGE) {
+                // Merge repeated message values, like a singular message field.
+                if (valueSchema == null) {
+                  valueSchema = Protobuf.getInstance().schemaFor((Class) value.getClass());
+                  value = valueSchema.newInstance();
+                }
+                mergeMessageField(value, valueSchema, extensionRegistry);
+              } else {
+                value = (V) readField(metadata.valueType);
+              }
               break;
             default:
               if (!skipField()) {
@@ -1235,6 +1305,9 @@ final class CodedInputStreamReader {
           }
         }
       }
+      if (valueSchema != null) {
+        valueSchema.makeImmutable(value);
+      }
       target.put(key, value);
       if (input.getBytesUntilLimit() != 0) {
         throw InvalidProtocolBufferException.truncatedMessage();
@@ -1245,9 +1318,7 @@ final class CodedInputStreamReader {
     }
   }
 
-  private Object readField(
-      WireFormat.FieldType fieldType, Class<?> messageType, ExtensionRegistryLite extensionRegistry)
-      throws IOException {
+  private Object readField(WireFormat.FieldType fieldType) throws IOException {
     switch (fieldType) {
       case BOOL:
         return readBool();
@@ -1267,8 +1338,6 @@ final class CodedInputStreamReader {
         return readInt32();
       case INT64:
         return readInt64();
-      case MESSAGE:
-        return readMessage(messageType, extensionRegistry);
       case SFIXED32:
         return readSFixed32();
       case SFIXED64:

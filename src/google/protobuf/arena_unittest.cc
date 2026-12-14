@@ -19,6 +19,7 @@
 #include <limits>
 #include <memory>
 #include <new>  // IWYU pragma: keep for operator new
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -38,7 +39,7 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/barrier.h"
-#include "absl/types/optional.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/arena_allocation_policy.h"
 #include "google/protobuf/arena_cleanup.h"
 #include "google/protobuf/arena_test_util.h"
@@ -229,35 +230,16 @@ void TestCtorAndDtorTraits(std::vector<absl::string_view> def,
   static auto& actions = *new std::vector<absl::string_view>;
   struct TraitsProber
       : std::conditional_t<arena_ctor, ArenaCtorBase, EmptyBase<0>>,
-        std::conditional_t<arena_dtor, ArenaDtorBase, EmptyBase<1>>,
-        Message {
-    TraitsProber() : Message(nullptr, nullptr) { actions.push_back("()"); }
-    TraitsProber(const TraitsProber&) : Message(nullptr, nullptr) {
-      actions.push_back("(const T&)");
-    }
-    explicit TraitsProber(int) : Message(nullptr, nullptr) {
-      actions.push_back("(int)");
-    }
-    explicit TraitsProber(Arena* arena) : Message(nullptr, nullptr) {
-      actions.push_back("(Arena)");
-    }
-    TraitsProber(Arena* arena, const TraitsProber&)
-        : Message(nullptr, nullptr) {
+        std::conditional_t<arena_dtor, ArenaDtorBase, EmptyBase<1>> {
+    TraitsProber() { actions.push_back("()"); }
+    TraitsProber(const TraitsProber&) { actions.push_back("(const T&)"); }
+    explicit TraitsProber(int) { actions.push_back("(int)"); }
+    explicit TraitsProber(Arena* arena) { actions.push_back("(Arena)"); }
+    TraitsProber(Arena* arena, const TraitsProber&) {
       actions.push_back("(Arena, const T&)");
     }
-    TraitsProber(Arena* arena, int) : Message(nullptr, nullptr) {
-      actions.push_back("(Arena, int)");
-    }
+    TraitsProber(Arena* arena, int) { actions.push_back("(Arena, int)"); }
     ~TraitsProber() { actions.push_back("~()"); }
-
-    TraitsProber* New(Arena*) const {
-      ABSL_LOG(FATAL);
-      return nullptr;
-    }
-    const internal::ClassData* GetClassData() const PROTOBUF_FINAL {
-      ABSL_LOG(FATAL);
-      return nullptr;
-    }
   };
 
   static_assert(
@@ -2439,9 +2421,9 @@ TEST_P(ArenaUniquePtrTest, TryHeapRelease) {
     EXPECT_THAT(released, Optional(Pointee(7)));
     EXPECT_TRUE(ptr == nullptr);
     // A second release fails. There is nothing to release.
-    EXPECT_EQ(ptr.try_heap_release(), absl::nullopt);
+    EXPECT_EQ(ptr.try_heap_release(), std::nullopt);
   } else {
-    EXPECT_EQ(released, absl::nullopt);
+    EXPECT_EQ(released, std::nullopt);
     EXPECT_THAT(ptr, Pointee(7));
   }
 }
@@ -2455,7 +2437,7 @@ TEST_P(ArenaUniquePtrTest, TryAsArenaPtr) {
   EXPECT_THAT(unique, Pointee(7));
 
   if (GetArena() == nullptr) {
-    EXPECT_EQ(ptr, absl::nullopt);
+    EXPECT_EQ(ptr, std::nullopt);
   } else {
     EXPECT_THAT(ptr, Optional(Pointee(7)));
   }
@@ -2463,7 +2445,7 @@ TEST_P(ArenaUniquePtrTest, TryAsArenaPtr) {
   // A null instance would fail even if it has an arena.
   EXPECT_EQ(Arena::UnsafeWrapUniquePtr(GetArena(), static_cast<int*>(nullptr))
                 .try_as_arena_ptr(),
-            absl::nullopt);
+            std::nullopt);
 }
 
 
@@ -2723,7 +2705,7 @@ TEST(ArenaPtrTest, ClassIsABIEfficient) {
   // using clang.
 #if ABSL_HAVE_BUILTIN(__is_trivially_relocatable)
   struct ABSL_ATTRIBUTE_TRIVIAL_ABI Probe {
-    ~Probe() {}
+    ~Probe() = default;
     std::unique_ptr<int> p1;
     void* p2;
   };

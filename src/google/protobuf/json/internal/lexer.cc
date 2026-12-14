@@ -29,6 +29,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/json/internal/status_macros.h"
 #include "google/protobuf/json/internal/zero_copy_buffered_stream.h"
 #include "utf8_validity.h"
 #include "google/protobuf/stubs/status_macros.h"
@@ -137,14 +138,22 @@ absl::StatusOr<JsonLexer::Kind> JsonLexer::PeekKind() {
   }
 }
 
+bool JsonLexer::Peek(Kind needle) {
+  auto kind = PeekKind();
+  return kind.ok() && *kind == needle;
+}
+
 absl::Status JsonLexer::SkipValue() {
   absl::StatusOr<Kind> kind = PeekKind();
   RETURN_IF_ERROR(kind.status());
 
   switch (*kind) {
     case JsonLexer::kObj:
-      return VisitObject(
-          [this](LocationWith<MaybeOwnedString>&) { return SkipValue(); });
+      return VisitObject([this](auto consume_key) -> absl::Status {
+        PB_JSON_INTERNAL_RETURN_IF_ERROR(
+            consume_key([](auto&) { return absl::OkStatus(); }));
+        return SkipValue();
+      });
     case JsonLexer::kArr:
       return VisitArray([this] { return SkipValue(); });
     case JsonLexer::kStr:

@@ -26,8 +26,6 @@ extern "C" {
 
 #define _UPB_ARRAY_DEFAULT_INITIAL_SIZE 4
 
-// LINT.IfChange(upb_Array)
-
 // Our internal representation for repeated fields.
 struct upb_Array {
   // This is a tagged pointer. Bits #0 and #1 encode the elem size as follows:
@@ -94,10 +92,57 @@ UPB_API_INLINE const void* upb_Array_DataPtr(const struct upb_Array* array) {
 }
 
 UPB_API_INLINE void* upb_Array_MutableDataPtr(struct upb_Array* array) {
+  UPB_ASSERT(!upb_Array_IsFrozen(array));
   return (void*)upb_Array_DataPtr(array);
 }
 
-// LINT.ThenChange(GoogleInternalName0)
+// All access to `size` and `capacity` goes through these functions. The getters
+// tell the optimizer about the invariants that the setters maintain.
+
+// Returns the number of elements in the array. This never exceeds the
+// capacity, and their size in bytes always fits in a size_t.
+UPB_FORCEINLINE size_t
+UPB_PRIVATE(_upb_Array_GetSize)(const struct upb_Array* array) {
+  const size_t size = array->UPB_ONLYBITS(size);
+  UPB_ASSUME(size <= array->UPB_PRIVATE(capacity));
+  UPB_ASSUME(size <= (SIZE_MAX >> UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array)));
+  return size;
+}
+
+// Returns the number of elements the array has room for. Their size in bytes
+// always fits in a size_t.
+UPB_FORCEINLINE size_t
+UPB_PRIVATE(_upb_Array_GetCapacity)(const struct upb_Array* array) {
+  const size_t capacity = array->UPB_PRIVATE(capacity);
+  UPB_ASSUME(capacity <=
+             (SIZE_MAX >> UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array)));
+  return capacity;
+}
+
+// Sets the number of elements in the array, which must not exceed its
+// capacity.
+UPB_FORCEINLINE void UPB_PRIVATE(_upb_Array_SetSize)(struct upb_Array* array,
+                                                     size_t size) {
+  UPB_ASSERT(size <= UPB_PRIVATE(_upb_Array_GetCapacity)(array));
+  array->UPB_ONLYBITS(size) = size;
+}
+
+// Sets the number of elements the array has room for, which must not be less
+// than its size. The size of that many elements in bytes must fit in a size_t.
+UPB_FORCEINLINE void UPB_PRIVATE(_upb_Array_SetCapacity)(
+    struct upb_Array* array, size_t capacity) {
+  UPB_ASSERT(capacity >= array->UPB_ONLYBITS(size));
+  UPB_ASSERT(capacity <=
+             (SIZE_MAX >> UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array)));
+  array->UPB_PRIVATE(capacity) = capacity;
+}
+
+// Initializes a new array to be empty, with room for `capacity` elements.
+UPB_FORCEINLINE void UPB_PRIVATE(_upb_Array_Init)(struct upb_Array* array,
+                                                  size_t capacity) {
+  array->UPB_ONLYBITS(size) = 0;
+  UPB_PRIVATE(_upb_Array_SetCapacity)(array, capacity);
+}
 
 UPB_NODISCARD UPB_INLINE struct upb_Array* UPB_PRIVATE(
     _upb_Array_NewMaybeAllowSlow)(upb_Arena* arena, size_t init_capacity,
@@ -105,6 +150,13 @@ UPB_NODISCARD UPB_INLINE struct upb_Array* UPB_PRIVATE(
   UPB_ASSERT(elem_size_lg2 != 1);
   UPB_ASSERT(elem_size_lg2 <= 4);
 
+  const size_t array_size =
+      UPB_ALIGN_UP(sizeof(struct upb_Array), UPB_MALLOC_ALIGN);
+  const size_t max_bytes =
+      SIZE_MAX - (UPB_MALLOC_ALIGN - 1) - UPB_PRIVATE(kUpb_Asan_GuardSize);
+  if (UPB_UNLIKELY(init_capacity > (max_bytes - array_size) >> elem_size_lg2)) {
+    return NULL;
+  }
   const size_t elem_bytes = init_capacity << elem_size_lg2;
 
   // Try to obtain a recycled backing buffer from the arena pool first.
@@ -122,17 +174,13 @@ UPB_NODISCARD UPB_INLINE struct upb_Array* UPB_PRIVATE(
         }
         UPB_PRIVATE(_upb_Array_SetTaggedPtr)(array, data,
                                              (size_t)elem_size_lg2);
-        array->UPB_ONLYBITS(size) = 0;
-        array->UPB_PRIVATE(capacity) = pool_bytes >> elem_size_lg2;
+        UPB_PRIVATE(_upb_Array_Init)(array, pool_bytes >> elem_size_lg2);
         return array;
       }
     }
   }
 
   // Pool miss: perform contiguous single allocation for header + initial data.
-  const size_t array_size =
-      UPB_ALIGN_UP(sizeof(struct upb_Array), UPB_MALLOC_ALIGN);
-  if (init_capacity > (SIZE_MAX - array_size) >> elem_size_lg2) return NULL;
   const size_t bytes = array_size + elem_bytes;
   size_t span = UPB_PRIVATE(_upb_Arena_AllocSpan)(bytes);
   if (!allow_slow && UPB_PRIVATE(_upb_ArenaHas)(arena) < span) return NULL;
@@ -140,8 +188,7 @@ UPB_NODISCARD UPB_INLINE struct upb_Array* UPB_PRIVATE(
   if (!array) return NULL;
   UPB_PRIVATE(_upb_Array_SetTaggedPtr)
   (array, UPB_PTR_AT(array, array_size, void), (size_t)elem_size_lg2);
-  array->UPB_ONLYBITS(size) = 0;
-  array->UPB_PRIVATE(capacity) = init_capacity;
+  UPB_PRIVATE(_upb_Array_Init)(array, init_capacity);
   return array;
 }
 
@@ -165,11 +212,15 @@ UPB_NODISCARD bool UPB_PRIVATE(_upb_Array_Realloc)(struct upb_Array* array,
 UPB_NODISCARD UPB_FORCEINLINE bool UPB_PRIVATE(_upb_Array_TryFastRealloc)(
     struct upb_Array* array, size_t capacity, int elem_size_lg2,
     upb_Arena* arena) {
-  size_t old_bytes = array->UPB_PRIVATE(capacity) << elem_size_lg2;
+  const size_t max_bytes =
+      SIZE_MAX - (UPB_MALLOC_ALIGN - 1) - UPB_PRIVATE(kUpb_Asan_GuardSize);
+  if (UPB_UNLIKELY(capacity > max_bytes >> elem_size_lg2)) return false;
+  size_t old_bytes = UPB_PRIVATE(_upb_Array_GetCapacity)(array)
+                     << elem_size_lg2;
   size_t new_bytes = capacity << elem_size_lg2;
   UPB_ASSUME(new_bytes > old_bytes);
   if (!upb_Arena_TryExtend(arena, array, old_bytes, new_bytes)) return false;
-  array->UPB_PRIVATE(capacity) = capacity;
+  UPB_PRIVATE(_upb_Array_SetCapacity)(array, capacity);
   return true;
 }
 
@@ -177,7 +228,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Array_Reserve(struct upb_Array* array,
                                                     size_t size,
                                                     upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(array));
-  if (array->UPB_PRIVATE(capacity) < size)
+  if (UPB_PRIVATE(_upb_Array_GetCapacity)(array) < size)
     return UPB_PRIVATE(_upb_Array_Realloc)(array, size, arena);
   return true;
 }
@@ -186,10 +237,10 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Array_Reserve(struct upb_Array* array,
 UPB_NODISCARD UPB_INLINE bool UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
     struct upb_Array* array, size_t size, upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(array));
-  UPB_ASSERT(size <= array->UPB_ONLYBITS(size) ||
+  UPB_ASSERT(size <= UPB_PRIVATE(_upb_Array_GetSize)(array) ||
              arena);  // Allow NULL arena when shrinking.
   if (!upb_Array_Reserve(array, size, arena)) return false;
-  array->UPB_ONLYBITS(size) = size;
+  UPB_PRIVATE(_upb_Array_SetSize)(array, size);
   return true;
 }
 
@@ -200,18 +251,18 @@ UPB_INLINE void UPB_PRIVATE(_upb_Array_Set)(struct upb_Array* array, size_t i,
                                             const void* data,
                                             size_t elem_size) {
   UPB_ASSERT(!upb_Array_IsFrozen(array));
-  UPB_ASSERT(i < array->UPB_ONLYBITS(size));
+  UPB_ASSERT(i < UPB_PRIVATE(_upb_Array_GetSize)(array));
   UPB_ASSERT(elem_size == 1U << UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array));
   char* arr_data = (char*)upb_Array_MutableDataPtr(array);
   memcpy(arr_data + (i * elem_size), data, elem_size);
 }
 
 UPB_API_INLINE size_t upb_Array_Size(const struct upb_Array* arr) {
-  return arr->UPB_ONLYBITS(size);
+  return UPB_PRIVATE(_upb_Array_GetSize)(arr);
 }
 
 UPB_API_INLINE size_t upb_Array_Capacity(const struct upb_Array* arr) {
-  return arr->UPB_PRIVATE(capacity);
+  return UPB_PRIVATE(_upb_Array_GetCapacity)(arr);
 }
 
 #ifdef __cplusplus

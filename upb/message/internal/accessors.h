@@ -54,8 +54,6 @@
 extern "C" {
 #endif
 
-// LINT.IfChange(presence_logic)
-
 // Hasbit access ///////////////////////////////////////////////////////////////
 
 UPB_INLINE bool UPB_PRIVATE(_upb_Message_GetHasbitFromOffset)(
@@ -143,8 +141,6 @@ UPB_API_INLINE const upb_MiniTableField* upb_Message_WhichOneof(
   return upb_MiniTable_FindFieldByNumber(m, field_number);
 }
 
-// LINT.ThenChange(GoogleInternalName2)
-
 // Returns false if the message is missing any of its required fields.
 UPB_INLINE bool UPB_PRIVATE(_upb_Message_IsInitializedShallow)(
     const struct upb_Message* msg, const upb_MiniTable* m) {
@@ -154,7 +150,6 @@ UPB_INLINE bool UPB_PRIVATE(_upb_Message_IsInitializedShallow)(
   return (UPB_PRIVATE(_upb_MiniTable_RequiredMask)(m) & ~bits) == 0;
 }
 
-// LINT.IfChange(message_raw_fields)
 UPB_INLINE void* UPB_PRIVATE(_upb_Message_MutableDataPtr)(
     struct upb_Message* msg, const upb_MiniTableField* f) {
   return (char*)msg + f->UPB_ONLYBITS(offset);
@@ -173,8 +168,6 @@ UPB_INLINE void UPB_PRIVATE(_upb_Message_SetPresence)(
     UPB_PRIVATE(_upb_Message_SetOneofCase)(msg, f);
   }
 }
-
-// LINT.ThenChange(//depot/google3/third_party/upb/bits/golang/message.go:message_raw_fields)
 
 // Here we define universal getter/setter functions for message fields.
 // These look very branchy and inefficient, but as long as the MiniTableField
@@ -249,12 +242,15 @@ UPB_FORCEINLINE void _upb_Message_GetNonExtensionField(
   (field, val, UPB_PRIVATE(_upb_Message_DataPtr)(msg, field));
 }
 
-UPB_INLINE void _upb_Message_GetExtensionField(
-    const struct upb_Message* msg, const upb_MiniTableExtension* mt_ext,
-    const void* default_val, void* val) {
-  const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, mt_ext);
-  const upb_MiniTableField* f = &mt_ext->UPB_PRIVATE(field);
+// `f` is the upb_MiniTableField that describes the extension, e.g. as returned
+// by upb_MiniTableExtension_ToField(), upb_Message_NextExtensionField() or
+// upb_Message_FindExtensionFieldByNumber().
+UPB_INLINE void _upb_Message_GetExtensionField(const struct upb_Message* msg,
+                                               const upb_MiniTableField* f,
+                                               const void* default_val,
+                                               void* val) {
   UPB_ASSUME(upb_MiniTableField_IsExtension(f));
+  const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_GetExtension)(msg, f);
 
   if (ext) {
     upb_Extension_GetField(ext, val);
@@ -273,8 +269,7 @@ UPB_API_INLINE upb_MessageValue upb_Message_GetField(
     upb_MessageValue default_val) {
   upb_MessageValue ret;
   if (upb_MiniTableField_IsExtension(field)) {
-    _upb_Message_GetExtensionField(msg, (upb_MiniTableExtension*)field,
-                                   &default_val, &ret);
+    _upb_Message_GetExtensionField(msg, field, &default_val, &ret);
   } else {
     _upb_Message_GetNonExtensionField(msg, field, &default_val, &ret);
   }
@@ -314,6 +309,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtension(
     upb_Arena* a) {
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetField(ext, val);
   return true;
 }
@@ -325,8 +321,9 @@ UPB_NODISCARD UPB_API_INLINE bool UPB_PRIVATE(
   UPB_ASSERT(!upb_Message_IsFrozen(msg));
   UPB_ASSERT(a);
   upb_AuxField* ext =
-      UPB_PRIVATE(_upb_Message_CreateNonCanonicalExtension)(msg, e, a);
+      UPB_PRIVATE(_upb_Message_CreateUnknownExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetField(ext, val);
   return true;
 }
@@ -724,6 +721,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtensionMessage(
   UPB_ASSERT(value);
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetMessage(ext, value);
   return true;
 }
@@ -733,6 +731,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtensionBool(
     upb_Arena* a) {
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetBool(ext, value);
   return true;
 }
@@ -742,6 +741,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtensionDouble(
     upb_Arena* a) {
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetDouble(ext, value);
   return true;
 }
@@ -751,6 +751,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtensionFloat(
     upb_Arena* a) {
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetFloat(ext, value);
   return true;
 }
@@ -760,6 +761,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtensionInt32(
     upb_Arena* a) {
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetInt32(ext, value);
   return true;
 }
@@ -769,6 +771,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtensionInt64(
     upb_Arena* a) {
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetInt64(ext, value);
   return true;
 }
@@ -778,6 +781,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtensionString(
     upb_StringView value, upb_Arena* a) {
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetString(ext, value);
   return true;
 }
@@ -787,6 +791,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtensionUInt32(
     upb_Arena* a) {
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetUInt32(ext, value);
   return true;
 }
@@ -796,6 +801,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Message_SetExtensionUInt64(
     upb_Arena* a) {
   upb_AuxField* ext = UPB_PRIVATE(_upb_Message_MutableExtension)(msg, e, a);
   if (!ext) return false;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
   upb_Extension_SetUInt64(ext, value);
   return true;
 }
@@ -961,77 +967,99 @@ UPB_API_INLINE bool upb_Message_GetExtensionBool(
     const struct upb_Message* msg, const upb_MiniTableExtension* e,
     bool default_val) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetBool(ext) : default_val;
+  if (!ext) return default_val;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetBool(ext);
 }
 
 UPB_API_INLINE double upb_Message_GetExtensionDouble(
     const struct upb_Message* msg, const upb_MiniTableExtension* e,
     double default_val) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetDouble(ext) : default_val;
+  if (!ext) return default_val;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetDouble(ext);
 }
 
 UPB_API_INLINE float upb_Message_GetExtensionFloat(
     const struct upb_Message* msg, const upb_MiniTableExtension* e,
     float default_val) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetFloat(ext) : default_val;
+  if (!ext) return default_val;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetFloat(ext);
 }
 
 UPB_API_INLINE int32_t upb_Message_GetExtensionInt32(
     const struct upb_Message* msg, const upb_MiniTableExtension* e,
     int32_t default_val) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetInt32(ext) : default_val;
+  if (!ext) return default_val;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetInt32(ext);
 }
 
 UPB_API_INLINE int64_t upb_Message_GetExtensionInt64(
     const struct upb_Message* msg, const upb_MiniTableExtension* e,
     int64_t default_val) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetInt64(ext) : default_val;
+  if (!ext) return default_val;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetInt64(ext);
 }
 
 UPB_API_INLINE uint32_t upb_Message_GetExtensionUInt32(
     const struct upb_Message* msg, const upb_MiniTableExtension* e,
     uint32_t default_val) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetUInt32(ext) : default_val;
+  if (!ext) return default_val;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetUInt32(ext);
 }
 
 UPB_API_INLINE uint64_t upb_Message_GetExtensionUInt64(
     const struct upb_Message* msg, const upb_MiniTableExtension* e,
     uint64_t default_val) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetUInt64(ext) : default_val;
+  if (!ext) return default_val;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetUInt64(ext);
 }
 
 UPB_API_INLINE upb_StringView upb_Message_GetExtensionString(
     const struct upb_Message* msg, const upb_MiniTableExtension* e,
     upb_StringView default_val) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetString(ext) : default_val;
+  if (!ext) return default_val;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetString(ext);
 }
 
 UPB_API_INLINE struct upb_Message* upb_Message_GetExtensionMessage(
     const struct upb_Message* msg, const upb_MiniTableExtension* e,
     struct upb_Message* default_val) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? (struct upb_Message*)upb_Extension_GetMessage(ext) : default_val;
+  if (!ext) return default_val;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return (struct upb_Message*)upb_Extension_GetMessage(ext);
 }
 
 // Repeated
 UPB_API_INLINE const upb_Array* upb_Message_GetExtensionArray(
     const struct upb_Message* msg, const upb_MiniTableExtension* e) {
   const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetArray(ext) : NULL;
+  if (!ext) return NULL;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetArray(ext);
 }
 
 UPB_API_INLINE upb_Array* upb_Message_GetExtensionMutableArray(
     struct upb_Message* msg, const upb_MiniTableExtension* e) {
   UPB_ASSERT(!upb_Message_IsFrozen(msg));
   upb_AuxField* ext = (upb_AuxField*)UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-  return ext ? upb_Extension_GetMutableArray(ext) : NULL;
+  if (!ext) return NULL;
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return upb_Extension_GetMutableArray(ext);
 }
 
 #ifdef __cplusplus

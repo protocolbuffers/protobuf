@@ -417,6 +417,70 @@ public class CodedInputStreamTest {
     assertThat(actualCount).isEqualTo(expectedCount);
   }
 
+  /**
+   * Tests countPackedVarints() across 8-byte word boundaries, unaligned offsets, `<8`-byte tails,
+   * and MSB set/unset boundary bytes (`0x00`, `0x7f`, `0x80`, `0xff`) in every byte lane.
+   */
+  @Test
+  public void testCountPackedVarints_wordBoundariesAndOffsets() throws Exception {
+    int[] contBytes = {0x80, 0xff};
+    int[] termBytes = {0x00, 0x7f};
+    // Cover lengths <8, exact 8-byte multiples (8, 16, 24), and >8 with non-empty tails (up to 25),
+    // started at every offset mod 8 with sentinel padding outside [offset, offset + length)
+    // (0xff for singleCont, 0x00 for singleTerm), plus tight end-of-array buffers (end ==
+    // buf.length).
+    for (int offset = 0; offset < 8; offset++) {
+      for (int length = 1; length <= 25; length++) {
+        for (int lane = 0; lane < length; lane++) {
+          for (int cont : contBytes) {
+            for (int term : termBytes) {
+              byte[] buf = new byte[offset + length + 8];
+              Arrays.fill(buf, (byte) 0xff);
+
+              // Only `lane` has MSB set (expect `length - 1` varints). Trailing 0xff padding inside
+              // `length + 8` catches trailing over-reads that subtract extra continuation bytes.
+              Arrays.fill(buf, offset, offset + length, (byte) term);
+              buf[offset + lane] = (byte) cont;
+              CodedInputStream singleCont = CodedInputStream.newInstance(buf, offset, length + 8);
+              assertWithMessage("singleCont off=%s len=%s lane=%s", offset, length, lane)
+                  .that(singleCont.countPackedVarints(length))
+                  .isEqualTo(length - 1);
+
+              // Only `lane` has MSB clear (expect `1` varint). Padding outside [offset, offset +
+              // length) with 0x00 catches shifted read windows that drop an interior continuation
+              // byte.
+              Arrays.fill(buf, (byte) 0x00);
+              Arrays.fill(buf, offset, offset + length, (byte) cont);
+              buf[offset + lane] = (byte) term;
+              CodedInputStream singleTerm = CodedInputStream.newInstance(buf, offset, length);
+              assertWithMessage("singleTerm off=%s len=%s lane=%s", offset, length, lane)
+                  .that(singleTerm.countPackedVarints(length))
+                  .isEqualTo(1);
+
+              // Tight backing array (`end == tight.length`) across all lengths 1..25.
+              byte[] tight = new byte[offset + length];
+              Arrays.fill(tight, 0, offset, (byte) 0xff);
+              Arrays.fill(tight, offset, offset + length, (byte) term);
+              tight[offset + lane] = (byte) cont;
+              CodedInputStream tightCont = CodedInputStream.newInstance(tight, offset, length);
+              assertWithMessage("tightCont off=%s len=%s lane=%s", offset, length, lane)
+                  .that(tightCont.countPackedVarints(length))
+                  .isEqualTo(length - 1);
+
+              Arrays.fill(tight, 0, offset, (byte) 0x00);
+              Arrays.fill(tight, offset, offset + length, (byte) cont);
+              tight[offset + lane] = (byte) term;
+              CodedInputStream tightTerm = CodedInputStream.newInstance(tight, offset, length);
+              assertWithMessage("tightTerm off=%s len=%s lane=%s", offset, length, lane)
+                  .that(tightTerm.countPackedVarints(length))
+                  .isEqualTo(1);
+            }
+          }
+        }
+      }
+    }
+  }
+
   /** Test decodeZigZag32() and decodeZigZag64(). */
   @Test
   public void testDecodeZigZag() throws Exception {

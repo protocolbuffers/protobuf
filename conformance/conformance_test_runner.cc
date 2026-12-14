@@ -38,13 +38,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "google/protobuf/descriptor.pb.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/ascii.h"
 #include "absl/strings/str_cat.h"
-#include "absl/types/optional.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/conformance_test.h"
 #include "conformance/fork_pipe_runner.h"
@@ -173,7 +174,6 @@ int RunConformanceTests(int argc, char *argv[],
   }
 
   std::string program;
-  std::string testee;
   std::vector<std::string> program_args;
   bool performance = false;
   bool debug = false;
@@ -278,7 +278,7 @@ int RunConformanceTests(int argc, char *argv[],
 
     ForkPipeRunner fork_pipe_runner(program, program_args);
     ConformanceTestRunner* runner = &fork_pipe_runner;
-    absl::optional<RecordingTestRunner> recording_runner;
+    std::optional<RecordingTestRunner> recording_runner;
     if (record_requests_file.is_open()) {
       recording_runner.emplace(&fork_pipe_runner, &record_requests_file);
       runner = &*recording_runner;

@@ -39,3 +39,5 @@ Required.*.ProtobufInput.BadTag_FieldNumberSlightlyTooHigh                      
 Required.*.ProtobufInput.BadLength_Varint32BitOverflow                                                             # Should have failed to parse, but didn't.
 Required.*.ProtobufInput.BadTag_OverlongVarint                                                                     # Should have failed to parse, but didn't.
 Required.*.JsonInput.AnyEmpty.*
+Required.*.JsonInput.TimestampWithMaxPositiveOffset.*                                                                # Failed to parse input or produce output.
+Required.*.JsonInput.TimestampWithMaxNegativeOffset.*                                                                # Failed to parse input or produce output.

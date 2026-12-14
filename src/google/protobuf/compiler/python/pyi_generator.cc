@@ -87,7 +87,7 @@ bool IsWellKnownType(const absl::string_view name) {
           name == "google.protobuf.ListValue" ||
           name == "google.protobuf.Struct" ||
           name == "google.protobuf.Timestamp");
-  // LINT.ThenChange(//depot/google3/net/proto2/python/internal/well_known_types.py:wktbases)
+  // LINT.ThenChange(python/google/protobuf/internal/well_known_types.py:wktbases)
 }
 
 // Checks what modules should be imported for this message
@@ -255,7 +255,7 @@ void PyiGenerator::PrintImports() const {
                     "public_package", PublicPackage());
   }
   if (opensource_runtime_) {
-    if (HasGenericServices(file_)) {
+    if (HasGenericServices(file_, allow_legacy_generic_services_)) {
       printer_->Print("from $public_package$ import service as _service\n",
                       "public_package", PublicPackage());
     }
@@ -447,7 +447,7 @@ void PyiGenerator::PrintMessage(const Descriptor& message_descriptor,
   const absl::string_view class_name = message_descriptor.name();
   std::string extra_base;
   // A well-known type needs to inherit from its corresponding base class in
-  // net/proto2/python/internal/well_known_types.
+  // google.protobuf.internal.well_known_types.
   if (IsWellKnownType(message_descriptor.full_name())) {
     extra_base =
         absl::StrCat(", _well_known_types.", message_descriptor.name());
@@ -633,6 +633,7 @@ bool PyiGenerator::Generate(const FileDescriptor* file,
   std::string filename;
   bool annotate_code = false;
   strip_nonfunctional_codegen_ = false;
+  allow_legacy_generic_services_ = false;
   for (const std::pair<std::string, std::string>& option : options) {
     if (option.first == "annotate_code") {
       annotate_code = true;
@@ -640,6 +641,8 @@ bool PyiGenerator::Generate(const FileDescriptor* file,
       filename = option.first;
     } else if (option.first == "experimental_strip_nonfunctional_codegen") {
       strip_nonfunctional_codegen_ = true;
+    } else if (option.first == "allow_legacy_generic_services") {
+      allow_legacy_generic_services_ = true;
     } else {
       *error = absl::StrCat("Unknown generator option: ", option.first);
       return false;
@@ -683,7 +686,8 @@ bool PyiGenerator::Generate(const FileDescriptor* file,
   PrintExtensions(*file_);
   PrintMessages();
 
-  if (opensource_runtime_ && HasGenericServices(file)) {
+  if (opensource_runtime_ &&
+      HasGenericServices(file, allow_legacy_generic_services_)) {
     PrintServices();
   }
   return true;

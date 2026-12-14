@@ -236,6 +236,33 @@ TEST_P(MiniTableTest, FieldCountOverflow) {
   EXPECT_EQ(nullptr, table);
 }
 
+TEST_P(MiniTableTest, RepresentationSlotCountOverflow) {
+  upb::Arena arena;
+  upb::MtDataEncoder e;
+  ASSERT_TRUE(e.StartMessage(0));
+  // Keep the oneof members at low indices and use no-presence fields for
+  // the remaining entries, so this tests representation slot accounting.
+  ASSERT_TRUE(e.PutField(kUpb_FieldType_Int32, 1, 0));
+  ASSERT_TRUE(e.PutField(kUpb_FieldType_Int32, 2, 0));
+  for (uint32_t i = 3; i <= UINT16_MAX; ++i) {
+    ASSERT_TRUE(e.PutField(kUpb_FieldType_Int32, i,
+                          kUpb_FieldModifier_IsProto3Singular));
+  }
+  ASSERT_TRUE(e.StartOneof());
+  ASSERT_TRUE(e.PutOneofField(1));
+  ASSERT_TRUE(e.StartOneof());
+  ASSERT_TRUE(e.PutOneofField(2));
+  // Each oneof needs a data slot and a case slot: 65533 + 2 * 2 = 65537.
+  upb::Status status;
+  upb_MiniTable* table = _upb_MiniTable_Build(
+      e.data().data(), e.data().size(), GetParam(), arena.ptr(), status.ptr());
+  EXPECT_EQ(nullptr, table);
+  EXPECT_FALSE(status.ok());
+  EXPECT_NE(std::string_view(status.error_message()).find(
+                "Message size exceeded maximum size"),
+            std::string_view::npos);
+}
+
 TEST_P(MiniTableTest, SizeOverflow) {
   upb::Arena arena;
   upb::MtDataEncoder e;
@@ -260,6 +287,90 @@ TEST_P(MiniTableTest, SizeOverflow) {
   upb_MiniTable* table2 = _upb_MiniTable_Build(
       e.data().data(), e.data().size(), GetParam(), arena.ptr(), status.ptr());
   ASSERT_EQ(nullptr, table2) << status.error_message();
+}
+
+TEST_P(MiniTableTest, SizeAlignmentBoundaryAccepted) {
+  // The largest 8-byte aligned size representable in uint16_t is 65528.
+  constexpr uint16_t kMaxAlignedSize = UINT16_MAX - (kUpb_Message_Align - 1);
+  struct Case {
+    upb_FieldType type;
+    uint32_t field_count;
+    uint32_t field_size;
+  };
+  const Case cases[] = {
+      // 8 + 16379 * 4 = 65524 -> aligns up to 65528.
+      {kUpb_FieldType_Int32, 16379, 4},
+      // 8 + 16380 * 4 = 65528 -> already aligned.
+      {kUpb_FieldType_Int32, 16380, 4},
+      // 8 + 65519 * 1 = 65527 -> aligns up to 65528.
+      {kUpb_FieldType_Bool, 65519, 1},
+      // 8 + 65520 * 1 = 65528 -> already aligned.
+      {kUpb_FieldType_Bool, 65520, 1},
+  };
+
+  for (const Case& tc : cases) {
+    SCOPED_TRACE(testing::Message()
+                 << "type=" << tc.type << " field_count=" << tc.field_count);
+    upb::Arena arena;
+    upb::MtDataEncoder e;
+    ASSERT_TRUE(e.StartMessage(0));
+    for (uint32_t i = 1; i <= tc.field_count; ++i) {
+      ASSERT_TRUE(e.PutField(tc.type, i, kUpb_FieldModifier_IsProto3Singular));
+    }
+    upb::Status status;
+    upb_MiniTable* table =
+        _upb_MiniTable_Build(e.data().data(), e.data().size(), GetParam(),
+                             arena.ptr(), status.ptr());
+    ASSERT_NE(nullptr, table) << status.error_message();
+    EXPECT_EQ(kMaxAlignedSize, table->UPB_PRIVATE(size));
+    const upb_MiniTableField* last =
+        upb_MiniTable_GetFieldByIndex(table, tc.field_count - 1);
+    EXPECT_LE(last->UPB_PRIVATE(offset) + tc.field_size,
+              table->UPB_PRIVATE(size));
+  }
+}
+
+TEST_P(MiniTableTest, SizeAlignmentOverflow) {
+  // Unaligned sizes in [65529, 65535] fit in uint16_t before alignment, but
+  // aligning up to kUpb_Message_Align (8) yields 65536, which must be rejected
+  // instead of wrapping uint16_t size to 0.
+  struct Case {
+    upb_FieldType type;
+    uint32_t field_count;
+    uint64_t field_modifiers;
+  };
+  const Case cases[] = {
+      // 8 + 16381 * 4 = 65532 -> aligns to 65536.
+      {kUpb_FieldType_Int32, 16381, kUpb_FieldModifier_IsProto3Singular},
+      // 8 + ceil(15884 / 8) = 1994, aligned to 4 = 1996; 1996 + 15884 * 4 =
+      // 65532 -> aligns to 65536 (proto2 optional fields with hasbits).
+      {kUpb_FieldType_Int32, 15884, 0},
+      // 8 + 65521 * 1 = 65529 -> smallest size that aligns to 65536.
+      {kUpb_FieldType_Bool, 65521, kUpb_FieldModifier_IsProto3Singular},
+      // 8 + 65527 * 1 = 65535 -> largest uint16_t size; aligns to 65536.
+      {kUpb_FieldType_Bool, 65527, kUpb_FieldModifier_IsProto3Singular},
+  };
+
+  for (const Case& tc : cases) {
+    SCOPED_TRACE(testing::Message()
+                 << "type=" << tc.type << " field_count=" << tc.field_count
+                 << " modifiers=" << tc.field_modifiers);
+    upb::Arena arena;
+    upb::MtDataEncoder e;
+    ASSERT_TRUE(e.StartMessage(0));
+    for (uint32_t i = 1; i <= tc.field_count; ++i) {
+      ASSERT_TRUE(e.PutField(tc.type, i, tc.field_modifiers));
+    }
+    upb::Status status;
+    upb_MiniTable* table =
+        _upb_MiniTable_Build(e.data().data(), e.data().size(), GetParam(),
+                             arena.ptr(), status.ptr());
+    EXPECT_EQ(nullptr, table);
+    EXPECT_FALSE(status.ok());
+    EXPECT_NE(std::string_view(status.error_message())
+                  .find("Message size exceeded maximum size"),
+              std::string_view::npos);
+  }
 }
 
 TEST_P(MiniTableTest, PresenceOverflow) {
@@ -531,5 +642,27 @@ TEST(MiniTableTest, MapEntryCannotBeExtendable) {
   EXPECT_EQ(nullptr, upb_MiniTable_Build(kExtendableMapEntry.data(),
                                          kExtendableMapEntry.size(),
                                          arena.ptr(), status.ptr()));
+  EXPECT_FALSE(status.ok());
+}
+
+TEST(MiniTableTest, ExtensionCannotBeMapEntry) {
+  upb::Arena arena;
+  upb::Status status;
+  upb::MtDataEncoder msg_e;
+  ASSERT_TRUE(msg_e.StartMessage(kUpb_MessageModifier_IsExtendable));
+  upb_MiniTable* extendee = upb_MiniTable_Build(
+      msg_e.data().data(), msg_e.data().size(), arena.ptr(), status.ptr());
+  ASSERT_NE(nullptr, extendee) << status.error_message();
+
+  upb_MiniTable* map_entry = upb_MiniTable_Build(
+      kMapEntry.data(), kMapEntry.size(), arena.ptr(), status.ptr());
+  ASSERT_NE(nullptr, map_entry) << status.error_message();
+
+  upb::MtDataEncoder ext_e;
+  ASSERT_TRUE(ext_e.EncodeExtension(kUpb_FieldType_Message, 100,
+                                    kUpb_FieldModifier_IsRepeated));
+  EXPECT_EQ(nullptr, upb_MiniTableExtension_BuildMessage(
+                         ext_e.data().data(), ext_e.data().size(), extendee,
+                         map_entry, arena.ptr(), status.ptr()));
   EXPECT_FALSE(status.ok());
 }

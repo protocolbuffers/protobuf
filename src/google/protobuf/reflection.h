@@ -14,6 +14,7 @@
 #include <memory>
 #include <type_traits>
 
+#include "absl/log/absl_check.h"
 #include "absl/types/span.h"
 #include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/descriptor.h"
@@ -82,7 +83,7 @@ class RepeatedFieldRef<T, std::enable_if_t<!std::is_base_of_v<Message, T>>> {
   typedef ptrdiff_t difference_type;
 
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD iterator begin() const {
-    return iterator(data_, accessor_, true);
+    return iterator(data_, accessor_, /*begin=*/true);
   }
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD iterator end() const {
     return iterator(data_, accessor_, false);
@@ -93,8 +94,9 @@ class RepeatedFieldRef<T, std::enable_if_t<!std::is_base_of_v<Message, T>>> {
   RepeatedFieldRef(const MakeDependent<T, Message>& message,
                    const FieldDescriptor* PROTOBUF_NONNULL field) {
     const auto* reflection = message.GetReflection();
-    data_ = reflection->RepeatedFieldData(
-        message, field, internal::RefTypeTraits<T>::cpp_type, nullptr);
+    data_ = reflection->RepeatedFieldData(message, field,
+                                          internal::RefTypeTraits<T>::cpp_type,
+                                          /*message_type=*/nullptr);
     accessor_ = reflection->RepeatedFieldAccessor(field);
   }
 
@@ -267,6 +269,10 @@ class MutableRepeatedFieldRef<T,
   void Clear() const { accessor_->Clear(data_); }
 
   void Swap(const MutableRepeatedFieldRef& other) const {
+    ABSL_CHECK(default_instance_ != nullptr &&
+               default_instance_ == other.default_instance_)
+        << "Cannot swap repeated fields with different message types or "
+           "factories.";
     accessor_->Swap(data_, other.accessor_, other.data_);
   }
 

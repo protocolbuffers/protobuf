@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "google/protobuf/duration.pb.h"
@@ -22,10 +23,12 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/cord.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/descriptor_database.h"
 #include "google/protobuf/dynamic_message.h"
+#include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/test_zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/util/json_format.pb.h"
@@ -46,6 +49,8 @@ namespace json {
 namespace {
 using ::google::protobuf::util::TypeResolver;
 using ::proto3::MapIn;
+using ::proto3::MapOut;
+using ::proto3::MapOutWireFormat;
 using ::proto3::TestAny;
 using ::proto3::TestEnumValue;
 using ::proto3::TestMap;
@@ -110,6 +115,28 @@ class JsonTest : public testing::TestWithParam<Codec> {
         resolver_.get(),
         absl::StrCat("type.googleapis.com/", proto.GetTypeName()), &in, &out,
         options));
+    return result;
+  }
+
+  template <typename T>
+  absl::StatusOr<std::string> WireToJson(const std::string& proto_data,
+                                         PrintOptions options = {}) {
+    if (GetParam() == Codec::kReflective) {
+      T proto;
+      if (!proto.ParseFromString(proto_data)) {
+        return absl::InvalidArgumentError("ParseFromString failed");
+      }
+      std::string result;
+      RETURN_IF_ERROR(MessageToJsonString(proto, &result, options));
+      return result;
+    }
+    io::ArrayInputStream in(proto_data.data(), proto_data.size());
+    std::string result;
+    io::StringOutputStream out(&result);
+    RETURN_IF_ERROR(BinaryToJsonStream(
+        resolver_.get(),
+        absl::StrCat("type.googleapis.com/", T::descriptor()->full_name()), &in,
+        &out, options));
     return result;
   }
 
@@ -712,6 +739,63 @@ TEST_P(JsonTest, BinaryToJsonStreamMapEntryWithNoKeyOrValue) {
   ASSERT_OK(status);
 
   ASSERT_EQ(printed, R"({"stringMap":{"":""}})");
+}
+
+TEST_P(JsonTest, MapEntryWithNoMessageValue) {
+  MapOutWireFormat emulated;
+  emulated.add_map1()->set_key("hello");
+  std::string wire = emulated.SerializeAsString();
+
+  EXPECT_THAT(WireToJson<MapOut>(wire),
+              IsOkAndHolds(R"({"map1":{"hello":{}}})"));
+
+  PrintOptions options;
+  options.always_print_fields_with_no_presence = true;
+  EXPECT_THAT(WireToJson<MapOut>(wire, options),
+              IsOkAndHolds(R"({"map1":{"hello":{"foo":""}},)"
+                           R"("map2":{},"map3":{},"bar":"","map4":{}})"));
+}
+
+TEST_P(JsonTest, MapEntryWithNoKeyOrMessageValue) {
+  MapOutWireFormat emulated;
+  (void)emulated.add_map1();
+  EXPECT_THAT(WireToJson<MapOut>(emulated.SerializeAsString()),
+              IsOkAndHolds(R"({"map1":{"":{}}})"));
+
+  MapOutWireFormat recursive_emulated;
+  recursive_emulated.add_map2()->set_key("nested");
+  EXPECT_THAT(WireToJson<MapOut>(recursive_emulated.SerializeAsString()),
+              IsOkAndHolds(R"({"map2":{"nested":{}}})"));
+}
+
+TEST_P(JsonTest, MapEntryWithNoMessageValueRepeatedReflection) {
+  MapOut proto;
+  const FieldDescriptor* map_field =
+      MapOut::descriptor()->FindFieldByName("map1");
+  Message* entry = proto.GetReflection()->AddMessage(&proto, map_field);
+  entry->GetReflection()->SetString(entry, entry->GetDescriptor()->map_key(),
+                                    "hello");
+
+  EXPECT_THAT(ToJson(proto), IsOkAndHolds(R"({"map1":{"hello":{}}})"));
+}
+
+TEST_P(JsonTest, MapEntryWithNoGoogleProtobufValue) {
+  // TestStringMapOverlay (repeated {1: string, 2: ...} at field 1) shares the
+  // wire layout of google.protobuf.Struct's `map<string, Value> fields = 1`
+  // when field 2 (value) is omitted on the wire.
+  TestStringMapOverlay omitted_entry;
+  omitted_entry.add_string_map()->set_key("empty");
+  std::string omitted_wire = omitted_entry.SerializeAsString();
+
+  EXPECT_THAT(WireToJson<google::protobuf::Struct>(omitted_wire),
+              IsOkAndHolds("{}"));
+
+  google::protobuf::Struct with_present;
+  (*with_present.mutable_fields())["present"].set_string_value("world");
+  std::string combined_wire =
+      absl::StrCat(with_present.SerializeAsString(), omitted_wire);
+  EXPECT_THAT(WireToJson<google::protobuf::Struct>(combined_wire),
+              IsOkAndHolds(R"({"present":"world"})"));
 }
 
 TEST_P(JsonTest, BinaryToJsonStreamDuplicateNonRepeatedField) {
@@ -1323,6 +1407,29 @@ TEST_P(JsonTest, TestAnyWrappingEmptyValue) {
   EXPECT_EQ(round_trip->value(), "");
 }
 
+TEST_P(JsonTest, TestPrintingInvalidAnyPayload) {
+  google::protobuf::Any any;
+  any.set_type_url("type.googleapis.com/proto3.TestMessage");
+  any.set_value(
+      "\x08\x05\x12\x05"
+      "abc");
+  EXPECT_THAT(ToJson(any), StatusIs(absl::StatusCode::kInvalidArgument));
+
+  google::protobuf::Struct root;
+  google::protobuf::Struct* cur = &root;
+  for (int i = 1; i < 33; ++i) {
+    cur = (*cur->mutable_fields())["a"].mutable_struct_value();
+  }
+  (*cur->mutable_fields())["a"].set_string_value("leaf");
+  ASSERT_TRUE(any.PackFrom(root));
+  EXPECT_OK(ToJson(any));
+
+  cur = (*cur->mutable_fields())["a"].mutable_struct_value();
+  (*cur->mutable_fields())["a"].set_string_value("leaf");
+  ASSERT_TRUE(any.PackFrom(root));
+  EXPECT_THAT(ToJson(any), StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
 TEST_P(JsonTest, TestDuration) {
   auto m = ToProto<proto3::TestDuration>(R"json(
     {
@@ -1820,6 +1927,72 @@ TEST(JsonTest, MapsThroughCodegenWorksProperly) {
                   value { string_value: "str2" }
                 }
               )pb")));
+}
+
+TEST_P(JsonTest, SerializeRecursionLimit) {
+  // Nesting is counted per JSON object or array, the same as when parsing.
+  auto make_messages = [](int depth, bool repeated) {
+    proto2_unittest::NestedTestAllTypes root;
+    auto* cur = &root;
+    for (int i = 1; i < depth; ++i) {
+      cur = repeated ? cur->add_repeated_child() : cur->mutable_child();
+    }
+    return root;
+  };
+  auto at_limit = ToJson(make_messages(100, /*repeated=*/false));
+  ASSERT_OK(at_limit);
+  EXPECT_OK(ToProto<proto2_unittest::NestedTestAllTypes>(*at_limit));
+  EXPECT_THAT(ToJson(make_messages(101, /*repeated=*/false)),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  // Each repeated level is two levels of JSON nesting: `[{`.
+  EXPECT_OK(ToJson(make_messages(50, /*repeated=*/true)));
+  EXPECT_THAT(ToJson(make_messages(51, /*repeated=*/true)),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  PrintOptions options;
+  options.recursion_limit = 3;
+  EXPECT_OK(ToJson(make_messages(3, /*repeated=*/false), options));
+  EXPECT_THAT(ToJson(make_messages(4, /*repeated=*/false), options),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  auto make_anys = [](int depth) {
+    google::protobuf::Any cur;
+    for (int i = 1; i < depth; ++i) {
+      google::protobuf::Any outer;
+      EXPECT_TRUE(outer.PackFrom(cur));
+      cur = std::move(outer);
+    }
+    return cur;
+  };
+  EXPECT_OK(ToJson(make_anys(100)));
+  EXPECT_THAT(ToJson(make_anys(101)),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  if (GetParam() == Codec::kReflective) {
+    google::protobuf::Value list, strukt;
+    google::protobuf::Value* cur_list = &list;
+    google::protobuf::Value* cur_struct = &strukt;
+    for (int i = 0; i < 100; ++i) {
+      cur_list = cur_list->mutable_list_value()->add_values();
+      cur_struct =
+          &(*cur_struct->mutable_struct_value()->mutable_fields())["a"];
+    }
+    cur_list->set_null_value(google::protobuf::NULL_VALUE);
+    cur_struct->set_null_value(google::protobuf::NULL_VALUE);
+
+    std::string out;
+    EXPECT_OK(MessageToJsonString(list, &out));
+    EXPECT_OK(MessageToJsonString(strukt, &out));
+
+    cur_list->mutable_list_value()->add_values()->set_null_value(
+        google::protobuf::NULL_VALUE);
+    (*cur_struct->mutable_struct_value()->mutable_fields())["a"].set_null_value(
+        google::protobuf::NULL_VALUE);
+    EXPECT_THAT(MessageToJsonString(list, &out),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+    EXPECT_THAT(MessageToJsonString(strukt, &out),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+  }
 }
 
 

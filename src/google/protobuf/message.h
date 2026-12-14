@@ -111,8 +111,8 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/generated_message_reflection.h"
 #include "google/protobuf/generated_message_tctable_decl.h"
@@ -421,10 +421,6 @@ class PROTOBUF_EXPORT Message : public MessageLite {
   }
 
  protected:
-#if !defined(PROTOBUF_CUSTOM_VTABLE)
-  constexpr Message() {}
-#endif  // PROTOBUF_CUSTOM_VTABLE
-
 #if defined(PROTOBUF_PROTECTED_MESSAGE_BASE_DESTRUCTOR)
   // Explicitly define the destructor as protected so it can't be called
   // directly.
@@ -436,7 +432,7 @@ class PROTOBUF_EXPORT Message : public MessageLite {
   // Get a struct containing the metadata for the Message, which is used in turn
   // to implement GetDescriptor() and GetReflection() above.
   Metadata GetMetadata() const;
-  static Metadata GetMetadataImpl(const internal::ClassData& data);
+  static Metadata GetMetadataImpl(const internal::ClassDataPrefix& data);
 
   // For CODE_SIZE types
   static bool IsInitializedImpl(const MessageLite&);
@@ -468,6 +464,15 @@ void CreateSplitMessageGeneric(Arena* arena, void** split, size_t size);
 class RepeatedFieldAccessor;
 
 extern PROTOBUF_EXPORT const DescriptorMethods kDescriptorMethods;
+
+// Returns the estimated memory usage of `msg`.
+inline size_t SpaceUsedLong(const MessageLite& msg) {
+  const ClassData* class_data = GetClassData(msg);
+  if (class_data->is_lite) {
+    return class_data->allocation_size();
+  }
+  return class_data->descriptor_methods()->space_used_long(msg);
+}
 }  // namespace internal
 
 // This interface contains methods that can be used to dynamically access
@@ -1225,11 +1230,6 @@ class PROTOBUF_EXPORT Reflection final {
            IsEagerlyVerifiedLazyField(field);
   }
 
-  // Returns true if the field is lazy extension. It is meant to allow python
-  // reparse lazy field until b/157559327 is fixed.
-  bool IsLazyExtension(const Message& message,
-                       const FieldDescriptor* field) const;
-
   bool IsLazilyVerifiedLazyField(const FieldDescriptor* field) const;
   bool IsEagerlyVerifiedLazyField(const FieldDescriptor* field) const;
   internal::field_layout::TransformValidation GetLazyStyle(
@@ -1650,7 +1650,11 @@ class PROTOBUF_EXPORT MessageFactory {
 
  private:
   friend class DynamicMessageFactory;
-  static const Message* TryGetGeneratedPrototype(const Descriptor* type);
+  // Returns `type`'s prototype from `generated_factory()`, or `nullptr` if
+  // `caller` must construct it directly (avoiding re-entrancy when `caller`
+  // backs `generated_factory()`).
+  static const Message* TryGetGeneratedPrototype(
+      const Descriptor* type, const DynamicMessageFactory* caller);
 };
 
 #define DECLARE_GET_REPEATED_FIELD(TYPE)                    \

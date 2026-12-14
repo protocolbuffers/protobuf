@@ -239,8 +239,11 @@ void ExtensionSet::UnsafeArenaAddAllocatedMessage(
 }
 
 bool DescriptorPoolExtensionFinder::Find(int number, ExtensionInfo* output) {
+  if (GeneratedExtensionFinder(extendee_).Find(number, output)) {
+    return true;
+  }
   const FieldDescriptor* extension =
-      pool_->FindExtensionByNumber(containing_type_, number);
+      pool_->FindExtensionByNumber(extendee_->GetDescriptor(), number);
   if (extension == nullptr) {
     return false;
   } else {
@@ -280,7 +283,7 @@ bool ExtensionSet::FindExtension(int wire_type, uint32_t field,
     }
   } else {
     DescriptorPoolExtensionFinder finder(ctx->data().pool, ctx->data().factory,
-                                         extendee->GetDescriptor());
+                                         extendee);
     if (!FindExtensionInfoFromFieldNumber(wire_type, field, &finder, extension,
                                           was_packed_on_wire)) {
       return false;
@@ -303,6 +306,16 @@ bool ExtensionSet::MoveExtension(Arena* arena, int dst_number,
     return false;
   }
 
+  if (&src == this && dst_number == src_number) {
+    return true;
+  }
+
+  // Copy the Extension struct and erase the source entry before inserting into
+  // `this`. When `&src == this`, erasing first frees a slot in place so
+  // `Insert` shifts the entry into its new position without growing the table.
+  Extension ext = *src_ext;
+  src.Erase(src_number);
+
   // Get or create the destination extension.
   auto [dst_ext, is_new] = Insert(arena, dst_number);
   if (!is_new) {
@@ -314,10 +327,7 @@ bool ExtensionSet::MoveExtension(Arena* arena, int dst_number,
   }
 
   // Move the extension from the source to the destination.
-  *dst_ext = std::move(*src_ext);
-
-  // Erase the extension from the source.
-  src.Erase(src_number);
+  *dst_ext = ext;
   return true;
 }
 
@@ -371,7 +381,13 @@ size_t ExtensionSet::SpaceUsedExcludingSelfLong() const {
 
 inline size_t ExtensionSet::RepeatedMessage_SpaceUsedExcludingSelfLong(
     RepeatedPtrFieldBase* field) {
-  return field->SpaceUsedExcludingSelfLong<GenericTypeHandler<Message>>();
+  struct Handler {
+    using Type = MessageLite;
+    static size_t SpaceUsedLong(const Type& value) {
+      return internal::SpaceUsedLong(value);
+    }
+  };
+  return field->SpaceUsedExcludingSelfLong<Handler>();
 }
 
 size_t ExtensionSet::Extension::SpaceUsedExcludingSelfLong() const {
@@ -415,8 +431,7 @@ size_t ExtensionSet::Extension::SpaceUsedExcludingSelfLong() const {
         break;
       case FieldDescriptor::CPPTYPE_MESSAGE:
         ABSL_DCHECK(!is_lazy);
-        total_size +=
-            DownCastMessage<Message>(ptr.message_value)->SpaceUsedLong();
+        total_size += internal::SpaceUsedLong(*ptr.message_value);
         break;
       default:
         // No extra storage costs for primitive types.

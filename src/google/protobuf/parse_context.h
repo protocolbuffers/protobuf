@@ -65,6 +65,12 @@ class LazyField;
 PROTOBUF_EXPORT void WriteVarint(uint32_t num, uint64_t val, std::string* s);
 PROTOBUF_EXPORT void WriteLengthDelimited(uint32_t num, absl::string_view val,
                                           std::string* s);
+// Writes a complete MessageSet::Item (start group, type_id, message, end group)
+// to `s`. Used to preserve unknown MessageSet items whose type_id is too large
+// to be encoded as a regular field tag.
+PROTOBUF_EXPORT void WriteMessageSetItem(uint32_t type_id,
+                                         absl::string_view payload,
+                                         std::string* s);
 // Inline because it is just forwarding to s->WriteVarint
 inline void WriteVarint(uint32_t num, uint64_t val, UnknownFieldSet* unknown);
 inline void WriteLengthDelimited(uint32_t num, absl::string_view val,
@@ -1516,10 +1522,21 @@ const char* EpsCopyInputStream::ReadPackedFixed(const MessageLite& parent,
   ABSL_DCHECK_EQ(parent.GetArena(), out->GetArena());
   GOOGLE_PROTOBUF_PARSER_ASSERT(ptr);
   int nbytes = BytesAvailable(ptr);
+  // If the field extends past the current buffer, reserve all of it now so that
+  // the loop below allocates once instead of growing the field chunk by chunk.
+  // `size` comes from the wire, so it is only reserved if it is within the
+  // current limit, and then only up to kSafeStringSize or the bytes available
+  // in the current buffer, whichever is larger.
+  if (size > nbytes && ABSL_PREDICT_TRUE(HasEnoughTillLimit(size, ptr))) {
+    int reserve_bytes = std::min(size, std::max(int{kSafeStringSize}, nbytes));
+    out->ReserveWithArena(
+        arena,
+        internal::CheckedAdd(out->size(), reserve_bytes / int{sizeof(T)}));
+  }
   while (size > nbytes) {
     int num = nbytes / sizeof(T);
     int old_entries = out->size();
-    out->ReserveWithArena(arena, old_entries + num);
+    out->ReserveWithArena(arena, internal::CheckedAdd(old_entries, num));
     int block_size = num * sizeof(T);
     auto dst = out->AddNAlreadyReserved(num);
 #ifdef ABSL_IS_LITTLE_ENDIAN
@@ -1539,7 +1556,7 @@ const char* EpsCopyInputStream::ReadPackedFixed(const MessageLite& parent,
   int block_size = num * sizeof(T);
   if (num == 0) return size == block_size ? ptr : nullptr;
   int old_entries = out->size();
-  out->ReserveWithArena(arena, old_entries + num);
+  out->ReserveWithArena(arena, internal::CheckedAdd(old_entries, num));
   auto dst = out->AddNAlreadyReserved(num);
 #ifdef ABSL_IS_LITTLE_ENDIAN
   ABSL_CHECK(dst != nullptr) << out << "," << num;

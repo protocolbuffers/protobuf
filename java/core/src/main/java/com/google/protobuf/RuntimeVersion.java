@@ -27,8 +27,8 @@ public final class RuntimeVersion {
   // Automatically updated by Protobuf release process. Do not edit manually.
   // These OSS versions are not stripped to avoid merging conflicts.
   public static final RuntimeDomain OSS_DOMAIN = RuntimeDomain.PUBLIC;
-  public static final int OSS_MAJOR = 4;
-  public static final int OSS_MINOR = 38;
+  public static final int OSS_MAJOR = 5;
+  public static final int OSS_MINOR = 39;
   public static final int OSS_PATCH = 0;
   public static final String OSS_SUFFIX = "-dev";
 
@@ -120,7 +120,7 @@ public final class RuntimeVersion {
 
     // Check that runtime major version is the same as the gencode major version.
     if (major != MAJOR) {
-      if (major == MAJOR - 1) {
+      if (major == MAJOR - 1 || major == MAJOR - 2) {
         if (majorWarningLoggedCount < MAX_WARNING_COUNT) {
           if (gencodeVersionString == null) {
             gencodeVersionString = versionString(major, minor, patch, suffix);
@@ -128,7 +128,7 @@ public final class RuntimeVersion {
           logger.warning(
               String.format(
                   Locale.US,
-                  " Protobuf gencode version %s is exactly one major version older than the runtime"
+                  " Protobuf gencode version %s is one or two major versions older than the runtime"
                       + " version %s at %s. Please update the gencode to avoid compatibility"
                       + " violations in the next runtime release.",
                   gencodeVersionString,

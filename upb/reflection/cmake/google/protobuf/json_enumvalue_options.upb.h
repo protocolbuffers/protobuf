@@ -110,7 +110,9 @@ pb_enumvalue_json(const struct google_protobuf_EnumValueOptions* msg) {
                  &ext->UPB_PRIVATE(field)) == UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte));
   const pb_enumvalue_JsonEnumValueOptions* default_val = NULL;
   const pb_enumvalue_JsonEnumValueOptions* ret;
-  _upb_Message_GetExtensionField((upb_Message*)msg, ext, &default_val, &ret);
+  _upb_Message_GetExtensionField((upb_Message*)msg,
+                                 &ext->UPB_PRIVATE(field),
+                                 &default_val, &ret);
   return ret;
 }
 

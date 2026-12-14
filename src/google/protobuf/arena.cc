@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "absl/base/attributes.h"
@@ -24,6 +25,7 @@
 #include "absl/log/absl_log.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/types/span.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/arena_allocation_policy.h"
 #include "google/protobuf/arena_cleanup.h"
 #include "google/protobuf/arenaz_sampler.h"
@@ -58,13 +60,23 @@ inline size_t AllocationSize(size_t last_size, size_t start_size,
   return std::min(2 * last_size, max_size);
 }
 
+template <typename Align, typename Cleanup>
+inline size_t MinBlockSizeForAllocation(size_t n, Align align,
+                                        Cleanup cleanup) {
+  // We have no idea what the alignment of the next block will be, so we add the
+  // maximum possible padding we'd need to guarantee that `n` will fit at the
+  // proper alignment, irrespective of the alignment of the next block.
+  n = align.Padded(n);
+  return n + Cleanup::MaxSize();
+}
+
 [[noreturn]]
 PROTOBUF_PRESERVE_ALL PROTOBUF_NOINLINE void
 MemoryAllocationFailure() noexcept {
   ABSL_LOG(FATAL) << "Failed to allocate memory.";
 }
 
-static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ >= ArenaAlignDefault{}.align,
+static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ >= ArenaAlignDefault{}.align(),
               "operator new does not guarantee the arena's block alignment");
 
 SizedPtr AllocateMemory(const AllocationPolicy& policy, size_t size) {
@@ -211,6 +223,12 @@ std::vector<void*> ChunkList::PeekForTesting() {
 }
 }  // namespace cleanup
 
+constexpr size_t SerialArena::NoCleanup::MaxSize() { return 0; }
+
+constexpr size_t SerialArena::WithCleanup::MaxSize() {
+  return ThreadSafeArena::kMaxCleanupNodeSize;
+}
+
 // It is guaranteed that this is constructed in `b`. IOW, this is not the first
 // arena and `b` cannot be sentry.
 SerialArena::SerialArena(ArenaBlock* b, ThreadSafeArena& parent)
@@ -248,9 +266,8 @@ SerialArena::SerialArena(FirstSerialArena, SizedPtr mem,
     mem = AllocateBlock(&policy, 0, ThreadSafeArena::kAllocPolicySize);
   } else {
     // Set the user-owned bit in the `ThreadSafeArena`'s allocation policy.
-    // Note that full initialization of the `ThreadSafeArena` has not yet run,
-    // but default initialization has. And `ThreadSafeArena::Init` takes care to
-    // preserve policy flags.
+    // Note that `TaggedAllocationPolicyPtr::set_policy` called below preserves
+    // this bit.
     parent.alloc_policy_.set_is_user_owned_initial_block(true);
 
     if constexpr (internal::PerformDebugChecks()) {
@@ -263,7 +280,18 @@ SerialArena::SerialArena(FirstSerialArena, SizedPtr mem,
   ABSL_ANNOTATE_MEMORY_IS_UNINITIALIZED(mem.p, mem.n);
   ArenaBlock* head = new (mem.p) ArenaBlock{nullptr, mem.n};
 
-  Init(head, kBlockHeaderSize);
+  // A custom allocation policy is stored immediately after the block header,
+  // where `ThreadSafeArena::Reset()` expects to find it. We ensured above that
+  // the block has room for it.
+  size_t offset = kBlockHeaderSize;
+  if (!policy.IsDefault()) {
+    void* policy_mem = head->Pointer(kBlockHeaderSize);
+    ABSL_DCHECK(MemoryAlign::Of<AllocationPolicy>().IsAligned(policy_mem));
+    parent.alloc_policy_.set_policy(new (policy_mem) AllocationPolicy{policy});
+    offset += ThreadSafeArena::kAllocPolicySize;
+  }
+
+  Init(head, offset);
 }
 
 std::vector<void*> SerialArena::PeekCleanupListForTesting() {
@@ -308,30 +336,43 @@ SizedPtr SerialArena::Free(Deallocator deallocator) {
   return mem;
 }
 
-PROTOBUF_NOINLINE
-void* SerialArena::AllocateAlignedFallback(size_t n) {
-  AllocateNewBlock(n);
-  void* ret = nullptr;
-  bool res = MaybeAllocateAligned(n, &ret);
-  ABSL_DCHECK(res);
-  return ret;
+template <typename Align, typename Cleanup>
+PROTOBUF_NOINLINE AllocationResult
+SerialArena::AllocateFallbackImpl(size_t n, Align align, Cleanup cleanup) {
+  static_assert(std::is_same_v<Align, ArenaAlignDefault> ||
+                std::is_same_v<Align, MemoryAlign>);
+  static_assert(std::is_same_v<Cleanup, NoCleanup> ||
+                std::is_same_v<Cleanup, WithCleanup>);
+
+  ABSL_DCHECK(align.IsAligned(n));
+  AllocateNewBlock(MinBlockSizeForAllocation(n, align, cleanup));
+  return AllocateNonMessageImpl<AllocationMode::kUnchecked>(n, align, cleanup);
 }
 
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE AllocationResult
+SerialArena::AllocateFallbackImpl(size_t, ArenaAlignDefault, NoCleanup);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE AllocationResult
+SerialArena::AllocateFallbackImpl(size_t, MemoryAlign, NoCleanup);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE AllocationResult
+SerialArena::AllocateFallbackImpl(size_t, ArenaAlignDefault, WithCleanup);
+template PROTOBUF_EXPORT_TEMPLATE_DEFINE AllocationResult
+SerialArena::AllocateFallbackImpl(size_t, MemoryAlign, WithCleanup);
+
 PROTOBUF_NOINLINE
-void* SerialArena::AllocateFromStringBlockFallback() {
+AllocationResult SerialArena::AllocateFromStringBlockFallback() {
   ABSL_DCHECK_EQ(string_block_unused_.load(std::memory_order_relaxed), 0U);
   StringBlock* sb = string_block_.load(std::memory_order_relaxed);
   if (sb) {
     AddSpaceUsed(sb->effective_size());
   }
 
-  void* ptr;
   StringBlock* new_sb;
   size_t size = StringBlock::NextSize(sb);
-  if (MaybeAllocateAligned(size, &ptr)) {
+  auto res = AllocateNonMessageImpl<AllocationMode::kNoFallback>(size);
+  if (res.ptr != nullptr) {
     // Correct space_used_ to avoid double counting
     AddSpaceUsed(-size);
-    new_sb = StringBlock::Emplace(ptr, size, sb);
+    new_sb = StringBlock::Emplace(res.ptr, size, sb);
   } else {
     new_sb = StringBlock::New(sb);
     AddSpaceAllocated(new_sb->allocated_size());
@@ -339,15 +380,7 @@ void* SerialArena::AllocateFromStringBlockFallback() {
   string_block_.store(new_sb, std::memory_order_release);
   size_t unused = new_sb->effective_size() - sizeof(std::string);
   string_block_unused_.store(unused, std::memory_order_relaxed);
-  return new_sb->AtOffset(unused);
-}
-
-PROTOBUF_NOINLINE
-void* SerialArena::AllocateAlignedWithCleanupFallback(
-    size_t n, size_t align, void (*destructor)(void*)) {
-  size_t required = AlignUpTo(n, align);
-  AllocateNewBlock(required);
-  return AllocateAlignedWithCleanup(n, align, destructor);
+  return {new_sb->AtOffset(unused)};
 }
 
 void SerialArena::AllocateNewBlock(size_t n) {
@@ -614,36 +647,7 @@ ThreadSafeArena::ThreadSafeArena(char* mem, size_t size)
 ThreadSafeArena::ThreadSafeArena(void* mem, size_t size,
                                  const AllocationPolicy& policy)
     : first_arena_(FirstSerialArena{}, SizedPtr{mem, size}, policy, *this) {
-  InitializeWithPolicy(policy);
-}
-
-void ThreadSafeArena::InitializeWithPolicy(const AllocationPolicy& policy) {
   Init();
-
-  if (policy.IsDefault()) return;
-
-#ifndef NDEBUG
-  // If there was a policy (e.g., in Reset()), make sure flags were preserved.
-  const bool old_has_policy = alloc_policy_.has_policy();
-  const uintptr_t old_tags = alloc_policy_.get_tags();
-#define ABSL_DCHECK_POLICY_FLAGS_() \
-  if (old_has_policy) ABSL_CHECK_EQ(old_tags, alloc_policy_.get_tags())
-#else
-#define ABSL_DCHECK_POLICY_FLAGS_()
-#endif  // NDEBUG
-
-  // We ensured enough space so this cannot fail.
-  void* p;
-  if (!first_arena_.MaybeAllocateAligned(kAllocPolicySize, &p)) {
-    ABSL_LOG(FATAL) << "MaybeAllocateAligned cannot fail here.";
-    return;
-  }
-  new (p) AllocationPolicy{policy};
-  ABSL_DCHECK(MemoryAlign{alignof(AllocationPolicy)}.IsAligned(p));
-  alloc_policy_.set_policy(reinterpret_cast<AllocationPolicy*>(p));
-  ABSL_DCHECK_POLICY_FLAGS_();
-
-#undef ABSL_DCHECK_POLICY_FLAGS_
 }
 
 uint64_t ThreadSafeArena::GetNextLifeCycleId() {
@@ -819,11 +823,15 @@ uint64_t ThreadSafeArena::Reset() {
   return space_allocated;
 }
 
-void* ThreadSafeArena::AllocateAlignedWithCleanup(size_t n, size_t align,
-                                                  void (*destructor)(void*)) {
+AllocationResult ThreadSafeArena::AllocateAlignedWithCleanup(
+    size_t n, size_t align, void (*destructor)(void*)) {
+  ABSL_DCHECK_GE(align, internal::ArenaAlignDefault{}.align());
+  ABSL_DCHECK(internal::ArenaAlignAs(align).IsAligned(n));
+
   SerialArena* arena;
   if (ABSL_PREDICT_TRUE(GetSerialArenaFast(&arena))) {
-    return arena->AllocateAlignedWithCleanup(n, align, destructor);
+    return arena->AllocateNonMessageImpl<SerialArena::AllocationMode::kDefault>(
+        n, ArenaAlignAs(align), SerialArena::WithCleanup{destructor});
   } else {
     return AllocateAlignedWithCleanupFallback(n, align, destructor);
   }
@@ -838,14 +846,17 @@ SerialArena* ThreadSafeArena::GetSerialArenaSlow() {
 }
 
 PROTOBUF_NOINLINE
-void* ThreadSafeArena::AllocateAlignedWithCleanupFallback(
+AllocationResult ThreadSafeArena::AllocateAlignedWithCleanupFallback(
     size_t n, size_t align, void (*destructor)(void*)) {
-  return GetSerialArenaFallback(n + kMaxCleanupNodeSize)
-      ->AllocateAlignedWithCleanup(n, align, destructor);
+  size_t min_block_size = MinBlockSizeForAllocation(
+      n, ArenaAlignAs(align), SerialArena::WithCleanup{destructor});
+  return GetSerialArenaFallback(min_block_size)
+      ->AllocateNonMessageImpl<SerialArena::AllocationMode::kDefault>(
+          n, ArenaAlignAs(align), SerialArena::WithCleanup{destructor});
 }
 
 PROTOBUF_NOINLINE
-void* ThreadSafeArena::AllocateFromStringBlock() {
+AllocationResult ThreadSafeArena::AllocateFromStringBlock() {
   return GetSerialArena()->AllocateFromStringBlock();
 }
 
@@ -913,15 +924,36 @@ uint64_t ThreadSafeArena::SpaceUsed() const {
   return space_used - (alloc_policy_.get() ? sizeof(AllocationPolicy) : 0);
 }
 
-template <AllocationClient alloc_client>
-PROTOBUF_NOINLINE void* ThreadSafeArena::AllocateAlignedFallback(size_t n) {
-  return GetSerialArenaFallback(n)->AllocateAligned<alloc_client>(n);
+PROTOBUF_NOINLINE MessageAllocationResult
+ThreadSafeArena::AllocateMessageFallback(size_t n) {
+  size_t min_block_size = MinBlockSizeForAllocation(n, ArenaAlignDefault{},
+                                                    SerialArena::NoCleanup{});
+  return GetSerialArenaFallback(min_block_size)
+      ->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(n);
 }
 
-template void*
-ThreadSafeArena::AllocateAlignedFallback<AllocationClient::kDefault>(size_t);
-template void*
-ThreadSafeArena::AllocateAlignedFallback<AllocationClient::kArray>(size_t);
+template <AllocationClient alloc_client>
+PROTOBUF_NOINLINE AllocationResult
+ThreadSafeArena::AllocateDefaultAlignedFallback(size_t n) {
+  size_t min_block_size = MinBlockSizeForAllocation(n, ArenaAlignDefault{},
+                                                    SerialArena::NoCleanup{});
+  return GetSerialArenaFallback(min_block_size)
+      ->AllocateDefaultAligned<alloc_client>(n);
+}
+
+template AllocationResult ThreadSafeArena::AllocateDefaultAlignedFallback<
+    AllocationClient::kDefault>(size_t);
+template AllocationResult ThreadSafeArena::AllocateDefaultAlignedFallback<
+    AllocationClient::kArray>(size_t);
+
+PROTOBUF_NOINLINE AllocationResult
+ThreadSafeArena::AllocateOverAlignedFallback(size_t n, size_t align) {
+  size_t min_block_size = MinBlockSizeForAllocation(n, ArenaAlignAs(align),
+                                                    SerialArena::NoCleanup{});
+  return GetSerialArenaFallback(min_block_size)
+      ->AllocateNonMessageImpl<SerialArena::AllocationMode::kDefault>(
+          n, ArenaAlignAs(align));
+}
 
 void ThreadSafeArena::CleanupList() {
   if constexpr (HasMemoryPoisoning()) {
@@ -980,15 +1012,24 @@ SerialArena* ThreadSafeArena::GetSerialArenaFallback(size_t n) {
 
 }  // namespace internal
 
-void* PROTOBUF_NONNULL Arena::Allocate(size_t n) {
-  return impl_.AllocateAligned(n);
+internal::MessageAllocationResult Arena::AllocateMessageImpl(size_t n) {
+  return impl_.AllocateMessage(n);
 }
 
-void* PROTOBUF_NONNULL Arena::AllocateForArray(size_t n) {
-  return impl_.AllocateAligned<internal::AllocationClient::kArray>(n);
+internal::AllocationResult Arena::AllocateDefaultAligned(size_t n) {
+  return impl_.AllocateDefaultAligned(n);
 }
 
-void* PROTOBUF_NONNULL Arena::AllocateAlignedWithCleanup(
+internal::AllocationResult Arena::AllocateOverAligned(size_t n, size_t align) {
+  ABSL_DCHECK(internal::ArenaAlignAs(align).IsAligned(n));
+  return impl_.AllocateOverAligned(n, align);
+}
+
+internal::AllocationResult Arena::AllocateDefaultAlignedForArray(size_t n) {
+  return impl_.AllocateDefaultAligned<internal::AllocationClient::kArray>(n);
+}
+
+internal::AllocationResult Arena::AllocateAlignedWithCleanup(
     size_t n, size_t align,
     void (*PROTOBUF_NONNULL destructor)(void* PROTOBUF_NONNULL)) {
   return impl_.AllocateAlignedWithCleanup(n, align, destructor);

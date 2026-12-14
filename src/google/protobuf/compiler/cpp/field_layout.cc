@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,7 +19,6 @@
 #include "absl/base/nullability.h"
 #include "absl/log/absl_check.h"
 #include "absl/strings/str_cat.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/compiler/cpp/helpers.h"
 #include "google/protobuf/compiler/cpp/message_layout_helper.h"
 #include "google/protobuf/compiler/cpp/options.h"
@@ -93,20 +93,20 @@ FieldLayout FieldLayout::BuildForTesting(
 
 bool FieldLayout::HasHasbits() const { return !has_bit_indices_.empty(); }
 
-absl::optional<int> FieldLayout::GetHasBitIndex(
+std::optional<int> FieldLayout::GetHasBitIndex(
     const FieldDescriptor* absl_nonnull field) const {
   size_t index = static_cast<size_t>(field->index());
   if (has_bit_indices_.empty() || has_bit_indices_[index] == kNoHasbit) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   return has_bit_indices_[index];
 }
 
-absl::optional<int> FieldLayout::GetHasWordIndex(
+std::optional<int> FieldLayout::GetHasWordIndex(
     const FieldDescriptor* absl_nonnull field) const {
   auto has_bit_index = GetHasBitIndex(field);
   if (!has_bit_index.has_value()) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   return has_bit_index.value() / 32;
 }

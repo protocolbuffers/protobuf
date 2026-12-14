@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -22,7 +23,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/cpp/helpers.h"
 #include "google/protobuf/compiler/cpp/options.h"
@@ -83,7 +83,7 @@ ParseFunctionGenerator::BuildFieldOptions(
   for (size_t i = 0; i < ordered_fields.size(); ++i) {
     const auto* field = ordered_fields[i];
 
-    const absl::optional<int> hasbit_index = get_has_bit_index(field);
+    const std::optional<int> hasbit_index = get_has_bit_index(field);
 
     const auto str_options = [&]() -> FieldOptions::StrOptions {
       if (field->cpp_type() == FieldDescriptor::CPPTYPE_STRING) {

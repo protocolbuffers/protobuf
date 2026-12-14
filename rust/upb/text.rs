@@ -6,7 +6,7 @@
 // https://developers.google.com/open-source/licenses/bsd
 
 use super::sys::text::text::{text_encode_options, upb_DebugString};
-use super::{AssociatedMiniTable, MessagePtr};
+use super::{encode_to_string_with, AssociatedMiniTable, MessagePtr};
 
 /// Options for upb's text encoders.
 /// This is only used for `text_encode` for now, but it might be used for `debug_string` in the
@@ -41,19 +41,11 @@ pub unsafe fn debug_string<T: AssociatedMiniTable>(msg: MessagePtr<T>) -> String
     let mt = T::mini_table();
     let msg = msg.raw();
 
-    // Only find out the length first to then allocate a buffer of the minimum size
-    // needed.
-    // SAFETY:
-    // - `msg` is a legally dereferencable upb_Message whose associated minitable is `mt`
-    // - `buf` is nullptr and `buf_len` is 0
-    let len = unsafe { upb_DebugString(msg, mt, 0, core::ptr::null_mut(), 0) };
-    assert!(len < isize::MAX as usize);
-    // +1 for the trailing NULL
-    let mut buf = vec![0u8; len + 1];
-    // SAFETY:
-    // - `msg` is a legally dereferencable upb_Message whose associated minitable is `mt`
-    // - `buf` is legally writable for 'buf_len' bytes
-    let written_len = unsafe { upb_DebugString(msg, mt, 0, buf.as_mut_ptr(), buf.len()) };
-    assert_eq!(len, written_len);
-    String::from_utf8_lossy(&buf[..len]).into_owned()
+    encode_to_string_with(|buf| {
+        // SAFETY:
+        // - `msg` is a legally dereferenceable `upb_Message` whose associated minitable is `mt`.
+        // - `buf` is a mutable slice, so `buf.as_mut_ptr()` is writable for `buf.len()` bytes.
+        unsafe { upb_DebugString(msg, mt, 0, buf.as_mut_ptr(), buf.len()) }
+    })
+    .expect("upb_DebugString should never fail")
 }

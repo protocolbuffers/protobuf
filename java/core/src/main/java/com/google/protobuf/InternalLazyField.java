@@ -205,6 +205,9 @@ class InternalLazyField {
     }
 
     synchronized (this) {
+      if (value != null) {
+        return;
+      }
       if (corrupted) {
         throw new InvalidProtocolBufferException("Repeat access to corrupted lazy field");
       }
@@ -216,11 +219,12 @@ class InternalLazyField {
         // will be fully parsed. When it returns false, it basically implies this can only be a
         // MessageSet extension, and we should fall back to the old behavior of silently returning
         // the default instance on corrupted extensions i.e. a full parse.
-        value =
+        MessageLite parsed =
             extensionRegistry.lazyExtensionEnabled()
                 ? defaultInstance.getParserForType().parsePartialFrom(input, extensionRegistry)
                 : defaultInstance.getParserForType().parseFrom(input, extensionRegistry);
         input.checkLastTagWas(0);
+        value = parsed;
       } catch (InvalidProtocolBufferException e) {
         corrupted = true;
         throw e;

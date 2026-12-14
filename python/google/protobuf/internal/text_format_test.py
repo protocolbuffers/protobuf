@@ -639,6 +639,62 @@ class TextFormatMessageToStringTests(TextFormatBase):
         ),
     )
 
+  def testPrintUnknownFieldsDeeplyNestedLengthDelimited(self, message_module):
+    def MakeNested(depth):
+      data = b'\x08\x01'  # field 1: varint 1
+      for _ in range(depth):
+        length = len(data)
+        varint = bytearray()
+        while length >= 0x80:
+          varint.append((length & 0x7F) | 0x80)
+          length >>= 7
+        varint.append(length)
+        data = b'\x0a' + bytes(varint) + data
+      return data
+
+    limit = text_format._UNKNOWN_FIELD_RECURSION_LIMIT
+
+    msg_at_limit = message_module.TestEmptyMessage()
+    msg_at_limit.ParseFromString(MakeNested(limit))
+    result_at_limit = text_format.MessageToString(
+        msg_at_limit, print_unknown_fields=True
+    )
+    self.assertEqual(result_at_limit.count('{'), limit)
+    self.assertIn('1: 1', result_at_limit)
+    self.assertNotIn('"', result_at_limit)
+
+    for depth in (limit + 1, 1200):
+      empty_message = message_module.TestEmptyMessage()
+      empty_message.ParseFromString(MakeNested(depth))
+      result = text_format.MessageToString(
+          empty_message, print_unknown_fields=True
+      )
+      self.assertEqual(result.count('{'), limit)
+      self.assertNotIn('1: 1', result)
+      self.assertIn('1: "', result)
+
+  def testPrintUnknownGroupsConsumeRecursionBudget(self, message_module):
+    limit = text_format._UNKNOWN_FIELD_RECURSION_LIMIT
+    inner = b'\x0a\x02\x08\x01'  # field 1: length-delimited { field 1: 1 }
+
+    within_limit = message_module.TestEmptyMessage()
+    within_limit.ParseFromString(
+        b'\x0b' * (limit - 1) + inner + b'\x0c' * (limit - 1)
+    )
+    result_within = text_format.MessageToString(
+        within_limit, print_unknown_fields=True
+    )
+    self.assertIn('1: 1', result_within)
+    self.assertNotIn('"', result_within)
+
+    at_limit = message_module.TestEmptyMessage()
+    at_limit.ParseFromString(b'\x0b' * limit + inner + b'\x0c' * limit)
+    result_at_limit = text_format.MessageToString(
+        at_limit, print_unknown_fields=True
+    )
+    self.assertNotIn('1: 1', result_at_limit)
+    self.assertIn(r'1: "\010\001"', result_at_limit)
+
   def testBytestDoubleQuotes(self, message_module):
     msg = message_module.TestAllTypes(optional_bytes=b'"')
     self.assertEqual(str(msg), 'optional_bytes: "\\""\n')
@@ -797,18 +853,90 @@ class TextFormatParserTests(TextFormatBase):
         max_recursion_depth=4,
     )
 
-  def testParseDefaultBehaviorRemainsUnbounded(self, message_module):
-    del message_module
-    message = descriptor_pb2.DescriptorProto()
-    text = 'nested_type {' * 110 + '}' * 110
+  def testParseUnknownFieldRecursionDepthLimit(self, message_module):
+    deep_unknown = 'unknown { a { b {} } }'
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 3',
+        text_format.Parse,
+        deep_unknown,
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=3,
+    )
+    text_format.Parse(
+        deep_unknown,
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=4,
+    )
+    text_format.Parse(
+        'a {} b {} c {}',
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=2,
+    )
 
-    try:
-      text_format.Parse(text, message)
-    except Exception as exc:  # noqa: BLE001
-      self.fail(
-          'expected default parsing to remain unbounded, '
-          f'got {type(exc).__name__}: {exc}'
-      )
+    deep_repeated_unknown = 'unknown: [{ a: [{ b: [{}] }] }]'
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 3',
+        text_format.Parse,
+        deep_repeated_unknown,
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=3,
+    )
+    text_format.Parse(
+        deep_repeated_unknown,
+        message_module.TestAllTypes(),
+        allow_unknown_field=True,
+        max_recursion_depth=4,
+    )
+
+  def testParseDefaultRecursionDepthLimit(self, message_module):
+    max_ok_text = 'child {' * 99 + '}' * 99
+    too_deep_text = 'child {' * 100 + '}' * 100
+
+    text_format.Parse(max_ok_text, message_module.NestedTestAllTypes())
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 100',
+        text_format.Parse,
+        too_deep_text,
+        message_module.NestedTestAllTypes(),
+    )
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 100',
+        text_format.Merge,
+        too_deep_text,
+        message_module.NestedTestAllTypes(),
+    )
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 100',
+        text_format.ParseLines,
+        [too_deep_text],
+        message_module.NestedTestAllTypes(),
+    )
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 100',
+        text_format.MergeLines,
+        [too_deep_text],
+        message_module.NestedTestAllTypes(),
+    )
+    text_format.Parse(
+        too_deep_text,
+        message_module.NestedTestAllTypes(),
+        max_recursion_depth=None,
+    )
+    text_format.Parse(
+        too_deep_text,
+        message_module.NestedTestAllTypes(),
+        max_recursion_depth=101,
+    )
 
   def testParseAllFields(self, message_module):
     message = message_module.TestAllTypes()
@@ -2106,6 +2234,24 @@ class Proto2Tests(TextFormatBase):
         text_format.Parse,
         text,
         message,
+    )
+
+  def testParseUnknownExtensionRecursionDepthLimit(self):
+    deep_unknown_ext = '[unknown.ext] { a { b {} } }'
+    self.assertRaisesRegex(
+        text_format.ParseError,
+        'Message too deep. Max recursion depth is 3',
+        text_format.Parse,
+        deep_unknown_ext,
+        unittest_pb2.TestAllExtensions(),
+        allow_unknown_extension=True,
+        max_recursion_depth=3,
+    )
+    text_format.Parse(
+        deep_unknown_ext,
+        unittest_pb2.TestAllExtensions(),
+        allow_unknown_extension=True,
+        max_recursion_depth=4,
     )
 
   def testParseGroupNotClosed(self):

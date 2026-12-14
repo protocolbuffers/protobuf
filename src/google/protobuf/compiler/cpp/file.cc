@@ -631,13 +631,12 @@ void FileGenerator::GenerateInternalForwardDeclarations(
               &::_pbi::implicit_weak_message_globals;
         )cc");
       } else {
-        p->Emit(
-            {{"type", MsgGlobalsInstanceType(instance, options_)},
-             {"name", MsgGlobalsInstanceName(instance, options_)}},
-            R"cc(
-              extern __attribute__((weak))
-              const $type$ PROTOBUF_ALIGNAS($pbi$::kClassDataAlignment) $name$;
-            )cc");
+        p->Emit({{"type", MsgGlobalsInstanceType(instance, options_)},
+                 {"name", MsgGlobalsInstanceName(instance, options_)}},
+                R"cc(
+                  extern __attribute__((weak))
+                  const $type$ $name$ alignas($pbi$::kClassDataAlignment);
+                )cc");
       }
     }
   }
@@ -1107,15 +1106,14 @@ void FileGenerator::GenerateReflectionInitializationCode(io::Printer* p) {
              }},
         },
         R"cc(
-          const ::uint32_t
-              $tablename$::offsets[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
-                  protodesc_cold) = {
-                  $offsets$,
+          ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold)
+          const ::uint32_t $tablename$::offsets[] = {
+              $offsets$,
           };
 
-          static const ::_pbi::MigrationSchema
-              schemas[] ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold) = {
-                  $schemas$,
+          ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold)
+          static const ::_pbi::MigrationSchema schemas[] = {
+              $schemas$,
           };
         )cc");
     constexpr absl::string_view file_default_instances_code = R"cc(
@@ -1208,8 +1206,8 @@ void FileGenerator::GenerateReflectionInitializationCode(io::Printer* p) {
           }
         }}},
       R"cc(
-        const char $desc_name$[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
-            protodesc_cold) = {
+        ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold)
+        const char $desc_name$[] = {
             $encoded_file_proto$,
         };
       )cc");
@@ -1371,7 +1369,7 @@ class FileGenerator::ForwardDeclarations {
             class $class$;
             struct $globals_type$;
             $dllexport_decl $extern $const $$globals_type$
-                PROTOBUF_ALIGNAS($pbi$::kClassDataAlignment) $globals_name$;
+                $globals_name$ alignas($pbi$::kClassDataAlignment);
           )cc");
     }
 
@@ -1447,17 +1445,6 @@ class FileGenerator::ForwardDeclarations {
   absl::btree_map<std::string, const Descriptor*> splits_;
 };
 
-static void PublicImportDFS(
-    const FileDescriptor* fd,
-    absl::flat_hash_set<const FileDescriptor*>& fd_set) {
-  for (int i = 0; i < fd->public_dependency_count(); ++i) {
-    const FileDescriptor* dep = fd->public_dependency(i);
-    if (fd_set.insert(dep).second) {
-      PublicImportDFS(dep, fd_set);
-    }
-  }
-}
-
 void FileGenerator::GenerateForwardDeclarations(io::Printer* p) {
   std::vector<const Descriptor*> classes;
   FlattenMessagesInFile(file_, &classes);  // All messages need forward decls.
@@ -1481,9 +1468,14 @@ void FileGenerator::GenerateForwardDeclarations(io::Printer* p) {
       *file_, [&](const EnumDescriptor& e) { enums.push_back(&e); });
 
   // Calculate the set of files whose definitions we get through include.
-  // No need to forward declare types that are defined in these.
-  absl::flat_hash_set<const FileDescriptor*> public_set;
-  PublicImportDFS(file_, public_set);
+  // No need to forward declare types that are defined in these, though types
+  // defined in `file_` itself still need forward declarations.
+  std::vector<const FileDescriptor*> public_deps =
+      file_->GetPublicImportClosure();
+  ABSL_DCHECK_EQ(public_deps.back(), file_);
+  public_deps.pop_back();
+  absl::flat_hash_set<const FileDescriptor*> public_set(public_deps.begin(),
+                                                        public_deps.end());
 
   absl::btree_map<std::string, ForwardDeclarations> decls;
   for (const auto* d : classes) {

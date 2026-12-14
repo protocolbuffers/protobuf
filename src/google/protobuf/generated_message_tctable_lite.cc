@@ -12,6 +12,7 @@
 #include <limits>
 #include <new>  // IWYU pragma: keep for operator new
 #include <numeric>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -26,7 +27,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/arenastring.h"
 #include "google/protobuf/class_data.h"
@@ -85,6 +85,8 @@ const char* TcParser::GenericFallbackLite(PROTOBUF_TC_PARAM_DECL) {
 namespace {
 
 bool ReadHas(const FieldEntry& entry, const MessageLite* msg) {
+  // Hasbits never overlap the MessageLite base object.
+  ABSL_DCHECK_GE(entry.has_idx, static_cast<int32_t>(sizeof(MessageLite) * 8));
   auto has_idx = static_cast<uint32_t>(entry.has_idx);
   const auto& hasblock = TcParser::RefAt<const uint32_t>(msg, has_idx / 32 * 4);
   return (hasblock & (uint32_t{1} << (has_idx % 32))) != 0;
@@ -336,16 +338,17 @@ const TcParseTableBase::FieldEntry* TcParser::FindFieldEntry(
     PROTOBUF_ASSUME(entry != nullptr);
     return entry;
   }
+  ABSL_DCHECK_LT(field_num, 0xFFFFFFFFu);
   const uint16_t* lookup_table = table->field_lookup_begin();
   for (;;) {
 #ifdef ABSL_IS_LITTLE_ENDIAN
     memcpy(&fstart, lookup_table, sizeof(fstart));
 #else
-    fstart = lookup_table[0] | (lookup_table[1] << 16);
+    fstart = uint32_t{lookup_table[0]} | (uint32_t{lookup_table[1]} << 16);
 #endif
+    if (field_num < fstart) return nullptr;
     lookup_table += sizeof(fstart) / sizeof(*lookup_table);
     uint32_t num_skip_entries = *lookup_table++;
-    if (field_num < fstart) return nullptr;
     adj_fnum = field_num - fstart;
     uint32_t skip_num = adj_fnum / 16;
     if (ABSL_PREDICT_TRUE(skip_num < num_skip_entries)) {
@@ -419,14 +422,14 @@ int TcParser::FieldNumber(const TcParseTableBase* table,
   // But it is fine because we are only using this for debug check messages.
   size_t need_to_skip = entry - table->field_entries_begin();
   const auto visit_bitmap = [&](uint32_t field_bitmap,
-                                int base_field_number) -> absl::optional<int> {
+                                int base_field_number) -> std::optional<int> {
     for (; field_bitmap != 0; field_bitmap &= field_bitmap - 1) {
       if (need_to_skip == 0) {
         return absl::countr_zero(field_bitmap) + base_field_number;
       }
       --need_to_skip;
     }
-    return absl::nullopt;
+    return std::nullopt;
   };
   if (auto number = visit_bitmap(~table->skipmap32, 1)) {
     return *number;
@@ -1927,6 +1930,8 @@ PROTOBUF_NOINLINE const char* TcParser::FastUcR2(PROTOBUF_TC_PARAM_DECL) {
 
 namespace {
 inline void SetHas(const FieldEntry& entry, MessageLite* msg) {
+  // Hasbits never overlap the MessageLite base object.
+  ABSL_DCHECK_GE(entry.has_idx, static_cast<int32_t>(sizeof(MessageLite) * 8));
   auto has_idx = static_cast<uint32_t>(entry.has_idx);
   auto& hasblock = TcParser::RefAt<uint32_t>(msg, has_idx / 32 * 4);
   hasblock |= uint32_t{1} << (has_idx % 32);
@@ -2654,8 +2659,9 @@ PROTOBUF_ALWAYS_INLINE std::string* TcParser::ParseRepeatedStringOnce(
   // For simplicity we allocate and add the object now, even though it is not
   // yet initialized.
   // We make sure below to not have early exits that leave it uninitialized.
-  auto* mem = serial_arena != nullptr ? serial_arena->AllocateFromStringBlock()
-                                      : ::operator new(sizeof(std::string));
+  auto* mem = serial_arena != nullptr
+                  ? serial_arena->AllocateFromStringBlock().ptr
+                  : ::operator new(sizeof(std::string));
   field.AddAllocatedForParse(mem, serial_arena);
   int size = ReadSize(&ptr);
   if (ABSL_PREDICT_FALSE(!ptr)) {

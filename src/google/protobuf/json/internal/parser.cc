@@ -11,11 +11,13 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "google/protobuf/type.pb.h"
 #include "absl/base/attributes.h"
+#include "absl/base/optimization.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
@@ -25,10 +27,10 @@
 #include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
@@ -37,11 +39,13 @@
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/json/internal/descriptor_traits.h"
 #include "google/protobuf/json/internal/lexer.h"
+#include "google/protobuf/json/internal/param_traits.h"
 #include "google/protobuf/json/internal/parser_traits.h"
+#include "google/protobuf/json/internal/status_macros.h"
 #include "google/protobuf/json/internal/zero_copy_buffered_stream.h"
 #include "google/protobuf/message.h"
+#include "google/protobuf/port.h"
 #include "google/protobuf/util/type_resolver.h"
-#include "google/protobuf/stubs/status_macros.h"
 
 // Must be included last.
 #include "google/protobuf/port_def.inc"
@@ -192,25 +196,25 @@ static absl::Status ParseFloatStringAsInt(
 template <typename T>
 absl::StatusOr<LocationWith<T>> ParseIntInner(JsonLexer& lex, double lo,
                                               double hi) {
-  absl::StatusOr<JsonLexer::Kind> kind = lex.PeekKind();
-  RETURN_IF_ERROR(kind.status());
+  PB_JSON_INTERNAL_DEFINE_OR_RETURN(kind, lex.PeekKind());
 
   LocationWith<T> n;
-  switch (*kind) {
+  switch (kind) {
     case JsonLexer::kNum: {
       absl::StatusOr<LocationWith<MaybeOwnedString>> x = lex.ParseRawNumber();
-      RETURN_IF_ERROR(x.status());
+      PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(x);
       n.loc = x->loc;
       if (absl::SimpleAtoi(x->value.AsView(), &n.value)) {
         break;
       }
 
-      RETURN_IF_ERROR(ParseFloatStringAsInt<T>(*x, &n.value, lo, hi));
+      PB_JSON_INTERNAL_RETURN_IF_ERROR(
+          ParseFloatStringAsInt<T>(*x, &n.value, lo, hi));
       break;
     }
     case JsonLexer::kStr: {
       absl::StatusOr<LocationWith<MaybeOwnedString>> str = lex.ParseUtf8();
-      RETURN_IF_ERROR(str.status());
+      PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(str);
 
       n.loc = str->loc;
 
@@ -225,7 +229,8 @@ absl::StatusOr<LocationWith<T>> ParseIntInner(JsonLexer& lex, double lo,
         break;
       }
 
-      RETURN_IF_ERROR(ParseFloatStringAsInt<T>(*str, &n.value, lo, hi));
+      PB_JSON_INTERNAL_RETURN_IF_ERROR(
+          ParseFloatStringAsInt<T>(*str, &n.value, lo, hi));
       break;
     }
     default:
@@ -235,11 +240,12 @@ absl::StatusOr<LocationWith<T>> ParseIntInner(JsonLexer& lex, double lo,
   return n;
 }
 
-template <typename Traits>
-absl::StatusOr<int64_t> ParseInt(JsonLexer& lex, Field<Traits> field) {
+template <typename Traits, typename Set>
+PROTOBUF_NOINLINE absl::Status ParseInt(JsonLexer& lex, Field<Traits> field,
+                                        GoodParam<Set> set) {
   absl::StatusOr<LocationWith<int64_t>> n =
       ParseIntInner<int64_t>(lex, -9007199254740992.0, 9007199254740992.0);
-  RETURN_IF_ERROR(n.status());
+  PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(n);
 
   if (Traits::Is32Bit(field)) {
     if (std::numeric_limits<int32_t>::min() > n->value ||
@@ -248,14 +254,16 @@ absl::StatusOr<int64_t> ParseInt(JsonLexer& lex, Field<Traits> field) {
     }
   }
 
-  return n->value;
+  set(field, n->value);
+  return absl::OkStatus();
 }
 
-template <typename Traits>
-absl::StatusOr<uint64_t> ParseUInt(JsonLexer& lex, Field<Traits> field) {
+template <typename Traits, typename Set>
+PROTOBUF_NOINLINE absl::Status ParseUInt(JsonLexer& lex, Field<Traits> field,
+                                         GoodParam<Set> set) {
   absl::StatusOr<LocationWith<uint64_t>> n =
       ParseIntInner<uint64_t>(lex, 0, 18014398509481984.0);
-  RETURN_IF_ERROR(n.status());
+  PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(n);
 
   if (Traits::Is32Bit(field)) {
     if (n->value > std::numeric_limits<uint32_t>::max()) {
@@ -263,25 +271,26 @@ absl::StatusOr<uint64_t> ParseUInt(JsonLexer& lex, Field<Traits> field) {
     }
   }
 
-  return n->value;
+  set(field, n->value);
+  return absl::OkStatus();
 }
 
-template <typename Traits>
-absl::StatusOr<double> ParseFp(JsonLexer& lex, Field<Traits> field) {
-  absl::StatusOr<JsonLexer::Kind> kind = lex.PeekKind();
-  RETURN_IF_ERROR(kind.status());
+template <typename Traits, typename Set>
+PROTOBUF_NOINLINE absl::Status ParseFp(JsonLexer& lex, Field<Traits> field,
+                                       GoodParam<Set> set) {
+  PB_JSON_INTERNAL_DEFINE_OR_RETURN(kind, lex.PeekKind());
 
   double n;
-  switch (*kind) {
+  switch (kind) {
     case JsonLexer::kNum: {
       absl::StatusOr<LocationWith<double>> d = lex.ParseNumber();
-      RETURN_IF_ERROR(d.status());
+      PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(d);
       n = d->value;
       break;
     }
     case JsonLexer::kStr: {
       absl::StatusOr<LocationWith<MaybeOwnedString>> str = lex.ParseUtf8();
-      RETURN_IF_ERROR(str.status());
+      PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(str);
 
       if (str->value == "NaN") {
         n = NAN;
@@ -309,14 +318,56 @@ absl::StatusOr<double> ParseFp(JsonLexer& lex, Field<Traits> field) {
     }
   }
 
-  return n;
+  set(field, n);
+  return absl::OkStatus();
 }
 
-template <typename Traits>
-absl::StatusOr<std::string> ParseStrOrBytes(JsonLexer& lex,
-                                            Field<Traits> field) {
+template <typename Traits, typename Set>
+PROTOBUF_NOINLINE absl::Status ParseBool(JsonLexer& lex, Field<Traits> field,
+                                         GoodParam<Set> set) {
+  PB_JSON_INTERNAL_DEFINE_OR_RETURN(kind, lex.PeekKind());
+
+  switch (kind) {
+    case JsonLexer::kTrue:
+      PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.Expect("true"));
+      set(field, true);
+      break;
+    case JsonLexer::kFalse:
+      PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.Expect("false"));
+      set(field, false);
+      break;
+    case JsonLexer::kStr: {
+      if (!lex.options().allow_legacy_nonconformant_behavior) {
+        goto bad;
+      }
+
+      auto x = lex.ParseUtf8();
+      PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(x);
+
+      bool flag;
+      if (!absl::SimpleAtob(x->value, &flag)) {
+        // Is this error a lie? Do we accept things other than "true" and
+        // "false" because SimpleAtob does? Absolutely!
+        return x->loc.Invalid("expected 'true' or 'false'");
+      }
+      set(field, flag);
+
+      break;
+    }
+    bad:
+    default:
+      return lex.Invalid("expected 'true' or 'false'");
+  }
+
+  return absl::OkStatus();
+}
+
+template <typename Traits, typename Set>
+PROTOBUF_NOINLINE absl::Status ParseStrOrBytes(JsonLexer& lex,
+                                               Field<Traits> field,
+                                               GoodParam<Set> set) {
   absl::StatusOr<LocationWith<MaybeOwnedString>> str = lex.ParseUtf8();
-  RETURN_IF_ERROR(str.status());
+  PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(str);
 
   if (Traits::FieldType(field) == FieldDescriptor::TYPE_BYTES) {
     std::string& b64 = str->value.ToString();
@@ -328,24 +379,25 @@ absl::StatusOr<std::string> ParseStrOrBytes(JsonLexer& lex,
     b64.resize(decoded->size());
   }
 
-  return std::move(str->value.ToString());
+  set(field, str->value.AsView());
+  return absl::OkStatus();
 }
 
 template <typename Traits>
-absl::StatusOr<absl::optional<int32_t>> ParseEnumFromStr(
+absl::StatusOr<std::optional<int32_t>> ParseEnumFromStr(
     const json_internal::ParseOptions& options, MaybeOwnedString& str,
     Field<Traits> field) {
   absl::StatusOr<int32_t> value = Traits::EnumNumberByName(
       field, str.AsView(), options.case_insensitive_enum_parsing);
   if (value.ok()) {
-    return absl::optional<int32_t>(*value);
+    return std::optional<int32_t>(*value);
   }
 
   int32_t i;
   if (absl::SimpleAtoi(str.AsView(), &i)) {
-    return absl::optional<int32_t>(i);
+    return std::optional<int32_t>(i);
   } else if (options.ignore_unknown_fields) {
-    return {absl::nullopt};
+    return {std::nullopt};
   }
 
   return value.status();
@@ -353,33 +405,34 @@ absl::StatusOr<absl::optional<int32_t>> ParseEnumFromStr(
 
 // Parses an enum; can return nullopt if a quoted enumerator that we don't
 // know about is received and `ignore_unknown_fields` is set.
-template <typename Traits>
-absl::StatusOr<absl::optional<int32_t>> ParseEnum(JsonLexer& lex,
-                                                  Field<Traits> field) {
-  absl::StatusOr<JsonLexer::Kind> kind = lex.PeekKind();
-  RETURN_IF_ERROR(kind.status());
+template <typename Traits, typename Set>
+PROTOBUF_NOINLINE absl::Status ParseEnum(JsonLexer& lex, Field<Traits> field,
+                                         GoodParam<Set> set) {
+  PB_JSON_INTERNAL_DEFINE_OR_RETURN(kind, lex.PeekKind());
 
   int32_t n = 0;
-  switch (*kind) {
+  switch (kind) {
     case JsonLexer::kStr: {
       absl::StatusOr<LocationWith<MaybeOwnedString>> str = lex.ParseUtf8();
-      RETURN_IF_ERROR(str.status());
+      PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(str);
 
       auto e = ParseEnumFromStr<Traits>(lex.options(), str->value, field);
-      RETURN_IF_ERROR(e.status());
+      PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(e);
       if (!e->has_value()) {
-        return {absl::nullopt};
+        set(field, std::nullopt);
+        return absl::OkStatus();
       }
       n = **e;
       break;
     }
     case JsonLexer::kNum:
-      return ParseInt<Traits>(lex, field);
+      return ParseInt<Traits>(lex, field, set);
     default:
       return lex.Invalid("expected number or string");
   }
 
-  return n;
+  set(field, n);
+  return absl::OkStatus();
 }
 
 // Mutually recursive with functions that follow.
@@ -389,6 +442,12 @@ absl::Status ParseMessage(JsonLexer& lex, const Desc<Traits>& desc,
 template <typename Traits>
 absl::Status ParseField(JsonLexer& lex, const Desc<Traits>& desc,
                         absl::string_view name, Msg<Traits>& msg);
+
+PROTOBUF_NOINLINE absl::Status UnsupportedFieldType(
+    JsonLexer& lex, FieldDescriptor::Type type,
+    JsonLexer::SourceLocation sl = JsonLexer::SourceLocation::current()) {
+  return lex.Invalid(absl::StrCat("unsupported field type: ", type), sl);
+}
 
 template <typename Traits>
 PROTOBUF_NOINLINE absl::Status ParseSingular(JsonLexer& lex,
@@ -406,7 +465,7 @@ PROTOBUF_NOINLINE absl::Status ParseSingular(JsonLexer& lex,
           [&](const Desc<Traits>& type, Msg<Traits>& msg) -> absl::Status {
             auto field = Traits::FieldByNumber(type, 1);
             ABSL_DCHECK(field.has_value());
-            RETURN_IF_ERROR(lex.Expect("null"));
+            PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.Expect("null"));
             Traits::SetEnum(Traits::MustHaveField(type, 1), msg, 0);
             return absl::OkStatus();
           });
@@ -415,115 +474,64 @@ PROTOBUF_NOINLINE absl::Status ParseSingular(JsonLexer& lex,
   }
 
   switch (field_type) {
-    case FieldDescriptor::TYPE_FLOAT: {
-      auto x = ParseFp<Traits>(lex, field);
-      RETURN_IF_ERROR(x.status());
-      Traits::SetFloat(field, msg, *x);
-      break;
-    }
-    case FieldDescriptor::TYPE_DOUBLE: {
-      auto x = ParseFp<Traits>(lex, field);
-      RETURN_IF_ERROR(x.status());
-      Traits::SetDouble(field, msg, *x);
-      break;
-    }
+    case FieldDescriptor::TYPE_FLOAT:
+      return ParseFp<Traits>(lex, field, [&msg](auto f, double v) {
+        Traits::SetFloat(f, msg, static_cast<float>(v));
+      });
+    case FieldDescriptor::TYPE_DOUBLE:
+      return ParseFp<Traits>(lex, field, [&msg](auto f, double v) {
+        Traits::SetDouble(f, msg, v);
+      });
 
     case FieldDescriptor::TYPE_SFIXED64:
     case FieldDescriptor::TYPE_SINT64:
-    case FieldDescriptor::TYPE_INT64: {
-      auto x = ParseInt<Traits>(lex, field);
-      RETURN_IF_ERROR(x.status());
-      Traits::SetInt64(field, msg, *x);
-      break;
-    }
+    case FieldDescriptor::TYPE_INT64:
+      return ParseInt<Traits>(lex, field, [&msg](auto f, int64_t v) {
+        Traits::SetInt64(f, msg, v);
+      });
     case FieldDescriptor::TYPE_FIXED64:
-    case FieldDescriptor::TYPE_UINT64: {
-      auto x = ParseUInt<Traits>(lex, field);
-      RETURN_IF_ERROR(x.status());
-      Traits::SetUInt64(field, msg, *x);
-      break;
-    }
+    case FieldDescriptor::TYPE_UINT64:
+      return ParseUInt<Traits>(lex, field, [&msg](auto f, uint64_t v) {
+        Traits::SetUInt64(f, msg, v);
+      });
 
     case FieldDescriptor::TYPE_SFIXED32:
     case FieldDescriptor::TYPE_SINT32:
-    case FieldDescriptor::TYPE_INT32: {
-      auto x = ParseInt<Traits>(lex, field);
-      RETURN_IF_ERROR(x.status());
-      Traits::SetInt32(field, msg, static_cast<int32_t>(*x));
-      break;
-    }
+    case FieldDescriptor::TYPE_INT32:
+      return ParseInt<Traits>(lex, field, [&msg](auto f, int64_t v) {
+        Traits::SetInt32(f, msg, static_cast<int32_t>(v));
+      });
     case FieldDescriptor::TYPE_FIXED32:
-    case FieldDescriptor::TYPE_UINT32: {
-      auto x = ParseUInt<Traits>(lex, field);
-      RETURN_IF_ERROR(x.status());
-      Traits::SetUInt32(field, msg, static_cast<uint32_t>(*x));
-      break;
-    }
-    case FieldDescriptor::TYPE_BOOL: {
-      absl::StatusOr<JsonLexer::Kind> kind = lex.PeekKind();
-      RETURN_IF_ERROR(kind.status());
-
-      switch (*kind) {
-        case JsonLexer::kTrue:
-          RETURN_IF_ERROR(lex.Expect("true"));
-          Traits::SetBool(field, msg, true);
-          break;
-        case JsonLexer::kFalse:
-          RETURN_IF_ERROR(lex.Expect("false"));
-          Traits::SetBool(field, msg, false);
-          break;
-        case JsonLexer::kStr: {
-          if (!lex.options().allow_legacy_nonconformant_behavior) {
-            goto bad;
-          }
-
-          auto x = lex.ParseUtf8();
-          RETURN_IF_ERROR(x.status());
-
-          bool flag;
-          if (!absl::SimpleAtob(x->value, &flag)) {
-            // Is this error a lie? Do we accept things otyher than "true" and
-            // "false" because SimpleAtob does? Absolutely!
-            return x->loc.Invalid("expected 'true' or 'false'");
-          }
-          Traits::SetBool(field, msg, flag);
-
-          break;
-        }
-        bad:
-        default:
-          return lex.Invalid("expected 'true' or 'false'");
-      }
-      break;
-    }
+    case FieldDescriptor::TYPE_UINT32:
+      return ParseUInt<Traits>(lex, field, [&msg](auto f, uint64_t v) {
+        Traits::SetUInt32(f, msg, static_cast<uint32_t>(v));
+      });
+    case FieldDescriptor::TYPE_BOOL:
+      return ParseBool<Traits>(
+          lex, field, [&msg](auto f, bool v) { Traits::SetBool(f, msg, v); });
     case FieldDescriptor::TYPE_STRING:
-    case FieldDescriptor::TYPE_BYTES: {
-      auto x = ParseStrOrBytes<Traits>(lex, field);
-      RETURN_IF_ERROR(x.status());
-      Traits::SetString(field, msg, *x);
-      break;
-    }
-    case FieldDescriptor::TYPE_ENUM: {
-      absl::StatusOr<absl::optional<int32_t>> x = ParseEnum<Traits>(lex, field);
-      RETURN_IF_ERROR(x.status());
-
-      if (x->has_value() || Traits::IsImplicitPresence(field)) {
-        Traits::SetEnum(field, msg, x->value_or(0));
-      }
-      break;
-    }
+    case FieldDescriptor::TYPE_BYTES:
+      return ParseStrOrBytes<Traits>(lex, field,
+                                     [&msg](auto f, absl::string_view v) {
+                                       Traits::SetString(f, msg, v);
+                                     });
+    case FieldDescriptor::TYPE_ENUM:
+      return ParseEnum<Traits>(
+          lex, field, [&msg](auto f, std::optional<int32_t> v) {
+            if (v.has_value() || Traits::IsImplicitPresence(f)) {
+              Traits::SetEnum(f, msg, v.value_or(0));
+            }
+          });
     case FieldDescriptor::TYPE_MESSAGE:
-    case FieldDescriptor::TYPE_GROUP: {
+    case FieldDescriptor::TYPE_GROUP:
       return Traits::NewMsg(
           field, msg,
           [&](const Desc<Traits>& type, Msg<Traits>& msg) -> absl::Status {
             return ParseMessage<Traits>(lex, type, msg,
                                         /*any_reparse=*/false);
           });
-    }
     default:
-      return lex.Invalid(
-          absl::StrCat("unsupported field type: ", Traits::FieldType(field)));
+      return UnsupportedFieldType(lex, Traits::FieldType(field));
   }
 
   return absl::OkStatus();
@@ -579,70 +587,73 @@ absl::Status EmitNull(JsonLexer& lex, Field<Traits> field, Msg<Traits>& msg) {
   return absl::OkStatus();
 }
 
-// Parses map key from already consumed string 'key' into the key field of the
+// Parses map key via key consumer 'consume_key' into the key field of the
 // map entry message 'entry' of type 'type'.
-template <typename Traits>
-absl::Status ParseMapKey(const Desc<Traits>& type, Msg<Traits>& entry,
-                         LocationWith<MaybeOwnedString>& key) {
-  auto key_field = Traits::KeyField(type);
-  switch (Traits::FieldType(key_field)) {
-    case FieldDescriptor::TYPE_INT64:
-    case FieldDescriptor::TYPE_SINT64:
-    case FieldDescriptor::TYPE_SFIXED64: {
-      int64_t n;
-      if (!absl::SimpleAtoi(key.value.AsView(), &n)) {
-        return key.loc.Invalid("non-number characters in quoted number");
+template <typename Traits, typename ConsumeKey>
+PROTOBUF_NOINLINE absl::Status ParseMapKey(const Desc<Traits>& type,
+                                           Msg<Traits>& entry,
+                                           GoodParam<ConsumeKey> consume_key) {
+  return consume_key([&](LocationWith<MaybeOwnedString>& key) -> absl::Status {
+    auto key_field = Traits::KeyField(type);
+    switch (Traits::FieldType(key_field)) {
+      case FieldDescriptor::TYPE_INT64:
+      case FieldDescriptor::TYPE_SINT64:
+      case FieldDescriptor::TYPE_SFIXED64: {
+        int64_t n;
+        if (!absl::SimpleAtoi(key.value.AsView(), &n)) {
+          return key.loc.Invalid("non-number characters in quoted number");
+        }
+        Traits::SetInt64(key_field, entry, n);
+        break;
       }
-      Traits::SetInt64(key_field, entry, n);
-      break;
-    }
-    case FieldDescriptor::TYPE_UINT64:
-    case FieldDescriptor::TYPE_FIXED64: {
-      uint64_t n;
-      if (!absl::SimpleAtoi(key.value.AsView(), &n)) {
-        return key.loc.Invalid("non-number characters in quoted number");
+      case FieldDescriptor::TYPE_UINT64:
+      case FieldDescriptor::TYPE_FIXED64: {
+        uint64_t n;
+        if (!absl::SimpleAtoi(key.value.AsView(), &n)) {
+          return key.loc.Invalid("non-number characters in quoted number");
+        }
+        Traits::SetUInt64(key_field, entry, n);
+        break;
       }
-      Traits::SetUInt64(key_field, entry, n);
-      break;
-    }
-    case FieldDescriptor::TYPE_INT32:
-    case FieldDescriptor::TYPE_SINT32:
-    case FieldDescriptor::TYPE_SFIXED32: {
-      int32_t n;
-      if (!absl::SimpleAtoi(key.value.AsView(), &n)) {
-        return key.loc.Invalid("non-number characters in quoted number");
+      case FieldDescriptor::TYPE_INT32:
+      case FieldDescriptor::TYPE_SINT32:
+      case FieldDescriptor::TYPE_SFIXED32: {
+        int32_t n;
+        if (!absl::SimpleAtoi(key.value.AsView(), &n)) {
+          return key.loc.Invalid("non-number characters in quoted number");
+        }
+        Traits::SetInt32(key_field, entry, n);
+        break;
       }
-      Traits::SetInt32(key_field, entry, n);
-      break;
-    }
-    case FieldDescriptor::TYPE_UINT32:
-    case FieldDescriptor::TYPE_FIXED32: {
-      uint32_t n;
-      if (!absl::SimpleAtoi(key.value.AsView(), &n)) {
-        return key.loc.Invalid("non-number characters in quoted number");
+      case FieldDescriptor::TYPE_UINT32:
+      case FieldDescriptor::TYPE_FIXED32: {
+        uint32_t n;
+        if (!absl::SimpleAtoi(key.value.AsView(), &n)) {
+          return key.loc.Invalid("non-number characters in quoted number");
+        }
+        Traits::SetUInt32(key_field, entry, n);
+        break;
       }
-      Traits::SetUInt32(key_field, entry, n);
-      break;
-    }
-    case FieldDescriptor::TYPE_BOOL: {
-      if (key.value == "true") {
-        Traits::SetBool(key_field, entry, true);
-      } else if (key.value == "false") {
-        Traits::SetBool(key_field, entry, false);
-      } else {
-        return key.loc.Invalid(absl::StrFormat("expected bool string, got '%s'",
-                                               key.value.AsView()));
+      case FieldDescriptor::TYPE_BOOL: {
+        if (key.value == "true") {
+          Traits::SetBool(key_field, entry, true);
+        } else if (key.value == "false") {
+          Traits::SetBool(key_field, entry, false);
+        } else {
+          return key.loc.Invalid(absl::StrFormat(
+              "expected bool string, got '%s'", key.value.AsView()));
+        }
+        break;
       }
-      break;
+      case FieldDescriptor::TYPE_STRING: {
+        Traits::SetString(key_field, entry, key.value.AsView());
+        break;
+      }
+      default:
+        return key.loc.Invalid("unsupported map key type");
     }
-    case FieldDescriptor::TYPE_STRING: {
-      Traits::SetString(key_field, entry, std::move(key.value.ToString()));
-      break;
-    }
-    default:
-      return key.loc.Invalid("unsupported map key type");
-  }
-  return absl::OkStatus();
+    return absl::OkStatus();
+  });
 }
 
 template <typename Traits>
@@ -664,7 +675,7 @@ absl::Status ParseArray(JsonLexer& lex, Field<Traits> field, Msg<Traits>& msg) {
       }
 
       if (lex.options().allow_legacy_nonconformant_behavior) {
-        RETURN_IF_ERROR(lex.Expect("null"));
+        PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.Expect("null"));
         return EmitNull<Traits>(lex, field, msg);
       }
       return lex.Invalid("null cannot occur inside of repeated fields");
@@ -694,68 +705,95 @@ absl::Status ParseArray(JsonLexer& lex, Field<Traits> field, Msg<Traits>& msg) {
 }
 
 // Parses one map entry for 'map_field' of type map<*, enum> in 'parent_msg'
-// with already consumed 'key'.
+// with key consumer 'consume_key'.
 // The implementation is careful not to invoke Traits::NewMsg (which emits a new
 // message) if the enum value is unknown but we can recover from it.
 // This is tested by ParseMapWithEnumValuesProto{2,3}WithUnknownFields tests in
 // kReflective codec mode.
-template <typename Traits>
-absl::Status ParseMapOfEnumsEntry(JsonLexer& lex, Field<Traits> map_field,
-                                  Msg<Traits>& parent_msg,
-                                  LocationWith<MaybeOwnedString>& key) {
-  // Parse the enum value from string, advancing the lexer.
-  absl::optional<int32_t> enum_value;
-  RETURN_IF_ERROR(Traits::WithFieldType(
-      map_field, [&lex, &enum_value](const Desc<Traits>& map_entry_desc) {
-        ASSIGN_OR_RETURN(
-            enum_value,
-            ParseEnum<Traits>(lex, Traits::ValueField(map_entry_desc)));
-        return absl::OkStatus();
-      }));
+template <typename Traits, typename ConsumeKey>
+PROTOBUF_NOINLINE absl::Status ParseMapOfEnumsEntry(
+    JsonLexer& lex, Field<Traits> map_field, Msg<Traits>& parent_msg,
+    GoodParam<ConsumeKey> consume_key) {
+  // Parse the key eagerly before ParseEnum.
+  return consume_key([&](LocationWith<MaybeOwnedString>& key) -> absl::Status {
+    // Parse the enum value from string, advancing the lexer.
+    std::optional<int32_t> enum_value;
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(Traits::WithFieldType(
+        map_field, [&lex, &enum_value](const Desc<Traits>& map_entry_desc) {
+          return ParseEnum<Traits>(
+              lex, Traits::ValueField(map_entry_desc),
+              [&enum_value](auto, auto e) { enum_value = e; });
+        }));
 
-  if (enum_value.has_value()) {
-    return Traits::NewMsg(
-        map_field, parent_msg,
-        [&](const Desc<Traits>& type, Msg<Traits>& entry) -> absl::Status {
-          RETURN_IF_ERROR(ParseMapKey<Traits>(type, entry, key));
-          Traits::SetEnum(Traits::ValueField(type), entry, *enum_value);
-          return absl::OkStatus();
-        });
-  } else {
-    // If we don't have enum value here, it means that it was OK to ignore it
-    // due to ignore_unknown_fields flag, otherwise ParseEnum call would fail
-    // above with "unknown enum value: " invalid argument error.
-    ABSL_DCHECK(lex.options().ignore_unknown_fields);
-    return absl::OkStatus();
-  }
+    if (enum_value.has_value()) {
+      return Traits::NewMsg(
+          map_field, parent_msg,
+          [&key, value = *enum_value](const Desc<Traits>& type,
+                                      Msg<Traits>& entry) -> absl::Status {
+            PB_JSON_INTERNAL_RETURN_IF_ERROR(ParseMapKey<Traits>(
+                type, entry, [&](auto cb) { return cb(key); }));
+            Traits::SetEnum(Traits::ValueField(type), entry, value);
+            return absl::OkStatus();
+          });
+    } else {
+      // If we don't have enum value here, it means that it was OK to ignore it
+      // due to ignore_unknown_fields flag, otherwise ParseEnum call would fail
+      // above with "unknown enum value: " invalid argument error.
+      ABSL_DCHECK(lex.options().ignore_unknown_fields);
+      return absl::OkStatus();
+    }
+  });
 }
 
-// Parses one map entry for 'map_field' in 'parent_msg' with already consumed
-// 'key'.
-template <typename Traits>
+// Parses one map entry for 'map_field' in 'parent_msg' with key consumer
+// 'consume_key'.
+template <typename Traits, typename ConsumeKey>
 absl::Status ParseMapEntry(JsonLexer& lex, Field<Traits> map_field,
                            Msg<Traits>& parent_msg,
-                           LocationWith<MaybeOwnedString>& key) {
-  bool is_map_of_enums = false;
-  RETURN_IF_ERROR(Traits::WithFieldType(
-      map_field, [&is_map_of_enums](const Desc<Traits>& desc) {
-        is_map_of_enums = Traits::FieldType(Traits::ValueField(desc)) ==
-                          FieldDescriptor::TYPE_ENUM;
-        return absl::OkStatus();
-      }));
-
-  // Special case for map<*, enum> due to handling of unknown enum values.
-  // See comments above ParseMapOfEnumsEntry for details.
-  if (is_map_of_enums) {
-    return ParseMapOfEnumsEntry<Traits>(lex, map_field, parent_msg, key);
-  }
-
+                           GoodParam<ConsumeKey> consume_key) {
   return Traits::NewMsg(
       map_field, parent_msg,
       [&](const Desc<Traits>& type, Msg<Traits>& entry) -> absl::Status {
-        RETURN_IF_ERROR(ParseMapKey<Traits>(type, entry, key));
+        PB_JSON_INTERNAL_RETURN_IF_ERROR(
+            ParseMapKey<Traits>(type, entry, consume_key));
         return ParseSingular<Traits>(lex, Traits::ValueField(type), entry);
       });
+}
+
+// Out of line to reduce stack usage of the happy path.
+PROTOBUF_NOINLINE absl::Status MakeDuplicateKeyError(
+    const LocationWith<MaybeOwnedString>& key) {
+  return key.loc.Invalid(absl::StrFormat(
+      "got unexpectedly-repeated repeated map key: '%s'", key.value.AsView()));
+}
+
+template <typename Traits, bool is_map_of_enums>
+absl::Status ParseMapImpl(JsonLexer& lex, Field<Traits> field,
+                          Msg<Traits>& msg) {
+  absl::flat_hash_set<std::string> keys_seen;
+  return lex.VisitObject([&](auto consume_key) -> absl::Status {
+    const auto consume_unique_key = [&keys_seen,
+                                     consume_key](auto cb) -> absl::Status {
+      return consume_key(
+          [&](LocationWith<MaybeOwnedString>& key) -> absl::Status {
+            auto insert_result = keys_seen.emplace(key.value.AsView());
+            if (ABSL_PREDICT_FALSE(!insert_result.second)) {
+              return MakeDuplicateKeyError(key);
+            }
+            return cb(key);
+          });
+    };
+
+    lex.path().NextRepeated();
+
+    if constexpr (is_map_of_enums) {
+      // Special case for map<*, enum> due to handling of unknown enum
+      // values. See comments above ParseMapOfEnumsEntry for details.
+      return ParseMapOfEnumsEntry<Traits>(lex, field, msg, consume_unique_key);
+    } else {
+      return ParseMapEntry<Traits>(lex, field, msg, consume_unique_key);
+    }
+  });
 }
 
 template <typename Traits>
@@ -764,43 +802,47 @@ absl::Status ParseMap(JsonLexer& lex, Field<Traits> field, Msg<Traits>& msg) {
     return lex.Expect("null");
   }
 
-  absl::flat_hash_set<std::string> keys_seen;
-  return lex.VisitObject(
-      [&](LocationWith<MaybeOwnedString>& key) -> absl::Status {
-        lex.path().NextRepeated();
-        auto insert_result = keys_seen.emplace(key.value.AsView());
-        if (!insert_result.second) {
-          return key.loc.Invalid(absl::StrFormat(
-              "got unexpectedly-repeated repeated map key: '%s'",
-              key.value.AsView()));
+  bool is_map_of_enums = false;
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(Traits::WithFieldType(
+      field, [&lex, &is_map_of_enums](const Desc<Traits>& desc) {
+        if (!Traits::IsMapEntry(desc)) {
+          return lex.Invalid("invalid map entry type");
         }
-        return ParseMapEntry<Traits>(lex, field, msg, key);
-      });
+        is_map_of_enums = Traits::FieldType(Traits::ValueField(desc)) ==
+                          FieldDescriptor::TYPE_ENUM;
+        return absl::OkStatus();
+      }));
+
+  if (ABSL_PREDICT_FALSE(is_map_of_enums)) {
+    return ParseMapImpl<Traits, true>(lex, field, msg);
+  } else {
+    return ParseMapImpl<Traits, false>(lex, field, msg);
+  }
 }
 
-absl::optional<uint32_t> TakeTimeDigitsWithSuffixAndAdvance(
+std::optional<uint32_t> TakeTimeDigitsWithSuffixAndAdvance(
     absl::string_view& data, int digits, absl::string_view end) {
   ABSL_DCHECK_LE(digits, 9);
 
   uint32_t val = 0;
   for (int i = 0; i < digits; ++i) {
-    if (data.empty()) return absl::nullopt;
+    if (data.empty()) return std::nullopt;
     uint32_t digit = data[0] - '0';
-    if (digit >= 10) return absl::nullopt;
+    if (digit >= 10) return std::nullopt;
 
     val *= 10;
     val += digit;
     data = data.substr(1);
   }
   if (!absl::StartsWith(data, end)) {
-    return absl::nullopt;
+    return std::nullopt;
   }
 
   data = data.substr(end.size());
   return val;
 }
 
-absl::optional<int32_t> TakeNanosAndAdvance(absl::string_view& data) {
+std::optional<int32_t> TakeNanosAndAdvance(absl::string_view& data) {
   int32_t frac_secs = 0;
   size_t frac_digits = 0;
   if (absl::StartsWith(data, ".")) {
@@ -813,7 +855,7 @@ absl::optional<int32_t> TakeNanosAndAdvance(absl::string_view& data) {
     auto digits = data.substr(1, frac_digits);
     if (frac_digits == 0 || frac_digits > 9 ||
         !absl::SimpleAtoi(digits, &frac_secs)) {
-      return absl::nullopt;
+      return std::nullopt;
     }
     data = data.substr(frac_digits + 1);
   }
@@ -832,7 +874,7 @@ PROTOBUF_NOINLINE absl::Status ParseTimestamp(JsonLexer& lex,
   }
 
   absl::StatusOr<LocationWith<MaybeOwnedString>> str = lex.ParseUtf8();
-  RETURN_IF_ERROR(str.status());
+  PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(str);
 
   absl::string_view data = str->value.AsView();
   if (data.size() < 20) {
@@ -958,7 +1000,7 @@ PROTOBUF_NOINLINE absl::Status ParseDuration(JsonLexer& lex,
   constexpr int64_t kMaxSeconds = int64_t{3652500} * 86400;
 
   absl::StatusOr<LocationWith<MaybeOwnedString>> str = lex.ParseUtf8();
-  RETURN_IF_ERROR(str.status());
+  PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(str);
 
   size_t int_part_end = 0;
   for (char c : str->value.AsView()) {
@@ -1007,7 +1049,7 @@ PROTOBUF_NOINLINE absl::Status ParseFieldMask(JsonLexer& lex,
                                               const Desc<Traits>& desc,
                                               Msg<Traits>& msg) {
   absl::StatusOr<LocationWith<MaybeOwnedString>> str = lex.ParseUtf8();
-  RETURN_IF_ERROR(str.status());
+  PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(str);
   auto paths = str->value.AsView();
 
   // The special case of the empty string is not handled correctly below,
@@ -1047,26 +1089,29 @@ PROTOBUF_NOINLINE absl::Status ParseAny(JsonLexer& lex,
                                         Msg<Traits>& msg) {
   // Buffer an entire object. Because @type can occur anywhere, we're forced
   // to do this.
-  RETURN_IF_ERROR(lex.SkipToToken());
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.SkipToToken());
   auto mark = lex.BeginMark();
 
   // Search for @type, buffering the entire object along the way so we can
   // reparse it.
-  absl::optional<MaybeOwnedString> type_url;
-  RETURN_IF_ERROR(lex.VisitObject(
-      [&](const LocationWith<MaybeOwnedString>& key) -> absl::Status {
-        if (key.value == "@type") {
-          if (type_url.has_value()) {
-            return key.loc.Invalid("repeated @type in Any");
-          }
+  std::optional<MaybeOwnedString> type_url;
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(
+      lex.VisitObject([&](auto consume_key) -> absl::Status {
+        return consume_key(
+            [&](LocationWith<MaybeOwnedString>& key) -> absl::Status {
+              if (key.value == "@type") {
+                if (type_url.has_value()) {
+                  return key.loc.Invalid("repeated @type in Any");
+                }
 
-          absl::StatusOr<LocationWith<MaybeOwnedString>> maybe_url =
-              lex.ParseUtf8();
-          RETURN_IF_ERROR(maybe_url.status());
-          type_url = std::move(maybe_url)->value;
-          return absl::OkStatus();
-        }
-        return lex.SkipValue();
+                absl::StatusOr<LocationWith<MaybeOwnedString>> maybe_url =
+                    lex.ParseUtf8();
+                PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(maybe_url);
+                type_url = std::move(maybe_url)->value;
+                return absl::OkStatus();
+              }
+              return lex.SkipValue();
+            });
       }));
 
   // Build a new lexer over the skipped object.
@@ -1087,18 +1132,21 @@ PROTOBUF_NOINLINE absl::Status ParseAny(JsonLexer& lex,
     return Traits::NewDynamic(
         Traits::MustHaveField(desc, 2), type_url->ToString(), msg,
         [&](const Desc<Traits>& desc, Msg<Traits>& msg) {
-          auto pop = any_lex.path().Push("<any>", FieldDescriptor::TYPE_MESSAGE,
-                                         Traits::TypeName(desc));
+          auto pop = any_lex.path().Push([&desc](auto f) {
+            f("<any>", FieldDescriptor::TYPE_MESSAGE, Traits::TypeName(desc));
+          });
           return ParseMessage<Traits>(any_lex, desc, msg,
                                       /*any_reparse=*/true);
         });
   } else {
     // Empty {} is accepted in legacy mode.
     ABSL_DCHECK(lex.options().allow_legacy_nonconformant_behavior);
-    RETURN_IF_ERROR(any_lex.VisitObject([&](auto&) {
-      return mark.loc.Invalid(
-          "in legacy mode, missing @type in Any is only allowed for an empty "
-          "object");
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(any_lex.VisitObject([&](auto consume_key) {
+      return consume_key([&](auto&) {
+        return mark.loc.Invalid(
+            "in legacy mode, missing @type in Any is only allowed for an "
+            "empty object");
+      });
     }));
     return absl::OkStatus();
   }
@@ -1115,96 +1163,113 @@ PROTOBUF_NOINLINE absl::Status ParseListValue(JsonLexer& lex,
                                               Msg<Traits>& msg);
 
 template <typename Traits>
+PROTOBUF_NOINLINE absl::Status ParseValueNull(JsonLexer& lex,
+                                              const Desc<Traits>& desc,
+                                              Msg<Traits>& msg) {
+  auto field = Traits::MustHaveField(desc, 1);
+  auto pop = lex.path().Push([field](auto f) {
+    f(Traits::FieldName(field), Traits::FieldType(field),
+      Traits::FieldTypeName(field));
+  });
+
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.Expect("null"));
+  Traits::SetEnum(field, msg, 0);
+  return absl::OkStatus();
+}
+
+template <typename Traits>
+PROTOBUF_NOINLINE absl::Status ParseValueNumber(JsonLexer& lex,
+                                                const Desc<Traits>& desc,
+                                                Msg<Traits>& msg) {
+  auto field = Traits::MustHaveField(desc, 2);
+  auto pop = lex.path().Push([field](auto f) {
+    f(Traits::FieldName(field), Traits::FieldType(field),
+      Traits::FieldTypeName(field));
+  });
+
+  auto number = lex.ParseNumber();
+  PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(number);
+  Traits::SetDouble(field, msg, number->value);
+  return absl::OkStatus();
+}
+
+template <typename Traits>
+PROTOBUF_NOINLINE absl::Status ParseValueString(JsonLexer& lex,
+                                                const Desc<Traits>& desc,
+                                                Msg<Traits>& msg) {
+  auto field = Traits::MustHaveField(desc, 3);
+  auto pop = lex.path().Push([field](auto f) {
+    f(Traits::FieldName(field), Traits::FieldType(field),
+      Traits::FieldTypeName(field));
+  });
+
+  auto str = lex.ParseUtf8();
+  PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(str);
+  Traits::SetString(field, msg, str->value.AsView());
+  return absl::OkStatus();
+}
+
+template <typename Traits>
+PROTOBUF_NOINLINE absl::Status ParseValueBool(JsonLexer& lex,
+                                              const Desc<Traits>& desc,
+                                              Msg<Traits>& msg, bool value) {
+  auto field = Traits::MustHaveField(desc, 4);
+  auto pop = lex.path().Push([field](auto f) {
+    f(Traits::FieldName(field), Traits::FieldType(field),
+      Traits::FieldTypeName(field));
+  });
+
+  // "Quoted" bools, including non-standard Abseil Atob bools, are not
+  // supported, because all strings are treated as genuine JSON strings.
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.Expect(value ? "true" : "false"));
+  Traits::SetBool(field, msg, value);
+  return absl::OkStatus();
+}
+
+template <typename Traits>
 PROTOBUF_NOINLINE absl::Status ParseValue(JsonLexer& lex,
                                           const Desc<Traits>& desc,
                                           Msg<Traits>& msg) {
-  auto kind = lex.PeekKind();
-  RETURN_IF_ERROR(kind.status());
+  PB_JSON_INTERNAL_DEFINE_OR_RETURN(kind, lex.PeekKind());
   // NOTE: The field numbers 1 through 6 are the numbers of the oneof fields
   // in google.protobuf.Value. Conformance tests verify the correctness of
   // these numbers.
-  switch (*kind) {
-    case JsonLexer::kNull: {
-      auto field = Traits::MustHaveField(desc, 1);
-      auto pop =
-          lex.path().Push(Traits::FieldName(field), Traits::FieldType(field),
-                          Traits::FieldTypeName(field));
-
-      RETURN_IF_ERROR(lex.Expect("null"));
-      Traits::SetEnum(field, msg, 0);
-      break;
-    }
-    case JsonLexer::kNum: {
-      auto field = Traits::MustHaveField(desc, 2);
-      auto pop =
-          lex.path().Push(Traits::FieldName(field), Traits::FieldType(field),
-                          Traits::FieldTypeName(field));
-
-      auto number = lex.ParseNumber();
-      RETURN_IF_ERROR(number.status());
-      Traits::SetDouble(field, msg, number->value);
-      break;
-    }
-    case JsonLexer::kStr: {
-      auto field = Traits::MustHaveField(desc, 3);
-      auto pop =
-          lex.path().Push(Traits::FieldName(field), Traits::FieldType(field),
-                          Traits::FieldTypeName(field));
-
-      auto str = lex.ParseUtf8();
-      RETURN_IF_ERROR(str.status());
-      Traits::SetString(field, msg, std::move(str->value.ToString()));
-      break;
-    }
+  switch (kind) {
+    case JsonLexer::kNull:
+      return ParseValueNull<Traits>(lex, desc, msg);
+    case JsonLexer::kNum:
+      return ParseValueNumber<Traits>(lex, desc, msg);
+    case JsonLexer::kStr:
+      return ParseValueString<Traits>(lex, desc, msg);
     case JsonLexer::kFalse:
-    case JsonLexer::kTrue: {
-      auto field = Traits::MustHaveField(desc, 4);
-      auto pop =
-          lex.path().Push(Traits::FieldName(field), Traits::FieldType(field),
-                          Traits::FieldTypeName(field));
-
-      // "Quoted" bools, including non-standard Abseil Atob bools, are not
-      // supported, because all strings are treated as genuine JSON strings.
-      if (*kind == JsonLexer::kTrue) {
-        RETURN_IF_ERROR(lex.Expect("true"));
-        Traits::SetBool(field, msg, true);
-      } else {
-        RETURN_IF_ERROR(lex.Expect("false"));
-        Traits::SetBool(field, msg, false);
-      }
-      break;
-    }
-    case JsonLexer::kObj: {
-      auto field = Traits::MustHaveField(desc, 5);
-      auto pop =
-          lex.path().Push(Traits::FieldName(field), Traits::FieldType(field),
-                          Traits::FieldTypeName(field));
-
-      return Traits::NewMsg(field, msg, [&](auto& desc, auto& msg) {
-        return ParseStructValue<Traits>(lex, desc, msg);
-      });
-    }
+    case JsonLexer::kTrue:
+      return ParseValueBool<Traits>(lex, desc, msg, kind == JsonLexer::kTrue);
+    case JsonLexer::kObj:
     case JsonLexer::kArr: {
-      auto field = Traits::MustHaveField(desc, 6);
-      auto pop =
-          lex.path().Push(Traits::FieldName(field), Traits::FieldType(field),
-                          Traits::FieldTypeName(field));
+      bool is_obj = kind == JsonLexer::kObj;
+      auto field = Traits::MustHaveField(desc, is_obj ? 5 : 6);
+      auto pop = lex.path().Push([field](auto f) {
+        f(Traits::FieldName(field), Traits::FieldType(field),
+          Traits::FieldTypeName(field));
+      });
 
-      return Traits::NewMsg(field, msg, [&](auto& desc, auto& msg) {
-        return ParseListValue<Traits>(lex, desc, msg);
+      return Traits::NewMsg(field, msg, [&lex, is_obj](auto& desc, auto& msg) {
+        return is_obj ? ParseStructValue<Traits>(lex, desc, msg)
+                      : ParseListValue<Traits>(lex, desc, msg);
       });
     }
   }
-
-  return absl::OkStatus();
+  internal::Unreachable();
 }
 
 template <typename Traits>
 absl::Status ParseStructValue(JsonLexer& lex, const Desc<Traits>& desc,
                               Msg<Traits>& msg) {
   auto entry_field = Traits::MustHaveField(desc, 1);
-  auto pop = lex.path().Push("<struct>", FieldDescriptor::TYPE_MESSAGE,
-                             Traits::FieldTypeName(entry_field));
+  auto pop = lex.path().Push([entry_field](auto f) {
+    f("<struct>", FieldDescriptor::TYPE_MESSAGE,
+      Traits::FieldTypeName(entry_field));
+  });
 
   // Parsing a map does the right thing: Struct has a single map<string,
   // Value> field; keys are correctly parsed as strings, and the values
@@ -1218,8 +1283,10 @@ template <typename Traits>
 absl::Status ParseListValue(JsonLexer& lex, const Desc<Traits>& desc,
                             Msg<Traits>& msg) {
   auto entry_field = Traits::MustHaveField(desc, 1);
-  auto pop = lex.path().Push("<list>", FieldDescriptor::TYPE_MESSAGE,
-                             Traits::FieldTypeName(entry_field));
+  auto pop = lex.path().Push([entry_field](auto f) {
+    f("<list>", FieldDescriptor::TYPE_MESSAGE,
+      Traits::FieldTypeName(entry_field));
+  });
 
   // Parsing an array does the right thing: see the analogous comment in
   // ParseStructValue.
@@ -1229,7 +1296,7 @@ absl::Status ParseListValue(JsonLexer& lex, const Desc<Traits>& desc,
 template <typename Traits>
 absl::Status ParseField(JsonLexer& lex, const Desc<Traits>& desc,
                         absl::string_view name, Msg<Traits>& msg) {
-  absl::optional<Field<Traits>> field;
+  std::optional<Field<Traits>> field;
   if (absl::StartsWith(name, "[") && absl::EndsWith(name, "]")) {
     absl::string_view extn_name = name.substr(1, name.size() - 2);
     field = Traits::ExtensionByName(desc, extn_name);
@@ -1257,8 +1324,9 @@ absl::Status ParseField(JsonLexer& lex, const Desc<Traits>& desc,
     return lex.SkipValue();
   }
 
-  auto pop = lex.path().Push(name, Traits::FieldType(*field),
-                             Traits::FieldTypeName(*field));
+  auto pop = lex.path().Push([&name, field = *field](auto f) {
+    f(name, Traits::FieldType(field), Traits::FieldTypeName(field));
+  });
 
   // Any `null` values eagerly no-op, except for exactly the special cases of
   // google.protobuf.Value message and google.protobuf.NullValue enum.
@@ -1354,30 +1422,32 @@ absl::Status ParseMessage(JsonLexer& lex, const Desc<Traits>& desc,
     }
   }
 
-  return lex.VisitObject(
-      [&](LocationWith<MaybeOwnedString>& name) -> absl::Status {
-        // If this is a well-known type, we expect its contents to be inside
-        // of a JSON field named "value".
-        if (any_reparse) {
-          if (name.value == "@type") {
-            RETURN_IF_ERROR(lex.SkipValue());
-            return absl::OkStatus();
-          }
-          if (type != MessageType::kNotWellKnown) {
-            if (name.value != "value") {
-              return lex.Invalid(
-                  "fields in a well-known-typed Any must be @type or value");
+  return lex.VisitObject([&](auto consume_key) -> absl::Status {
+    return consume_key(
+        [&](LocationWith<MaybeOwnedString>& name) -> absl::Status {
+          // If this is a well-known type, we expect its contents to be inside
+          // of a JSON field named "value".
+          if (any_reparse) {
+            if (name.value == "@type") {
+              PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.SkipValue());
+              return absl::OkStatus();
             }
-            // Parse the upcoming value as the message itself. This is *not*
-            // an Any reparse because we do not expect to see @type in the
-            // upcoming value.
-            return ParseMessage<Traits>(lex, desc, msg,
-                                        /*any_reparse=*/false);
+            if (type != MessageType::kNotWellKnown) {
+              if (name.value != "value") {
+                return lex.Invalid(
+                    "fields in a well-known-typed Any must be @type or value");
+              }
+              // Parse the upcoming value as the message itself. This is *not*
+              // an Any reparse because we do not expect to see @type in the
+              // upcoming value.
+              return ParseMessage<Traits>(lex, desc, msg,
+                                          /*any_reparse=*/false);
+            }
           }
-        }
 
-        return ParseField<Traits>(lex, desc, name.value.ToString(), msg);
-      });
+          return ParseField<Traits>(lex, desc, name.value.ToString(), msg);
+        });
+  });
 }
 }  // namespace
 
@@ -1428,8 +1498,8 @@ absl::Status JsonToBinaryStream(google::protobuf::util::TypeResolver* resolver,
   // input and output streams.
   std::string copy;
   std::string out;
-  absl::optional<io::ArrayInputStream> tee_input;
-  absl::optional<io::StringOutputStream> tee_output;
+  std::optional<io::ArrayInputStream> tee_input;
+  std::optional<io::StringOutputStream> tee_output;
   if (PROTOBUF_DEBUG) {
     const void* data;
     int len;
@@ -1453,10 +1523,9 @@ absl::Status JsonToBinaryStream(google::protobuf::util::TypeResolver* resolver,
                                                     : binary_output);
 
     ResolverPool pool(resolver);
-    auto desc = pool.FindMessage(type_url);
-    RETURN_IF_ERROR(desc.status());
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(desc, pool.FindMessage(type_url));
 
-    s = ParseMessage<ParseProto3Type>(lex, **desc, msg, /*any_reparse=*/false);
+    s = ParseMessage<ParseProto3Type>(lex, *desc, msg, /*any_reparse=*/false);
     if (s.ok() && !lex.AtEof()) {
       s = absl::InvalidArgumentError(
           "extraneous characters after end of JSON object");

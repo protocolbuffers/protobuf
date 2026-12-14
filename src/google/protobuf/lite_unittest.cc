@@ -25,6 +25,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/descriptor_lite.h"
 #include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
@@ -33,6 +34,7 @@
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/only_one_enum_test.pb.h"
 #include "google/protobuf/parse_context.h"
+#include "google/protobuf/port.h"
 #include "google/protobuf/test_util_lite.h"
 #include "google/protobuf/unittest_lite.pb.h"
 #include "google/protobuf/wire_format_lite.h"
@@ -212,7 +214,7 @@ TYPED_TEST(LiteTest, AllLite2) {
 }
 
 TYPED_TEST(LiteTest, AllLite3) {
-  TypeParam data, packed_data;
+  TypeParam packed_data;
 
   {
     proto2_unittest::TestPackedTypesLite message, message2, message3;
@@ -249,8 +251,6 @@ TYPED_TEST(LiteTest, AllLite3) {
 }
 
 TYPED_TEST(LiteTest, AllLite5) {
-  TypeParam data;
-
   {
     // Test that if an optional or required message/group field appears multiple
     // times in the input, they need to be merged.
@@ -789,7 +789,7 @@ TYPED_TEST(LiteTest, AllLite34) {
 }
 
 TYPED_TEST(LiteTest, AllLite35) {
-  std::string data;
+  [[maybe_unused]] std::string data;
 
   {
     // DuplicatedKeyWireFormat
@@ -805,7 +805,7 @@ TYPED_TEST(LiteTest, AllLite35) {
 }
 
 TYPED_TEST(LiteTest, AllLite36) {
-  std::string data;
+  [[maybe_unused]] std::string data;
 
   {
     // DuplicatedValueWireFormat
@@ -837,7 +837,7 @@ TYPED_TEST(LiteTest, AllLite37) {
 }
 
 TYPED_TEST(LiteTest, AllLite38) {
-  std::string data;
+  [[maybe_unused]] std::string data;
 
   {
     // MissedValueWireFormat
@@ -1544,6 +1544,47 @@ TEST(LiteTest, DownCastMessageLiteToFullFails) {
 }
 #endif  // GTEST_HAS_DEATH_TEST
 
+TEST(LiteTest, ParseFromArrayNegativeSizeFails) {
+  unittest::TestAllTypesLite message;
+  const uint8_t buf[1] = {0};
+  const void* data = buf;
+  const void* null_data = nullptr;
+  constexpr int kIntMin = std::numeric_limits<int>::min();
+  constexpr int kIntMinPlus15 = std::numeric_limits<int>::min() + 15;
+
+  EXPECT_FALSE(message.ParseFromArray(data, -1));
+  EXPECT_FALSE(message.ParseFromArray(data, kIntMin));
+  EXPECT_FALSE(message.ParseFromArray(data, kIntMinPlus15));
+  EXPECT_FALSE(message.ParseFromArray(null_data, -1));
+  EXPECT_FALSE(message.ParseFromArray(null_data, kIntMin));
+
+  EXPECT_FALSE(message.ParsePartialFromArray(data, -1));
+  EXPECT_FALSE(message.ParsePartialFromArray(data, kIntMin));
+  EXPECT_FALSE(message.ParsePartialFromArray(data, kIntMinPlus15));
+  EXPECT_FALSE(message.ParsePartialFromArray(null_data, -1));
+
+}
+
+TEST(LiteTest, ParseFromArrayZeroSizeSucceeds) {
+  const uint8_t buf[1] = {0};
+  const void* data = buf;
+  const void* null_data = nullptr;
+
+  unittest::TestAllTypesLite message;
+  message.set_optional_int32(123);
+  EXPECT_TRUE(message.ParseFromArray(data, 0));
+  EXPECT_FALSE(message.has_optional_int32());
+
+  message.set_optional_int32(123);
+  EXPECT_TRUE(message.ParseFromArray(null_data, 0));
+  EXPECT_FALSE(message.has_optional_int32());
+
+  message.set_optional_int32(123);
+  EXPECT_TRUE(message.ParsePartialFromArray(null_data, 0));
+  EXPECT_FALSE(message.has_optional_int32());
+
+}
+
 TEST(LiteTest, FileWithOnlyAnEnumGeneratesProperValidationHooks) {
   EXPECT_TRUE(proto2_unittest::OnlyOneEnum_IsValid(0));
   EXPECT_TRUE(proto2_unittest::OnlyOneEnum_IsValid(10));
@@ -1556,6 +1597,60 @@ TEST(LiteTest, FileWithOnlyAnEnumGeneratesProperValidationHooks) {
   EXPECT_TRUE(internal::ValidateEnum(10, data));
   EXPECT_FALSE(internal::ValidateEnum(6, data));
 }
+
+// Each -1 int32 encodes as a 10-byte varint; smallest count > INT32_MAX bytes
+// (0x80000002 bytes, in [2 GiB, 4 GiB)).
+constexpr int kNegativeInt32WireSize = 10;
+constexpr int kPackedInt32TwoToFourGiBCount =
+    std::numeric_limits<int32_t>::max() / kNegativeInt32WireSize + 1;
+// Smallest count whose packed fixed64 payload exceeds INT32_MAX (0x80000000
+// bytes, in [2 GiB, 4 GiB)).
+constexpr int kPackedFixed64TwoToFourGiBCount =
+    std::numeric_limits<int32_t>::max() / static_cast<int>(sizeof(uint64_t)) +
+    1;
+
+TEST(LiteTest, PackedInt32TwoToFourGiB) {
+  if (!internal::RunLargeMemoryTests() || internal::HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  proto2_unittest::TestPackedTypesLite msg;
+  msg.mutable_packed_int32()->resize(kPackedInt32TwoToFourGiBCount, -1);
+
+  const size_t tag_size =
+      io::CodedOutputStream::VarintSize32(internal::WireFormatLite::MakeTag(
+          proto2_unittest::TestPackedTypesLite::kPackedInt32FieldNumber,
+          internal::WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+  // Unsigned 32-bit varint length prefix for [2 GiB, 4 GiB) is 5 bytes (not 10
+  // as for a sign-extended int32).
+  constexpr size_t kLengthPrefixSize = 5;
+  constexpr size_t kPayloadBytes =
+      size_t{kPackedInt32TwoToFourGiBCount} * size_t{kNegativeInt32WireSize};
+  EXPECT_EQ(msg.ByteSizeLong(), tag_size + kLengthPrefixSize + kPayloadBytes);
+}
+
+TEST(LiteTest, PackedFixed64TwoToFourGiB) {
+  if (!internal::RunLargeMemoryTests() || internal::HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  proto2_unittest::TestPackedTypesLite msg;
+  msg.mutable_packed_fixed64()->resize(kPackedFixed64TwoToFourGiBCount,
+                                       0x0102030405060708ULL);
+
+  const size_t tag_size =
+      io::CodedOutputStream::VarintSize32(internal::WireFormatLite::MakeTag(
+          proto2_unittest::TestPackedTypesLite::kPackedFixed64FieldNumber,
+          internal::WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+  // Unsigned 32-bit varint length prefix for [2 GiB, 4 GiB) is 5 bytes (not 10
+  // as for a sign-extended int32).
+  constexpr size_t kLengthPrefixSize = 5;
+  constexpr size_t kPayloadBytes =
+      size_t{kPackedFixed64TwoToFourGiBCount} * sizeof(uint64_t);
+  EXPECT_EQ(msg.ByteSizeLong(), tag_size + kLengthPrefixSize + kPayloadBytes);
+}
+
+
 
 }  // namespace
 }  // namespace protobuf

@@ -36,10 +36,12 @@
 #include "google/protobuf/arena.h"
 #include "google/protobuf/compiler/cpp/cpp_file_options_test.pb.h"
 #include "google/protobuf/descriptor.h"
+#include "google/protobuf/map_field.h"
 #include "google/protobuf/map_test_util.h"
 #include "google/protobuf/map_unittest.pb.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/test_textproto.h"
 #include "google/protobuf/test_util.h"
 #include "google/protobuf/text_format.h"
 #include "google/protobuf/unittest.pb.h"
@@ -74,9 +76,6 @@ class GeneratedMessageReflectionTestHelper {
       const std::vector<const FieldDescriptor*>& fields) {
     lhs->GetReflection()->UnsafeShallowSwapFields(lhs, rhs, fields);
   }
-  static bool IsLazyExtension(const Message& msg, const FieldDescriptor* ext) {
-    return msg.GetReflection()->IsLazyExtension(msg, ext);
-  }
   static bool IsLazyField(const Message& msg, const FieldDescriptor* field) {
     return msg.GetReflection()->IsLazyField(field);
   }
@@ -92,6 +91,14 @@ class GeneratedMessageReflectionTestHelper {
   static const T& GetRaw(const Message& msg, const FieldDescriptor* field) {
     const Reflection* reflection = msg.GetReflection();
     return reflection->GetRaw<T>(msg, field);
+  }
+  static const internal::MapFieldBase* GetMapData(
+      const Message& msg, const FieldDescriptor* field) {
+    return msg.GetReflection()->GetMapData(msg, field);
+  }
+  static internal::MapFieldBase* MutableMapData(Message* msg,
+                                                const FieldDescriptor* field) {
+    return msg->GetReflection()->MutableMapData(msg, field);
   }
 };
 
@@ -1571,6 +1578,39 @@ TEST(GeneratedMessageReflectionTest, UsageErrors) {
       "  Message type: proto2_unittest.TestAllTypes\n"
       "  Field       : proto2_unittest.ForeignMessage.c\n"
       "  Problem     : Field does not match message type.");
+  EXPECT_DEATH(
+      reflection->SetEnum(
+          &message,
+          unittest::TestRequiredEnum::descriptor()->FindFieldByName(
+              "required_enum"),
+          unittest::ForeignEnum_descriptor()->FindValueByName("FOREIGN_BAR")),
+      "Protocol Buffer reflection usage error:\n"
+      "  Method      : google::protobuf::Reflection::SetEnum\n"
+      "  Message type: proto2_unittest.TestAllTypes\n"
+      "  Field       : proto2_unittest.TestRequiredEnum.required_enum\n"
+      "  Problem     : Field does not match message type.");
+  EXPECT_DEATH(
+      reflection->SetRepeatedEnum(
+          &message, descriptor->FindFieldByName("optional_nested_enum"), 0,
+          unittest::TestAllTypes::NestedEnum_descriptor()->FindValueByName(
+              "BAR")),
+      "Protocol Buffer reflection usage error:\n"
+      "  Method      : google::protobuf::Reflection::SetRepeatedEnum\n"
+      "  Message type: proto2_unittest.TestAllTypes\n"
+      "  Field       : proto2_unittest.TestAllTypes.optional_nested_enum\n"
+      "  Problem     : Field is singular; the method requires a repeated "
+      "field.");
+  EXPECT_DEATH(
+      reflection->AddEnum(
+          &message, descriptor->FindFieldByName("optional_nested_enum"),
+          unittest::TestAllTypes::NestedEnum_descriptor()->FindValueByName(
+              "BAR")),
+      "Protocol Buffer reflection usage error:\n"
+      "  Method      : google::protobuf::Reflection::AddEnum\n"
+      "  Message type: proto2_unittest.TestAllTypes\n"
+      "  Field       : proto2_unittest.TestAllTypes.optional_nested_enum\n"
+      "  Problem     : Field is singular; the method requires a repeated "
+      "field.");
 }
 
 TEST(GeneratedMessageReflectionTest, SwapFieldsForeignFieldCheck) {

@@ -488,6 +488,9 @@ static BOOL GPBIsImmutableGlobalExtensionRegistry(GPBExtensionRegistry *registry
 
 - (GPBExtensionDescriptor *)extensionForDescriptor:(GPBDescriptor *)descriptor
                                        fieldNumber:(NSInteger)fieldNumber {
+  if (descriptor == nil) {
+    return nil;
+  }
   Class messageClass = descriptor.messageClass;
   CFMutableDictionaryRef extensionMap =
       (CFMutableDictionaryRef)CFDictionaryGetValue(mutableClassMap_, messageClass);

@@ -60,6 +60,7 @@ class JavaGeneratorTest : public CommandLineInterfaceTester {
     }
     return contents.find(substring) != std::string::npos;
   }
+
 };
 
 TEST_F(JavaGeneratorTest, Basic) {
@@ -137,6 +138,7 @@ TEST_F(JavaGeneratorTest, NestInFileClassFeatureDefaultEdition2024) {
 
   RunProtoc(
       "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "--java_opt=allow_legacy_generic_services "
       "--experimental_editions foo.proto");
 
   ExpectWarningSubstring("Generic services");
@@ -246,6 +248,7 @@ TEST_F(JavaGeneratorTest, SplitNestInFileClassServiceFeatureEdition2024) {
 
   RunProtoc(
       "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "--java_opt=allow_legacy_generic_services "
       "--experimental_editions foo.proto");
 
   ExpectWarningSubstring("Generic services");
@@ -285,6 +288,38 @@ TEST_F(JavaGeneratorTest, SplitNestInFileClassEnumFeatureEdition2024) {
       FileGenerated(PACKAGE_PREFIX "proto2_unittest/UnnestedEnum.java"));
   EXPECT_FALSE(FileGenerated(PACKAGE_PREFIX
                              "proto2_unittest/NestedInFileClassEnum.java"));
+}
+
+constexpr char kGenericServicesProto[] = R"schema(
+    syntax = "proto2";
+    package proto2_unittest;
+    option java_generic_services = true;
+    option java_multiple_files = true;
+    message Foo {}
+    service TestService {
+      rpc Method(Foo) returns (Foo);
+    })schema";
+
+TEST_F(JavaGeneratorTest, GenericServicesDefault) {
+  CreateTempFile("foo.proto", kGenericServicesProto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir foo.proto");
+
+  ExpectWarningSubstring("Generic services");
+  EXPECT_FALSE(
+      FileGenerated(PACKAGE_PREFIX "proto2_unittest/TestService.java"));
+}
+
+TEST_F(JavaGeneratorTest, GenericServicesGeneratedWithLegacyOption) {
+  CreateTempFile("foo.proto", kGenericServicesProto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "--java_opt=allow_legacy_generic_services foo.proto");
+
+  ExpectWarningSubstring("Generic services");
+  EXPECT_TRUE(FileGenerated(PACKAGE_PREFIX "proto2_unittest/TestService.java"));
 }
 
 TEST_F(JavaGeneratorTest, LargeClosedEnumDisallowedEdition2024) {
@@ -337,6 +372,119 @@ TEST_F(JavaGeneratorTest, LargeOpenEnumAllowedEdition2024) {
   ExpectNoErrors();
 }
 
+TEST_F(JavaGeneratorTest, LargeEnumUsesLazyInternalValueMapHolder) {
+  CreateTempFile("foo.proto",
+                 R"schema(
+    edition = "2024";
+    package proto2_unittest;
+    import "third_party/java/protobuf/java_features.proto";
+
+    enum Bar {
+      option features.(pb.java).large_enum = true;
+
+      AAA = 0;
+      BBB = 1;
+    }
+  )schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=lite:$tmpdir "
+      "foo.proto --experimental_editions");
+
+  ExpectNoErrors();
+  EXPECT_TRUE(FileGenerated(PACKAGE_PREFIX "proto2_unittest/Bar.java"));
+  EXPECT_TRUE(FileContainsSubstring(PACKAGE_PREFIX "proto2_unittest/Bar.java",
+                                    "return InternalValueMap.INSTANCE;"));
+  EXPECT_TRUE(
+      FileContainsSubstring(PACKAGE_PREFIX "proto2_unittest/Bar.java",
+                            "private static final class InternalValueMap"));
+  EXPECT_FALSE(FileContainsSubstring(PACKAGE_PREFIX "proto2_unittest/Bar.java",
+                                     "internalValueMap"));
+}
+
+TEST_F(JavaGeneratorTest, LargeEnumAliasesEmittedInSameShardAsCanonical) {
+  std::string schema = R"schema(
+    edition = "2024";
+    package proto2_unittest;
+    import "third_party/java/protobuf/java_features.proto";
+    enum BigAliasedEnum {
+      option allow_alias = true;
+      option features.(pb.java).large_enum = true;
+  )schema";
+  for (int i = 0; i <= 1996; ++i) {
+    absl::StrAppend(&schema, "  VAL", i, " = ", i, ";\n");
+  }
+  absl::StrAppend(
+      &schema,
+      "  VAL1_ALIAS = 1;\n  VAL998_ALIAS = 998;\n  VAL1995_ALIAS = 1995;\n}\n");
+  CreateTempFile("big_aliased.proto", schema);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "big_aliased.proto --experimental_editions");
+
+  ExpectNoErrors();
+  EXPECT_TRUE(
+      FileGenerated(PACKAGE_PREFIX "proto2_unittest/BigAliasedEnum.java"));
+  // VAL1_ALIAS, VAL998_ALIAS, and VAL1995_ALIAS must be emitted in the same
+  // shard as their canonical values using direct same-interface references
+  // rather than cross-interface references:
+  // - BigAliasedEnum0 has 999 constants (VAL0..VAL997 plus VAL1_ALIAS), because
+  //   (VAL998, VAL998_ALIAS) has group_size = 2 (999 + 2 > 1000) and is pushed
+  //   to the start of BigAliasedEnum1.
+  // - BigAliasedEnum1 has 1000 constants (VAL998..VAL1995 plus VAL998_ALIAS and
+  //   VAL1995_ALIAS), because (VAL1995, VAL1995_ALIAS) starts at size 998
+  //   (998 + 2 == 1000 <= 1000) and fits at the end of BigAliasedEnum1, while
+  //   VAL1996 starts BigAliasedEnum2.
+  EXPECT_TRUE(FileContainsSubstring(
+      PACKAGE_PREFIX "proto2_unittest/BigAliasedEnum.java",
+      "public static final BigAliasedEnum VAL1_ALIAS = VAL1;"));
+  EXPECT_TRUE(FileContainsSubstring(PACKAGE_PREFIX
+                                    "proto2_unittest/BigAliasedEnum.java",
+                                    R"(VAL996, VAL997
+    };
+  }
+}
+interface BigAliasedEnum1 {
+
+  /**
+   * <code>VAL998 = 998;</code>
+   */
+  public static final BigAliasedEnum VAL998 = new BigAliasedEnum(998, 998, "VAL998");
+  public static final int VAL998_VALUE = 998;
+  /**
+   * <code>VAL998_ALIAS = 998;</code>
+   */
+  public static final BigAliasedEnum VAL998_ALIAS = VAL998;
+  public static final int VAL998_ALIAS_VALUE = 998;)"));
+  EXPECT_TRUE(FileContainsSubstring(PACKAGE_PREFIX
+                                    "proto2_unittest/BigAliasedEnum.java",
+                                    R"(VAL1994, VAL1995
+    };
+  }
+}
+interface BigAliasedEnum2 {
+
+  /**
+   * <code>VAL1996 = 1996;</code>
+   */
+  public static final BigAliasedEnum VAL1996 = new BigAliasedEnum(1996, 1996, "VAL1996");)"));
+  EXPECT_TRUE(FileContainsSubstring(
+      PACKAGE_PREFIX "proto2_unittest/BigAliasedEnum.java",
+      "public static final BigAliasedEnum VAL1995_ALIAS = VAL1995;"));
+  EXPECT_FALSE(FileContainsSubstring(PACKAGE_PREFIX
+                                     "proto2_unittest/BigAliasedEnum.java",
+                                     "interface BigAliasedEnum3"));
+  EXPECT_FALSE(FileContainsSubstring(PACKAGE_PREFIX
+                                     "proto2_unittest/BigAliasedEnum.java",
+                                     "BigAliasedEnum0.VAL1"));
+  EXPECT_FALSE(FileContainsSubstring(PACKAGE_PREFIX
+                                     "proto2_unittest/BigAliasedEnum.java",
+                                     "BigAliasedEnum0.VAL998"));
+  EXPECT_FALSE(FileContainsSubstring(PACKAGE_PREFIX
+                                     "proto2_unittest/BigAliasedEnum.java",
+                                     "BigAliasedEnum1.VAL998"));
+}
 struct OpenEnumUnrecognizedTestCase {
   absl::string_view test_name;
   bool lite;
@@ -812,6 +960,509 @@ TEST_F(JavaGeneratorTest, OneofHasBitsBuildPartial) {
   EXPECT_TRUE(FileContainsSubstring(
       PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java",
       "parseOneofMsg(input, extensionRegistry);"));
+}
+
+TEST_F(JavaGeneratorTest, EnumValueDocCommentStripNonfunctionalCodegen) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    enum MyEnum {
+      MY_ENUM_UNSPECIFIED = 0;
+    }
+  )schema");
+
+  RunProtoc(
+      "protocol_compiler --java_out=experimental_strip_nonfunctional_codegen:"
+      "$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/MyEnum.java",
+      "public enum MyEnum\n"
+      "    implements com.google.protobuf.ProtocolMessageEnum {\n"
+      "  MY_ENUM_UNSPECIFIED(0),"));
+}
+
+TEST_F(JavaGeneratorTest, DeprecatedFieldJavadocLineNumberAndTagOrder) {
+  // Line 1: syntax, 2: package, 3: java_package, 4: java_multiple_files,
+  // 5: message Foo {, 6: int32 old_field = 1 [deprecated = true];, 7: }
+  CreateTempFile("foo.proto",
+                 "syntax = \"proto3\";\n"
+                 "package foo;\n"
+                 "option java_package = \"com.example.foo\";\n"
+                 "option java_multiple_files = true;\n"
+                 "message Foo {\n"
+                 "  int32 old_field = 1 [deprecated = true];\n"
+                 "}\n");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "  /**\n"
+      "   * <code>int32 old_field = 1 [deprecated = true];</code>\n"
+      "   *\n"
+      "   * @return The oldField.\n"
+      "   * @deprecated foo.Foo.old_field is deprecated.\n"
+      "   *     See foo.proto;l=6\n"
+      "   */"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "    /**\n"
+      "     * <code>int32 old_field = 1 [deprecated = true];</code>\n"
+      "     *\n"
+      "     * @param value The oldField to set.\n"
+      "     * @return This builder for chaining.\n"
+      "     * @deprecated foo.Foo.old_field is deprecated.\n"
+      "     *     See foo.proto;l=6\n"
+      "     */\n"
+      "    @java.lang.Deprecated public Builder setOldField(int value)"));
+}
+
+TEST_F(JavaGeneratorTest, DocCommentPrePreservesIndentation) {
+  CreateTempFile("foo.proto",
+                 "syntax = \"proto3\";\n"
+                 "package foo;\n"
+                 "option java_package = \"com.example.foo\";\n"
+                 "option java_multiple_files = true;\n"
+                 "//   Top-level line.\n"
+                 "//\n"
+                 "//     Indented line.\n"
+                 "//       Doubly indented line.\n"
+                 "//   /leading-slash-line\n"
+                 "message Foo {}\n"
+                 "//\tTab line.\n"
+                 "//  Space line.\n"
+                 "message MixedIndent {}\n"
+                 "//   \n"
+                 "message BlankComment {}\n");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/Foo.java",
+                                    "/**\n"
+                                    " * <pre>\n"
+                                    " * Top-level line.\n"
+                                    " *\n"
+                                    " *   Indented line.\n"
+                                    " *     Doubly indented line.\n"
+                                    " * /leading-slash-line\n"
+                                    " * </pre>"));
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/MixedIndent.java",
+                                    "/**\n"
+                                    " * <pre>\n"
+                                    " * \tTab line.\n"
+                                    " *   Space line.\n"
+                                    " * </pre>"));
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/BlankComment.java",
+                                    "/**\n"
+                                    " * <pre>\n"
+                                    " *\n"
+                                    " * </pre>"));
+}
+
+TEST_F(JavaGeneratorTest, RepeatedOpenEnumAdderThrowsJavadoc) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    enum MyEnum {
+      MY_ENUM_UNSPECIFIED = 0;
+    }
+    message Foo {
+      repeated MyEnum items = 1;
+    }
+  )schema");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "    /**\n"
+      "     * <code>repeated .foo.MyEnum items = 1;</code>\n"
+      "     *\n"
+      "     * @param value The items to add.\n"
+      "     * @return This builder for chaining.\n"
+      "     * @throws IllegalArgumentException if UNRECOGNIZED is provided.\n"
+      "     */\n"
+      "    public Builder addItems(com.example.foo.MyEnum value)"));
+}
+
+TEST_F(JavaGeneratorTest, DeprecatedMapValueAccessorJavadocTag) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    enum MyEnum {
+      MY_ENUM_UNSPECIFIED = 0;
+    }
+    message Foo {
+      map<string, MyEnum> my_map = 1;
+    }
+  )schema");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "  /**\n"
+      "   * @deprecated Use {@link #getMyMapValueMap()} instead.\n"
+      "   */\n"
+      "  @java.lang.Override\n"
+      "  @java.lang.Deprecated\n"
+      "  public java.util.Map<java.lang.String, java.lang.Integer>\n"
+      "  getMyMapValue()"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/FooOrBuilder.java",
+      "  /**\n"
+      "   * @deprecated Use {@link #getMyMapValueMap()} instead.\n"
+      "   */\n"
+      "  @java.lang.Deprecated\n"
+      "  java.util.Map<java.lang.String, java.lang.Integer>\n"
+      "  getMyMapValue();"));
+}
+
+TEST_F(JavaGeneratorTest, IsInitializedJavadocFormatting) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    message Foo {
+      int32 x = 1;
+    }
+  )schema");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "  /**\n"
+      "   * @deprecated This always returns true for this type as it\n"
+      "   *     does not transitively contain any required fields.\n"
+      "   */\n"
+      "  @java.lang.Deprecated\n"
+      "  @java.lang.Override\n"
+      "  public final boolean isInitialized()"));
+}
+
+TEST_F(JavaGeneratorTest, EnumForNumberJavadocSummarySentence) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    enum MyEnum {
+      MY_ENUM_UNSPECIFIED = 0;
+    }
+  )schema");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/MyEnum.java",
+      "  /**\n"
+      "   * Returns the enum value of the specified numeric wire value.\n"
+      "   *\n"
+      "   * @param value The numeric wire value of the corresponding enum "
+      "entry.\n"
+      "   * @return The enum associated with the given numeric wire value.\n"
+      "   */"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/MyEnum.java",
+      "  /**\n"
+      "   * Returns the enum value of the specified numeric wire value.\n"
+      "   *\n"
+      "   * @param value The numeric wire value of the corresponding enum "
+      "entry.\n"
+      "   * @return The enum associated with the given numeric wire value.\n"
+      "   * @deprecated Use {@link #forNumber(int)} instead.\n"
+      "   */"));
+}
+
+TEST_F(JavaGeneratorTest, RepeatedStringBytesAccessorPhrasing) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    message Foo {
+      repeated string names = 1;
+    }
+  )schema");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "   * @param index The index of the value to return.\n"
+      "   * @return The bytes for names at the given index.\n"
+      "   */"));
+  EXPECT_TRUE(
+      FileContainsSubstring("com/example/foo/Foo.java",
+                            "     * @param value The bytes for names to add.\n"
+                            "     * @return This builder for chaining.\n"
+                            "     */\n"
+                            "    public Builder addNamesBytes(\n"
+                            "        com.google.protobuf.ByteString value)"));
+}
+
+TEST_F(JavaGeneratorTest, DeprecatedOpenEnumAndStringBytesTagOrder) {
+  CreateTempFile("foo.proto",
+                 "syntax = \"proto3\";\n"
+                 "package foo;\n"
+                 "option java_package = \"com.example.foo\";\n"
+                 "option java_multiple_files = true;\n"
+                 "enum MyEnum {\n"
+                 "  MY_ENUM_UNSPECIFIED = 0;\n"
+                 "}\n"
+                 "message Foo {\n"
+                 "  repeated MyEnum items = 1 [deprecated = true];\n"
+                 "  string name = 2 [deprecated = true];\n"
+                 "}\n");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "    /**\n"
+      "     * <code>repeated .foo.MyEnum items = 1 [deprecated = "
+      "true];</code>\n"
+      "     *\n"
+      "     * @param value The items to add.\n"
+      "     * @return This builder for chaining.\n"
+      "     * @throws IllegalArgumentException if UNRECOGNIZED is provided.\n"
+      "     * @deprecated foo.Foo.items is deprecated.\n"
+      "     *     See foo.proto;l=9\n"
+      "     */\n"
+      "    @java.lang.Deprecated public Builder "
+      "addItems(com.example.foo.MyEnum value)"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "    /**\n"
+      "     * <code>repeated .foo.MyEnum items = 1 [deprecated = "
+      "true];</code>\n"
+      "     *\n"
+      "     * @param value The enum numeric value on the wire for items to "
+      "add.\n"
+      "     * @return This builder for chaining.\n"
+      "     * @deprecated foo.Foo.items is deprecated.\n"
+      "     *     See foo.proto;l=9\n"
+      "     */\n"
+      "    @java.lang.Deprecated public Builder addItemsValue(int value)"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "  /**\n"
+      "   * <code>string name = 2 [deprecated = true];</code>\n"
+      "   *\n"
+      "   * @return The bytes for name.\n"
+      "   * @deprecated foo.Foo.name is deprecated.\n"
+      "   *     See foo.proto;l=10\n"
+      "   */\n"
+      "  @java.lang.Override\n"
+      "  @java.lang.Deprecated public com.google.protobuf.ByteString\n"
+      "      getNameBytes()"));
+}
+
+TEST_F(JavaGeneratorTest, LiteMapAndEnumJavadoc) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    enum MyEnum {
+      MY_ENUM_UNSPECIFIED = 0;
+    }
+    message Foo {
+      map<string, MyEnum> my_map = 1;
+    }
+  )schema");
+
+  RunProtoc(
+      "protocol_compiler --java_out=lite:$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/MyEnum.java",
+      "  /**\n"
+      "   * Returns the enum value of the specified numeric wire value.\n"
+      "   *\n"
+      "   * @param value The number of the enum to look for.\n"
+      "   * @return The enum associated with the given number.\n"
+      "   * @deprecated Use {@link #forNumber(int)} instead.\n"
+      "   */"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/FooOrBuilder.java",
+      "  /**\n"
+      "   * @deprecated Use {@link #getMyMapValueMap()} instead.\n"
+      "   */\n"
+      "  @java.lang.Deprecated\n"
+      "  java.util.Map<java.lang.String, java.lang.Integer>\n"
+      "  getMyMapValue();"));
+}
+
+TEST_F(JavaGeneratorTest, ClosedEnumAdderDoesNotEmitThrowsJavadoc) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto2";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    enum ClosedEnum {
+      CLOSED_ENUM_ZERO = 0;
+    }
+    message Foo {
+      repeated ClosedEnum items = 1;
+    }
+  )schema");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "    /**\n"
+      "     * <code>repeated .foo.ClosedEnum items = 1;</code>\n"
+      "     *\n"
+      "     * @param value The items to add.\n"
+      "     * @return This builder for chaining.\n"
+      "     */\n"
+      "    public Builder addItems(com.example.foo.ClosedEnum value)"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "    /**\n"
+      "     * <code>repeated .foo.ClosedEnum items = 1;</code>\n"
+      "     *\n"
+      "     * @return This builder for chaining.\n"
+      "     */\n"
+      "    public Builder clearItems()"));
+}
+
+TEST_F(JavaGeneratorTest, LargeEnumJavadocSummarySentences) {
+  CreateTempFile("foo.proto", R"schema(
+    edition = "2024";
+    package foo;
+    import "third_party/java/protobuf/java_features.proto";
+    option java_package = "com.example.foo";
+    enum BigEnum {
+      option features.(pb.java).large_enum = true;
+      BIG_ENUM_UNSPECIFIED = 0;
+      BIG_ENUM_ONE = 1;
+    }
+  )schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "foo.proto --experimental_editions");
+  ExpectNoErrors();
+
+  constexpr absl::string_view kNullableAnnotation = "";
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/BigEnum.java",
+      absl::StrCat(
+          "  /**\n"
+          "   * Returns the enum value of the specified numeric wire value.\n"
+          "   *\n"
+          "   * @param value The numeric wire value of the corresponding enum "
+          "entry.\n"
+          "   * @return The enum associated with the given numeric wire "
+          "value.\n"
+          "   */\n",
+          kNullableAnnotation,
+          "  public static BigEnum forNumber(int value)")));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/BigEnum.java",
+      "  /**\n"
+      "   * Returns the enum value of the specified name.\n"
+      "   *\n"
+      "   * @param name The string name of the corresponding enum entry.\n"
+      "   * @return The enum associated with the given string name.\n"
+      "   */\n"
+      "  public static BigEnum valueOf(String name)"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/BigEnum.java",
+      absl::StrCat(
+          "  /**\n"
+          "   * Returns the enum value of the specified numeric wire value.\n"
+          "   *\n"
+          "   * @param value The numeric wire value of the corresponding enum "
+          "entry.\n"
+          "   * @return The enum associated with the given numeric wire "
+          "value.\n"
+          "   */\n",
+          kNullableAnnotation,
+          "  public static BigEnum forNumber0(int value)")));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/BigEnum.java",
+      absl::StrCat(
+          "  /**\n"
+          "   * Returns the enum value of the specified name.\n"
+          "   *\n"
+          "   * @param name The string name of the corresponding enum entry.\n"
+          "   * @return The enum associated with the given string name.\n"
+          "   */\n",
+          kNullableAnnotation,
+          "  public static BigEnum valueOf0(String name)")));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/BigEnum.java",
+      "  /**\n"
+      "   * Returns the enum value of the specified numeric wire value.\n"
+      "   *\n"
+      "   * @param value The numeric wire value of the corresponding enum "
+      "entry.\n"
+      "   * @return The enum associated with the given numeric wire value.\n"
+      "   * @deprecated Use {@link #forNumber(int)} instead.\n"
+      "   */"));
+}
+
+TEST_F(JavaGeneratorTest, OneofCaseValueOfJavadocSummarySentence) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    message Foo {
+      oneof choice {
+        int32 a = 1;
+      }
+    }
+  )schema");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "    /**\n"
+      "     * Returns the enum value of the specified field number.\n"
+      "     *\n"
+      "     * @param value The number of the enum to look for.\n"
+      "     * @return The enum associated with the given number.\n"
+      "     * @deprecated Use {@link #forNumber(int)} instead.\n"
+      "     */"));
+
+  RunProtoc(
+      "protocol_compiler --java_out=lite:$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "    /**\n"
+      "     * Returns the enum value of the specified field number.\n"
+      "     *\n"
+      "     * @deprecated Use {@link #forNumber(int)} instead.\n"
+      "     */"));
 }
 
 }  // namespace

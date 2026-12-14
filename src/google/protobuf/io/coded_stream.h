@@ -124,9 +124,15 @@ class DescriptorPool;
 class MessageFactory;
 class ZeroCopyCodedInputStream;
 
+namespace io {
+class CodedOutputStream;
+}  // namespace io
+
 namespace internal {
 void MapTestForceDeterministic();
 class EpsCopyByteStream;
+class WireFormatLite;
+[[nodiscard]] inline int64_t ByteCount64(const io::CodedOutputStream* output);
 }  // namespace internal
 
 namespace io {
@@ -680,7 +686,7 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
   // will never fail! The underlying stream can produce an error. Use HadError
   // to check for errors.
   [[nodiscard]] uint8_t* EnsureSpace(uint8_t* ptr) {
-    if (ABSL_PREDICT_FALSE(ptr >= end_)) {
+    if (ABSL_PREDICT_FALSE(!HasSpace(ptr))) {
       return EnsureSpaceFallback(ptr);
     }
     return ptr;
@@ -868,6 +874,9 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
   bool is_serialization_deterministic_;
   bool skip_check_consistency_ = false;
 
+  // Returns true if at least kSlopBytes are available to write at ptr.
+  [[nodiscard]] bool HasSpace(const uint8_t* ptr) const { return ptr < end_; }
+
   uint8_t* EnsureSpaceFallback(uint8_t* ptr);
   inline uint8_t* Next();
   int Flush(uint8_t* ptr);
@@ -999,6 +1008,7 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
   uint8_t* GetDirectBufferForNBytesAndAdvance(int size, uint8_t** pp);
 
   friend class CodedOutputStream;
+  friend class google::protobuf::internal::WireFormatLite;
 };
 
 template <>
@@ -1114,7 +1124,8 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodedOutputStream {
   void Trim() { cur_ = impl_.Trim(cur_); }
 
   // Skips a number of bytes, leaving the bytes unmodified in the underlying
-  // buffer.  Returns false if an underlying write error occurs.  This is
+  // buffer.  Returns false if an underlying write error occurs or `count` is
+  // negative; a negative `count` puts the stream in an error state.  This is
   // mainly useful with GetDirectBufferPointer().
   // Note of caution, the skipped bytes may contain uninitialized data. The
   // caller must make sure that the skipped bytes are properly initialized,
@@ -1140,9 +1151,10 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodedOutputStream {
   // returns a pointer directly into the buffer and advances over these bytes.
   // The caller may then write directly into this buffer (e.g. using the
   // *ToArray static methods) rather than go through CodedOutputStream.  If
-  // there are not enough bytes available, returns NULL.  The return pointer is
-  // invalidated as soon as any other non-const method of CodedOutputStream
-  // is called.
+  // there are not enough bytes available, returns NULL.  If `size` is
+  // negative, returns NULL and puts the stream in an error state.  The return
+  // pointer is invalidated as soon as any other non-const method of
+  // CodedOutputStream is called.
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD uint8_t*
   GetDirectBufferForNBytesAndAdvance(int size) {
     return impl_.GetDirectBufferForNBytesAndAdvance(size, &cur_);
@@ -1336,6 +1348,8 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodedOutputStream {
   }
 
  private:
+  friend int64_t google::protobuf::internal::ByteCount64(const CodedOutputStream* output);
+
   template <class Stream>
   void InitEagerly(Stream* stream);
 
@@ -1879,6 +1893,13 @@ inline uint8_t* CodedOutputStream::WriteStringToArray(absl::string_view str,
 }
 
 }  // namespace io
+
+namespace internal {
+inline int64_t ByteCount64(const io::CodedOutputStream* output) {
+  return output->impl_.ByteCount(output->cur_) - output->start_count_;
+}
+}  // namespace internal
+
 }  // namespace protobuf
 }  // namespace google
 

@@ -95,6 +95,11 @@ module Google
           end_of_range = range.respond_to?(:end) ? range.end : range.last
           index_of_last = end_of_range.nil? ? -1 : end_of_range
 
+          # The range accessors above can run Ruby code (a Range subclass may
+          # override begin/end), so re-read the length: a cached count would
+          # let subarray read past the end of a cleared or shrunk field.
+          count = length
+
           if index_of_last < 0
             index_of_last += count
           end
@@ -141,6 +146,11 @@ module Google
 
       def []=(index, value)
         raise FrozenError if frozen?
+        # Convert first: the conversion can run Ruby code (to_i/to_f on a
+        # Numeric subclass) that clears, shrinks or freezes the field, so the
+        # count must be read only after it, and the frozen check re-run.
+        msgval = convert_ruby_to_upb(value, arena, type, descriptor)
+        raise FrozenError if frozen?
         count = length
         index += count if index < 0
         return nil if index < 0
@@ -151,7 +161,7 @@ module Google
             Google::Protobuf::FFI.array_set(array, i, empty_message_value)
           end
         end
-        Google::Protobuf::FFI.array_set(array, index, convert_ruby_to_upb(value, arena, type, descriptor))
+        Google::Protobuf::FFI.array_set(array, index, msgval)
         nil
       end
 
@@ -230,11 +240,14 @@ module Google
           return false unless other.length == length
           return true if length == 0
           return false if type != other.send(:type) or descriptor != other.send(:descriptor)
+          status = Google::Protobuf::FFI::Status.new
           each_msg_val_with_index do |msg_val, i|
             other_msg_val = Google::Protobuf::FFI.get_msgval_at(other.send(:array), i)
-            unless Google::Protobuf::FFI.message_value_equal(msg_val, other_msg_val, type, descriptor)
-              return false
+            is_equal = Google::Protobuf::FFI.message_value_equal(msg_val, other_msg_val, type, descriptor, status)
+            unless status[:ok]
+              raise RuntimeError.new Google::Protobuf::FFI.error_message(status)
             end
+            return false unless is_equal
           end
           return true
         elsif other.is_a? Enumerable
@@ -259,8 +272,12 @@ module Google
 
       def hash
         return_value = 0
+        status = Google::Protobuf::FFI::Status.new
         each_msg_val do |msg_val|
-          return_value = Google::Protobuf::FFI.message_value_hash(msg_val, type, descriptor, return_value)
+          return_value = Google::Protobuf::FFI.message_value_hash(msg_val, type, descriptor, return_value, status)
+          unless status[:ok]
+            raise RuntimeError.new Google::Protobuf::FFI.error_message(status)
+          end
         end
         return_value
       end
@@ -296,7 +313,11 @@ module Google
 
       def internal_push(*elements)
         elements.each do |element|
-          append_msg_val convert_ruby_to_upb(element, arena, type, descriptor)
+          msgval = convert_ruby_to_upb(element, arena, type, descriptor)
+          # The conversion can run Ruby code that freezes the field; do not
+          # append to a frozen array.
+          raise FrozenError if frozen?
+          append_msg_val msgval
         end
         self
       end

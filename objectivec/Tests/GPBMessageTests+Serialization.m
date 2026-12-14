@@ -12,6 +12,7 @@
 #import "objectivec/Tests/MapProto2Unittest.pbobjc.h"
 #import "objectivec/Tests/MapUnittest.pbobjc.h"
 #import "objectivec/Tests/Unittest.pbobjc.h"
+#import "objectivec/Tests/UnittestMapAllTypes.pbobjc.h"
 #import "objectivec/Tests/UnittestPreserveUnknownEnum.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto3.pbobjc.h"
@@ -88,49 +89,8 @@
   // Proto3 optionals should be just like proto2, zero values also get serialized.
   //
 
-  // Disable clang-format for the macros.
-  // clang-format off
-
-//%PDDM-DEFINE PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(FIELD, ZERO_VALUE, EXPECTED_LEN)
-//%  {  // optional##FIELD
-//%    Message3Optional *msg = [[Message3Optional alloc] init];
-//%    NSData *data = [msg data];
-//%    XCTAssertEqual([data length], 0U);
-//%    msg.optional##FIELD = ZERO_VALUE;
-//%    data = [msg data];
-//%    XCTAssertEqual(data.length, EXPECTED_LEN);
-//%    NSError *err = nil;
-//%    Message3Optional *msg2 = [Message3Optional parseFromData:data error:&err];
-//%    XCTAssertNotNil(msg2);
-//%    XCTAssertNil(err);
-//%    XCTAssertTrue(msg2.hasOptional##FIELD);
-//%    XCTAssertEqualObjects(msg, msg2);
-//%    [msg release];
-//%  }
-//%
-//%PDDM-DEFINE PROTO3_TEST_SERIALIZE_OPTIONAL_FIELDS()
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Int32, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Int64, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Uint32, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Uint64, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Sint32, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Sint64, 0, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Fixed32, 0, 5)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Fixed64, 0, 9)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Sfixed32, 0, 5)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Sfixed64, 0, 9)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Float, 0.0f, 5)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Double, 0.0, 9)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Bool, NO, 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(String, @"", 2)
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Bytes, [NSData data], 2)
-//%  //
-//%  // Test doesn't apply to optionalMessage (no groups in proto3).
-//%  //
-//%
-//%PROTO3_TEST_SERIALIZE_OPTIONAL_FIELD(Enum, Message3Optional_Enum_Foo, 3)
-//%PDDM-EXPAND PROTO3_TEST_SERIALIZE_OPTIONAL_FIELDS()
-// This block of code is generated, do not edit it directly.
+  // @@protoc_objc_autogen: Tests/GPBMessageTests+Serialization.m:proto3_serialize_optional_fields
+  // This block of code is generated, do not edit it directly.
 
   {  // optionalInt32
     Message3Optional *msg = [[Message3Optional alloc] init];
@@ -391,10 +351,7 @@
     XCTAssertEqualObjects(msg, msg2);
     [msg release];
   }
-
-//%PDDM-EXPAND-END PROTO3_TEST_SERIALIZE_OPTIONAL_FIELDS()
-
-  // clang-format on
+  // @@protoc_objc_autogen_end
 }
 
 - (void)testProto2UnknownEnumToUnknownField {
@@ -478,75 +435,10 @@
   XCTAssertEqual(orig.oneofE1, UnknownEnumsMyEnumPlusExtra_EExtra);
 }
 
-// Disable clang-format for the macros.
-// clang-format off
-
-//%PDDM-DEFINE TEST_ROUNDTRIP_ONEOF(MESSAGE, FIELD, VALUE)
-//%TEST_ROUNDTRIP_ONEOF_ADV(MESSAGE, FIELD, VALUE, )
-//%PDDM-DEFINE TEST_ROUNDTRIP_ONEOF_ADV(MESSAGE, FIELD, VALUE, EQ_SUFFIX)
-//%  {  // oneof##FIELD
-//%    MESSAGE *orig = [[MESSAGE alloc] init];
-//%    orig.oneof##FIELD = VALUE;
-//%    XCTAssertEqual(orig.oOneOfCase, MESSAGE##_O_OneOfCase_Oneof##FIELD);
-//%    NSData *data = [orig data];
-//%    XCTAssertNotNil(data);
-//%    MESSAGE *msg = [MESSAGE parseFromData:data error:NULL];
-//%    XCTAssertEqual(msg.oOneOfCase, MESSAGE##_O_OneOfCase_Oneof##FIELD);
-//%    XCTAssertEqual##EQ_SUFFIX(msg.oneof##FIELD, VALUE);
-//%    [orig release];
-//%  }
-//%
-//%PDDM-DEFINE TEST_ROUNDTRIP_ONEOFS(SYNTAX, BOOL_NON_DEFAULT)
-//%- (void)testProto##SYNTAX##RoundTripOneof {
-//%
-//%GROUP_INIT##SYNTAX()  Message##SYNTAX *subMessage = [[Message##SYNTAX alloc] init];
-//%  XCTAssertNotNil(subMessage);
-//%  subMessage.optionalInt32 = 666;
-//%
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Int32, 1)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Int64, 2)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Uint32, 3U)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Uint64, 4U)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Sint32, 5)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Sint64, 6)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Fixed32, 7U)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Fixed64, 8U)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Sfixed32, 9)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Sfixed64, 10)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Float, 11.0f)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Double, 12.0)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Bool, BOOL_NON_DEFAULT)
-//%TEST_ROUNDTRIP_ONEOF_ADV(Message##SYNTAX, String, @"foo", Objects)
-//%TEST_ROUNDTRIP_ONEOF_ADV(Message##SYNTAX, Bytes, [@"bar" dataUsingEncoding:NSUTF8StringEncoding], Objects)
-//%GROUP_TEST##SYNTAX()TEST_ROUNDTRIP_ONEOF_ADV(Message##SYNTAX, Message, subMessage, Objects)
-//%TEST_ROUNDTRIP_ONEOF(Message##SYNTAX, Enum, Message##SYNTAX##_Enum_Bar)
-//%GROUP_CLEANUP##SYNTAX()  [subMessage release];
-//%}
-//%
-//%PDDM-DEFINE GROUP_INIT2()
-//%  Message2_OneofGroup *group = [[Message2_OneofGroup alloc] init];
-//%  XCTAssertNotNil(group);
-//%  group.a = 777;
-//%
-//%PDDM-DEFINE GROUP_CLEANUP2()
-//%  [group release];
-//%
-//%PDDM-DEFINE GROUP_TEST2()
-//%TEST_ROUNDTRIP_ONEOF_ADV(Message2, Group, group, Objects)
-//%
-//%PDDM-DEFINE GROUP_INIT3()
-// Empty
-//%PDDM-DEFINE GROUP_CLEANUP3()
-// Empty
-//%PDDM-DEFINE GROUP_TEST3()
-//%  // Not "group" in proto3.
-//%
-//%
-//%PDDM-EXPAND TEST_ROUNDTRIP_ONEOFS(2, NO)
+// @@protoc_objc_autogen: Tests/GPBMessageTests+Serialization.m:roundtrip_oneofs
 // This block of code is generated, do not edit it directly.
 
 - (void)testProto2RoundTripOneof {
-
   Message2_OneofGroup *group = [[Message2_OneofGroup alloc] init];
   XCTAssertNotNil(group);
   group.a = 777;
@@ -774,11 +666,7 @@
   [subMessage release];
 }
 
-//%PDDM-EXPAND TEST_ROUNDTRIP_ONEOFS(3, YES)
-// This block of code is generated, do not edit it directly.
-
 - (void)testProto3RoundTripOneof {
-
   Message3 *subMessage = [[Message3 alloc] init];
   XCTAssertNotNil(subMessage);
   subMessage.optionalInt32 = 666;
@@ -991,10 +879,7 @@
 
   [subMessage release];
 }
-
-//%PDDM-EXPAND-END (2 expansions)
-
-// clang-format on
+// @@protoc_objc_autogen_end
 
 - (void)testPackedUnpackedMessageParsing {
   // packed is optional, a repeated field should parse when packed or unpacked.
@@ -1110,6 +995,7 @@
   TestUnpackedExtensions *extsOrig = [TestUnpackedExtensions message];
   [self setUnpackedFields:fieldsOrig repeatedCount:3];
   [self setUnpackedExtensions:extsOrig repeatedCount:3];
+  XCTAssertEqual([extsOrig serializedSize], [fieldsOrig serializedSize]);
 
   NSData *fieldsData = [fieldsOrig data];
   NSData *extsData = [extsOrig data];
@@ -1386,6 +1272,205 @@
   XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidSubsectionLimit);
 }
 
+- (void)testMap_CorruptedWireFormatWithObjectKeyAndValues {
+  // Use 20-byte ASCII payloads so NSString / NSData allocations are heap-backed (not tagged
+  // pointers), exercising release and nil-reset paths when GPBDictionaryReadEntry throws.
+  const uint8_t kHeapKey[] = "heap_allocated_key_1";
+  const uint8_t kHeapVal[] = "heap_allocated_val_1";
+
+  // Helper to wrap raw map-entry bytes under a given field tag (1 or 2 bytes).
+  NSData * (^wrapEntry)(const uint8_t *, size_t, NSData *) =
+      ^NSData *(const uint8_t *tagBytes, size_t tagLen, NSData *entryBody) {
+        NSMutableData *out = [NSMutableData dataWithBytes:tagBytes length:tagLen];
+        uint8_t len = (uint8_t)entryBody.length;
+        [out appendBytes:&len length:1];
+        [out appendData:entryBody];
+        return out;
+      };
+
+  // Field 14: map<string, string> (tag 0x72).
+  const uint8_t kStrStrTag[] = {0x72};
+  {
+    // Valid key followed by invalid UTF-8 value.
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyHdr[] = {0x0a, 20};
+    [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+    [entry appendBytes:kHeapKey length:20];
+    const uint8_t badVal[] = {0x12, 0x02, 0xff, 0xfe};
+    [entry appendBytes:badVal length:sizeof(badVal)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrStrTag, sizeof(kStrStrTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
+  }
+
+  {
+    // Duplicate key: first valid, second invalid UTF-8 (guards against double-release on throw).
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyHdr[] = {0x0a, 20};
+    [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+    [entry appendBytes:kHeapKey length:20];
+    const uint8_t badKey[] = {0x0a, 0x01, 0xff};
+    [entry appendBytes:badKey length:sizeof(badKey)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrStrTag, sizeof(kStrStrTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
+  }
+
+  {
+    // Reverse order: valid value followed by invalid UTF-8 key.
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t valHdr[] = {0x12, 20};
+    [entry appendBytes:valHdr length:sizeof(valHdr)];
+    [entry appendBytes:kHeapVal length:20];
+    const uint8_t badKey[] = {0x0a, 0x01, 0xff};
+    [entry appendBytes:badKey length:sizeof(badKey)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrStrTag, sizeof(kStrStrTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
+  }
+
+  {
+    // Valid key and value followed by malformed unknown field (truncated varint).
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyHdr[] = {0x0a, 20};
+    [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+    [entry appendBytes:kHeapKey length:20];
+    const uint8_t valHdr[] = {0x12, 20};
+    [entry appendBytes:valHdr length:sizeof(valHdr)];
+    [entry appendBytes:kHeapVal length:20];
+    const uint8_t badUnknown[] = {0x18, 0x80};
+    [entry appendBytes:badUnknown length:sizeof(badUnknown)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrStrTag, sizeof(kStrStrTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+  }
+
+  // Field 15: map<int32, bytes> (tag 0x7a).
+  const uint8_t kIntBytesTag[] = {0x7a};
+  {
+    // Duplicate bytes value: first valid, second truncated (guards against double-release on
+    // throw).
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyAndVal1Hdr[] = {0x08, 0x01, 0x12, 20};
+    [entry appendBytes:keyAndVal1Hdr length:sizeof(keyAndVal1Hdr)];
+    [entry appendBytes:kHeapVal length:20];
+    const uint8_t truncatedVal2[] = {0x12, 0x20, 'x'};
+    [entry appendBytes:truncatedVal2 length:sizeof(truncatedVal2)];
+
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kIntBytesTag, sizeof(kIntBytesTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+  }
+
+  // Field 18: map<string, ForeignMessage> (tag 0x92, 0x01).
+  // Track ForeignMessage allocations and deallocations so these subcases fail if
+  // GPBDictionaryReadEntry or ReadValue leaks a submessage when wire parsing throws.
+  const uint8_t kStrMsgTag[] = {0x92, 0x01};
+  __block NSInteger allocatedForeignMessages = 0;
+  __block NSInteger deallocatedForeignMessages = 0;
+  Class foreignClass = [ForeignMessage class];
+  Method initMethod = class_getInstanceMethod(foreignClass, @selector(init));
+  Method deallocMethod = class_getInstanceMethod(foreignClass, @selector(dealloc));
+  IMP origInit = method_getImplementation(initMethod);
+  IMP origDealloc = method_getImplementation(deallocMethod);
+  const char *initTypes = method_getTypeEncoding(initMethod);
+  const char *deallocTypes = method_getTypeEncoding(deallocMethod);
+  IMP trackingInit = imp_implementationWithBlock(^id(id msgSelf) {
+    id result = ((id (*)(id, SEL))origInit)(msgSelf, @selector(init));
+    if (result) {
+      ++allocatedForeignMessages;
+    }
+    return result;
+  });
+  IMP trackingDealloc = imp_implementationWithBlock(^void(id msgSelf) {
+    ++deallocatedForeignMessages;
+    ((void (*)(id, SEL))origDealloc)(msgSelf, @selector(dealloc));
+  });
+  class_replaceMethod(foreignClass, @selector(init), trackingInit, initTypes);
+  class_replaceMethod(foreignClass, @selector(dealloc), trackingDealloc, deallocTypes);
+  @try {
+    {
+      // Valid key followed by submessage with truncated varint.
+      allocatedForeignMessages = 0;
+      deallocatedForeignMessages = 0;
+      @autoreleasepool {
+        NSMutableData *entry = [NSMutableData data];
+        const uint8_t keyHdr[] = {0x0a, 20};
+        [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+        [entry appendBytes:kHeapKey length:20];
+        const uint8_t badSubMsg[] = {0x12, 0x02, 0x08, 0x80};
+        [entry appendBytes:badSubMsg length:sizeof(badSubMsg)];
+
+        NSError *error = nil;
+        XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
+                                      error:&error]);
+        XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+      }
+      XCTAssertEqual(allocatedForeignMessages, 1);
+      XCTAssertEqual(deallocatedForeignMessages, 1);
+    }
+
+    {
+      // Valid key + valid submessage followed by throwing duplicate submessage.
+      allocatedForeignMessages = 0;
+      deallocatedForeignMessages = 0;
+      @autoreleasepool {
+        NSMutableData *entry = [NSMutableData data];
+        const uint8_t keyHdr[] = {0x0a, 20};
+        [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+        [entry appendBytes:kHeapKey length:20];
+        const uint8_t goodThenBadSubMsg[] = {0x12, 0x02, 0x08, 0x01, 0x12, 0x02, 0x08, 0x80};
+        [entry appendBytes:goodThenBadSubMsg length:sizeof(goodThenBadSubMsg)];
+
+        NSError *error = nil;
+        XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
+                                      error:&error]);
+        XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+      }
+      XCTAssertEqual(allocatedForeignMessages, 2);
+      XCTAssertEqual(deallocatedForeignMessages, 2);
+    }
+
+    {
+      // Valid submessage followed by throwing invalid UTF-8 key.
+      allocatedForeignMessages = 0;
+      deallocatedForeignMessages = 0;
+      @autoreleasepool {
+        NSMutableData *entry = [NSMutableData data];
+        const uint8_t goodSubMsg[] = {0x12, 0x02, 0x08, 0x01};
+        [entry appendBytes:goodSubMsg length:sizeof(goodSubMsg)];
+        const uint8_t badKey[] = {0x0a, 0x01, 0xff};
+        [entry appendBytes:badKey length:sizeof(badKey)];
+
+        NSError *error = nil;
+        XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
+                                      error:&error]);
+        XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+        XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
+      }
+      XCTAssertEqual(allocatedForeignMessages, 1);
+      XCTAssertEqual(deallocatedForeignMessages, 1);
+    }
+  } @finally {
+    class_replaceMethod(foreignClass, @selector(init), origInit, initTypes);
+    class_replaceMethod(foreignClass, @selector(dealloc), origDealloc, deallocTypes);
+    imp_removeBlock(trackingInit);
+    imp_removeBlock(trackingDealloc);
+  }
+}
+
 // TEST(GeneratedMapFieldTest, Proto2UnknownEnum)
 - (void)testMap_Proto2UnknownEnum {
   TestEnumMapPlusExtra *orig = [[TestEnumMapPlusExtra alloc] init];
@@ -1396,19 +1481,41 @@
       initWithValidationFunction:Proto2MapEnumPlusExtra_IsValidValue] autorelease];
   [orig.knownMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumFoo forKey:0];
   [orig.unknownMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumExtra forKey:0];
+  orig.knownBoolMapField = [[[GPBBoolEnumDictionary alloc]
+      initWithValidationFunction:Proto2MapEnumPlusExtra_IsValidValue] autorelease];
+  orig.unknownBoolMapField = [[[GPBBoolEnumDictionary alloc]
+      initWithValidationFunction:Proto2MapEnumPlusExtra_IsValidValue] autorelease];
+  [orig.knownBoolMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumFoo forKey:NO];
+  [orig.knownBoolMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumBar forKey:YES];
+  [orig.unknownBoolMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumBaz forKey:NO];
+  [orig.unknownBoolMapField setEnum:Proto2MapEnumPlusExtra_EProto2MapEnumExtra forKey:YES];
 
   NSData *data = [orig data];
   XCTAssertNotNil(data);
+  XCTAssertEqual([orig serializedSize], data.length);
   TestEnumMap *msg1 = [TestEnumMap parseFromData:data error:NULL];
   XCTAssertEqual(msg1.knownMapField.count, 1U);
   int32_t val = -1;
   XCTAssertTrue([msg1.knownMapField getEnum:&val forKey:0]);
   XCTAssertEqual(val, Proto2MapEnum_Proto2MapEnumFoo);
+  XCTAssertEqual(msg1.knownBoolMapField.count, 2U);
+  val = -1;
+  XCTAssertTrue([msg1.knownBoolMapField getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Proto2MapEnum_Proto2MapEnumFoo);
+  val = -1;
+  XCTAssertTrue([msg1.knownBoolMapField getEnum:&val forKey:YES]);
+  XCTAssertEqual(val, Proto2MapEnum_Proto2MapEnumBar);
+  XCTAssertEqual(msg1.unknownBoolMapField.count, 1U);
+  val = -1;
+  XCTAssertTrue([msg1.unknownBoolMapField getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Proto2MapEnum_Proto2MapEnumBaz);
+  XCTAssertFalse([msg1.unknownBoolMapField getEnum:&val forKey:YES]);
   GPBUnknownFields *ufs = [[GPBUnknownFields alloc] initFromMessage:msg1];
-  XCTAssertEqual(ufs.count, 1U);
+  XCTAssertEqual(ufs.count, 2U);
   [ufs release];
 
   data = [msg1 data];
+  XCTAssertEqual([msg1 serializedSize], data.length);
   TestEnumMapPlusExtra *msg2 = [TestEnumMapPlusExtra parseFromData:data error:NULL];
   val = -1;
   XCTAssertEqual(msg2.knownMapField.count, 1U);
@@ -1417,6 +1524,20 @@
   val = -1;
   XCTAssertEqual(msg2.unknownMapField.count, 1U);
   XCTAssertTrue([msg2.unknownMapField getEnum:&val forKey:0]);
+  XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumExtra);
+  XCTAssertEqual(msg2.knownBoolMapField.count, 2U);
+  val = -1;
+  XCTAssertTrue([msg2.knownBoolMapField getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumFoo);
+  val = -1;
+  XCTAssertTrue([msg2.knownBoolMapField getEnum:&val forKey:YES]);
+  XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumBar);
+  XCTAssertEqual(msg2.unknownBoolMapField.count, 2U);
+  val = -1;
+  XCTAssertTrue([msg2.unknownBoolMapField getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumBaz);
+  val = -1;
+  XCTAssertTrue([msg2.unknownBoolMapField getEnum:&val forKey:YES]);
   XCTAssertEqual(val, Proto2MapEnumPlusExtra_EProto2MapEnumExtra);
   ufs = [[GPBUnknownFields alloc] initFromMessage:msg2];
   XCTAssertTrue(ufs.empty);
@@ -1485,6 +1606,8 @@
   val4.optionalInt32 = 135;
   [msg.mapInt32Message setObject:val3 forKey:234];
   [msg.mapInt32Message setObject:val4 forKey:2035];
+  [msg.mapBoolEnum setEnum:Message2_Enum_Bar forKey:false];
+  [msg.mapBoolEnum setEnum:Message2_Enum_Baz forKey:true];
 
   NSData *data = [msg data];
   XCTAssertNotNil(data);
@@ -1499,6 +1622,79 @@
   [val1 release];
   [msg2 release];
   [msg release];
+}
+
+- (void)testProto3MapBoolEnumRoundTripping {
+  Message3 *msg = [[Message3 alloc] init];
+  [msg.mapBoolEnum setEnum:Message3_Enum_Bar forKey:NO];
+  // Negative unknown raw enum value exercises 10-byte sign-extended int32 varints.
+  [msg.mapBoolEnum setRawValue:-1 forKey:YES];
+
+  NSData *data = [msg data];
+  XCTAssertNotNil(data);
+  XCTAssertEqual([msg serializedSize], data.length);
+
+  Message3 *msg2 = [[Message3 alloc] initWithData:data error:NULL];
+  XCTAssertNotNil(msg2);
+  XCTAssertEqualObjects(msg2, msg);
+
+  int32_t val = 0;
+  XCTAssertTrue([msg2.mapBoolEnum getEnum:&val forKey:NO]);
+  XCTAssertEqual(val, Message3_Enum_Bar);
+  XCTAssertTrue([msg2.mapBoolEnum getEnum:&val forKey:YES]);
+  XCTAssertEqual(val, Message3_Enum_GPBUnrecognizedEnumeratorValue);
+  XCTAssertTrue([msg2.mapBoolEnum getRawValue:&val forKey:YES]);
+  XCTAssertEqual(val, -1);
+
+  [msg2 release];
+  [msg release];
+}
+
+- (void)testHugeFieldNumbersMapRoundTripping {
+  {
+    TestHugeFieldNumbers *msg = [[TestHugeFieldNumbers alloc] init];
+    msg.stringStringMap[@"key"] = @"value";
+
+    NSData *data = [msg data];
+    XCTAssertNotNil(data);
+    XCTAssertEqual(data.length, [msg serializedSize]);
+
+    NSError *err = nil;
+    TestHugeFieldNumbers *msg2 = [TestHugeFieldNumbers parseFromData:data error:&err];
+    XCTAssertNotNil(msg2);
+    XCTAssertNil(err);
+    XCTAssertEqualObjects(msg2, msg);
+
+    [msg release];
+  }
+
+  {
+    TestHugeFieldNumberMaps *msg = [[TestHugeFieldNumberMaps alloc] init];
+    [msg.mapInt32Int32 setInt32:42 forKey:7];
+    [msg.mapStringInt32 setInt32:123 forKey:@"abc"];
+    [msg.mapInt32Enum setEnum:TestMapAllTypes_NestedEnum_Bar forKey:9];
+    [msg.mapBoolUint64 setUInt64:999ULL forKey:YES];
+    [msg.mapBoolInt32 setInt32:-5 forKey:NO];
+    [msg.mapBoolBool setBool:YES forKey:NO];
+    [msg.mapBoolFloat setFloat:1.5f forKey:YES];
+    [msg.mapBoolDouble setDouble:2.5 forKey:NO];
+    [msg.mapBoolString setObject:@"val" forKey:YES];
+    [msg.mapBoolEnum setEnum:TestMapAllTypes_NestedEnum_Baz forKey:YES];
+    [msg.mapInt32String setObject:@"obj" forKey:11];
+    msg.mapStringString[@"k"] = @"v";
+
+    NSData *data = [msg data];
+    XCTAssertNotNil(data);
+    XCTAssertEqual(data.length, [msg serializedSize]);
+
+    NSError *err = nil;
+    TestHugeFieldNumberMaps *msg2 = [TestHugeFieldNumberMaps parseFromData:data error:&err];
+    XCTAssertNotNil(msg2);
+    XCTAssertNil(err);
+    XCTAssertEqualObjects(msg2, msg);
+
+    [msg release];
+  }
 }
 
 @end

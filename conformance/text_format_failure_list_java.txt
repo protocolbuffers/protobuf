@@ -4,8 +4,13 @@ Recommended.*.ProtobufInput.RepeatedUnknownFields_Drop.TextFormatOutput         
 Recommended.*.ProtobufInput.ScalarUnknownFields_Drop.TextFormatOutput                                              # TEXT_FORMAT output we received from test was unparseable.
 Required.*.TextFormatInput.AnyField.ProtobufOutput                                                                 # Failed to parse input or produce output.
 Required.*.TextFormatInput.AnyField.TextFormatOutput                                                               # Failed to parse input or produce output.
+Required.*.TextFormatInput.DoubleFieldNoNegativeOctal                                                              # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DoubleFieldNoOctal                                                                      # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.FloatFieldNoNegativeOctal                                                               # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.FloatFieldNoNegativeTwoDigitOctal                                                       # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.FloatFieldNoOctal                                                                       # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.FloatFieldNoTwoDigitOctal                                                               # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.FloatFieldOctalWithDecimalPoint                                                         # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.StringFieldBadUTF8Hex                                                                   # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.StringFieldBadUTF8Octal                                                                 # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.ReservedFieldName.*.ProtobufOutput                                                      # Failed to parse input or produce output.

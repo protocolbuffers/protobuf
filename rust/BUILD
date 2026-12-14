@@ -182,7 +182,7 @@ rust_library(
     srcs = ["protobuf_lite.rs"],
     edition = "2024",
     rustc_flags = ["--cfg=upb_kernel"],
-    visibility = [":protobuf_internal"],
+    visibility = ["//visibility:private"],
     deps = [":protobuf_upb"],
 )
 
@@ -252,7 +252,7 @@ rust_library(
     srcs = ["protobuf_lite.rs"],
     edition = "2024",
     rustc_flags = ["--cfg=cpp_kernel"],
-    visibility = [":protobuf_internal"],
+    visibility = ["//visibility:private"],
     deps = [":protobuf_cpp"],
 )
 
@@ -292,6 +292,7 @@ cc_library(
     deps = [
         ":rust_alloc_for_cpp_api",  # buildcleaner: keep
         "//src/google/protobuf",
+        "//src/google/protobuf:arena",
         "//src/google/protobuf:message_traits",
         "//src/google/protobuf:protobuf_lite",
         "//src/google/protobuf/io",
@@ -383,8 +384,6 @@ proto_lang_toolchain(
     name = "proto_rust_upb_toolchain",
     command_line = "--rust_out=$(OUT)",
     output_files = "multiple",
-    plugin = "//src/google/protobuf/compiler/rust:protoc-gen-rust",
-    plugin_format_flag = "--plugin=protoc-gen-rust=%s",
     progress_message = "Generating Rust proto_library %{label}",
     runtime = ":protobuf_upb",
     visibility = ["//visibility:public"],
@@ -394,8 +393,6 @@ proto_lang_toolchain(
     name = "proto_rust_cpp_toolchain",
     command_line = "--rust_out=$(OUT)",
     output_files = "multiple",
-    plugin = "//src/google/protobuf/compiler/rust:protoc-gen-rust",
-    plugin_format_flag = "--plugin=protoc-gen-rust=%s",
     progress_message = "Generating Rust proto_library %{label}",
     runtime = ":protobuf_cpp",
     visibility = ["//visibility:public"],
@@ -403,7 +400,9 @@ proto_lang_toolchain(
 
 package_group(
     name = "rust_proto_library_allowed_in_different_package",
-    packages = ["//rust/test"],  # for unittest proto_libraries
+    packages = [
+        "//rust/test",  # for unittest proto_libraries
+    ],
 )
 
 # This flag controls what kernel all Rust Protobufs are using in the current build.

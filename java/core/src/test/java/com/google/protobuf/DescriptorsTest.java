@@ -22,6 +22,7 @@ import com.google.protobuf.DescriptorProtos.FieldDescriptorProto;
 import com.google.protobuf.DescriptorProtos.FieldOptions;
 import com.google.protobuf.DescriptorProtos.FileDescriptorProto;
 import com.google.protobuf.DescriptorProtos.FileOptions;
+import com.google.protobuf.DescriptorProtos.MessageOptions;
 import com.google.protobuf.DescriptorProtos.MethodDescriptorProto;
 import com.google.protobuf.DescriptorProtos.OneofDescriptorProto;
 import com.google.protobuf.DescriptorProtos.ServiceDescriptorProto;
@@ -31,14 +32,13 @@ import com.google.protobuf.Descriptors.EnumDescriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.FileDescriptor;
-import com.google.protobuf.Descriptors.MethodDescriptor;
 import com.google.protobuf.Descriptors.OneofDescriptor;
-import com.google.protobuf.Descriptors.ServiceDescriptor;
 import com.google.protobuf.test.UnittestImport;
 import com.google.protobuf.test.UnittestImport.ImportEnum;
 import com.google.protobuf.test.UnittestImport.ImportEnumForMap;
 import legacy_features_unittest.UnittestLegacyFeatures;
 import pb.EnumFeature;
+import pb.TestFeatures;
 import pb.UnittestFeatures;
 import proto2_unittest.TestCustomOptions;
 import proto2_unittest.UnittestCustomOptions;
@@ -53,12 +53,15 @@ import proto2_unittest.UnittestProto.TestMultipleExtensionRanges;
 import proto2_unittest.UnittestProto.TestRequired;
 import proto2_unittest.UnittestProto.TestReservedEnumFields;
 import proto2_unittest.UnittestProto.TestReservedFields;
-import proto2_unittest.UnittestProto.TestService;
 import proto2_unittest.UnittestRetention;
 import protobuf_unittest.UnittestProto3Extensions.Proto3FileExtensions;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.experimental.runners.Enclosed;
@@ -122,16 +125,6 @@ public class DescriptorsTest {
         assertThat(file.getEnumTypes().get(i).getIndex()).isEqualTo(i);
       }
 
-      ServiceDescriptor service = TestService.getDescriptor();
-      assertThat(file.getServices().get(0)).isEqualTo(service);
-      assertThat(file.findServiceByName("TestService")).isEqualTo(service);
-      assertThat(file.findServiceByName("NoSuchType")).isNull();
-      assertThat(file.findServiceByName("proto2_unittest.TestService")).isNull();
-      assertThat(UnittestImport.getDescriptor().getServices()).isEqualTo(Collections.emptyList());
-      for (int i = 0; i < file.getServices().size(); i++) {
-        assertThat(file.getServices().get(i).getIndex()).isEqualTo(i);
-      }
-
       FieldDescriptor extension = UnittestProto.optionalInt32Extension.getDescriptor();
       assertThat(file.getExtensions().get(0)).isEqualTo(extension);
       assertThat(file.findExtensionByName("optional_int32_extension")).isEqualTo(extension);
@@ -164,14 +157,28 @@ public class DescriptorsTest {
 
       FileDescriptorProto protoMissingEdition =
           FileDescriptorProto.newBuilder().setSyntax("editions").build();
-      IllegalArgumentException exception =
+      DescriptorValidationException exception =
           assertThrows(
-              IllegalArgumentException.class,
+              DescriptorValidationException.class,
               () ->
                   Descriptors.FileDescriptor.buildFrom(protoMissingEdition, new FileDescriptor[0]));
       assertThat(exception)
           .hasMessageThat()
           .contains("Edition EDITION_UNKNOWN is lower than the minimum supported edition");
+
+      FileDescriptorProto protoTooHighEdition =
+          FileDescriptorProto.newBuilder()
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_99999_TEST_ONLY)
+              .build();
+      DescriptorValidationException highException =
+          assertThrows(
+              DescriptorValidationException.class,
+              () ->
+                  Descriptors.FileDescriptor.buildFrom(protoTooHighEdition, new FileDescriptor[0]));
+      assertThat(highException)
+          .hasMessageThat()
+          .contains("Edition EDITION_99999_TEST_ONLY is greater than the maximum supported edition");
     }
 
     @Test
@@ -623,6 +630,280 @@ public class DescriptorsTest {
     }
 
     @Test
+    public void testResolveFeatures_extraFeature_dropped() throws Exception {
+      FileDescriptorProto plainFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("plain_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .build();
+      FileDescriptorProto extraFeatureFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("known_non_java_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .setOptions(
+                  FileOptions.newBuilder()
+                      .setFeatures(
+                          DescriptorProtos.FeatureSet.newBuilder()
+                              .setExtension(
+                                  UnittestFeatures.test,
+                                  TestFeatures.newBuilder()
+                                      .setMultipleFeature(EnumFeature.VALUE2)
+                                      .build())
+                              .build()))
+              .build();
+
+      FileDescriptor plainFile = FileDescriptor.buildFrom(plainFileProto, new FileDescriptor[0]);
+      FileDescriptor extraFeatureFile =
+          FileDescriptor.buildFrom(extraFeatureFileProto, new FileDescriptor[0]);
+
+      assertThat(extraFeatureFile.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(extraFeatureFile.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(extraFeatureFile.features).isSameInstanceAs(plainFile.features);
+    }
+
+    @Test
+    public void testResolveFeatures_unknownExtraFeature_dropped() throws Exception {
+      FileDescriptorProto plainFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("plain_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .build();
+      FileDescriptorProto unknownExtraFeatureFileProto =
+          FileDescriptorProto.parseFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("unknown_non_java_features.proto")
+                  .setPackage("proto2_unittest")
+                  .setSyntax("editions")
+                  .setEdition(Edition.EDITION_2023)
+                  .setOptions(
+                      FileOptions.newBuilder()
+                          .setFeatures(
+                              DescriptorProtos.FeatureSet.newBuilder()
+                                  .setExtension(
+                                      UnittestFeatures.test,
+                                      TestFeatures.newBuilder()
+                                          .setMultipleFeature(EnumFeature.VALUE5)
+                                          .build())
+                                  .build()))
+                  .build()
+                  .toByteString(),
+              ExtensionRegistry.getEmptyRegistry());
+
+      FileDescriptor plainFile = FileDescriptor.buildFrom(plainFileProto, new FileDescriptor[0]);
+      FileDescriptor unknownExtraFeatureFile =
+          FileDescriptor.buildFrom(unknownExtraFeatureFileProto, new FileDescriptor[0]);
+
+      assertThat(unknownExtraFeatureFile.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(unknownExtraFeatureFile.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(unknownExtraFeatureFile.features).isSameInstanceAs(plainFile.features);
+    }
+
+    @Test
+    public void testResolveFeatures_unknownClosedEnum_dropped() throws Exception {
+      FileDescriptorProto plainFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("plain_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .build();
+      FileDescriptorProto unknownClosedEnumFileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("unknown_closed_enum_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .setOptions(
+                  FileOptions.newBuilder()
+                      .setFeatures(
+                          DescriptorProtos.FeatureSet.newBuilder()
+                              .setUnknownFields(
+                                  UnknownFieldSet.newBuilder()
+                                      .addField(
+                                          DescriptorProtos.FeatureSet.FIELD_PRESENCE_FIELD_NUMBER,
+                                          UnknownFieldSet.Field.newBuilder().addVarint(999).build())
+                                      .build())
+                              .setExtension(
+                                  JavaFeaturesProto.java_,
+                                  JavaFeaturesProto.JavaFeatures.newBuilder()
+                                      .setUnknownFields(
+                                          UnknownFieldSet.newBuilder()
+                                              .addField(
+                                                  JavaFeaturesProto.JavaFeatures
+                                                      .UTF8_VALIDATION_FIELD_NUMBER,
+                                                  UnknownFieldSet.Field.newBuilder()
+                                                      .addVarint(999)
+                                                      .build())
+                                              .build())
+                                      .build())
+                              .build()))
+              .build();
+
+      FileDescriptor plainFile = FileDescriptor.buildFrom(plainFileProto, new FileDescriptor[0]);
+      FileDescriptor unknownClosedEnumFile =
+          FileDescriptor.buildFrom(unknownClosedEnumFileProto, new FileDescriptor[0]);
+
+      assertThat(unknownClosedEnumFile.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(
+              unknownClosedEnumFile
+                  .features
+                  .getExtension(JavaFeaturesProto.java_)
+                  .getUnknownFields()
+                  .isEmpty())
+          .isTrue();
+      assertThat(unknownClosedEnumFile.features).isSameInstanceAs(plainFile.features);
+    }
+
+    @Test
+    public void testResolveFeatures_childDescriptorWithExtraFeatures_inheritParentFeatures()
+        throws Exception {
+      FileDescriptorProto fileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("child_non_java_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("TestMessage")
+                      .setOptions(
+                          DescriptorProtos.MessageOptions.newBuilder()
+                              .setFeatures(
+                                  DescriptorProtos.FeatureSet.newBuilder()
+                                      .setExtension(
+                                          UnittestFeatures.test,
+                                          TestFeatures.newBuilder()
+                                              .setMultipleFeature(EnumFeature.VALUE3)
+                                              .build())
+                                      .build()))
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("test_field")
+                              .setNumber(1)
+                              .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setOptions(
+                                  FieldOptions.newBuilder()
+                                      .setFeatures(
+                                          DescriptorProtos.FeatureSet.newBuilder()
+                                              .setExtension(
+                                                  UnittestFeatures.test,
+                                                  TestFeatures.newBuilder()
+                                                      .setMultipleFeature(EnumFeature.VALUE4)
+                                                      .build())
+                                              .build()))))
+              .build();
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+
+      Descriptor message = file.getMessageTypes().get(0);
+      FieldDescriptor field = message.getFields().get(0);
+      assertThat(message.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(message.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(message.features).isSameInstanceAs(file.features);
+      assertThat(field.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(field.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(field.features).isSameInstanceAs(message.features);
+    }
+
+    @Test
+    public void testResolveFeatures_customPoolJavaFeatures_reparsedWithRuntimeDescriptor()
+        throws Exception {
+      FileDescriptor customJavaFeaturesDescriptor =
+          FileDescriptor.buildFrom(
+              JavaFeaturesProto.getDescriptor().toProto(),
+              new FileDescriptor[] {DescriptorProtos.getDescriptor()});
+      FieldDescriptor customJavaExt =
+          customJavaFeaturesDescriptor.findExtensionByName(
+              JavaFeaturesProto.java_.getDescriptor().getName());
+      DynamicMessage customJavaValue =
+          DynamicMessage.newBuilder(customJavaExt.getMessageType())
+              .setField(
+                  customJavaExt.getMessageType().findFieldByName("utf8_validation"),
+                  customJavaExt
+                      .getMessageType()
+                      .findEnumTypeByName("Utf8Validation")
+                      .findValueByName("VERIFY"))
+              .build();
+      FileDescriptorProto fileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("custom_pool_java_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .setOptions(
+                  FileOptions.newBuilder()
+                      .setFeatures(
+                          DescriptorProtos.FeatureSet.newBuilder()
+                              .setField(customJavaExt, customJavaValue)
+                              .build()))
+              .build();
+
+      FileDescriptor file = FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]);
+
+      assertThat(file.features.getExtension(JavaFeaturesProto.java_).getUtf8Validation())
+          .isEqualTo(JavaFeaturesProto.JavaFeatures.Utf8Validation.VERIFY);
+      assertThat(file.features.getUnknownFields().isEmpty()).isTrue();
+      // Copy keys into a List because SmallSortedMap.keySet().contains() compares by field number,
+      // whereas FieldDescriptor.equals() checks reference identity.
+      List<FieldDescriptor> retainedExtensionDescriptors =
+          new ArrayList<>(file.features.getExtensionFields().keySet());
+      assertThat(retainedExtensionDescriptors).contains(JavaFeaturesProto.java_.getDescriptor());
+      assertThat(retainedExtensionDescriptors).doesNotContain(customJavaExt);
+    }
+
+    @Test
+    public void testInternalUpdateFileDescriptor_nonJavaFeaturesDropped_preservesInternedFeatures()
+        throws Exception {
+      FileDescriptorProto rawProto =
+          FileDescriptorProto.newBuilder()
+              .setName("generated_update_features.proto")
+              .setPackage("proto2_unittest")
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_2023)
+              .setOptions(
+                  FileOptions.newBuilder()
+                      .setFeatures(
+                          DescriptorProtos.FeatureSet.newBuilder()
+                              .setExtension(
+                                  JavaFeaturesProto.java_,
+                                  JavaFeaturesProto.JavaFeatures.newBuilder()
+                                      .setUtf8Validation(
+                                          JavaFeaturesProto.JavaFeatures.Utf8Validation.VERIFY)
+                                      .build())
+                              .setExtension(
+                                  UnittestFeatures.test,
+                                  TestFeatures.newBuilder()
+                                      .setMultipleFeature(EnumFeature.VALUE2)
+                                      .build())
+                              .build()))
+              .build();
+      FileDescriptor file =
+          FileDescriptor.internalBuildGeneratedFileFrom(
+              new String[] {rawProto.toByteString().toString(StandardCharsets.ISO_8859_1)},
+              new FileDescriptor[0]);
+      file.resolveAllFeaturesImmutable();
+      DescriptorProtos.FeatureSet beforeUpdate = file.features;
+      ExtensionRegistry registry = ExtensionRegistry.newInstance();
+      registry.add(JavaFeaturesProto.java_);
+      registry.add(UnittestFeatures.test);
+
+      FileDescriptor.internalUpdateFileDescriptor(file, registry);
+
+      assertThat(file.features).isSameInstanceAs(beforeUpdate);
+      assertThat(file.features.hasExtension(UnittestFeatures.test)).isFalse();
+      assertThat(file.features.getUnknownFields().isEmpty()).isTrue();
+      assertThat(file.features.getExtension(JavaFeaturesProto.java_).getUtf8Validation())
+          .isEqualTo(JavaFeaturesProto.JavaFeatures.Utf8Validation.VERIFY);
+    }
+
+    @Test
     public void testEnumDescriptor() throws Exception {
       EnumDescriptor enumType = ForeignEnum.getDescriptor();
       EnumDescriptor nestedType = TestAllTypes.NestedEnum.getDescriptor();
@@ -650,33 +931,6 @@ public class DescriptorsTest {
       assertThat(enumType.findValueByName("NO_SUCH_VALUE")).isNull();
       for (int i = 0; i < enumType.getValues().size(); i++) {
         assertThat(enumType.getValues().get(i).getIndex()).isEqualTo(i);
-      }
-    }
-
-    @Test
-    public void testServiceDescriptor() throws Exception {
-      ServiceDescriptor service = TestService.getDescriptor();
-
-      assertThat(service.getName()).isEqualTo("TestService");
-      assertThat(service.getFullName()).isEqualTo("proto2_unittest.TestService");
-      assertThat(service.getFile()).isEqualTo(UnittestProto.getDescriptor());
-
-      MethodDescriptor fooMethod = service.getMethods().get(0);
-      assertThat(fooMethod.getName()).isEqualTo("Foo");
-      assertThat(fooMethod.getInputType()).isEqualTo(UnittestProto.FooRequest.getDescriptor());
-      assertThat(fooMethod.getOutputType()).isEqualTo(UnittestProto.FooResponse.getDescriptor());
-      assertThat(service.findMethodByName("Foo")).isEqualTo(fooMethod);
-
-      MethodDescriptor barMethod = service.getMethods().get(1);
-      assertThat(barMethod.getName()).isEqualTo("Bar");
-      assertThat(barMethod.getInputType()).isEqualTo(UnittestProto.BarRequest.getDescriptor());
-      assertThat(barMethod.getOutputType()).isEqualTo(UnittestProto.BarResponse.getDescriptor());
-      assertThat(service.findMethodByName("Bar")).isEqualTo(barMethod);
-
-      assertThat(service.findMethodByName("NoSuchMethod")).isNull();
-
-      for (int i = 0; i < service.getMethods().size(); i++) {
-        assertThat(service.getMethods().get(i).getIndex()).isEqualTo(i);
       }
     }
 
@@ -714,20 +968,6 @@ public class DescriptorsTest {
       assertThat(enumType.getOptions().hasExtension(UnittestCustomOptions.enumOpt1)).isTrue();
       assertThat(enumType.getOptions().getExtension(UnittestCustomOptions.enumOpt1))
           .isEqualTo(Integer.valueOf(-789));
-
-      ServiceDescriptor service =
-          UnittestCustomOptions.TestServiceWithCustomOptions.getDescriptor();
-
-      assertThat(service.getOptions().hasExtension(UnittestCustomOptions.serviceOpt1)).isTrue();
-      assertThat(service.getOptions().getExtension(UnittestCustomOptions.serviceOpt1))
-          .isEqualTo(Long.valueOf(-9876543210L));
-
-      MethodDescriptor method = service.findMethodByName("Foo");
-      assertThat(method).isNotNull();
-
-      assertThat(method.getOptions().hasExtension(UnittestCustomOptions.methodOpt1)).isTrue();
-      assertThat(method.getOptions().getExtension(UnittestCustomOptions.methodOpt1))
-          .isEqualTo(UnittestCustomOptions.MethodOpt1.METHODOPT1_VAL2);
     }
 
     @Test
@@ -804,6 +1044,29 @@ public class DescriptorsTest {
         assertThat(e).hasCauseThat().isInstanceOf(NumberFormatException.class);
         assertThat(e).hasCauseThat().hasMessageThat().contains("invalid");
       }
+    }
+
+    @Test
+    public void testFieldMissingTypeAndTypeName() {
+      FileDescriptorProto fileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("foo.proto")
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Foo")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setName("bar")
+                              .setNumber(1)))
+              .build();
+
+      DescriptorValidationException exception =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> Descriptors.FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]));
+      assertThat(exception).hasMessageThat().contains("Foo.bar");
+      assertThat(exception).hasMessageThat().contains("Field missing type and type_name.");
     }
 
     /**
@@ -1113,6 +1376,78 @@ public class DescriptorsTest {
     }
 
     @Test
+    public void testPlaceholderDoesNotShadowRealDependency() throws Exception {
+      FileDescriptor barFile =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("bar.proto")
+                  .addMessageType(
+                      DescriptorProto.newBuilder()
+                          .setName("Bar")
+                          .addNestedType(DescriptorProto.newBuilder().setName("Qux")))
+                  .build(),
+              new FileDescriptor[0]);
+      FileDescriptorProto fooProto =
+          FileDescriptorProto.newBuilder()
+              .setName("foo.proto")
+              .setPackage("pkg")
+              .addDependency("bar.proto")
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Foo")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setTypeName(".pkg.Bar.Baz")
+                              .setName("baz")
+                              .setNumber(1))
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setTypeName("Bar.Qux")
+                              .setName("qux")
+                              .setNumber(2)))
+              .build();
+
+      FileDescriptor foo = FileDescriptor.buildFrom(fooProto, new FileDescriptor[] {barFile}, true);
+      Descriptor fooMsg = foo.findMessageTypeByName("Foo");
+      assertThat(fooMsg.findFieldByName("baz").getMessageType().isPlaceholder()).isTrue();
+      assertThat(fooMsg.findFieldByName("qux").getMessageType())
+          .isSameInstanceAs(barFile.findMessageTypeByName("Bar").findNestedTypeByName("Qux"));
+    }
+
+    @Test
+    public void testManyUnknownDependencies() throws Exception {
+      DescriptorProto.Builder msg = DescriptorProto.newBuilder().setName("Foo");
+      for (int i = 1; i <= 5000; i++) {
+        FieldDescriptorProto.Builder field =
+            FieldDescriptorProto.newBuilder()
+                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                .setTypeName(i % 2 == 0 ? "Missing" : "Missing" + i)
+                .setName("f" + i)
+                .setNumber(i);
+        if (i % 3 == 0) {
+          field.setType(FieldDescriptorProto.Type.TYPE_ENUM);
+        }
+        msg.addField(field);
+      }
+      FileDescriptorProto fooProto =
+          FileDescriptorProto.newBuilder()
+              .setName("foo.proto")
+              .setPackage(dottedPackage(64))
+              .addMessageType(msg)
+              .build();
+
+      FileDescriptor foo = FileDescriptor.buildFrom(fooProto, new FileDescriptor[0], true);
+      Descriptor fooMsg = foo.findMessageTypeByName("Foo");
+      assertThat(fooMsg.getFields()).hasSize(5000);
+      Descriptor msgPlaceholder = fooMsg.findFieldByName("f1").getMessageType();
+      assertThat(msgPlaceholder.isPlaceholder()).isTrue();
+      assertThat(msgPlaceholder.getFile().findMessageTypeByName("Missing1")).isNull();
+      assertThat(fooMsg.findFieldByName("f3").getEnumType().isPlaceholder()).isTrue();
+    }
+
+    @Test
     public void testHiddenDependency() throws Exception {
       FileDescriptorProto barProto =
           FileDescriptorProto.newBuilder()
@@ -1238,6 +1573,60 @@ public class DescriptorsTest {
         assertThat(field.getEnumType().getFile().getPackage().equals("a.b.c.d.bar.shared"))
             .isTrue();
       }
+    }
+
+    @Test
+    public void testDeepPublicDependencyChain() throws Exception {
+      FileDescriptor file =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("leaf.proto")
+                  .setPackage("chain")
+                  .addMessageType(DescriptorProto.newBuilder().setName("Leaf"))
+                  .build(),
+              new FileDescriptor[0]);
+      // Building a chain of public imports is quadratic, so this chain is shorter than the others.
+      for (int i = 0; i < 2000; i++) {
+        file =
+            FileDescriptor.buildFrom(
+                FileDescriptorProto.newBuilder()
+                    .setName("public_import_" + i + ".proto")
+                    .addDependency(file.getName())
+                    .addPublicDependency(0)
+                    .build(),
+                new FileDescriptor[] {file});
+      }
+      FileDescriptorProto topProto =
+          FileDescriptorProto.newBuilder()
+              .setName("top.proto")
+              .addDependency(file.getName())
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Top")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("leaf")
+                              .setNumber(1)
+                              .setTypeName(".chain.Leaf")))
+              .build();
+      FileDescriptor[] topDependencies = {file};
+
+      // top.proto can only see leaf.proto through the whole chain of public imports.
+      FileDescriptor top =
+          startWithSmallStack(() -> FileDescriptor.buildFrom(topProto, topDependencies)).get();
+
+      Descriptor leaf = top.findMessageTypeByName("Top").findFieldByName("leaf").getMessageType();
+      assertThat(leaf.getFile().getName()).isEqualTo("leaf.proto");
+    }
+
+    /**
+     * Starts {@code callable} on a thread that requests a small stack, which recursion over a long
+     * import chain would overflow. The JVM may round the size up to a platform minimum.
+     */
+    private static <T> FutureTask<T> startWithSmallStack(Callable<T> callable) {
+      FutureTask<T> task = new FutureTask<>(callable);
+      new Thread(null, task, "small-stack", 128 * 1024).start();
+      return task;
     }
 
     @Test
@@ -1621,6 +2010,495 @@ public class DescriptorsTest {
       assertThat(Proto3FileExtensions.singularInt.getDescriptor().hasPresence()).isTrue();
       assertThat(Proto3FileExtensions.repeatedInt.getDescriptor().hasPresence()).isFalse();
     }
+
+    @Test
+    public void testPackageNameLengthLimit() throws Exception {
+      String okLen = repeatChar('a', 511);
+      assertThat(
+              FileDescriptor.buildFrom(
+                  FileDescriptorProto.newBuilder()
+                      .setName("ok_len.proto")
+                      .setPackage(okLen)
+                      .build(),
+                  new FileDescriptor[0]))
+          .isNotNull();
+
+      FileDescriptorProto longPkgProto =
+          FileDescriptorProto.newBuilder().setName("long.proto").setPackage(okLen + "a").build();
+      DescriptorValidationException err =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(longPkgProto, new FileDescriptor[0]));
+      assertThat(err).hasMessageThat().contains("exceeds limit of 511 characters");
+    }
+
+    @Test
+    public void testPackageNamePeriodLimit() throws Exception {
+      String okDots = dottedPackage(64);
+      assertThat(
+              FileDescriptor.buildFrom(
+                  FileDescriptorProto.newBuilder()
+                      .setName("ok_dots.proto")
+                      .setPackage(okDots)
+                      .build(),
+                  new FileDescriptor[0]))
+          .isNotNull();
+
+      FileDescriptorProto deepPkgProto =
+          FileDescriptorProto.newBuilder()
+              .setName("deep.proto")
+              .setPackage(dottedPackage(65))
+              .build();
+      DescriptorValidationException err =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(deepPkgProto, new FileDescriptor[0]));
+      assertThat(err).hasMessageThat().contains("exceeds limit of 64 periods");
+    }
+
+    @Test
+    public void testPackageNameLimitsPlaceholderTypeName() throws Exception {
+      FileDescriptorProto placeholderProto =
+          FileDescriptorProto.newBuilder()
+              .setName("placeholder.proto")
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Holder")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("f")
+                              .setNumber(1)
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                              .setTypeName("." + dottedPackage(65) + ".Missing")))
+              .build();
+      DescriptorValidationException err =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(placeholderProto, new FileDescriptor[0], true));
+      assertThat(err).hasMessageThat().contains("exceeds limit of 64 periods");
+    }
+
+    private static String repeatChar(char c, int count) {
+      StringBuilder sb = new StringBuilder(count);
+      for (int i = 0; i < count; i++) {
+        sb.append(c);
+      }
+      return sb.toString();
+    }
+
+    private static String dottedPackage(int periods) {
+      StringBuilder sb = new StringBuilder(periods * 2 + 1);
+      sb.append('a');
+      for (int i = 0; i < periods; i++) {
+        sb.append(".a");
+      }
+      return sb.toString();
+    }
+  }
+
+  public static class MapEntryValidationTest {
+    private static final String INVALID_ENTRY_ERROR =
+        "map_entry should not be set explicitly. Use map<KeyType, ValueType> instead.";
+    private static final String INVALID_KEY_ERROR =
+        "Key in map fields cannot be enum, float/double, bytes or message types.";
+
+    @Test
+    public void testAcceptsValidEntry() throws Exception {
+      FileDescriptor file =
+          FileDescriptor.buildFrom(
+              fileWithMapEntry(
+                  DescriptorProto.newBuilder()
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("key")
+                              .setNumber(1)
+                              .setType(FieldDescriptorProto.Type.TYPE_STRING))
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("value")
+                              .setNumber(2)
+                              .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                              .setTypeName(".Baz"))),
+              new FileDescriptor[0]);
+
+      assertThat(file.findMessageTypeByName("Foo").findFieldByName("bar").isMapField()).isTrue();
+    }
+
+    @Test
+    public void testRejectsMissingValue() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsExtraField() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("extra")
+                      .setNumber(3)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsMisnamedKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("k")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsMisnumberedKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(3)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsValueBeforeKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsRepeatedKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsRequiredValue() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setLabel(FieldDescriptorProto.Label.LABEL_REQUIRED)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsGroupValue() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_GROUP)
+                      .setTypeName(".Foo")),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsNestedType() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addNestedType(DescriptorProto.newBuilder().setName("Nested")),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsNestedEnum() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addEnumType(
+                  EnumDescriptorProto.newBuilder()
+                      .setName("NestedEnum")
+                      .addValue(
+                          EnumValueDescriptorProto.newBuilder().setName("ZERO").setNumber(0))),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsNestedExtension() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addExtension(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("ext")
+                      .setNumber(100)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                      .setExtendee(".Foo")),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsOneof() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)
+                      .setOneofIndex(0))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addOneofDecl(OneofDescriptorProto.newBuilder().setName("oneof")),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsExtensionRange() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addExtensionRange(ExtensionRange.newBuilder().setStart(10).setEnd(20)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsMessageSetWireFormat() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32))
+              .setOptions(MessageOptions.newBuilder().setMessageSetWireFormat(true)),
+          INVALID_ENTRY_ERROR);
+    }
+
+    @Test
+    public void testRejectsFloatKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_FLOAT))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    @Test
+    public void testRejectsDoubleKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_DOUBLE))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    @Test
+    public void testRejectsBytesKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_BYTES))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    @Test
+    public void testRejectsMessageKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                      .setTypeName(".Foo"))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    @Test
+    public void testRejectsEnumKey() {
+      assertRejected(
+          DescriptorProto.newBuilder()
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("key")
+                      .setNumber(1)
+                      .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                      .setTypeName(".Baz"))
+              .addField(
+                  FieldDescriptorProto.newBuilder()
+                      .setName("value")
+                      .setNumber(2)
+                      .setType(FieldDescriptorProto.Type.TYPE_INT32)),
+          INVALID_KEY_ERROR);
+    }
+
+    private static void assertRejected(DescriptorProto.Builder entry, String error) {
+      FileDescriptorProto fileProto = fileWithMapEntry(entry);
+      DescriptorValidationException exception =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]));
+      assertThat(exception).hasMessageThat().isEqualTo("Foo.BarEntry: " + error);
+    }
+
+    private static FileDescriptorProto fileWithMapEntry(DescriptorProto.Builder entry) {
+      entry.setName("BarEntry").getOptionsBuilder().setMapEntry(true);
+      return FileDescriptorProto.newBuilder()
+          .setName("map_entry.proto")
+          .addEnumType(
+              EnumDescriptorProto.newBuilder()
+                  .setName("Baz")
+                  .addValue(EnumValueDescriptorProto.newBuilder().setName("BAZ_ZERO").setNumber(0)))
+          .addMessageType(
+              DescriptorProto.newBuilder()
+                  .setName("Foo")
+                  .addField(
+                      FieldDescriptorProto.newBuilder()
+                          .setName("bar")
+                          .setNumber(1)
+                          .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
+                          .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                          .setTypeName(".Foo.BarEntry"))
+                  .addNestedType(entry))
+          .build();
+    }
   }
 
   public static class FeatureInheritanceTest {
@@ -1645,6 +2523,9 @@ public class DescriptorsTest {
         setTestFeature(editionDefaults.getOverridableFeaturesBuilder(), 1);
       }
       Descriptors.setTestJavaEditionDefaults(defaults.build());
+      ExtensionRegistry registry = ExtensionRegistry.newInstance();
+      registry.add(UnittestFeatures.test);
+      Descriptors.setTestJavaFeatureRegistry(registry.getUnmodifiable());
 
       this.fileProto =
           DescriptorProtos.FileDescriptorProto.newBuilder()
@@ -1709,6 +2590,12 @@ public class DescriptorsTest {
               .setName("CallMethod")
               .setInputType(".proto2_unittest.TopMessage")
               .setOutputType(".proto2_unittest.TopMessage");
+    }
+
+    @After
+    public void tearDown() {
+      Descriptors.setTestJavaEditionDefaults(null);
+      Descriptors.setTestJavaFeatureRegistry(null);
     }
 
     void setTestFeature(DescriptorProtos.FeatureSet.Builder features, int value) {

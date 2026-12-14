@@ -24,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -61,6 +62,7 @@
 #include "absl/log/globals.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
@@ -68,7 +70,6 @@
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "absl/strings/substitute.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/code_generator.h"
 #include "google/protobuf/compiler/importer.h"
@@ -1123,8 +1124,8 @@ bool HasDebugRedactBehavior(
 // schema.  These can be used to mark fields that need to be redacted in debug
 // string APIs, but are only discoverable via reflection that doesn't force
 // linkage.
-absl::optional<std::string> FindDebugRedactMarker(const FileDescriptor& desc) {
-  absl::optional<std::string> debug_redact_value;
+std::optional<std::string> FindDebugRedactMarker(const FileDescriptor& desc) {
+  std::optional<std::string> debug_redact_value;
   absl::flat_hash_map<const Descriptor*, bool> visited;
   google::protobuf::internal::VisitDescriptors(
       desc, [&debug_redact_value, &visited](const FieldDescriptor& field) {
@@ -1145,8 +1146,7 @@ bool ValidateOptionImports(const FileDescriptor& file,
       // If we don't have the dependency we can't validate it, assume it's ok.
       continue;
     }
-    absl::optional<std::string> debug_redact_value =
-        FindDebugRedactMarker(*dep);
+    std::optional<std::string> debug_redact_value = FindDebugRedactMarker(*dep);
     if (debug_redact_value.has_value()) {
       printer->RecordError(
           file.name(), "", nullptr, DescriptorPool::ErrorCollector::OPTION_NAME,
@@ -1161,6 +1161,43 @@ bool ValidateOptionImports(const FileDescriptor& file,
     }
   }
 
+  return true;
+}
+
+// Returns the first character of `path` which is not allowed in .proto file
+// paths, formatted for use in an error message, or an empty string if there is
+// none.
+std::string FindDisallowedFilePathCharacter(absl::string_view path) {
+  size_t pos = path.find_first_of("'\r\n");
+  if (pos == absl::string_view::npos) return "";
+  absl::string_view c = path.substr(pos, 1);
+  return c == "'" ? std::string(c) : absl::CEscape(c);
+}
+
+// Checks the names of `files` and their direct imports, which are the file
+// names that code generators may embed in the code generated for `files`.
+// Transitive imports are checked when the files that directly import them are
+// themselves generated.
+bool ValidateFilePaths(const std::vector<const FileDescriptor*>& files,
+                       std::string* error) {
+  for (const FileDescriptor* file : files) {
+    std::string c = FindDisallowedFilePathCharacter(file->name());
+    if (!c.empty()) {
+      *error = absl::StrCat(absl::CEscape(file->name()),
+                            ": Invalid character \"", c, "\" in file path.");
+      return false;
+    }
+    for (int i = 0; i < file->dependency_count(); ++i) {
+      absl::string_view dep = file->dependency(i)->name();
+      c = FindDisallowedFilePathCharacter(dep);
+      if (!c.empty()) {
+        *error = absl::StrCat(absl::CEscape(file->name()), ": Import \"",
+                              absl::CEscape(dep), "\": Invalid character \"", c,
+                              "\" in file path.");
+        return false;
+      }
+    }
+  }
   return true;
 }
 
@@ -1265,8 +1302,22 @@ bool ValidateTargetConstraints(const Message& options,
     std::unique_ptr<Message> dynamic_message(
         factory.GetPrototype(descriptor)->New());
     std::string serialized;
-    ABSL_CHECK(options.SerializeToString(&serialized));
-    ABSL_CHECK(dynamic_message->ParseFromString(serialized));
+    if (!options.SerializePartialToString(&serialized) ||
+        !dynamic_message->ParsePartialFromString(serialized)) {
+      error_collector.RecordError(
+          file_name, "", nullptr, DescriptorPool::ErrorCollector::OPTION_VALUE,
+          absl::StrCat("Error while parsing ", TargetTypeString(target_type),
+                       " options."));
+      return false;
+    }
+    if (!dynamic_message->IsInitialized()) {
+      error_collector.RecordError(
+          file_name, "", nullptr, DescriptorPool::ErrorCollector::OPTION_VALUE,
+          absl::StrCat("Error while parsing ", TargetTypeString(target_type),
+                       " options: Message missing required fields: ",
+                       dynamic_message->InitializationErrorString()));
+      return false;
+    }
     return ValidateTargetConstraintsRecursive(*dynamic_message, error_collector,
                                               file_name, target_type);
   }
@@ -1481,7 +1532,7 @@ bool PopulateDescriptorSetInDatabases(
                     << "\" in --descriptor_set_in has conflicting "
                     << GetUnitDescription(unit) << " with \""
                     << source_it->second << "\"." << std::endl;
-          continue;
+          return false;
         }
       }
 
@@ -1642,6 +1693,17 @@ int CommandLineInterface::Run(int argc, const char* const argv[]) {
   if (!ParseInputFiles(descriptor_pool.get(), disk_source_tree.get(),
                        &parsed_files)) {
     return 1;
+  }
+
+  // Generators may embed the names of these files and their direct imports in
+  // generated code, and descriptors from --descriptor_set_in bypass the parser
+  // and DiskSourceTree, so check the names once here for every generator.
+  {
+    std::string error;
+    if (!ValidateFilePaths(parsed_files, &error)) {
+      std::cerr << error << std::endl;
+      return 1;
+    }
   }
 
   bool validation_error = false;  // Defer exiting so we log more warnings.
@@ -2630,10 +2692,22 @@ CommandLineInterface::InterpretArgument(const std::string& name,
     descriptor_set_out_name_ = value;
 
   } else if (name == "--source_code_info_out") {
-    // TODO - Temporarily disabled until v38.0 to avoid breaking
-    // changes.
-    std::cerr << name << " not yet supported." << std::endl;
-    return PARSE_ARGUMENT_FAIL;
+    if (!source_code_info_out_name_.empty()) {
+      std::cerr << name << " may only be passed once." << std::endl;
+      return PARSE_ARGUMENT_FAIL;
+    }
+    if (value.empty()) {
+      std::cerr << name << " requires a non-empty value." << std::endl;
+      return PARSE_ARGUMENT_FAIL;
+    }
+    if (mode_ != MODE_COMPILE) {
+      std::cerr
+          << "Cannot use --encode or --decode and generate descriptors at the "
+             "same time."
+          << std::endl;
+      return PARSE_ARGUMENT_FAIL;
+    }
+    source_code_info_out_name_ = value;
 
   } else if (name == "--dependency_out") {
     if (!dependency_out_name_.empty()) {
@@ -2980,6 +3054,10 @@ Parse PROTO_FILES and generate output based on the options given:
   -oFILE,                     Writes a FileDescriptorSet (a protocol buffer,
     --descriptor_set_out=FILE defined in descriptor.proto) containing all of
                               the input files to FILE.
+  --source_code_info_out=FILE Writes a FileDescriptorSet containing only
+                              the name and SourceCodeInfo for each compiled
+                              proto to FILE. Mutually exclusive with
+                              --include_source_info.
   --include_imports           When using --descriptor_set_out or
                               --source_code_info_out, also include all
                               dependencies of the input files in the
@@ -3021,8 +3099,6 @@ Parse PROTO_FILES and generate output based on the options given:
                               allowed to be used in "import public"
                               declarations.)";
 
-  // TODO - Move --source_code_info_out back to primary block under
-  // --descriptor_set_out for release v38.0.
   std::cout << R"(
   --notices                   Show notice file and exit.)";
   if (!plugin_prefix_.empty()) {

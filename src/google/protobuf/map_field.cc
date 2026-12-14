@@ -13,6 +13,8 @@
 #include <string>
 #include <type_traits>
 
+#include "google/protobuf/message_traits.h"
+
 #include "absl/functional/overload.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
@@ -35,10 +37,39 @@ namespace google {
 namespace protobuf {
 namespace internal {
 
+namespace {
+
+// Returns true if the map entries `entry_prototype` and `other_entry_prototype`
+// have message values from different message factories.
+bool IsCrossFactoryMessage(const Message& entry_prototype,
+                           const Message& other_entry_prototype) {
+  return entry_prototype.GetDescriptor()->map_value()->cpp_type() ==
+             FieldDescriptor::CPPTYPE_MESSAGE &&
+         &GetMapEntryValuePrototype(entry_prototype) !=
+             &GetMapEntryValuePrototype(other_entry_prototype);
+}
+
+}  // namespace
+
 MapFieldBase::~MapFieldBase() { delete maybe_payload(); }
 
 void MapFieldBase::MergeFrom(Arena* arena, const MapFieldBase& other) {
+  if (IsCrossFactoryMessage(*GetPrototype(), *other.GetPrototype())) {
+    MergeFromCrossFactory(arena, other);
+    return;
+  }
   MutableMap()->UntypedMergeFrom(arena, other.GetMap());
+}
+
+void MapFieldBase::MergeFromCrossFactory(Arena* arena,
+                                         const MapFieldBase& other) {
+  const ClassData* class_data =
+      GetClassData(GetMapEntryValuePrototype(*GetPrototype()));
+  MutableMap()->MergeFromImpl(
+      arena, other.GetMap(), [&](void* out, const MessageLite& in) {
+        DownCastMessage<Message>(class_data->PlacementNew(out, arena))
+            ->MergeFrom(DownCastMessage<Message>(in));
+      });
 }
 
 void MapFieldBase::Swap(Arena* arena, MapFieldBase* other, Arena* other_arena) {
@@ -121,8 +152,7 @@ MapFieldBase::ReflectionPayload& MapFieldBase::PayloadSlow() const {
         std::memory_order_relaxed);
 
     const auto* prototype = MessageGlobalsBase::ToDefaultInstance<Message>(p);
-    auto* payload =
-        Arena::Create<ReflectionPayload>(arena(), arena(), prototype);
+    auto* payload = Arena::Create<ReflectionPayload>(arena(), prototype);
 
     auto new_p = ToTaggedPtr(payload);
     if (globals_or_payload_.compare_exchange_strong(
@@ -154,7 +184,14 @@ void MapFieldBase::SwapPayload(MapFieldBase& lhs, MapFieldBase& rhs) {
 
 void MapFieldBase::InternalSwap(MapFieldBase* other) {
   GetMapRaw().InternalSwap(&other->GetMapRaw());
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  // The arena lives in `MessageLite::_arena_`, which `InternalSwap` does not
+  // swap, so the payloads must stay with their fields when the arenas differ
+  // (e.g. during cross-arena `SwapBorrow`).
   SwapPayload(*this, *other);
+#else
+  SwapRelaxed(globals_or_payload_, other->globals_or_payload_);
+#endif
 }
 
 size_t MapFieldBase::SpaceUsedExcludingSelfLong() const {
@@ -340,22 +377,25 @@ void MapFieldBase::SyncMapWithRepeatedFieldNoLock() {
 
   if (rep.empty()) return;
 
-  const Message* prototype = &rep[0];
+  const Message* prototype = GetPrototype();
   const Reflection* reflection = prototype->GetReflection();
   const Descriptor* descriptor = prototype->GetDescriptor();
   const FieldDescriptor* key_des = descriptor->map_key();
   const FieldDescriptor* val_des = descriptor->map_value();
 
   GenericMapRef map_ref;
-  map_ref.key_type_ = descriptor->map_key()->cpp_type();
-  map_ref.value_type_ = descriptor->map_value()->cpp_type();
+  map_ref.key_type_ = key_des->cpp_type();
+  map_ref.value_type_ = val_des->cpp_type();
   map_ref.map_ = &GetMapRaw();
-  if (descriptor->map_value()->message_type()) {
+  if (val_des->message_type()) {
     map_ref.value_class_data_ =
         GetClassData(GetMapEntryValuePrototype(*prototype));
   }
 
   for (const Message& elem : rep) {
+    // Entries must be instances of the map's entry prototype; the public
+    // reflection APIs enforce this when entries are added.
+    ABSL_CHECK_EQ(GetClassData(elem), GetClassData(*prototype));
     // MapKey type will be set later.
     Reflection::ScratchSpace map_key_scratch_space;
     MapKey map_key;

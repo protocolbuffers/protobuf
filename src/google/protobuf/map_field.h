@@ -364,6 +364,10 @@ class PROTOBUF_EXPORT MapFieldBase : public MapFieldBaseForParse {
   const Message* GetPrototype() const;
   void ClearMapNoSync();
 
+  // Merges `other` into `this`, where `other`'s message values come from a
+  // different message factory than `this`'s.
+  void MergeFromCrossFactory(Arena* arena, const MapFieldBase& other);
+
   // Synchronizes the content in Map to RepeatedPtrField if there is any change
   // to Map after last synchronization.
   const RepeatedPtrFieldBase& SyncRepeatedFieldWithMap(bool for_mutation) const;
@@ -410,6 +414,8 @@ class PROTOBUF_EXPORT MapFieldBase : public MapFieldBaseForParse {
 
   class ReflectionPayload {
    public:
+    using InternalArenaConstructable_ = void;
+
     explicit ReflectionPayload(Arena* arena, const Message* prototype)
         : repeated_field_(Arena::Create<RepeatedPtrField<Message>>(arena)),
           prototype_(prototype) {}
@@ -473,6 +479,7 @@ class PROTOBUF_EXPORT MapFieldBase : public MapFieldBaseForParse {
   friend class ContendedMapCleanTest;
   friend class GeneratedMessageReflection;
   friend class MapFieldAccessor;
+  friend struct PrivateAccess;
   friend class google::protobuf::Reflection;
   friend class google::protobuf::DynamicMessage;
 

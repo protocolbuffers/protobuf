@@ -8,16 +8,22 @@
 #include "conformance/text_format_conformance_suite.h"
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "google/protobuf/descriptor.pb.h"
 #include "absl/log/absl_log.h"
 #include "absl/log/die_if_null.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
+#include "absl/strings/string_view.h"
+#include "conformance/conformance.pb.h"
 #include "conformance/conformance_test.h"
 #include "conformance/test_protos/test_messages_edition2023.pb.h"
+#include "conformance/test_protos/test_messages_edition2026.pb.h"
 #include "conformance/test_protos/test_messages_edition_unstable.pb.h"
 #include "editions/golden/test_messages_proto2_editions.pb.h"
 #include "editions/golden/test_messages_proto3_editions.pb.h"
@@ -30,6 +36,7 @@ using conformance::ConformanceResponse;
 using conformance::TestStatus;
 using conformance::WireFormat;
 using protobuf_test_messages::editions::TestAllTypesEdition2023;
+using protobuf_test_messages::editions::TestAllTypesEdition2026;
 using protobuf_test_messages::proto2::TestAllTypesProto2;
 using protobuf_test_messages::proto2::UnknownToTestAllTypes;
 using protobuf_test_messages::proto3::TestAllTypesProto3;
@@ -133,6 +140,9 @@ void TextFormatConformanceTestSuite::RunSuiteImpl() {
     TextFormatConformanceTestSuiteImpl<TestAllTypesProto3Editions>(this);
     TextFormatConformanceTestSuiteImpl<TestAllTypesEdition2023>(this);
   }
+  if (!performance_ && maximum_edition_ >= Edition::EDITION_2026) {
+    RunEdition2026Tests();
+  }
 }
 
 template <typename MessageType>
@@ -168,7 +178,7 @@ TextFormatConformanceTestSuiteImpl<MessageType>::
 }
 
 template <typename MessageType>
-void TextFormatConformanceTestSuiteImpl<MessageType>::ExpectParseFailure(
+void TextFormatConformanceTestSuite::ExpectParseFailure(
     const std::string& test_name, ConformanceLevel level,
     const std::string& input) {
   MessageType prototype;
@@ -183,24 +193,77 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::ExpectParseFailure(
       setting.ConformanceLevelToString(level), ".",
       setting.GetSyntaxIdentifier(), ".TextFormatInput.", test_name);
 
-  if (!suite_.RunTest(effective_test_name, request, &response)) {
+  if (!RunTest(effective_test_name, request, &response)) {
     return;
   }
 
   TestStatus test;
   test.set_name(effective_test_name);
   if (response.result_case() == ConformanceResponse::kParseError) {
-    suite_.ReportSuccess(test);
+    ReportSuccess(test);
   } else if (response.result_case() == ConformanceResponse::kSkipped) {
-    suite_.ReportSkip(test, request, response);
+    ReportSkip(test, request, response);
   } else if (response.result_case() == ConformanceResponse::kRuntimeError) {
     test.set_failure_message(
         "Should have failed to parse, but raised an error instead.");
-    suite_.ReportFailure(test, level, request, response);
+    ReportFailure(test, level, request, response);
   } else {
     test.set_failure_message("Should have failed to parse, but didn't.");
-    suite_.ReportFailure(test, level, request, response);
+    ReportFailure(test, level, request, response);
   }
+}
+
+void TextFormatConformanceTestSuite::ValidateTextFormatResponse(
+    const ConformanceRequestSetting& setting, const std::string& expected_text,
+    const Validator& validator) {
+  const ConformanceRequest& request = setting.GetRequest();
+  ConformanceResponse response;
+  if (!RunTest(setting.GetTestName(), request, &response)) {
+    return;
+  }
+
+  std::unique_ptr<Message> reference_message = setting.NewTestMessage();
+  if (!TextFormat::ParseFromString(expected_text, reference_message.get())) {
+    ABSL_LOG(FATAL) << "Failed to parse text data for test case: "
+                    << setting.GetTestName();
+  }
+  if (!VerifyResponse(setting, reference_message->SerializeAsString(), response,
+                      /*need_report_success=*/false,
+                      /*require_same_wire_format=*/false)) {
+    return;
+  }
+
+  TestStatus test;
+  test.set_name(setting.GetTestName());
+  if (!validator(response.text_payload())) {
+    test.set_failure_message("TEXT_FORMAT payload validation failed.");
+    ReportFailure(test, setting.GetLevel(), request, response);
+    return;
+  }
+  ReportSuccess(test);
+}
+
+template <typename MessageType>
+void TextFormatConformanceTestSuite::RunValidTextFormatTestWithValidator(
+    const std::string& test_name, ConformanceLevel level,
+    const std::string& input_text, const Validator& validator) {
+  MessageType prototype;
+  ConformanceRequestSetting setting1(
+      level, ::conformance::TEXT_FORMAT, ::conformance::PROTOBUF,
+      ::conformance::TEXT_FORMAT_TEST, prototype, test_name, input_text);
+  RunValidInputTest(setting1, input_text);
+
+  ConformanceRequestSetting setting2(
+      level, ::conformance::TEXT_FORMAT, ::conformance::TEXT_FORMAT,
+      ::conformance::TEXT_FORMAT_TEST, prototype, test_name, input_text);
+  ValidateTextFormatResponse(setting2, input_text, validator);
+}
+
+template <typename MessageType>
+void TextFormatConformanceTestSuiteImpl<MessageType>::ExpectParseFailure(
+    const std::string& test_name, ConformanceLevel level,
+    const std::string& input) {
+  suite_.ExpectParseFailure<MessageType>(test_name, level, input);
 }
 
 template <typename MessageType>
@@ -295,6 +358,14 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunDelimitedTests() {
       "DelimitedFieldExtensionMessageName", REQUIRED,
       "[protobuf_test_messages.editions.GroupLikeType] { group_int32: 1 }");
 
+  // Group-like delimited fields accept only the exact message name or exact
+  // lower-cased field name; non-group-like delimited fields accept only the
+  // exact field name.
+  ExpectParseFailure("DelimitedFieldWrongCase", REQUIRED,
+                     "groupLikeType { group_int32: 1 }");
+  ExpectParseFailure("DelimitedFieldDifferentWrongCase", REQUIRED,
+                     "DELIMITED_FIELD { group_int32: 1 }");
+
   // Extension names can contain whitespace and comments.
   RunValidTextFormatTest(
       "ExtensionNameWithWhitespace", REQUIRED,
@@ -319,6 +390,13 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunGroupTests() {
                          "data { group_int32: 1 }");
   RunValidTextFormatTest("GroupFieldLowercasedMultiWord", REQUIRED,
                          "multiwordgroupfield { group_int32: 1 }");
+
+  // Group fields accept only the exact group name or exact lower-cased field
+  // name.
+  ExpectParseFailure("GroupFieldWrongCase", REQUIRED,
+                     "DATA { group_int32: 1 }");
+  ExpectParseFailure("GroupFieldMultiWordWrongCase", REQUIRED,
+                     "MultiWordgroupfield { group_int32: 1 }");
 
   // Test extensions of group type
   RunValidTextFormatTest("GroupFieldExtension", REQUIRED,
@@ -431,6 +509,21 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
   ExpectParseFailure("Uint64FieldTooLargeOctal", REQUIRED,
                      "optional_uint64: 02000000000000000000000");
 
+  // https://protobuf.dev/reference/protobuf/textformat-spec/#numeric
+  // Hex literals require at least one hex digit, and octal literals only allow
+  // digits 0-7 without a decimal point.
+  ExpectParseFailure("Int32FieldHexNoDigits", REQUIRED, "optional_int32: 0x");
+  ExpectParseFailure("Int32FieldUppercaseHexNoDigits", REQUIRED,
+                     "optional_int32: 0X");
+  ExpectParseFailure("Int32FieldHexInvalidDigit", REQUIRED,
+                     "optional_int32: 0x1g");
+  ExpectParseFailure("Int32FieldInvalidOctalDigit", REQUIRED,
+                     "optional_int32: 08");
+  ExpectParseFailure("Int32FieldInvalidOctalDigitNine", REQUIRED,
+                     "optional_int32: 019");
+  ExpectParseFailure("Int32FieldOctalWithDecimalPoint", REQUIRED,
+                     "optional_int32: 01.5");
+
   // Floating point fields
   for (const auto& suffix : std::vector<std::string>{"", "f", "F"}) {
     const std::string name_suffix =
@@ -509,6 +602,28 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
   ExpectParseFailure("FloatFieldNoOctal", REQUIRED, "optional_float: 012");
   ExpectParseFailure("FloatFieldNoNegativeOctal", REQUIRED,
                      "optional_float: -012");
+  ExpectParseFailure("FloatFieldNoTwoDigitOctal", REQUIRED,
+                     "optional_float: 07");
+  ExpectParseFailure("FloatFieldNoNegativeTwoDigitOctal", REQUIRED,
+                     "optional_float: -07");
+  ExpectParseFailure("DoubleFieldNoHex", REQUIRED, "optional_double: 0x1");
+  ExpectParseFailure("DoubleFieldNoNegativeHex", REQUIRED,
+                     "optional_double: -0x1");
+  ExpectParseFailure("DoubleFieldNoOctal", REQUIRED, "optional_double: 01");
+  ExpectParseFailure("DoubleFieldNoNegativeOctal", REQUIRED,
+                     "optional_double: -01");
+  // https://protobuf.dev/reference/protobuf/textformat-spec/#numeric
+  // Malformed floating-point literals.
+  ExpectParseFailure("FloatFieldOctalWithDecimalPoint", REQUIRED,
+                     "optional_float: 01.5");
+  ExpectParseFailure("FloatFieldDoubleDecimalPoint", REQUIRED,
+                     "optional_float: 1.2.3");
+  ExpectParseFailure("FloatFieldExponentNoDigits", REQUIRED,
+                     "optional_float: 1e");
+  ExpectParseFailure("FloatFieldExponentSignNoDigits", REQUIRED,
+                     "optional_float: 1e+");
+  ExpectParseFailure("DoubleFieldExponentSignNoDigits", REQUIRED,
+                     "optional_double: 1e-");
   // https://protobuf.dev/reference/protobuf/textformat-spec/#value says
   // overflows are mapped to infinity/-infinity.
   RunValidTextFormatTestWithExpected("FloatFieldOverflowInfinity", REQUIRED,
@@ -570,8 +685,20 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
     ExpectParseFailure(absl::StrCat("StringLiteralIncludesLF", field_type),
                        REQUIRED,
                        absl::StrCat(field_name, ": 'first line\nsecond line'"));
-    // Unicode escapes don't include code points that lie beyond the planes
-    // (> 0x10ffff).
+    // Unicode escapes require 4 hex digits for \u and 8 hex digits for \U,
+    // and don't include code points that lie beyond the planes (> 0x10ffff).
+    ExpectParseFailure(
+        absl::StrCat("StringLiteralShortUnicodeEscapeTooShort", field_type),
+        REQUIRED, absl::StrCat(field_name, ": '\\u12'"));
+    ExpectParseFailure(
+        absl::StrCat("StringLiteralShortUnicodeEscapeInvalidHex", field_type),
+        REQUIRED, absl::StrCat(field_name, ": '\\u123g'"));
+    ExpectParseFailure(
+        absl::StrCat("StringLiteralLongUnicodeEscapeTooShort", field_type),
+        REQUIRED, absl::StrCat(field_name, ": '\\U0000123'"));
+    ExpectParseFailure(
+        absl::StrCat("StringLiteralLongUnicodeEscapeInvalidHex", field_type),
+        REQUIRED, absl::StrCat(field_name, ": '\\U0000123g'"));
     ExpectParseFailure(
         absl::StrCat("StringLiteralLongUnicodeEscapeTooLarge", field_type),
         REQUIRED, absl::StrCat(field_name, ": '\\U00110000'"));
@@ -598,7 +725,7 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
         RECOMMENDED, absl::StrCat(field_name, ": '\\U0000dc00'"));
     ExpectParseFailure(
         absl::StrCat("StringLiteralLongUnicodeEscapeSurrogatePair", field_type),
-        RECOMMENDED, absl::StrCat(field_name, ": '\\U0000d801\\U00000dc37'"));
+        RECOMMENDED, absl::StrCat(field_name, ": '\\U0000d801\\U0000dc37'"));
     ExpectParseFailure(
         absl::StrCat("StringLiteralUnicodeEscapeSurrogatePairLongShort",
                      field_type),
@@ -984,6 +1111,73 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunClosedEnumTests() {
                      R"(
         optional_nested_enum: 42
         )");
+}
+
+void TextFormatConformanceTestSuite::RunEdition2026Tests() {
+  // Unlike JSON (which emits custom (pb.enumvalue.json) names and accepts both
+  // custom JSON names and declared enum value names when parsing), TextFormat
+  // ignores (pb.enumvalue.json): it must accept and emit only declared enum
+  // value names and reject custom JSON names, catching implementations that
+  // share enum name mappings between JSON and TextFormat.
+  RunValidTextFormatTestWithValidator<TestAllTypesEdition2026>(
+      "EnumValueWithCustomJsonNameUsesDeclaredName", REQUIRED,
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_BAR",
+      [](absl::string_view output) {
+        return absl::StrContains(output, "FOREIGN_ENUM_EDITION2026_BAR");
+      });
+  RunValidTextFormatTestWithValidator<TestAllTypesEdition2026>(
+      "EnumValueWithEmptyCustomJsonNameUsesDeclaredName", REQUIRED,
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_EMPTY",
+      [](absl::string_view output) {
+        return absl::StrContains(output, "FOREIGN_ENUM_EDITION2026_EMPTY");
+      });
+  RunValidTextFormatTestWithValidator<TestAllTypesEdition2026>(
+      "EnumValueAliasWithCustomJsonNameUsesDeclaredName", REQUIRED,
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_ALIAS_TOO",
+      [](absl::string_view output) {
+        return absl::StrContains(output, "FOREIGN_ENUM_EDITION2026_ALIAS") &&
+               !absl::StrContains(output, "FOREIGN_ENUM_EDITION2026_ALIAS_TOO");
+      });
+  RunValidTextFormatTestWithValidator<TestAllTypesEdition2026>(
+      "RepeatedAndMapEnumValueWithCustomJsonNameUsesDeclaredName", REQUIRED,
+      R"(
+        repeated_foreign_enum: [
+          FOREIGN_ENUM_EDITION2026_BAR,
+          FOREIGN_ENUM_EDITION2026_BAZ
+        ]
+        map_string_foreign_enum {
+          key: "a"
+          value: FOREIGN_ENUM_EDITION2026_NUMERIC
+        }
+      )",
+      [](absl::string_view output) {
+        return absl::StrContains(output, "FOREIGN_ENUM_EDITION2026_BAR") &&
+               absl::StrContains(output, "FOREIGN_ENUM_EDITION2026_BAZ") &&
+               absl::StrContains(output, "FOREIGN_ENUM_EDITION2026_NUMERIC");
+      });
+  RunValidTextFormatTestWithValidator<TestAllTypesEdition2026>(
+      "EnumValueEmptyJsonOptionUsesDeclaredName", REQUIRED,
+      "optional_foreign_enum: FOREIGN_ENUM_EDITION2026_EMPTY_OPTION",
+      [](absl::string_view output) {
+        return absl::StrContains(output,
+                                 "FOREIGN_ENUM_EDITION2026_EMPTY_OPTION");
+      });
+
+  ExpectParseFailure<TestAllTypesEdition2026>(
+      "EnumValueCustomJsonNameRejected", REQUIRED,
+      "optional_foreign_enum: customBar");
+  ExpectParseFailure<TestAllTypesEdition2026>(
+      "EnumValueCustomJsonNameStringRejected", REQUIRED,
+      R"(optional_foreign_enum: "customBar")");
+  ExpectParseFailure<TestAllTypesEdition2026>(
+      "EnumValueAliasCustomJsonNameRejected", REQUIRED,
+      "optional_foreign_enum: customAlias");
+  ExpectParseFailure<TestAllTypesEdition2026>(
+      "RepeatedEnumValueCustomJsonNameRejected", REQUIRED,
+      "repeated_foreign_enum: [customBar]");
+  ExpectParseFailure<TestAllTypesEdition2026>(
+      "MapEnumValueCustomJsonNameRejected", REQUIRED,
+      R"(map_string_foreign_enum { key: "a" value: customBar })");
 }
 
 }  // namespace conformance

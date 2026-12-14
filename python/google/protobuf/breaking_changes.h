@@ -5,8 +5,8 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
-#ifndef THIRD_PARTY_PY_GOOGLE_PROTOBUF_BREAKING_CHANGES_H_
-#define THIRD_PARTY_PY_GOOGLE_PROTOBUF_BREAKING_CHANGES_H_
+#ifndef GOOGLE_PROTOBUF_BREAKING_CHANGES_H__
+#define GOOGLE_PROTOBUF_BREAKING_CHANGES_H__
 
 // Future versions of Protobuf Python will include breaking changes.
 // This file tracks Python-specific breaking changes that need to wait,
@@ -14,9 +14,12 @@
 
 #ifdef PROTOBUF_PY_FUTURE_BREAKING_CHANGES
 
-// Raise AssertionError on message and map self-merge (msg.MergeFrom(msg) and
-// msg.map_field.MergeFrom(msg.map_field)) in upb, like the C++ implementation,
-// instead of merging from a copy (messages) or doing nothing (maps).
+// Raise AssertionError on message, map and repeated scalar field self-merge
+// (msg.MergeFrom(msg), msg.sub.MergeFrom(msg), msg.MergeFrom(msg.sub),
+// msg.map_field.MergeFrom(msg.map_field) and
+// msg.repeated_field.MergeFrom(msg.repeated_field)) in upb (and
+// msg.MergeFrom(msg.sub) across all Python implementations), instead of merging
+// from a copy (messages and repeated fields) or doing nothing (maps).
 // Owner: haberman@
 #define PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES 1
 
@@ -26,4 +29,4 @@
 
 #endif
 
-#endif  // THIRD_PARTY_PY_GOOGLE_PROTOBUF_BREAKING_CHANGES_H_
+#endif  // GOOGLE_PROTOBUF_BREAKING_CHANGES_H__

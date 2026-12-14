@@ -13,14 +13,21 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
+#include "absl/strings/string_view.h"
 #include "google/protobuf/descriptor.h"
+#include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/generated_message_util.h"
+#include "google/protobuf/map_unittest.pb.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/test_util.h"
 #include "google/protobuf/unittest.pb.h"
@@ -31,6 +38,13 @@ namespace google {
 namespace protobuf {
 namespace internal {
 namespace {
+
+using ::testing::AllOf;
+using ::testing::ElementsAre;
+using ::testing::EndsWith;
+using ::testing::Ge;
+using ::testing::Lt;
+using ::testing::StartsWith;
 
 TEST(ReflectionOpsTest, SanityCheck) {
   unittest::TestAllTypes message;
@@ -182,6 +196,7 @@ TEST(ReflectionOpsTest, MergeFromSelf) {
 }
 
 #endif  // GTEST_HAS_DEATH_TEST
+
 
 TEST(ReflectionOpsTest, Clear) {
   unittest::TestAllTypes message;
@@ -589,6 +604,83 @@ TEST(ReflectionOpsTest, FindOneofInitializationErrors) {
   unittest::TestRequiredOneof message;
   message.mutable_foo_message();
   EXPECT_EQ("foo_message.required_double", FindInitializationErrors(message));
+}
+
+TEST(ReflectionOpsTest, FindNestedInitializationErrors) {
+  unittest::TestNestedRequiredForeign message;
+  message.mutable_child()->mutable_payload()->mutable_optional_message();
+  message.mutable_child()->mutable_payload()->add_repeated_message();
+  message.mutable_child()->mutable_payload()->add_repeated_message();
+  message.mutable_payload()->mutable_optional_message();
+  EXPECT_EQ(
+      "child.payload.optional_message.a,"
+      "child.payload.optional_message.b,"
+      "child.payload.optional_message.c,"
+      "child.payload.repeated_message[0].a,"
+      "child.payload.repeated_message[0].b,"
+      "child.payload.repeated_message[0].c,"
+      "child.payload.repeated_message[1].a,"
+      "child.payload.repeated_message[1].b,"
+      "child.payload.repeated_message[1].c,"
+      "payload.optional_message.a,"
+      "payload.optional_message.b,"
+      "payload.optional_message.c",
+      FindInitializationErrors(message));
+}
+
+TEST(ReflectionOpsTest, FindInitializationErrorsTruncatesManyErrors) {
+  unittest::TestRequiredForeign message;
+  for (int i = 0; i < 10000; ++i) {
+    message.add_repeated_message();
+  }
+
+  std::string wire;
+  ASSERT_TRUE(message.SerializePartialToString(&wire));
+
+  unittest::TestRequiredForeign parsed;
+  EXPECT_FALSE(parsed.ParseFromString(wire));
+
+  std::vector<std::string> errors;
+  parsed.FindInitializationErrors(&errors);
+  ASSERT_FALSE(errors.empty());
+  EXPECT_EQ(errors.front(), "repeated_message[0].a");
+  EXPECT_EQ(errors.back(), "...");
+  EXPECT_LT(errors.size(), 200);
+
+  std::string error_string = parsed.InitializationErrorString();
+  EXPECT_THAT(error_string, StartsWith("repeated_message[0].a, "));
+  EXPECT_THAT(error_string, EndsWith(", ..."));
+  EXPECT_THAT(error_string.size(), AllOf(Ge(1024), Lt(2 * 1024)));
+}
+
+TEST(ReflectionOpsTest, FindInitializationErrorsLongSingleError) {
+  const std::string prefix = absl::StrCat(std::string(64 * 1024, 'x'), ".");
+  unittest::TestRequired message;
+  message.set_b(1);
+  message.set_c(2);
+
+  // Even when a single error exceeds the byte limit, it is still reported and
+  // not marked truncated if no additional errors exist.
+  std::vector<std::string> errors;
+  ReflectionOps::FindInitializationErrors(message, prefix, &errors);
+  EXPECT_THAT(errors, ElementsAre(absl::StrCat(prefix, "a")));
+
+  // Additional errors after exceeding the limit trigger truncation.
+  message.Clear();
+  errors.clear();
+  ReflectionOps::FindInitializationErrors(message, prefix, &errors);
+  EXPECT_THAT(errors, ElementsAre(absl::StrCat(prefix, "a"), "..."));
+
+  // Truncation inside a singular submessage stops traversal before siblings.
+  unittest::TestNestedRequiredForeign nested;
+  nested.mutable_child()->mutable_payload()->mutable_optional_message();
+  nested.mutable_payload()->mutable_optional_message();
+  errors.clear();
+  ReflectionOps::FindInitializationErrors(nested, prefix, &errors);
+  EXPECT_THAT(
+      errors,
+      ElementsAre(absl::StrCat(prefix, "child.payload.optional_message.a"),
+                  "..."));
 }
 
 TEST(ReflectionOpsTest, GenericSwap) {

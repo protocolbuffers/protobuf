@@ -5,9 +5,12 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
+#include <array>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/descriptor.upb.h"
@@ -16,16 +19,24 @@
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_join.h"
 #include "google/protobuf/unittest.upbdefs.h"
 #include "upb/base/status.hpp"
+#include "upb/base/string_view.h"
 #include "upb/mem/alloc.h"
 #include "upb/mem/arena.hpp"
+#include "upb/message/message.h"
+#include "upb/mini_descriptor/decode.h"
+#include "upb/mini_table/message.h"
 #include "upb/reflection/def.h"
 #include "upb/reflection/def.hpp"
 #include "upb/reflection/internal/def_pool.h"
+#include "upb/reflection/message.h"
 #include "upb/test/parse_text_proto.h"
+#include "upb/wire/decode.h"
+#include "upb/wire/encode.h"
 
 namespace upb_test {
 namespace {
@@ -188,6 +199,63 @@ TEST(ReflectionTest, RepeatedFieldWithDefault) {
           .status();
   EXPECT_EQ(std::string_view(status.message()),
             "repeated fields cannot have explicit defaults (FooMessage.f1)");
+}
+
+TEST(ReflectionTest, StringAndBytesDefaults) {
+  absl::StatusOr<upb::DefPool> pool = LoadDescriptorProto(
+      R"pb(
+        syntax: "proto2"
+        name: "F"
+        message_type {
+          name: "FooMessage"
+          field {
+            name: "str"
+            number: 1
+            label: LABEL_OPTIONAL
+            type: TYPE_STRING
+            default_value: "anon"
+          }
+          field {
+            name: "bytes_raw"
+            number: 2
+            label: LABEL_OPTIONAL
+            type: TYPE_BYTES
+            default_value: "raw"
+          }
+          field {
+            name: "bytes_escaped"
+            number: 3
+            label: LABEL_OPTIONAL
+            type: TYPE_BYTES
+            default_value: "a\\000\\001b"
+          }
+          field {
+            name: "no_default"
+            number: 4
+            label: LABEL_OPTIONAL
+            type: TYPE_STRING
+          }
+        }
+      )pb");
+  ASSERT_TRUE(pool.ok()) << pool.status();
+  upb::MessageDefPtr m = pool->FindMessageByName("FooMessage");
+  ASSERT_TRUE(m);
+
+  // Every default must be null-terminated just past its last byte, including
+  // bytes defaults without escapes, which fill their whole allocation.
+  auto expect_default = [&](const char* name, std::string_view expected) {
+    SCOPED_TRACE(name);
+    upb::FieldDefPtr f = m.FindFieldByName(name);
+    ASSERT_TRUE(f);
+    upb_StringView sv = f.default_value().str_val;
+    ASSERT_NE(sv.data, nullptr);
+    EXPECT_EQ(std::string_view(sv.data, sv.size), expected);
+    EXPECT_EQ(sv.data[sv.size], '\0');
+  };
+  expect_default("str", "anon");
+  expect_default("bytes_raw", "raw");
+  expect_default("bytes_escaped", std::string_view("a\0\001b", 4));
+  expect_default("no_default", "");
 }
 
 TEST(ReflectionTest, ImplicitPresenceWithNonZeroDefaultEnum) {
@@ -688,5 +756,582 @@ TEST(ReflectionTest, DefPoolFindMethodsRespectSize) {
   }
 }
 
+TEST(ReflectionTest, FileDefResolvesDiamondDag) {
+  google::protobuf::FileDescriptorSet set;
+  for (absl::string_view name : {"f_0.proto", "priv.proto"}) {
+    set.add_file()->set_name(name);
+  }
+  for (int k = 1; k <= 32; ++k) {
+    for (char c : {'a', 'b'}) {
+      google::protobuf::FileDescriptorProto* f = set.add_file();
+      f->set_name(absl::StrFormat("%c_%d.proto", c, k));
+      for (char p : absl::string_view(k == 1 ? "f" : "ab")) {
+        f->add_public_dependency(f->dependency_size());
+        f->add_dependency(absl::StrFormat("%c_%d.proto", p, k - 1));
+      }
+      if (k == 32 && c == 'a') f->add_dependency("priv.proto");
+    }
+  }
+  absl::StatusOr<upb::DefPool> pool = LoadDescriptorSetFromProto(set);
+  ASSERT_TRUE(pool.ok()) << pool.status();
+  upb::FileDefPtr top = pool->FindFileByName("a_32.proto");
+  ASSERT_TRUE(top);
+  EXPECT_TRUE(top.resolves("f_0.proto"));
+  EXPECT_FALSE(top.resolves("priv.proto"));
+}
+
+TEST(ReflectionTest, LoadDefInitDeepChain) {
+  constexpr int kLen = 15000;
+  std::vector<std::string> names(kLen), ser(kLen);
+  std::vector<std::array<_upb_DefPool_Init*, 2>> dep_ptrs(kLen);
+  std::vector<_upb_DefPool_Init> inits(kLen);
+  for (int i = 0; i < kLen; ++i) {
+    names[i] = absl::StrFormat("f_%d.proto", i);
+    google::protobuf::FileDescriptorProto proto;
+    proto.set_name(names[i]);
+    if (i > 0) {
+      proto.add_dependency(names[i - 1]);
+      dep_ptrs[i] = {&inits[i - 1], nullptr};
+    }
+    ser[i] = proto.SerializeAsString();
+    inits[i] = {i > 0 ? dep_ptrs[i].data() : nullptr, nullptr, names[i].c_str(),
+                upb_StringView_FromDataAndSize(ser[i].data(), ser[i].size())};
+  }
+  upb::DefPool pool;
+  ASSERT_TRUE(_upb_DefPool_LoadDefInitEx(pool.ptr(), &inits.back(), true));
+  EXPECT_TRUE(pool.FindFileByName("f_0.proto"));
+  EXPECT_TRUE(pool.FindFileByName("f_14999.proto"));
+
+  _upb_DefPool_Init bad_dep = {nullptr, nullptr, "bad.proto",
+                               upb_StringView_FromDataAndSize("\xff", 1)};
+  _upb_DefPool_Init* bad_deps[] = {&bad_dep, nullptr};
+  _upb_DefPool_Init bad_top = {
+      bad_deps, nullptr, "bad_top.proto",
+      upb_StringView_FromDataAndSize(ser[0].data(), ser[0].size())};
+  EXPECT_FALSE(_upb_DefPool_LoadDefInitEx(pool.ptr(), &bad_top, true));
+}
+
+absl::Status LoadMapEntry(std::string_view entry_body) {
+  return LoadDescriptorProto(absl::StrFormat(
+                                 R"(
+               syntax: "proto2" name: "m.proto"
+               message_type { name: "Sub" }
+               enum_type { name: "ZeroEnum" value { name: "Z" number: 0 } }
+               enum_type {
+                 name: "NonZeroEnum"
+                 value { name: "ONE" number: 1 }
+                 value { name: "ZERO" number: 0 }
+               }
+               message_type {
+                 name: "Outer"
+                 field {
+                   name: "m" number: 1 label: LABEL_REPEATED
+                   type: TYPE_MESSAGE type_name: ".Outer.Entry"
+                 }
+                 nested_type { name: "Entry" options { map_entry: true } %s }
+               }
+             )",
+                                 entry_body))
+      .status();
+}
+
+TEST(ReflectionTest, ValidateMapEntry) {
+  for (std::string_view valid_entry : {
+           "field { name: 'key' number: 1 type: TYPE_INT32 } "
+           "field { name: 'value' number: 2 type: TYPE_STRING }",
+           "field { name: 'key' number: 1 type: TYPE_STRING } "
+           "field { name: 'value' number: 2 type: TYPE_MESSAGE "
+           "type_name: '.Sub' }",
+           "field { name: 'key' number: 1 type: TYPE_BOOL } "
+           "field { name: 'value' number: 2 type: TYPE_ENUM "
+           "type_name: '.ZeroEnum' }",
+       }) {
+    SCOPED_TRACE(valid_entry);
+    EXPECT_TRUE(LoadMapEntry(valid_entry).ok());
+  }
+
+  // Editions DELIMITED encoding applies to normal submessage fields, not map
+  // entries or message-typed map values.
+  absl::StatusOr<upb::DefPool> delimited_pool = LoadDescriptorProto(R"pb(
+    syntax: "editions"
+    edition: EDITION_2023
+    name: "delimited_map.proto"
+    options { features { message_encoding: DELIMITED } }
+    message_type { name: "Sub" }
+    message_type {
+      name: "Outer"
+      field { name: "sub" number: 1 type: TYPE_MESSAGE type_name: ".Sub" }
+      field {
+        name: "m"
+        number: 2
+        label: LABEL_REPEATED
+        type: TYPE_MESSAGE
+        type_name: ".Outer.Entry"
+      }
+      nested_type {
+        name: "Entry"
+        options { map_entry: true }
+        field { name: "key" number: 1 type: TYPE_STRING }
+        field { name: "value" number: 2 type: TYPE_MESSAGE type_name: ".Sub" }
+      }
+    }
+  )pb");
+  ASSERT_TRUE(delimited_pool.ok()) << delimited_pool.status();
+  EXPECT_EQ(
+      delimited_pool->FindMessageByName("Outer").FindFieldByNumber(1).type(),
+      kUpb_FieldType_Group);
+  EXPECT_EQ(delimited_pool->FindMessageByName("Outer.Entry").map_value().type(),
+            kUpb_FieldType_Message);
+
+  struct InvalidCase {
+    std::string_view entry_body;
+    std::string_view expected_error;
+  };
+  constexpr InvalidCase kInvalidCases[] = {
+      {"field { name: 'key' number: 1 type: TYPE_INT32 }",
+       "must have exactly 2 fields"},
+      {"field { name: 'key' number: 1 type: TYPE_INT32 } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 } "
+       "field { name: 'extra' number: 3 type: TYPE_INT32 }",
+       "must have exactly 2 fields"},
+      {"field { name: 'value' number: 2 type: TYPE_INT64 } "
+       "field { name: 'key' number: 1 type: TYPE_MESSAGE type_name: '.Sub' }",
+       "first field must be optional key = 1"},
+      {"field { name: 'k' number: 1 type: TYPE_INT32 } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "first field must be optional key = 1"},
+      {"field { name: 'key' number: 1 label: LABEL_REQUIRED type: TYPE_INT32 } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "first field must be optional key = 1"},
+      {"field { name: 'key' number: 1 type: TYPE_INT32 } "
+       "field { name: 'value' number: 3 type: TYPE_INT32 }",
+       "second field must be optional value = 2"},
+      {"field { name: 'key' number: 1 type: TYPE_INT32 } "
+       "field { name: 'v' number: 2 type: TYPE_INT32 }",
+       "second field must be optional value = 2"},
+      {"field { name: 'key' number: 1 type: TYPE_INT32 } "
+       "field { name: 'value' number: 2 label: LABEL_REPEATED "
+       "type: TYPE_INT32 }",
+       "second field must be optional value = 2"},
+      {"oneof_decl { name: 'o' } "
+       "field { name: 'key' number: 1 type: TYPE_INT32 oneof_index: 0 } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "oneofs"},
+      {"extension_range { start: 5 end: 9 } "
+       "field { name: 'key' number: 1 type: TYPE_INT32 } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "extension ranges"},
+      {"nested_type { name: 'N' } "
+       "field { name: 'key' number: 1 type: TYPE_INT32 } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "nested types"},
+      {"field { name: 'key' number: 1 type: TYPE_FLOAT } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "invalid key type"},
+      {"field { name: 'key' number: 1 type: TYPE_DOUBLE } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "invalid key type"},
+      {"field { name: 'key' number: 1 type: TYPE_BYTES } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "invalid key type"},
+      {"field { name: 'key' number: 1 type: TYPE_ENUM type_name: '.ZeroEnum' } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "invalid key type"},
+      {"field { name: 'key' number: 1 type: TYPE_MESSAGE type_name: '.Sub' } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "invalid key type"},
+      {"field { name: 'key' number: 1 type: TYPE_GROUP type_name: '.Sub' } "
+       "field { name: 'value' number: 2 type: TYPE_INT32 }",
+       "invalid key type"},
+      {"field { name: 'key' number: 1 type: TYPE_INT32 } "
+       "field { name: 'value' number: 2 type: TYPE_GROUP type_name: '.Sub' }",
+       "value cannot be a group"},
+      {"field { name: 'key' number: 1 type: TYPE_INT32 } "
+       "field { name: 'value' number: 2 type: TYPE_MESSAGE "
+       "type_name: '.Outer.Entry' }",
+       "invalid map entry field"},
+      {"field { name: 'key' number: 1 type: TYPE_INT32 } "
+       "field { name: 'value' number: 2 type: TYPE_ENUM "
+       "type_name: '.NonZeroEnum' }",
+       "must define 0 as the first value"},
+  };
+  for (const InvalidCase& test_case : kInvalidCases) {
+    SCOPED_TRACE(test_case.entry_body);
+    absl::Status status = LoadMapEntry(test_case.entry_body);
+    EXPECT_FALSE(status.ok());
+    EXPECT_THAT(status.message(), HasSubstr(test_case.expected_error));
+  }
+}
+
+TEST(ReflectionTest, TooManyExtensionsFailGracefully) {
+  const auto make_file = [](int top_level_exts, int nested_exts) {
+    google::protobuf::FileDescriptorProto file;
+    file.set_name("F");
+    file.set_syntax("proto2");
+    google::protobuf::DescriptorProto* msg = file.add_message_type();
+    msg->set_name("M");
+    google::protobuf::DescriptorProto::ExtensionRange* range = msg->add_extension_range();
+    range->set_start(1);
+    range->set_end(kUpb_MaxFieldNumber + 1);
+
+    int num = 1;
+    const auto add_ext = [&](google::protobuf::FieldDescriptorProto* ext) {
+      ext->set_name(absl::StrCat("e", num));
+      ext->set_extendee(".M");
+      ext->set_number(num++);
+      ext->set_label(google::protobuf::FieldDescriptorProto::LABEL_OPTIONAL);
+      ext->set_type(google::protobuf::FieldDescriptorProto::TYPE_INT32);
+    };
+    file.mutable_extension()->Reserve(top_level_exts);
+    for (int i = 0; i < top_level_exts; ++i) add_ext(file.add_extension());
+    msg->mutable_extension()->Reserve(nested_exts);
+    for (int i = 0; i < nested_exts; ++i) add_ext(msg->add_extension());
+    return file;
+  };
+
+  // UINT16_MAX extensions is ok.
+  {
+    upb::Arena arena;
+    upb::DefPool pool;
+    upb::Status status;
+    ASSERT_TRUE(pool.AddFile(
+        ToUpbDescriptorSet(make_file(UINT16_MAX - 1, 1), arena), &status))
+        << status.error_message();
+    EXPECT_TRUE(pool.FindExtensionByName("M.e65535"));
+  }
+
+  // Exceeding UINT16_MAX extensions is rejected.
+  for (int extra = 1; extra <= 2; ++extra) {
+    upb::Arena arena;
+    upb::DefPool pool;
+    upb::Status status;
+    EXPECT_FALSE(pool.AddFile(
+        ToUpbDescriptorSet(make_file(UINT16_MAX, extra), arena), &status));
+    EXPECT_THAT(status.error_message(),
+                HasSubstr("Extensions in file exceed the limit of 65535"));
+  }
+}
+
+TEST(ReflectionTest, ValidateWellKnownTypes) {
+  absl::StatusOr<upb::DefPool> valid_pool = LoadDescriptorProto(R"(
+    syntax: "proto3" name: "wkt.proto" package: "google.protobuf"
+    enum_type { name: "NullValue" value { name: "NULL_VALUE" number: 0 } }
+    message_type { name: "Any"
+      field { name: "type_url" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING }
+      field { name: "value" number: 2 label: LABEL_OPTIONAL type: TYPE_BYTES } }
+    message_type { name: "FieldMask"
+      field { name: "paths" number: 1 label: LABEL_REPEATED type: TYPE_STRING } }
+    message_type { name: "Duration"
+      field { name: "seconds" number: 1 label: LABEL_OPTIONAL type: TYPE_INT64 }
+      field { name: "nanos" number: 2 label: LABEL_OPTIONAL type: TYPE_INT32 } }
+    message_type { name: "Timestamp"
+      field { name: "seconds" number: 1 label: LABEL_OPTIONAL type: TYPE_INT64 }
+      field { name: "nanos" number: 2 label: LABEL_OPTIONAL type: TYPE_INT32 } }
+    message_type { name: "DoubleValue"
+      field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_DOUBLE } }
+    message_type { name: "FloatValue"
+      field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_FLOAT } }
+    message_type { name: "Int64Value"
+      field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_INT64 } }
+    message_type { name: "UInt64Value"
+      field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_UINT64 } }
+    message_type { name: "Int32Value"
+      oneof_decl { name: "_value" }
+      field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_INT32
+              oneof_index: 0 proto3_optional: true } }
+    message_type { name: "UInt32Value"
+      field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_UINT32 } }
+    message_type { name: "BoolValue"
+      field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_BOOL } }
+    message_type { name: "StringValue"
+      field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING } }
+    message_type { name: "BytesValue"
+      field { name: "value" number: 1 label: LABEL_OPTIONAL type: TYPE_BYTES } }
+    message_type { name: "Struct"
+      field { name: "fields" number: 1 label: LABEL_REPEATED type: TYPE_MESSAGE
+              type_name: ".google.protobuf.Struct.FieldsEntry" }
+      nested_type { name: "FieldsEntry" options { map_entry: true }
+        field { name: "key" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING }
+        field { name: "value" number: 2 label: LABEL_OPTIONAL type: TYPE_MESSAGE
+                type_name: ".google.protobuf.Value" } } }
+    message_type { name: "Value" oneof_decl { name: "kind" }
+      field { name: "null_value" number: 1 label: LABEL_OPTIONAL type: TYPE_ENUM
+              type_name: ".google.protobuf.NullValue" oneof_index: 0 }
+      field { name: "number_value" number: 2 label: LABEL_OPTIONAL
+              type: TYPE_DOUBLE oneof_index: 0 }
+      field { name: "string_value" number: 3 label: LABEL_OPTIONAL
+              type: TYPE_STRING oneof_index: 0 }
+      field { name: "bool_value" number: 4 label: LABEL_OPTIONAL type: TYPE_BOOL
+              oneof_index: 0 }
+      field { name: "struct_value" number: 5 label: LABEL_OPTIONAL
+              type: TYPE_MESSAGE type_name: ".google.protobuf.Struct"
+              oneof_index: 0 }
+      field { name: "list_value" number: 6 label: LABEL_OPTIONAL
+              type: TYPE_MESSAGE type_name: ".google.protobuf.ListValue"
+              oneof_index: 0 } }
+    message_type { name: "ListValue"
+      field { name: "values" number: 1 label: LABEL_REPEATED type: TYPE_MESSAGE
+              type_name: ".google.protobuf.Value" } }
+  )");
+  ASSERT_TRUE(valid_pool.ok()) << valid_pool.status();
+
+  const struct {
+    const char* name;
+    upb_WellKnown expected;
+  } kExpected[] = {
+      {"google.protobuf.Any", kUpb_WellKnown_Any},
+      {"google.protobuf.FieldMask", kUpb_WellKnown_FieldMask},
+      {"google.protobuf.Duration", kUpb_WellKnown_Duration},
+      {"google.protobuf.Timestamp", kUpb_WellKnown_Timestamp},
+      {"google.protobuf.DoubleValue", kUpb_WellKnown_DoubleValue},
+      {"google.protobuf.FloatValue", kUpb_WellKnown_FloatValue},
+      {"google.protobuf.Int64Value", kUpb_WellKnown_Int64Value},
+      {"google.protobuf.UInt64Value", kUpb_WellKnown_UInt64Value},
+      {"google.protobuf.Int32Value", kUpb_WellKnown_Int32Value},
+      {"google.protobuf.UInt32Value", kUpb_WellKnown_UInt32Value},
+      {"google.protobuf.BoolValue", kUpb_WellKnown_BoolValue},
+      {"google.protobuf.StringValue", kUpb_WellKnown_StringValue},
+      {"google.protobuf.BytesValue", kUpb_WellKnown_BytesValue},
+      {"google.protobuf.Value", kUpb_WellKnown_Value},
+      {"google.protobuf.ListValue", kUpb_WellKnown_ListValue},
+      {"google.protobuf.Struct", kUpb_WellKnown_Struct},
+  };
+  for (const auto& tc : kExpected) {
+    SCOPED_TRACE(tc.name);
+    EXPECT_EQ(valid_pool->FindMessageByName(tc.name).wellknowntype(),
+              tc.expected);
+  }
+
+  const struct {
+    const char* name;
+    std::string_view file_body;
+  } kNonCanonicalCases[] = {
+      {"google.protobuf.Any",
+       "package: 'google.protobuf' message_type { name: 'Any' "
+       "field { name: 'type_url' number: 1 label: LABEL_OPTIONAL "
+       "type: TYPE_STRING } }"},
+      {"google.protobuf.Any",
+       "package: 'google.protobuf' message_type { name: 'Any' "
+       "options { map_entry: true } "
+       "field { name: 'key' number: 1 label: LABEL_OPTIONAL "
+       "type: TYPE_STRING } "
+       "field { name: 'value' number: 2 label: LABEL_OPTIONAL "
+       "type: TYPE_BYTES } }"},
+      {"google.protobuf.FieldMask",
+       "package: 'google.protobuf' message_type { name: 'FieldMask' "
+       "field { name: 'paths' number: 1 label: LABEL_OPTIONAL "
+       "type: TYPE_STRING } }"},
+      {"google.protobuf.Timestamp",
+       "package: 'google.protobuf' message_type { name: 'Timestamp' "
+       "field { name: 'seconds' number: 1 label: LABEL_OPTIONAL "
+       "type: TYPE_SINT64 } "
+       "field { name: 'nanos' number: 2 label: LABEL_OPTIONAL "
+       "type: TYPE_INT32 } }"},
+      {"google.protobuf.Duration",
+       "package: 'google.protobuf' message_type { name: 'Duration' "
+       "oneof_decl { name: 'o' } "
+       "field { name: 'seconds' number: 1 label: LABEL_OPTIONAL "
+       "type: TYPE_INT64 oneof_index: 0 } "
+       "field { name: 'nanos' number: 2 label: LABEL_OPTIONAL "
+       "type: TYPE_INT32 } }"},
+      {"google.protobuf.Int32Value",
+       "package: 'google.protobuf' message_type { name: 'Int32Value' "
+       "field { name: 'value' number: 1 label: LABEL_REQUIRED "
+       "type: TYPE_INT32 } }"},
+      {"google.protobuf.Struct",
+       "package: 'google.protobuf' message_type { name: 'Value' } "
+       "message_type { name: 'Struct' "
+       "field { name: 'wrong_name' number: 1 label: LABEL_REPEATED "
+       "type: TYPE_MESSAGE type_name: '.google.protobuf.Struct.E' } "
+       "nested_type { name: 'E' options { map_entry: true } "
+       "field { name: 'key' number: 1 label: LABEL_OPTIONAL "
+       "type: TYPE_STRING } "
+       "field { name: 'value' number: 2 label: LABEL_OPTIONAL "
+       "type: TYPE_MESSAGE type_name: '.google.protobuf.Value' } } }"},
+      {"google.protobuf.Struct",
+       "package: 'google.protobuf' message_type { name: 'Value' } "
+       "message_type { name: 'Struct' "
+       "field { name: 'fields' number: 1 label: LABEL_OPTIONAL "
+       "type: TYPE_MESSAGE type_name: '.google.protobuf.Value' } }"},
+      {"google.protobuf.ListValue",
+       "package: 'google.protobuf' message_type { name: 'Sub' } "
+       "message_type { name: 'ListValue' "
+       "field { name: 'values' number: 1 label: LABEL_REPEATED "
+       "type: TYPE_MESSAGE type_name: '.google.protobuf.Sub' } }"},
+      {"google.protobuf.Value",
+       "package: 'google.protobuf' "
+       "enum_type { name: 'NullValue' value { name: 'N' number: 0 } } "
+       "message_type { name: 'ListValue' } "
+       "message_type { name: 'Value' oneof_decl { name: 'kind' } "
+       "field { name: 'a' number: 1 label: LABEL_OPTIONAL type: TYPE_ENUM "
+       "type_name: '.google.protobuf.NullValue' oneof_index: 0 } "
+       "field { name: 'b' number: 2 label: LABEL_OPTIONAL type: TYPE_DOUBLE "
+       "oneof_index: 0 } "
+       "field { name: 'c' number: 3 label: LABEL_OPTIONAL type: TYPE_STRING "
+       "oneof_index: 0 } "
+       "field { name: 'd' number: 4 label: LABEL_OPTIONAL type: TYPE_BOOL "
+       "oneof_index: 0 } "
+       "field { name: 'e' number: 5 label: LABEL_OPTIONAL type: TYPE_MESSAGE "
+       "type_name: '.google.protobuf.Value' oneof_index: 0 } "
+       "field { name: 'f' number: 6 label: LABEL_OPTIONAL type: TYPE_MESSAGE "
+       "type_name: '.google.protobuf.ListValue' oneof_index: 0 } }"},
+      {"google.protobuf.BoolValue",
+       "package: 'google' message_type { name: 'protobuf' "
+       "nested_type { name: 'BoolValue' "
+       "field { name: 'value' number: 1 label: LABEL_OPTIONAL "
+       "type: TYPE_BOOL } } }"},
+  };
+  for (const auto& tc : kNonCanonicalCases) {
+    SCOPED_TRACE(tc.file_body);
+    absl::StatusOr<upb::DefPool> pool = LoadDescriptorProto(
+        absl::StrFormat("syntax: 'proto2' name: 'f.proto' %s", tc.file_body));
+    ASSERT_TRUE(pool.ok()) << pool.status();
+    EXPECT_EQ(pool->FindMessageByName(tc.name).wellknowntype(),
+              kUpb_WellKnown_Unspecified);
+  }
+}
+
+TEST(ReflectionTest, MapEntryFieldValidation) {
+  auto load = [](std::string_view extra, upb_MiniTablePlatform platform =
+                                             kUpb_MiniTablePlatform_Native) {
+    google::protobuf::FileDescriptorProto file = ParseTextProtoOrDie(absl::StrFormat(
+        R"pb(
+          syntax: "proto2"
+          name: "m.proto"
+          message_type {
+            name: "Entry"
+            options { map_entry: true }
+            field { name: "key" number: 1 type: TYPE_INT32 }
+            field { name: "value" number: 2 type: TYPE_INT32 }
+          }
+          message_type {
+            name: "M"
+            extension_range { start: 100 end: 200 } %s
+          }
+        )pb",
+        extra));
+    upb::Arena arena;
+    upb::DefPool pool;
+    upb::Status status;
+    _upb_DefPool_SetPlatform(pool.ptr(), platform);
+    return static_cast<bool>(
+        pool.AddFile(ToUpbDescriptorSet(file, arena), &status));
+  };
+
+  EXPECT_TRUE(
+      load("field { name: 'f' number: 1 label: LABEL_REPEATED "
+           "type: TYPE_MESSAGE type_name: '.Entry' }"));
+  for (auto platform :
+       {kUpb_MiniTablePlatform_64Bit, kUpb_MiniTablePlatform_32Bit}) {
+    EXPECT_FALSE(
+        load("field { name: 'f' number: 1 label: LABEL_OPTIONAL "
+             "type: TYPE_MESSAGE type_name: '.Entry' }",
+             platform));
+    EXPECT_FALSE(
+        load("field { name: 'f' number: 1 label: LABEL_REPEATED "
+             "type: TYPE_GROUP type_name: '.Entry' }",
+             platform));
+    EXPECT_FALSE(
+        load("extension { name: 'e' number: 100 extendee: '.M' "
+             "label: LABEL_REPEATED type: TYPE_MESSAGE type_name: '.Entry' }",
+             platform));
+  }
+}
+
+TEST(ReflectionTest, DiscardUnknownDepthLimit) {
+  upb::DefPool pool;
+  ASSERT_TRUE(_upb_DefPool_LoadDefInit(
+      pool.ptr(), &google_protobuf_unittest_proto_upbdefinit));
+  upb::MessageDefPtr m =
+      pool.FindMessageByName("proto2_unittest.TestRecursiveMessage");
+  ASSERT_TRUE(m);
+  upb::FieldDefPtr child_f = m.FindFieldByName("a");
+  ASSERT_TRUE(child_f);
+  const upb_MiniTable* mt = upb_MessageDef_MiniTable(m.ptr());
+  upb::Arena arena;
+
+  auto add_unknown = [&](upb_Message* msg) {
+    static constexpr char kUnknownVarint[] = {'\xF8', '\x06', '\x01'};
+    ASSERT_EQ(upb_Decode(kUnknownVarint, sizeof(kUnknownVarint), msg, mt,
+                         nullptr, 0, arena.ptr()),
+              kUpb_DecodeStatus_Ok);
+    ASSERT_TRUE(upb_Message_HasUnknown(msg));
+  };
+
+  const int kDefaultDepth =
+      static_cast<int>(upb_EncodeOptions_GetEffectiveMaxDepth(0));
+  ASSERT_EQ(kDefaultDepth, 100);
+
+  // Build root + kDefaultDepth nested submessages (levels 0..100), with an
+  // unknown field at root, level 64, and the leaf.
+  upb_Message* root = upb_Message_New(mt, arena.ptr());
+  ASSERT_NE(root, nullptr);
+  upb_Message* cur = root;
+  upb_Message* mid = nullptr;
+  for (int i = 0; i <= kDefaultDepth; ++i) {
+    if (i == 0 || i == 64 || i == kDefaultDepth) {
+      add_unknown(cur);
+    }
+    if (i == 64) mid = cur;
+    if (i < kDefaultDepth) {
+      cur = upb_Message_Mutable(cur, child_f.ptr(), arena.ptr()).msg;
+      ASSERT_NE(cur, nullptr);
+    }
+  }
+
+  // Negative maxdepth fails immediately without modifying root.
+  EXPECT_FALSE(upb_Message_DiscardUnknown(root, m.ptr(), nullptr, -1));
+  EXPECT_TRUE(upb_Message_HasUnknown(root));
+
+  // Default maxdepth clears levels 0..100 and succeeds.
+  EXPECT_TRUE(
+      upb_Message_DiscardUnknown(root, m.ptr(), nullptr, kDefaultDepth));
+  EXPECT_FALSE(upb_Message_HasUnknown(root));
+  EXPECT_FALSE(upb_Message_HasUnknown(mid));
+  EXPECT_FALSE(upb_Message_HasUnknown(cur));
+
+  // Exceeding maxdepth by one level returns false and preserves level 101.
+  upb_Message* extra = upb_Message_Mutable(cur, child_f.ptr(), arena.ptr()).msg;
+  ASSERT_NE(extra, nullptr);
+  add_unknown(extra);
+  EXPECT_FALSE(
+      upb_Message_DiscardUnknown(root, m.ptr(), nullptr, kDefaultDepth));
+  EXPECT_TRUE(upb_Message_HasUnknown(extra));
+}
+
+TEST(ReflectionTest, PackageNameLimits) {
+  auto add_pkg = [](upb::DefPool& pool, absl::string_view name,
+                    absl::string_view pkg, upb::Status* status) {
+    status->Clear();
+    upb::Arena arena;
+    google::protobuf::FileDescriptorProto proto;
+    proto.set_syntax("proto3");
+    proto.set_name(name);
+    proto.set_package(pkg);
+    return pool.AddFile(ToUpbDescriptorSet(proto, arena), status);
+  };
+
+  auto dotted_pkg = [](int dots) {
+    std::string pkg = "a";
+    for (int i = 0; i < dots; ++i) {
+      pkg += ".a";
+    }
+    return pkg;
+  };
+
+  upb::DefPool pool;
+  upb::Status status;
+
+  EXPECT_TRUE(add_pkg(pool, "ok_len.proto", std::string(511, 'a'), &status))
+      << status.error_message();
+  EXPECT_TRUE(add_pkg(pool, "ok_dots.proto", dotted_pkg(64), &status))
+      << status.error_message();
+
+  EXPECT_FALSE(add_pkg(pool, "long.proto", std::string(512, 'a'), &status));
+  EXPECT_THAT(status.error_message(), HasSubstr("511"));
+
+  EXPECT_FALSE(add_pkg(pool, "deep.proto", dotted_pkg(65), &status));
+  EXPECT_THAT(status.error_message(), HasSubstr("64"));
+}
 }  // namespace
 }  // namespace upb_test

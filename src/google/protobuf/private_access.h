@@ -18,6 +18,7 @@ class MessageLite;
 
 namespace internal {
 
+struct ClassDataPrefix;
 struct ClassData;
 class ExtensionSet;
 class ThreadSafeArena;
@@ -43,6 +44,12 @@ struct PrivateAccess {
   static auto& GetInternalMetadata(MessageT& msg) {
     return msg._internal_metadata_;
   }
+
+  // Returns the `ClassDataPrefix` for the given message. If the concrete
+  // message type is known, this returns a compile-time constant. Otherwise,
+  // `ClassDataPrefix` is loaded from `MessageLite::GetClassDataPrefix()`.
+  template <typename MessageT>
+  static const ClassDataPrefix* GetClassDataPrefix(const MessageT& msg);
 
   template <typename T>
   static auto& GetExtensionSet(T& msg) {
@@ -79,6 +86,13 @@ struct PrivateAccess {
 
   template <typename T>
   using ImplTForTesting = typename T::Impl_;
+
+  // Returns the reflection payload of a `MapFieldBase`, or null if it does not
+  // exist yet.
+  template <typename MapFieldT>
+  static auto* MapFieldMaybePayload(const MapFieldT& map_field) {
+    return map_field.maybe_payload();
+  }
 };
 
 }  // namespace internal

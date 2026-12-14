@@ -26,6 +26,7 @@
 #include "upb/mini_table/internal/extension.h"
 #include "upb/mini_table/internal/field.h"
 #include "upb/mini_table/internal/message.h"
+#include "upb/mini_table/message.h"
 
 // Must be last.
 #include "upb/port/def.inc"
@@ -38,18 +39,31 @@
 // we can serialize it to binary format without needing to look it up in a
 // upb_ExtensionRegistry.
 //
+// It is described by a upb_MiniTableField, which is either part of a
+// upb_MiniTableExtension (as its first member, so the pointers are compatible)
+// or a freestanding upb_MiniTableField. upb_MiniTableField_IsExtension()
+// decides which (see _upb_Extension_MiniTableExtension()).
+//
 // The value is stored in the same allocation, at offset
 // kUpb_Extension_DataOffset from the start of the struct, and is sized
 // according to the field's representation (see _upb_Extension_Size).
 // It is only accessed through offset calculations, like the fields of a
 // upb_Message.
 typedef struct upb_AuxField {
-  const upb_MiniTableExtension* UPB_ONLYBITS(ext);
+  const upb_MiniTableField* UPB_ONLYBITS(field);
 } upb_AuxField;
+
+// _upb_Extension_MiniTableExtension() relies on the field being the first
+// member of upb_MiniTableExtension.
+UPB_STATIC_ASSERT(offsetof(struct upb_MiniTableExtension, UPB_PRIVATE(field)) ==
+                      0,
+                  "upb_MiniTableExtension must start with its field");
 
 // The offset of the value from the start of the upb_AuxField. Rounded up to 8
 // so that 8-byte values are naturally aligned on 32-bit platforms, where
 // sizeof(upb_AuxField) is 4 (the allocation itself is always 8-byte aligned).
+//
+// TODO: b/569995025 - Rename to kUpb_AuxField_DataOffset.
 enum {
   UPB_ONLYBITS(kUpb_Extension_DataOffset) =
       UPB_ALIGN_UP(sizeof(upb_AuxField), 8),
@@ -59,26 +73,66 @@ enum {
 extern "C" {
 #endif
 
-// Returns the MiniTableExtension that describes this extension. Never NULL.
-UPB_API_INLINE const upb_MiniTableExtension* upb_Extension_MiniTableExtension(
-    const upb_AuxField* ext) {
-  UPB_ASSERT(ext->UPB_ONLYBITS(ext) != NULL);
-  return ext->UPB_ONLYBITS(ext);
-}
-
 // Returns the MiniTableField that describes this extension. Prefer this over
-// upb_Extension_MiniTableExtension() when only field properties (number, type,
+// _upb_Extension_MiniTableExtension() when only field properties (number, type,
 // sub-message, etc.) are needed. Never NULL.
+//
+// TODO: b/569995025 - This works on any upb_AuxField, not only on extensions.
+// Rename it to upb_AuxField_MiniTableField().
 UPB_API_INLINE const upb_MiniTableField* upb_Extension_MiniTableField(
     const upb_AuxField* ext) {
-  return upb_MiniTableExtension_ToField(upb_Extension_MiniTableExtension(ext));
+  UPB_ASSERT(ext->UPB_ONLYBITS(field) != NULL);
+  return ext->UPB_ONLYBITS(field);
 }
+
+// Returns the upb_MiniTableExtension that the field of `ext` is part of. Never
+// NULL.
+//
+// The upb_MiniTableField that describes an entry is either part of a
+// upb_MiniTableExtension (it is the first member, so the pointers are
+// compatible) or a freestanding upb_MiniTableField. Which one is determined by
+// upb_MiniTableField_IsExtension(), so callers must only call this when that
+// is true. Only use this when the upb_MiniTableExtension itself is needed (e.g.
+// for its extendee); use upb_Extension_MiniTableField() otherwise.
+UPB_INLINE const upb_MiniTableExtension* UPB_PRIVATE(
+    _upb_Extension_MiniTableExtension)(const upb_AuxField* ext) {
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext)));
+  return (const upb_MiniTableExtension*)ext->UPB_ONLYBITS(field);
+}
+
+// Returns true if `ext` must be encoded as a MessageSet item: only an extension
+// field whose extendee is a MessageSet is.
+//
+// A freestanding field is never a MessageSet item. It describes a regular field
+// of some other message, and a MessageSet has no regular fields (only
+// extensions), so that message is not a MessageSet. upb_Message_Convert() only
+// converts between messages that are both or neither MessageSets, so the
+// message holding the entry is not a MessageSet either. A MessageSet item also
+// requires a singular message value, which a regular field need not have. The
+// field is encoded as a regular field, as it would be in its original message.
+UPB_INLINE bool UPB_PRIVATE(_upb_Extension_IsMessageSetItem)(
+    const upb_AuxField* ext) {
+  if (!upb_MiniTableField_IsExtension(upb_Extension_MiniTableField(ext))) {
+    return false;
+  }
+  const upb_MiniTable* extendee = upb_MiniTableExtension_Extendee(
+      UPB_PRIVATE(_upb_Extension_MiniTableExtension)(ext));
+  return extendee != NULL && upb_MiniTable_IsMessageSet(extendee);
+}
+
+// TODO: b/569995025 - The functions below, from upb_Extension_GetField() to
+// upb_Extension_GetMutableMap(), work on any upb_AuxField, not only on
+// extensions. Rename them to upb_AuxField_*() (and their `ext` parameters to
+// `aux_field`).
 
 // Copies the value of `ext` into `val`, which must point to storage of the
 // appropriate type for the extension's field representation.
+//
+// The field may be an extension field or a freestanding field (see
+// _upb_Extension_MiniTableExtension()); the value is laid out according to the
+// field's representation either way.
 UPB_API_INLINE void upb_Extension_GetField(const upb_AuxField* ext, void* val) {
   const upb_MiniTableField* f = upb_Extension_MiniTableField(ext);
-  UPB_ASSUME(upb_MiniTableField_IsExtension(f));
   const void* data =
       UPB_PTR_AT(ext, UPB_ONLYBITS(kUpb_Extension_DataOffset), const void);
   UPB_PRIVATE(_upb_MiniTableField_DataCopy)(f, val, data);
@@ -89,7 +143,6 @@ UPB_API_INLINE void upb_Extension_GetField(const upb_AuxField* ext, void* val) {
 // upb_Array**` for a repeated extension).
 UPB_API_INLINE void upb_Extension_SetField(upb_AuxField* ext, const void* val) {
   const upb_MiniTableField* f = upb_Extension_MiniTableField(ext);
-  UPB_ASSUME(upb_MiniTableField_IsExtension(f));
   void* data = UPB_PTR_AT(ext, UPB_ONLYBITS(kUpb_Extension_DataOffset), void);
   UPB_PRIVATE(_upb_MiniTableField_DataCopy)(f, data, val);
 }
@@ -323,12 +376,6 @@ UPB_API_INLINE struct upb_Map* upb_Extension_GetMutableMap(upb_AuxField* ext) {
   return (struct upb_Map*)upb_Extension_GetMap(ext);
 }
 
-UPB_NODISCARD upb_AuxField* UPB_PRIVATE(
-    _upb_Message_GetOrCreateExtensionWithTag)(struct upb_Message* msg,
-                                              const upb_MiniTableExtension* ext,
-                                              upb_Arena* arena,
-                                              upb_TaggedAuxType tag);
-
 // Adds the given extension data to the given message.
 // |ext| is copied into the message instance.
 // This logically replaces any previously-added extension with this number.
@@ -336,13 +383,35 @@ UPB_NODISCARD upb_AuxField* UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(
     struct upb_Message* msg, const upb_MiniTableExtension* ext,
     upb_Arena* arena);
 
-// Adds the given non-canonical extension data to the given message.
-// |ext| is copied into the message instance.
-// This logically replaces any previously-added extension with this number.
-UPB_NODISCARD upb_AuxField* UPB_PRIVATE(
-    _upb_Message_CreateNonCanonicalExtension)(struct upb_Message* msg,
-                                              const upb_MiniTableExtension* ext,
-                                              upb_Arena* arena);
+// Adds a non-canonical entry for `ext` to the given message, and returns it,
+// or NULL on allocation failure. Equivalent to
+// _upb_Message_CreateUnknownField() with the field of `ext`.
+UPB_NODISCARD upb_AuxField* UPB_PRIVATE(_upb_Message_CreateUnknownExtension)(
+    struct upb_Message* msg, const upb_MiniTableExtension* ext,
+    upb_Arena* arena);
+
+// Adds a non-canonical entry described by `f` to the given message, and returns
+// it, or NULL on allocation failure. Unlike
+// _upb_Message_CreateUnknownExtension(), `f` need not be part of a
+// upb_MiniTableExtension: it may be a freestanding field, e.g. a copy of a
+// regular field of another message. `f` must not be a map, and must have no
+// offset or presence (like an extension field). It must outlive the message.
+UPB_NODISCARD upb_AuxField* UPB_PRIVATE(_upb_Message_CreateUnknownField)(
+    struct upb_Message* msg, const upb_MiniTableField* f, upb_Arena* arena);
+
+// Returns a copy of the regular (non-extension) field `f`, allocated on `a`,
+// that can describe an aux field (e.g. for
+// _upb_Message_CreateUnknownField()), or NULL on allocation failure.
+//
+// The copy has `offset` and `presence` cleared, like an extension field: the
+// value lives in the upb_AuxField rather than at an offset in a message, and
+// the entry is present iff it exists. It is not flagged as an extension
+// (upb_MiniTableField_IsExtension() is false), so it has no extendee. If `f`
+// has a sub-message or closed enum (ie. `submsg_ofs != kUpb_NoSub`), a copy of
+// its sub is allocated right after the field and `submsg_ofs` points at it; the
+// sub-message and enum tables themselves are shared with `f`.
+UPB_NODISCARD const upb_MiniTableField* upb_MiniTableField_ConvertToAuxField(
+    const upb_MiniTableField* f, upb_Arena* a);
 
 // Returns the canonical extension of `msg` that is described by `ext`, or NULL
 // if there is no such extension.
@@ -354,6 +423,9 @@ const upb_AuxField* UPB_PRIVATE(_upb_Message_Getext)(
 const upb_AuxField* UPB_PRIVATE(_upb_Message_GetExtension)(
     const struct upb_Message* msg, const upb_MiniTableField* f);
 
+// TODO: b/569995025 - _upb_Extension_IsEmpty(), _upb_Extension_Size() and
+// _upb_Extension_Clone() work on any upb_AuxField, not only on extensions.
+// Rename them to _upb_AuxField_*().
 UPB_INLINE bool UPB_PRIVATE(_upb_Extension_IsEmpty)(const upb_AuxField* ext) {
   const upb_MiniTableField* f = upb_Extension_MiniTableField(ext);
   switch (UPB_PRIVATE(_upb_MiniTableField_Mode)(f)) {
@@ -370,9 +442,9 @@ UPB_INLINE bool UPB_PRIVATE(_upb_Extension_IsEmpty)(const upb_AuxField* ext) {
 // Returns the allocation size of an upb_AuxField described by `f`, including
 // the value. Rounded up to kUpb_Message_Align (which the arena would do anyway)
 // so that the extension can be zeroed with _upb_Message_AlignedMemsetZero().
+// `f` may be an extension field or a freestanding field.
 UPB_NODISCARD UPB_INLINE size_t
 UPB_PRIVATE(_upb_Extension_Size)(const upb_MiniTableField* f) {
-  UPB_ASSERT(upb_MiniTableField_IsExtension(f));
   static const uint8_t rep_sizes[] = {
       1,                       // kUpb_FieldRep_1Byte
       4,                       // kUpb_FieldRep_4Byte

@@ -8,6 +8,7 @@ use Foo\TestMessage;
 use Foo\TestMessage\Sub;
 use Foo\TestStringValue;
 use Google\Protobuf\Any;
+use Google\Protobuf\DescriptorPool;
 use Google\Protobuf\Internal\GPBType;
 use Google\Protobuf\Internal\MapField;
 use Google\Protobuf\Internal\RepeatedField;
@@ -153,6 +154,77 @@ class OomTest extends TestBase
                         \Google\Protobuf\Internal\allocation_count_get()
                     ));
                 }
+            }
+        } finally {
+            \Google\Protobuf\Internal\allocation_count_reset();
+        }
+    }
+
+    public function testInternalAddGeneratedFileOom()
+    {
+        if (!extension_loaded('protobuf')) {
+            $this->markTestSkipped('Requires C extension');
+        }
+        if (!\Google\Protobuf\Internal\allocation_count_is_available()) {
+            $this->markTestSkipped('Requires Debug-only allocation_count API');
+        }
+
+        $pool = DescriptorPool::getGeneratedPool();
+        \Google\Protobuf\Internal\allocation_count_reset();
+        \Google\Protobuf\Internal\allocation_count_fail_on(0);
+        $caught = false;
+        try {
+            $pool->internalAddGeneratedFile('');
+        } catch (\Exception $e) {
+            $this->assertSame('Out of memory', $e->getMessage());
+            $caught = true;
+        } finally {
+            \Google\Protobuf\Internal\allocation_count_reset();
+        }
+        $this->assertTrue($caught, 'Expected Out of memory exception');
+    }
+
+    public function testSerializeToJsonStringLargeAnyOom()
+    {
+        if (!extension_loaded('protobuf')) {
+            $this->markTestSkipped('Requires C extension');
+        }
+        if (!\Google\Protobuf\Internal\allocation_count_is_available()) {
+            $this->markTestSkipped('Requires Debug-only allocation_count API');
+        }
+
+        $m = new TestMessage();
+        $m->setOptionalString(str_repeat('a', 2048));
+        $any = new Any();
+        $any->pack($m);
+
+        // Warm up descriptor/name caches and verify the large JSON path.
+        $expected = $any->serializeToJsonString();
+        $this->assertGreaterThan(2048, strlen($expected));
+
+        \Google\Protobuf\Internal\allocation_count_reset();
+        $this->assertSame($expected, $any->serializeToJsonString());
+        $total = \Google\Protobuf\Internal\allocation_count_get();
+        $this->assertGreaterThan(0, $total);
+
+        try {
+            for ($i = 0; $i < $total; $i++) {
+                \Google\Protobuf\Internal\allocation_count_reset();
+                \Google\Protobuf\Internal\allocation_count_fail_on($i);
+                $caught = false;
+                try {
+                    $any->serializeToJsonString();
+                } catch (\Exception $e) {
+                    $this->assertStringContainsString(
+                        'Error occurred during JSON serialization:',
+                        $e->getMessage()
+                    );
+                    $caught = true;
+                }
+                $this->assertTrue(
+                    $caught,
+                    sprintf('Expected JSON serialization exception at allocation %d', $i)
+                );
             }
         } finally {
             \Google\Protobuf\Internal\allocation_count_reset();

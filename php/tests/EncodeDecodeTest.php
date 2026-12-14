@@ -24,6 +24,8 @@ use Foo\TestMessage\Sub;
 use Custom_enum_json\Knight;
 use Custom_enum_json\Knight\Shield;
 use Custom_enum_json\Armor;
+use Custom_enum_json\Weapon;
+use Custom_enum_json\EmptyOptionOrder;
 use Google\Protobuf\DescriptorPool;
 use Foo\TestPackedMessage;
 use Foo\TestRandomFieldOrder;
@@ -979,6 +981,36 @@ class EncodeDecodeTest extends TestBase
         $m->discardUnknownFields();
         $to = $m->serializeToString();
         $this->assertSame("9a0400", bin2hex($to));
+    }
+
+    public function testDiscardUnknownFieldsAtDefaultMaxDepth()
+    {
+        $cleanPayload = $this->makeRecursiveMessage(100)->serializeToString();
+
+        $dirty = $this->makeRecursiveMessage(100);
+        $cur = $dirty;
+        for ($i = 0; $i < 100; $i++) {
+            $cur = $cur->getRecursive();
+        }
+        $cur->mergeFromString(hex2bin('F80601'));
+        $dirtyPayload = $dirty->serializeToString();
+        $this->assertNotSame($cleanPayload, $dirtyPayload);
+
+        $decoded = new TestMessage();
+        $decoded->mergeFromString($dirtyPayload);
+        $decoded->discardUnknownFields();
+        $this->assertSame($cleanPayload, $decoded->serializeToString());
+    }
+
+    public function testDiscardUnknownFieldsMaxDepthExceeded()
+    {
+        if (!extension_loaded('protobuf')) {
+            $this->markTestSkipped(
+                'discardUnknownFields depth limit is C-extension only');
+        }
+
+        $this->expectException(Exception::class);
+        $this->makeRecursiveMessage(101)->discardUnknownFields();
     }
 
     public function testJsonUnknown()
@@ -2138,22 +2170,37 @@ class EncodeDecodeTest extends TestBase
 
     public function testEncodeRecursionLimit()
     {
-        $msg = $this->makeRecursiveMessage(150);
+        $this->assertNotEquals(
+            '',
+            $this->makeRecursiveMessage(100)->serializeToString()
+        );
 
-        // The C extension enforces a depth limit on encode and throws past it;
-        // the pure-PHP encoder has no such guard, so only assert on the C ext.
-        if (extension_loaded('protobuf')) {
-            try {
-                $msg->serializeToString();
-                $this->fail('Expected an exception for exceeding the recursion limit');
-            } catch (Exception $e) {
-                $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
-            }
+        $threwDefault = false;
+        try {
+            $this->makeRecursiveMessage(101)->serializeToString();
+        } catch (Exception $e) {
+            $threwDefault = true;
+            $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
         }
+        $this->assertTrue($threwDefault, 'Expected an exception for exceeding the recursion limit');
 
-        // Raising the limit lets the deep message serialize.
-        $payload = $msg->serializeToString(200);
+        // Raising the limit lets a deeper message serialize.
+        $payload = $this->makeRecursiveMessage(150)->serializeToString(200);
         $this->assertNotEquals('', $payload);
+
+        // Lowering the limit rejects messages deeper than the custom limit.
+        $this->assertNotEquals(
+            '',
+            $this->makeRecursiveMessage(5)->serializeToString(5)
+        );
+        $threwCustom = false;
+        try {
+            $this->makeRecursiveMessage(5)->serializeToString(4);
+        } catch (Exception $e) {
+            $threwCustom = true;
+            $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
+        }
+        $this->assertTrue($threwCustom, 'Expected an exception for exceeding the custom recursion limit');
     }
 
     public function testInvalidRecursionLimit()
@@ -2467,6 +2514,79 @@ class EncodeDecodeTest extends TestBase
         $this->assertEquals(Shield::SHIELD_BUCKLER, $message->getShield());
     }
 
+    public function testEmptyJsonOptionUsesDefaultIdentifier() {
+        $message = new Knight();
+        $message->setArmor(Armor::ARMOR_VAMBRACE);
+        $message->setWeapon(Weapon::WEAPON_SWORD);
+        $message->setEmptyOptionOrder(EmptyOptionOrder::VAL_EMPTY_OPT);
+        $json = $message->serializeToJsonString();
+        $this->assertEquals(
+            '{"armor":"ARMOR_VAMBRACE","weapon":"WEAPON_SWORD","emptyOptionOrder":"VAL_EMPTY_OPT"}',
+            $json
+        );
+
+        $parsed = new Knight();
+        $parsed->mergeFromJsonString($json);
+        $this->assertEquals(Armor::ARMOR_VAMBRACE, $parsed->getArmor());
+        $this->assertEquals(Weapon::WEAPON_SWORD, $parsed->getWeapon());
+        $this->assertEquals(EmptyOptionOrder::VAL_EMPTY_OPT, $parsed->getEmptyOptionOrder());
+    }
+
+    public function testEmptyStringResolvesToExplicitEmptyCustomString() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"armor":"","emptyOptionOrder":""}');
+        $this->assertEquals(Armor::ARMOR_COIF, $message->getArmor());
+        $this->assertEquals(EmptyOptionOrder::VAL_EMPTY_STR, $message->getEmptyOptionOrder());
+        $this->assertEquals(
+            '{"armor":"","emptyOptionOrder":""}',
+            $message->serializeToJsonString()
+        );
+    }
+
+    public function testEmptyJsonOptionRejectsEmptyString() {
+        $message = new Knight();
+        $this->expectException(Exception::class);
+        $message->mergeFromJsonString('{"weapon":""}');
+    }
+
+    public function testEmptyJsonOptionIgnoresEmptyStringWhenLenient() {
+        $message = new Knight();
+        $message->mergeFromJsonString('{"weapons":["WEAPON_SWORD","","WEAPON_MACE"]}', true);
+        $this->assertCount(2, $message->getWeapons());
+        $this->assertEquals(Weapon::WEAPON_SWORD, $message->getWeapons()[0]);
+        $this->assertEquals(Weapon::WEAPON_MACE, $message->getWeapons()[1]);
+    }
+
+    public function testAliasedEmptyJsonOptionAndOmitted() {
+        // Test both alias orderings (= {} first on 11, = {} second on 12) so
+        // both C-ext (first-wins) and pure-PHP (last-wins) exercise the = {}
+        // descriptor entry without serializing "".
+        $m1 = new Knight();
+        $m1->setArmor(Armor::ARMOR_CUIRASS);
+        $this->assertContains(
+            $m1->serializeToJsonString(),
+            ['{"armor":"ARMOR_CUIRASS"}', '{"armor":"ARMOR_BREASTPLATE"}']
+        );
+
+        $m2 = new Knight();
+        $m2->setArmor(Armor::ARMOR_TASSET);
+        $this->assertContains(
+            $m2->serializeToJsonString(),
+            ['{"armor":"ARMOR_TASSET"}', '{"armor":"ARMOR_FAULD"}']
+        );
+
+        foreach (['ARMOR_CUIRASS', 'ARMOR_BREASTPLATE'] as $name) {
+            $parsed = new Knight();
+            $parsed->mergeFromJsonString('{"armor":"' . $name . '"}');
+            $this->assertEquals(Armor::ARMOR_CUIRASS, $parsed->getArmor());
+        }
+        foreach (['ARMOR_TASSET', 'ARMOR_FAULD'] as $name) {
+            $parsed = new Knight();
+            $parsed->mergeFromJsonString('{"armor":"' . $name . '"}');
+            $this->assertEquals(Armor::ARMOR_TASSET, $parsed->getArmor());
+        }
+    }
+
     public function testEnumDescriptorReflection() {
         new Knight();
         $pool = DescriptorPool::getGeneratedPool();
@@ -2499,87 +2619,122 @@ class EncodeDecodeTest extends TestBase
         $this->assertEquals('', $m2->getZ());
     }
 
-    public function testDecodeBoolForFloatWarns()
+    public function testDecodeBoolForFloatFails()
     {
-        $m = new TestMessage();
-
-        // On upb this case raises an exception, on pure PHP we currently only
-        // trigger a warning and don't throw an exception.
         if (extension_loaded('protobuf')) {
             $this->expectException(Exception::class);
-            $m->mergeFromJsonString('{"optionalFloat": true}');
         } else {
-            $warnings = [];
-            set_error_handler(function($errno, $errstr) use (&$warnings) {
-                $warnings[] = $errstr;
-                return true;
-            }, E_USER_WARNING);
+            $this->expectException(\Google\Protobuf\Internal\GPBDecodeException::class);
+        }
+        $m = new TestMessage();
+        $m->mergeFromJsonString('{"optionalFloat": true}');
+    }
 
+    public function testDecodeBoolForDoubleFails()
+    {
+        if (extension_loaded('protobuf')) {
+            $this->expectException(Exception::class);
+        } else {
+            $this->expectException(\Google\Protobuf\Internal\GPBDecodeException::class);
+        }
+        $m = new TestMessage();
+        $m->mergeFromJsonString('{"optionalDouble": false}');
+    }
+
+    public function testDecodeNonArrayForRepeatedFieldFails()
+    {
+        if (extension_loaded('protobuf')) {
+            $this->expectException(Exception::class);
+        } else {
+            $this->expectException(\Google\Protobuf\Internal\GPBDecodeException::class);
+        }
+        $m = new TestMessage();
+        $m->mergeFromJsonString('{"repeatedInt32": 123}');
+    }
+
+    private function assertJsonEncodeDepthLimit($atLimit, $overLimit)
+    {
+        $this->assertNotEmpty($atLimit->serializeToJsonString());
+        try {
+            $overLimit->serializeToJsonString();
+            $this->fail('Expected an exception for exceeding the JSON recursion limit');
+        } catch (Exception $e) {
+            $this->assertStringContainsString('Max depth exceeded', $e->getMessage());
+        }
+
+        if (!extension_loaded('protobuf')) {
+            // Exercise serializeToJsonStream() directly so pass 2 and
+            // GPBJsonWire depth forwarding are verified on over-limit inputs.
             try {
-                $m->mergeFromJsonString('{"optionalFloat": true}');
-            } finally {
-                restore_error_handler();
+                $output = new CodedOutputStream(65536);
+                $overLimit->serializeToJsonStream($output);
+                $this->fail('Expected an exception for exceeding the JSON recursion limit in serializeToJsonStream');
+            } catch (Exception $e) {
+                $this->assertStringContainsString('Max depth exceeded', $e->getMessage());
             }
-
-            $this->assertCount(1, $warnings);
-            $this->assertStringContainsString("Invalid data type for float field", $warnings[0]);
-            $this->assertSame(1.0, $m->getOptionalFloat());
         }
     }
 
-    public function testDecodeBoolForDoubleWarns()
+    public function testJsonEncodeRecursionLimit()
     {
-        $m = new TestMessage();
-
-        // On upb this case raises an exception, on pure PHP we currently only
-        // trigger a warning and don't throw an exception.
-        if (extension_loaded('protobuf')) {
-            $this->expectException(Exception::class);
-            $m->mergeFromJsonString('{"optionalDouble": false}');
-        } else {
-            $warnings = [];
-            set_error_handler(function($errno, $errstr) use (&$warnings) {
-                $warnings[] = $errstr;
-                return true;
-            }, E_USER_WARNING);
-
-            try {
-                $m->mergeFromJsonString('{"optionalDouble": false}');
-            } finally {
-                restore_error_handler();
+        $makeNestedAny = function ($depth) {
+            $cur = (new Int32Value())->setValue(1);
+            for ($i = 0; $i < $depth; $i++) {
+                $outer = new Any();
+                $outer->pack($cur);
+                $cur = $outer;
             }
+            return $cur;
+        };
+        $this->assertJsonEncodeDepthLimit($makeNestedAny(100), $makeNestedAny(101));
 
-            $this->assertCount(1, $warnings);
-            $this->assertStringContainsString("Invalid data type for float field", $warnings[0]);
-            $this->assertSame(0.0, $m->getOptionalDouble());
-        }
+        $makeNestedAnyMessage = function ($depth) {
+            $cur = new TestAny();
+            for ($i = 0; $i < $depth; $i++) {
+                if ($i > 0) {
+                    $cur = (new TestAny())->setAny($cur);
+                }
+                $outer = new Any();
+                $outer->pack($cur);
+                $cur = $outer;
+            }
+            return $cur;
+        };
+        $this->assertJsonEncodeDepthLimit(
+            $makeNestedAnyMessage(100),
+            $makeNestedAnyMessage(101)
+        );
+
+        $this->assertJsonEncodeDepthLimit(
+            $this->makeRecursiveMessage(99),
+            $this->makeRecursiveMessage(100)
+        );
+
+        $makeNestedStruct = function ($depth) {
+            $cur = new Struct();
+            for ($i = 1; $i < $depth; $i++) {
+                $cur = (new Struct())->setFields(['a' => (new Value())->setStructValue($cur)]);
+            }
+            return $cur;
+        };
+        $this->assertJsonEncodeDepthLimit($makeNestedStruct(100), $makeNestedStruct(101));
+
+        $makeNestedList = function ($depth) {
+            $cur = new ListValue();
+            for ($i = 1; $i < $depth; $i++) {
+                $cur = (new ListValue())->setValues([(new Value())->setListValue($cur)]);
+            }
+            return $cur;
+        };
+        $this->assertJsonEncodeDepthLimit($makeNestedList(100), $makeNestedList(101));
     }
 
-    public function testDecodeNonArrayForRepeatedFieldWarns()
+    public function testSerializeToJsonStringLarge()
     {
+        $value = str_repeat('a', 2048);
         $m = new TestMessage();
-
-        // On upb this case raises an exception, on pure PHP we currently only
-        // trigger a warning and don't throw an exception.
-        if (extension_loaded('protobuf')) {
-            $this->expectException(Exception::class);
-            $m->mergeFromJsonString('{"repeatedInt32": 123}');
-        } else {
-            $warnings = [];
-            set_error_handler(function($errno, $errstr) use (&$warnings) {
-                $warnings[] = $errstr;
-                return true;
-            }, E_USER_WARNING);
-
-            try {
-                $m->mergeFromJsonString('{"repeatedInt32": 123}');
-            } finally {
-                restore_error_handler();
-            }
-
-            $this->assertCount(1, $warnings);
-            $this->assertStringContainsString("Invalid data type for repeated field", $warnings[0]);
-            $this->assertSame(0, count($m->getRepeatedInt32()));
-        }
+        $m->setOptionalString($value);
+        $json = $m->serializeToJsonString();
+        $this->assertSame('{"optionalString":"' . $value . '"}', $json);
     }
 }

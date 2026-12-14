@@ -45,12 +45,23 @@ const upb_MiniTable* SubsetMiniTable(const upb_MiniTable* src, uint64_t mask,
   int field_count = upb_MiniTable_FieldCount(src);
   for (int i = 0; i < field_count; ++i) {
     const upb_MiniTableField* f = upb_MiniTable_GetFieldByIndex(src, i);
-    if (mask & (1ULL << (i % 64))) {
+    // Keep or drop all members of a oneof together, keyed on the oneof's first
+    // member. If a subset kept only some members of a oneof, a payload with
+    // several members of that oneof could resolve to a different winner than
+    // the original schema does, which is expected rather than a Convert bug.
+    int mask_index = i;
+    if (upb_MiniTableField_IsInOneof(f)) {
+      for (int j = 0; j < i; ++j) {
+        if (upb_MiniTable_GetFieldByIndex(src, j)->presence == f->presence) {
+          mask_index = j;
+          break;
+        }
+      }
+    }
+    if (mask & (1ULL << (mask_index % 64))) {
       upb_MiniTableField new_f = *f;
       if (f->UPB_PRIVATE(submsg_ofs) != kUpb_NoSub) {
-        new_subs.push_back(
-            *UPB_PTR_AT(f, f->UPB_PRIVATE(submsg_ofs) * kUpb_SubmsgOffsetBytes,
-                        const upb_MiniTableSub));
+        new_subs.push_back(*UPB_PRIVATE(_upb_MiniTableField_Sub)(f));
       }
       new_fields.push_back(new_f);
     }
@@ -82,11 +93,7 @@ const upb_MiniTable* SubsetMiniTable(const upb_MiniTable* src, uint64_t mask,
   for (size_t i = 0; i < new_fields.size(); ++i) {
     upb_MiniTableField* f = &fields_ptr[i];
     if (f->UPB_PRIVATE(submsg_ofs) != kUpb_NoSub) {
-      uintptr_t f_addr = (uintptr_t)f;
-      uintptr_t subs_addr = (uintptr_t)&subs_ptr[sub_idx++];
-
-      size_t diff = subs_addr - f_addr;
-      f->UPB_PRIVATE(submsg_ofs) = (uint16_t)(diff / kUpb_SubmsgOffsetBytes);
+      UPB_PRIVATE(_upb_MiniTableField_SetSub)(f, &subs_ptr[sub_idx++]);
     }
   }
 
@@ -175,6 +182,14 @@ void ConvertFuzz(const upb::fuzz::MiniTableFuzzInput& input, uint64_t mask1,
 
 FUZZ_TEST(ConvertFuzz, ConvertFuzz);
 
+// Two members of the same oneof both appear on the wire. Previously the subset
+// schemas split the oneof, so the round trip picked a different winner.
+TEST(ConvertFuzz, ConvertFuzzRegression_SplitOneof_b553986132) {
+  ConvertFuzz(upb::fuzz::MiniTableFuzzInput{{"$::1/1*^(|%"}, {}, "", {}},
+              13624504597643522060ULL, 16497767249782210611ULL, "  00",
+              3016566825, 2825661372);
+}
+
 TEST(ConvertFuzz, Convert_IdenticalMinitables_ShallowCopy) {
   ConvertFuzz(
       upb::fuzz::MiniTableFuzzInput{
@@ -183,7 +198,7 @@ TEST(ConvertFuzz, Convert_IdenticalMinitables_ShallowCopy) {
       4189253947ULL);
 }
 
-TEST(ConvertFuzz, Convert_DifferentSubsets_DroppedFields_Complex) {
+TEST(ConvertFuzz, Convert_DifferentSubsets_DemotedFields_Complex) {
   ConvertFuzz(
       upb::fuzz::MiniTableFuzzInput{
           {"", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
@@ -199,7 +214,7 @@ TEST(ConvertFuzz, Convert_DifferentSubsets_DroppedFields_Complex) {
       "=\032\253\342K\221MQ\nj\n\304\361\364\304", 1620786928, 2077918455);
 }
 
-TEST(ConvertFuzz, Convert_DifferentSubsets_DroppedFields_Simple) {
+TEST(ConvertFuzz, Convert_DifferentSubsets_DemotedFields_Simple) {
   ConvertFuzz(upb::fuzz::MiniTableFuzzInput{{"", "", "", "", "", "", "", "", "",
                                              "", "", "", "", "", ""},
                                             {""},
@@ -210,7 +225,7 @@ TEST(ConvertFuzz, Convert_DifferentSubsets_DroppedFields_Simple) {
 }
 
 TEST(ConvertFuzz,
-     Convert_DifferentSubsets_DroppedFields_Regression_89982ef4cfe52331) {
+     Convert_DifferentSubsets_DemotedFields_Regression_89982ef4cfe52331) {
   ConvertFuzz(
       upb::fuzz::MiniTableFuzzInput{
           {"", "DD", "z", "", "", "\200"}, {"\031", "\031", "\031"}, "]]", {}},
@@ -621,6 +636,14 @@ TEST(ConvertFuzz, ArbitraryMiniTableConvertFuzzRegression_b529945368) {
                   "\000\000\300\376",
                   20),
       372456973, 1140553636);
+}
+
+TEST(ConvertFuzz, ArbitraryMiniTableConvertFuzzRegression_b574481307) {
+  ArbitraryMiniTableConvertFuzz(
+      upb::fuzz::MiniTableFuzzInput{
+          {"&", "", "%%%", "", ""}, {}, "#3", {0, 2884765147, 4294967295}},
+      upb::fuzz::MiniTableFuzzInput{{"&"}, {}, "", {1}},
+      std::string("\n\000", 2), 623911074, 3917243171);
 }
 }  // namespace
 

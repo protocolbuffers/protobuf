@@ -538,3 +538,124 @@ message TestMessageWithRequiredEnumOption {
     value: OLD_VALUE
   };
 }
+
+// Self-referential custom options across all *Options types.
+option (self_file_option) = {
+  x: 1
+};
+
+message SelfRefParent {
+  optional SelfRefMessage self_ref_message = 1;
+  optional SelfRefEnum self_ref_enum = 2;
+}
+
+message SelfRefMessage {
+  option (self_message_option) = {
+    x: 7
+  };
+  option (self_parent_message_option) = {
+    self_ref_message {
+      x: 17
+      [proto2_unittest.ext_x]: 18
+    }
+  };
+
+  optional int32 x = 1 [(self_msg_option) = {
+    x: 42
+    [proto2_unittest.ext_x]: 55
+  }];
+
+  oneof my_oneof {
+    option (self_oneof_option) = {
+      y: 11
+    };
+
+    int32 y = 2;
+  }
+
+  extensions 100 to 200 [(self_ext_range_option) = {
+    [proto2_unittest.ext_x]: 88
+  }];
+}
+
+extend SelfRefMessage {
+  optional int32 ext_x = 100 [(self_msg_option) = {
+    [proto2_unittest.ext_x]: 99
+  }];
+}
+
+enum SelfRefEnum {
+  option (self_enum_option) = SELF_REF_SECOND;
+  option (self_parent_enum_option) = {
+    self_ref_enum: SELF_REF_SECOND
+  };
+
+  SELF_REF_UNSPECIFIED = 0 [(self_enum_val_option) = SELF_REF_UNSPECIFIED];
+  SELF_REF_SECOND = 1 [(self_enum_val_option) = SELF_REF_UNSPECIFIED];
+}
+
+service SelfRefService {
+  option (self_service_option) = {
+    x: 2
+  };
+
+  rpc Call(SelfRefMessage) returns (SelfRefMessage) {
+    option (self_method_option) = {
+      x: 3
+    };
+  }
+}
+
+extend google.protobuf.FieldOptions {
+  optional int32 self_ref_option = 472819300 [(self_ref_option) = 99999];
+  optional SelfRefMessage self_msg_option = 472819301 [(self_msg_option) = {
+    x: 123
+    [proto2_unittest.ext_x]: 456
+  }];
+  optional SelfRefMessage self_msg_sub = 472819302 [(self_msg_sub).x = 77];
+  optional int32 mutual_option_a = 472819303 [(mutual_option_b) = 10];
+  optional int32 mutual_option_b = 472819304 [(mutual_option_a) = 20];
+  optional SelfRefParent self_parent_field_option = 472819313
+      [(self_parent_field_option) = {
+        self_ref_message {
+          x: 27
+          [proto2_unittest.ext_x]: 28
+        }
+      }];
+  optional SelfRefParent self_parent_field_sub = 472819314
+      [(self_parent_field_sub).self_ref_message.x = 29];
+}
+
+extend google.protobuf.MessageOptions {
+  optional SelfRefMessage self_message_option = 472819305;
+  optional SelfRefParent self_parent_message_option = 472819315;
+}
+
+extend google.protobuf.OneofOptions {
+  optional SelfRefMessage self_oneof_option = 472819306;
+}
+
+extend google.protobuf.ExtensionRangeOptions {
+  optional SelfRefMessage self_ext_range_option = 472819307;
+}
+
+extend google.protobuf.EnumOptions {
+  optional SelfRefEnum self_enum_option = 472819308;
+  optional SelfRefParent self_parent_enum_option = 472819316;
+}
+
+extend google.protobuf.EnumValueOptions {
+  optional SelfRefEnum self_enum_val_option = 472819309;
+}
+
+extend google.protobuf.ServiceOptions {
+  optional SelfRefMessage self_service_option = 472819310;
+}
+
+extend google.protobuf.MethodOptions {
+  optional SelfRefMessage self_method_option = 472819311;
+}
+
+extend google.protobuf.FileOptions {
+  optional SelfRefMessage self_file_option = 472819312;
+}

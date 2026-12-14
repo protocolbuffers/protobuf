@@ -116,6 +116,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #ifndef UINTPTR_MAX
 Error, UINTPTR_MAX is undefined
 #endif
@@ -440,7 +444,8 @@ Error, UINTPTR_MAX is undefined
   } while (0)
 #endif
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 8192
 #else
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 32768
@@ -510,7 +515,8 @@ Error, UINTPTR_MAX is undefined
 #define UPB_PRESERVE_NONE
 #endif
 
-#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__)) && \
+    !defined(_WIN32)
 #define UPB_ARM64_ASM 1
 #else
 #define UPB_ARM64_ASM 0
@@ -4922,7 +4928,6 @@ upb_value upb_inttable_iter_value(const upb_inttable* t, intptr_t iter) {
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -4956,8 +4961,6 @@ enum { JD_OBJECT, JD_ARRAY, JD_STRING, JD_NUMBER, JD_TRUE, JD_FALSE, JD_NULL };
 static void jsondec_wellknown(jsondec* d, upb_Message* msg,
                               const upb_MessageDef* m);
 static upb_JsonMessageValue jsondec_value(jsondec* d, const upb_FieldDef* f);
-static void jsondec_wellknownvalue(jsondec* d, upb_Message* msg,
-                                   const upb_MessageDef* m);
 static void jsondec_object(jsondec* d, upb_Message* msg,
                            const upb_MessageDef* m);
 
@@ -6068,7 +6071,7 @@ static void jsondec_timestamp(jsondec* d, upb_Message* msg,
     }
   }
 
-  if (seconds.int64_val < -62135596800) {
+  if (seconds.int64_val < -62135596800 || seconds.int64_val > 253402300799) {
     jsondec_err(d, "Timestamp out of range");
   }
 
@@ -6135,7 +6138,7 @@ static void jsondec_listvalue(jsondec* d, upb_Message* msg,
     upb_MessageValue value;
     value.msg_val = value_msg;
     jsondec_checkoom(d, upb_Array_Append(values, value, d->arena));
-    jsondec_wellknownvalue(d, value_msg, value_m);
+    jsondec_tomsg(d, value_msg, value_m);
   }
   jsondec_arrend(d);
 }
@@ -6160,7 +6163,7 @@ static void jsondec_struct(jsondec* d, upb_Message* msg,
     value.msg_val = value_msg;
     jsondec_checkoom(d, upb_Map_Set(fields, key, value, d->arena));
     jsondec_entrysep(d);
-    jsondec_wellknownvalue(d, value_msg, value_m);
+    jsondec_tomsg(d, value_msg, value_m);
   }
   jsondec_objend(d);
 }
@@ -6207,14 +6210,14 @@ static void jsondec_wellknownvalue(jsondec* d, upb_Message* msg,
       f = upb_MessageDef_FindFieldByNumber(m, 5);
       submsg = upb_Message_Mutable(msg, f, d->arena).msg;
       jsondec_checkoom(d, submsg);
-      jsondec_struct(d, submsg, upb_FieldDef_MessageSubDef(f));
+      jsondec_tomsg(d, submsg, upb_FieldDef_MessageSubDef(f));
       return;
     case JD_ARRAY:
       /* ListValue list_value = 6; */
       f = upb_MessageDef_FindFieldByNumber(m, 6);
       submsg = upb_Message_Mutable(msg, f, d->arena).msg;
       jsondec_checkoom(d, submsg);
-      jsondec_listvalue(d, submsg, upb_FieldDef_MessageSubDef(f));
+      jsondec_tomsg(d, submsg, upb_FieldDef_MessageSubDef(f));
       return;
     default:
       UPB_UNREACHABLE();
@@ -6486,20 +6489,10 @@ int upb_JsonDecodeDetectingNonconformance(const char* buf, size_t size,
 
   if (size == 0) return true;
 
-  UPB_ASSERT(!((options & upb_JsonDecode_ValidateUtf8_Disable) &&
-               (options & upb_JsonDecode_ValidateUtf8_Enforce)));
-
   if (!(options & upb_JsonDecode_ValidateUtf8_Disable)) {
     if (!utf8_range_IsValid(buf, size)) {
-      if (options & upb_JsonDecode_ValidateUtf8_Enforce) {
-        upb_Status_SetErrorMessage(status, "Invalid UTF-8 in JSON input");
-        return kUpb_JsonDecodeResult_Error;
-      } else {
-        fprintf(
-            stderr,
-            "Invalid UTF-8 in JSON input. This will be rejected starting in "
-            "the 2027-Q1 breaking change\n");
-      }
+      upb_Status_SetErrorMessage(status, "Invalid UTF-8 in JSON input");
+      return kUpb_JsonDecodeResult_Error;
     }
   }
 
@@ -6550,8 +6543,6 @@ static void jsonenc_msgfield(jsonenc* e, const upb_Message* msg,
                              const upb_MessageDef* m);
 static void jsonenc_msgfields(jsonenc* e, const upb_Message* msg,
                               const upb_MessageDef* m, bool first);
-static void jsonenc_value(jsonenc* e, const upb_Message* msg,
-                          const upb_MessageDef* m);
 static void jsonenc_string(jsonenc* e, upb_StringView str);
 
 UPB_NORETURN static void jsonenc_err(jsonenc* e, const char* msg) {
@@ -7012,7 +7003,7 @@ static void jsonenc_struct(jsonenc* e, const upb_Message* msg,
       jsonenc_putsep(e, ",", &first);
       jsonenc_string(e, key.str_val);
       jsonenc_putstr(e, ":");
-      jsonenc_value(e, val.msg_val, upb_FieldDef_MessageSubDef(value_f));
+      jsonenc_msgfield(e, val.msg_val, upb_FieldDef_MessageSubDef(value_f));
     }
   }
 
@@ -7037,7 +7028,7 @@ static void jsonenc_listvalue(jsonenc* e, const upb_Message* msg,
       upb_MessageValue elem = upb_Array_Get(values, i);
 
       jsonenc_putsep(e, ",", &first);
-      jsonenc_value(e, elem.msg_val, values_m);
+      jsonenc_msgfield(e, elem.msg_val, values_m);
     }
   }
 
@@ -7076,10 +7067,8 @@ static void jsonenc_value(jsonenc* e, const upb_Message* msg,
       jsonenc_putstr(e, val.bool_val ? "true" : "false");
       break;
     case 5:
-      jsonenc_struct(e, val.msg_val, upb_FieldDef_MessageSubDef(f));
-      break;
     case 6:
-      jsonenc_listvalue(e, val.msg_val, upb_FieldDef_MessageSubDef(f));
+      jsonenc_msgfield(e, val.msg_val, upb_FieldDef_MessageSubDef(f));
       break;
   }
 }
@@ -7543,13 +7532,6 @@ upb_alloc upb_alloc_global = {&upb_global_allocfunc, NULL};
 
 // Must be last.
 
-static UPB_ATOMIC(size_t) g_max_block_size = UPB_DEFAULT_MAX_BLOCK_SIZE;
-
-void upb_Arena_SetMaxBlockSize(size_t max) {
-  UPB_ASSERT(max <= UINT32_MAX);
-  upb_Atomic_Store(&g_max_block_size, max, memory_order_relaxed);
-}
-
 typedef struct upb_MemBlock {
   struct upb_MemBlock* next;
   // Size of the actual allocation.
@@ -7557,6 +7539,21 @@ typedef struct upb_MemBlock {
   size_t size;
   // Data follows.
 } upb_MemBlock;
+
+static const size_t kUpb_MemblockReserve =
+    UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
+
+// Maximum payload size of an arena block. The upb_MemBlock header is subtracted
+// up front so the whole allocation fits within the configured max block size.
+static UPB_ATOMIC(size_t) g_max_block_size =
+    UPB_DEFAULT_MAX_BLOCK_SIZE - UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
+
+void upb_Arena_SetMaxBlockSize(size_t max) {
+  // Block sizes are tracked as uint32_t; the payload must be at least 1 byte.
+  size_t payload = UPB_MIN(max, (size_t)UINT32_MAX);
+  payload = payload > kUpb_MemblockReserve ? payload - kUpb_MemblockReserve : 1;
+  upb_Atomic_Store(&g_max_block_size, payload, memory_order_relaxed);
+}
 
 // A special block type that indicates a reference to another arena.
 // When this arena is freed, a ref is released on the referenced arena.
@@ -7639,9 +7636,6 @@ typedef struct {
   upb_ArenaInternal* root;
   uintptr_t tagged_count;
 } upb_ArenaRoot;
-
-static const size_t kUpb_MemblockReserve =
-    UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
 
 static const size_t kUpb_ArenaStateReserve =
     UPB_ALIGN_MALLOC(sizeof(upb_ArenaState));
@@ -7886,7 +7880,11 @@ bool upb_Arena_HasRefChain(const upb_Arena* from, const upb_Arena* to) {
 #endif
 
 static void* _upb_Arena_AllocBlockInternal(upb_alloc* alloc, size_t* size) {
-  size_t sz = *size + kUpb_MemblockReserve;
+  size_t sz;
+  if (UPB_UNLIKELY(!UPB_PRIVATE(_upb_Arena_CheckedAdd)(
+          *size, kUpb_MemblockReserve, &sz))) {
+    return NULL;
+  }
   upb_SizedPtr alloc_result = upb_SizeReturningMalloc(alloc, sz);
   if (!alloc_result.p) return NULL;
   upb_MemBlock* block = alloc_result.p;
@@ -7898,6 +7896,7 @@ static void* _upb_Arena_AllocBlockInternal(upb_alloc* alloc, size_t* size) {
 void* UPB_PRIVATE(_upb_Arena_AllocBlock)(upb_Arena* a, size_t* size) {
   upb_ArenaInternal* ai = upb_Arena_Internal(a);
 #if UPB_HWASAN
+  if (UPB_UNLIKELY(*size > SIZE_MAX - (UPB_MALLOC_ALIGN - 1))) return NULL;
   *size = UPB_ALIGN_UP(*size, UPB_MALLOC_ALIGN);
 #endif
   void* ret =
@@ -8006,6 +8005,8 @@ void* UPB_PRIVATE(_upb_Arena_SlowMalloc)(upb_Arena* a, size_t span) {
 
   bool one_off = false;
   size_t block_size = UPB_PRIVATE(_upb_Arena_NextBlockSize)(a, span, &one_off);
+  size_t requested_block_size = block_size;
+  bool requested_one_off = one_off;
 
   void* block = UPB_PRIVATE(_upb_Arena_AllocBlock)(a, &block_size);
   if (!block) return NULL;
@@ -8018,7 +8019,10 @@ void* UPB_PRIVATE(_upb_Arena_SlowMalloc)(upb_Arena* a, size_t span) {
     one_off = false;
   }
 
-  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a, span, block_size, one_off);
+  // Grow based on requested block size, to avoid too-fast growth when the
+  // underlying allocator gives us more than we asked for.
+  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a, span, requested_block_size,
+                                            requested_one_off);
 
   if (one_off) {
     UPB_PRIVATE(upb_Xsan_PoisonRegion)(UPB_PTR_AT(block, size, void),
@@ -8084,11 +8088,17 @@ static upb_Arena* _upb_Arena_InitSlow(upb_alloc* alloc, size_t first_size) {
     return NULL;
   }
   if (!alloc) return NULL;
+  if (UPB_UNLIKELY(first_size > _UPB_ARENA_MAX_ALLOC_SIZE)) return NULL;
 
   // We need to malloc the initial block.
-  size_t block_size = kUpb_ArenaStateReserve +
-                      UPB_MAX(256, UPB_ALIGN_MALLOC(first_size) +
-                                       UPB_PRIVATE(kUpb_Asan_GuardSize));
+  size_t payload_size = UPB_MAX(
+      256, UPB_ALIGN_MALLOC(first_size) + UPB_PRIVATE(kUpb_Asan_GuardSize));
+  size_t block_size;
+  if (UPB_UNLIKELY(!UPB_PRIVATE(_upb_Arena_CheckedAdd)(
+          kUpb_ArenaStateReserve, payload_size, &block_size))) {
+    return NULL;
+  }
+  size_t requested_block_size = block_size;
   void* block = _upb_Arena_AllocBlockInternal(alloc, &block_size);
   if (!block) return NULL;
 
@@ -8096,8 +8106,8 @@ static upb_Arena* _upb_Arena_InitSlow(upb_alloc* alloc, size_t first_size) {
   // the block, because we can't yet call upb_Arena_Malloc.
   upb_ArenaState* a = block;
   a->body.block_alloc = _upb_Arena_MakeBlockAlloc(alloc, 0);
-  a->body.last_block_size = UPB_MIN(block_size, UINT32_MAX);
-  a->body.size_hint = UPB_MIN(block_size, UINT32_MAX);
+  a->body.last_block_size = UPB_MIN(requested_block_size, UINT32_MAX);
+  a->body.size_hint = UPB_MIN(requested_block_size, UINT32_MAX);
   a->head.UPB_ONLYBITS(ptr) = NULL;
   a->head.UPB_ONLYBITS(end) = NULL;
   a->head.UPB_ONLYBITS(pool) =
@@ -8746,10 +8756,10 @@ bool upb_Array_Append(upb_Array* arr, upb_MessageValue val, upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(arr));
   UPB_ASSERT(arena);
   if (!UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-          arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+          arr, UPB_PRIVATE(_upb_Array_GetSize)(arr) + 1, arena)) {
     return false;
   }
-  upb_Array_Set(arr, arr->UPB_PRIVATE(size) - 1, val);
+  upb_Array_Set(arr, UPB_PRIVATE(_upb_Array_GetSize)(arr) - 1, val);
   return true;
 }
 
@@ -8805,11 +8815,12 @@ bool upb_Array_Insert(upb_Array* arr, size_t i, size_t count,
                       upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(arr));
   UPB_ASSERT(arena);
-  UPB_ASSERT(i <= arr->UPB_PRIVATE(size));
+  const size_t oldsize = UPB_PRIVATE(_upb_Array_GetSize)(arr);
+  UPB_ASSERT(i <= oldsize);
   size_t new_size;
-  const bool ok = !upb_AddOverflow(arr->UPB_PRIVATE(size), count, &new_size);
+  const bool ok = !upb_AddOverflow(oldsize, count, &new_size);
   UPB_ASSERT(ok);
-  const size_t oldsize = arr->UPB_PRIVATE(size);
+  if (UPB_UNLIKELY(!ok)) return false;
   if (!UPB_PRIVATE(_upb_Array_ResizeUninitialized)(arr, new_size, arena)) {
     return false;
   }
@@ -8826,19 +8837,20 @@ void upb_Array_Delete(upb_Array* arr, size_t i, size_t count) {
   size_t end;
   const bool ok = !upb_AddOverflow(i, count, &end);
   UPB_ASSERT(ok);
-  UPB_ASSERT(end <= arr->UPB_PRIVATE(size));
-  upb_Array_Move(arr, i, end, arr->UPB_PRIVATE(size) - end);
-  arr->UPB_PRIVATE(size) -= count;
+  const size_t size = UPB_PRIVATE(_upb_Array_GetSize)(arr);
+  UPB_ASSERT(end <= size);
+  upb_Array_Move(arr, i, end, size - end);
+  UPB_PRIVATE(_upb_Array_SetSize)(arr, size - count);
 }
 
 bool upb_Array_Resize(upb_Array* arr, size_t size, upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(arr));
-  const size_t oldsize = arr->UPB_PRIVATE(size);
+  const size_t oldsize = UPB_PRIVATE(_upb_Array_GetSize)(arr);
   if (UPB_UNLIKELY(
           !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(arr, size, arena))) {
     return false;
   }
-  const size_t newsize = arr->UPB_PRIVATE(size);
+  const size_t newsize = UPB_PRIVATE(_upb_Array_GetSize)(arr);
   if (newsize > oldsize) {
     const int lg2 = UPB_PRIVATE(_upb_Array_ElemSizeLg2)(arr);
     char* data = upb_Array_MutableDataPtr(arr);
@@ -8854,7 +8866,7 @@ bool UPB_PRIVATE(_upb_Array_Realloc)(upb_Array* array, size_t min_capacity,
   if (new_capacity == SIZE_MAX) return false;
 
   const int lg2 = UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array);
-  size_t old_bytes = array->UPB_PRIVATE(capacity) << lg2;
+  size_t old_bytes = UPB_PRIVATE(_upb_Array_GetCapacity)(array) << lg2;
   void* ptr = upb_Array_MutableDataPtr(array);
   UPB_ASSERT(ptr);
 
@@ -8863,7 +8875,7 @@ bool UPB_PRIVATE(_upb_Array_Realloc)(upb_Array* array, size_t min_capacity,
     return false;
   }
   if (upb_Arena_TryExtend(arena, ptr, old_bytes, new_bytes)) {
-    array->UPB_PRIVATE(capacity) = new_capacity;
+    UPB_PRIVATE(_upb_Array_SetCapacity)(array, new_capacity);
   } else {
     size_t pool_bytes =
         UPB_MAX(new_bytes, UPB_PRIVATE(kUpb_Arena_MinPoolBlockSize));
@@ -8884,7 +8896,7 @@ bool UPB_PRIVATE(_upb_Array_Realloc)(upb_Array* array, size_t min_capacity,
 
     ptr = new_ptr;
     UPB_PRIVATE(_upb_Array_SetTaggedPtr)(array, ptr, lg2);
-    array->UPB_PRIVATE(capacity) = pool_bytes >> lg2;
+    UPB_PRIVATE(_upb_Array_SetCapacity)(array, pool_bytes >> lg2);
   }
   return true;
 }
@@ -9112,19 +9124,21 @@ upb_Map* _upb_Map_New(upb_Arena* a, size_t key_size, size_t value_size) {
 bool _upb_Map_Reserve(upb_Map* map, size_t size, upb_Arena* arena) {
   UPB_ASSERT(!upb_Map_IsFrozen(map));
   if (size == 0) return true;
+  if (UPB_UNLIKELY(size > SIZE_MAX - 1 - size / 7)) return false;
 
   size_t target = _upb_entries_needed_for(size);
   if (target < 8) target = 8;
   int size_lg2 = upb_Log2Ceiling(target);
+  if (UPB_UNLIKELY(size_lg2 >= 32)) return false;
 
   if (_upb_Map_Capacity(map) >= ((size_t)1 << size_lg2)) {
     return true;
   }
 
   if (map->UPB_PRIVATE(is_strtable)) {
-    return upb_strtable_resize(&map->t.strtable, size_lg2, arena);
+    return upb_strtable_resize(&map->t.strtable, (size_t)size_lg2, arena);
   } else {
-    return upb_inttable_resize(&map->t.inttable, size_lg2, arena);
+    return upb_inttable_resize(&map->t.inttable, (size_t)size_lg2, arena);
   }
 }
 
@@ -9505,7 +9519,7 @@ void upb_Message_Freeze(upb_Message* msg, const upb_MiniTable* m) {
   // TODO: b/376969853 - use iterator API
   uint32_t size = in ? in->size : 0;
   for (size_t i = 0; i < size; i++) {
-    const upb_AuxField* ext = upb_TaggedAuxPtr_TryGetExtension(in->aux_data[i]);
+    const upb_AuxField* ext = upb_TaggedAuxPtr_TryGetAuxField(in->aux_data[i]);
     if (!ext) continue;
     const upb_MiniTableField* f = upb_Extension_MiniTableField(ext);
     const upb_MiniTable* m2 = upb_MiniTable_SubMessage(f);
@@ -9569,7 +9583,7 @@ bool upb_Message_NextWireFormatUnknown(const struct upb_Message* msg,
     *data = unknown.value.bytes;
     return true;
   }
-  UPB_ASSERT(unknown.type == kUpb_MessageUnknownType_NonCanonicalExtension);
+  UPB_ASSERT(unknown.type == kUpb_MessageUnknownType_AuxField);
   if (!*arena) {
     *arena = upb_Arena_New();
     if (!*arena) {
@@ -9577,7 +9591,7 @@ bool upb_Message_NextWireFormatUnknown(const struct upb_Message* msg,
     }
   }
   upb_EncodeStatus status =
-      upb_EncodeExtension(unknown.value.extension, *arena, data,
+      upb_EncodeExtension(unknown.value.aux_field, *arena, data,
                           /*encode_options=*/0);
   if (status != kUpb_EncodeStatus_Ok) {
     return false;
@@ -9622,10 +9636,9 @@ upb_FindUnknownRet2 upb_Message_FindUnknown2(const struct upb_Message* msg,
         ptr = _upb_WireReader_SkipValue(ptr, tag, depth_limit, &stream);
         if (!ptr) return upb_FindUnknownRet2_ParseError();
       }
-    } else if (ret.unknown.type ==
-               kUpb_MessageUnknownType_NonCanonicalExtension) {
+    } else if (ret.unknown.type == kUpb_MessageUnknownType_AuxField) {
       uint32_t ext_field_number = upb_MiniTableField_Number(
-          upb_Extension_MiniTableField(ret.unknown.value.extension));
+          upb_Extension_MiniTableField(ret.unknown.value.aux_field));
       if (ext_field_number == field_number) {
         ret.status = kUpb_FindUnknown_Ok;
         return ret;
@@ -9650,8 +9663,8 @@ upb_Message_DeleteUnknownStatus upb_Message_DeleteUnknown2(
   UPB_ASSERT(*iter <= in->size);
   upb_TaggedAuxPtr unknown_ptr = in->aux_data[*iter - 1];
 
-  if (data->type == kUpb_MessageUnknownType_NonCanonicalExtension) {
-    UPB_ASSERT(upb_TaggedAuxPtr_IsNonCanonicalExtension(unknown_ptr));
+  if (data->type == kUpb_MessageUnknownType_AuxField) {
+    UPB_ASSERT(upb_TaggedAuxPtr_IsUnknownAuxField(unknown_ptr));
     // When the unknown is a non-canonical extension, we just remove it from the
     // aux data array.
     in->aux_data[*iter - 1] = upb_TaggedAuxPtr_Null();
@@ -10232,22 +10245,16 @@ static upb_UnknownFields* upb_UnknownFields_Build(upb_UnknownField_Context* ctx,
       ptr = view.data;
       size = view.size;
     } else {
-      UPB_ASSERT(data.type == kUpb_MessageUnknownType_NonCanonicalExtension);
+      UPB_ASSERT(data.type == kUpb_MessageUnknownType_AuxField);
       char* enc_buf = upb_BackAlloc_Init(&ctx->encoder.alloc, ctx->arena);
       ctx->encoder.status = kUpb_EncodeStatus_Ok;
       // Encode non-canonical extension to buffer.
-      const upb_AuxField* ext = (const upb_AuxField*)data.value.extension;
-      bool is_message_set = false;
-      const upb_MiniTableExtension* ext_mt =
-          upb_Extension_MiniTableExtension(ext);
-      const upb_MiniTable* extendee = upb_MiniTableExtension_Extendee(ext_mt);
-      if (extendee) {
-        is_message_set = upb_MiniTable_IsMessageSet(extendee);
-      }
-      UPB_PRIVATE(_upb_Encode_Extension)(&ctx->encoder, ext_mt,
-                                         upb_Extension_GetValue(ext),
-                                         is_message_set, &enc_buf, &size,
-                                         /*options=*/0);
+      const upb_AuxField* ext = (const upb_AuxField*)data.value.aux_field;
+      UPB_PRIVATE(_upb_Encode_Extension)(
+          &ctx->encoder, upb_Extension_MiniTableField(ext),
+          upb_Extension_GetValue(ext),
+          UPB_PRIVATE(_upb_Extension_IsMessageSetItem)(ext), &enc_buf, &size,
+          /*options=*/0);
       ptr = enc_buf;
     }
 
@@ -10367,11 +10374,53 @@ upb_UnknownCompareResult _upb_Message_UnknownFieldsAreEqual(
 
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
 
 // Must be last.
+
+// Passed as `remaining_depth` when depth enforcement is disabled. Non-negative
+// values enforce that at most `remaining_depth` levels of nested submessages
+// may appear beneath the current message.
+enum { kUpb_Copy_UnlimitedDepth = -1 };
+
+// Records that a copy failed because it exceeded its depth limit. `status` may
+// be NULL (for callers that don't need to know why a copy failed). Copies that
+// fail without recording this ran out of memory.
+static void upb_Copy_SetMaxDepthExceeded(upb_ErrorCode* status) {
+  if (status) *status = kUpb_ErrorCode_MaxDepthExceeded;
+}
+
+static upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
+                                      const upb_MiniTable* mini_table,
+                                      upb_Arena* arena, int remaining_depth,
+                                      upb_ErrorCode* status);
+
+static upb_Message* _upb_Message_DeepClone(const upb_Message* msg,
+                                           const upb_MiniTable* m,
+                                           upb_Arena* arena,
+                                           int remaining_depth,
+                                           upb_ErrorCode* status) {
+  upb_Message* clone = upb_Message_New(m, arena);
+  if (!clone) return NULL;
+  return _upb_Message_Copy(clone, msg, m, arena, remaining_depth, status);
+}
+
+static upb_Message* _upb_Message_DeepCloneChild(const upb_Message* msg,
+                                                const upb_MiniTable* m,
+                                                upb_Arena* arena,
+                                                int remaining_depth,
+                                                upb_ErrorCode* status) {
+  if (UPB_UNLIKELY(remaining_depth == 0)) {
+    upb_Copy_SetMaxDepthExceeded(status);
+    return NULL;
+  }
+  int next_depth =
+      remaining_depth > 0 ? remaining_depth - 1 : kUpb_Copy_UnlimitedDepth;
+  return _upb_Message_DeepClone(msg, m, arena, next_depth, status);
+}
 
 static upb_StringView upb_Clone_StringView(upb_StringView str,
                                            upb_Arena* arena) {
@@ -10387,7 +10436,8 @@ static upb_StringView upb_Clone_StringView(upb_StringView str,
 }
 
 static bool upb_Clone_MessageValue(void* value, upb_CType value_type,
-                                   const upb_MiniTable* sub, upb_Arena* arena) {
+                                   const upb_MiniTable* sub, upb_Arena* arena,
+                                   int remaining_depth, upb_ErrorCode* status) {
   switch (value_type) {
     case kUpb_CType_Bool:
     case kUpb_CType_Float:
@@ -10415,7 +10465,8 @@ static bool upb_Clone_MessageValue(void* value, upb_CType value_type,
       UPB_ASSERT(sub);
       const upb_Message* source = *(upb_Message**)value;
       UPB_ASSERT(source);
-      upb_Message* clone = upb_Message_DeepClone(source, sub, arena);
+      upb_Message* clone = _upb_Message_DeepCloneChild(source, sub, arena,
+                                                       remaining_depth, status);
       *(upb_Message**)value = clone;
       return clone != NULL;
     } break;
@@ -10426,10 +10477,12 @@ static bool upb_Clone_MessageValue(void* value, upb_CType value_type,
 static bool upb_Clone_MapValue(upb_value* tabval, size_t map_val_size,
                                upb_CType value_field_type,
                                const upb_MiniTable* value_sub, upb_Arena* arena,
+                               int remaining_depth, upb_ErrorCode* status,
                                upb_value* cloned_tabval) {
   upb_MessageValue val;
   _upb_map_fromvalue(*tabval, &val, map_val_size);
-  if (!upb_Clone_MessageValue(&val, value_field_type, value_sub, arena)) {
+  if (!upb_Clone_MessageValue(&val, value_field_type, value_sub, arena,
+                              remaining_depth, status)) {
     return false;
   }
   *cloned_tabval = (upb_value){0};  // Initialize
@@ -10439,10 +10492,11 @@ static bool upb_Clone_MapValue(upb_value* tabval, size_t map_val_size,
   return true;
 }
 
-upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
-                           upb_CType value_type,
-                           const upb_MiniTable* map_entry_table,
-                           upb_Arena* arena) {
+static upb_Map* _upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
+                                   upb_CType value_type,
+                                   const upb_MiniTable* map_entry_table,
+                                   upb_Arena* arena, int remaining_depth,
+                                   upb_ErrorCode* status) {
   upb_Map* cloned_map = upb_Arena_Malloc(arena, sizeof(upb_Map));
   if (cloned_map == NULL) {
     return NULL;
@@ -10473,7 +10527,8 @@ upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
           upb_strtable_next2(&cloned_map->t.strtable, &key, &tabval, &iter)) {
         upb_value cloned_tabval;
         if (!upb_Clone_MapValue(&tabval, map->val_size, value_field_type,
-                                value_sub, arena, &cloned_tabval)) {
+                                value_sub, arena, remaining_depth, status,
+                                &cloned_tabval)) {
           return NULL;
         }
         upb_strtable_setentryvalue(&cloned_map->t.strtable, iter,
@@ -10491,7 +10546,8 @@ upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
       while (upb_inttable_next(&cloned_map->t.inttable, &key, &tabval, &iter)) {
         upb_value cloned_tabval;
         if (!upb_Clone_MapValue(&tabval, map->val_size, value_field_type,
-                                value_sub, arena, &cloned_tabval)) {
+                                value_sub, arena, remaining_depth, status,
+                                &cloned_tabval)) {
           return NULL;
         }
         upb_inttable_setentryvalue(&cloned_map->t.inttable, iter,
@@ -10502,11 +10558,20 @@ upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
   return cloned_map;
 }
 
+upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
+                           upb_CType value_type,
+                           const upb_MiniTable* map_entry_table,
+                           upb_Arena* arena) {
+  return _upb_Map_DeepClone(map, key_type, value_type, map_entry_table, arena,
+                            kUpb_Copy_UnlimitedDepth, NULL);
+}
+
 static upb_Map* upb_Message_Map_DeepClone(const upb_Map* map,
                                           const upb_MiniTable* mini_table,
                                           const upb_MiniTableField* f,
-                                          upb_Message* clone,
-                                          upb_Arena* arena) {
+                                          upb_Message* clone, upb_Arena* arena,
+                                          int remaining_depth,
+                                          upb_ErrorCode* status) {
   UPB_ASSERT(!upb_Message_IsFrozen(clone));
   const upb_MiniTable* map_entry_table = upb_MiniTable_MapEntrySubMessage(f);
   UPB_ASSERT(map_entry_table);
@@ -10515,9 +10580,10 @@ static upb_Map* upb_Message_Map_DeepClone(const upb_Map* map,
   const upb_MiniTableField* value_field =
       upb_MiniTable_MapValue(map_entry_table);
 
-  upb_Map* cloned_map = upb_Map_DeepClone(
-      map, upb_MiniTableField_CType(key_field),
-      upb_MiniTableField_CType(value_field), map_entry_table, arena);
+  upb_Map* cloned_map =
+      _upb_Map_DeepClone(map, upb_MiniTableField_CType(key_field),
+                         upb_MiniTableField_CType(value_field), map_entry_table,
+                         arena, remaining_depth, status);
   if (!cloned_map) {
     return NULL;
   }
@@ -10525,8 +10591,11 @@ static upb_Map* upb_Message_Map_DeepClone(const upb_Map* map,
   return cloned_map;
 }
 
-upb_Array* upb_Array_DeepClone(const upb_Array* array, upb_CType value_type,
-                               const upb_MiniTable* sub, upb_Arena* arena) {
+static upb_Array* _upb_Array_DeepClone(const upb_Array* array,
+                                       upb_CType value_type,
+                                       const upb_MiniTable* sub,
+                                       upb_Arena* arena, int remaining_depth,
+                                       upb_ErrorCode* status) {
   const size_t size = upb_Array_Size(array);
   const int lg2 = UPB_PRIVATE(_upb_CType_SizeLg2)(value_type);
   upb_Array* cloned_array = UPB_PRIVATE(_upb_Array_New)(arena, size, lg2);
@@ -10538,7 +10607,8 @@ upb_Array* upb_Array_DeepClone(const upb_Array* array, upb_CType value_type,
   }
   for (size_t i = 0; i < size; ++i) {
     upb_MessageValue val = upb_Array_Get(array, i);
-    if (!upb_Clone_MessageValue(&val, value_type, sub, arena)) {
+    if (!upb_Clone_MessageValue(&val, value_type, sub, arena, remaining_depth,
+                                status)) {
       return NULL;
     }
     upb_Array_Set(cloned_array, i, val);
@@ -10546,18 +10616,26 @@ upb_Array* upb_Array_DeepClone(const upb_Array* array, upb_CType value_type,
   return cloned_array;
 }
 
+upb_Array* upb_Array_DeepClone(const upb_Array* array, upb_CType value_type,
+                               const upb_MiniTable* sub, upb_Arena* arena) {
+  return _upb_Array_DeepClone(array, value_type, sub, arena,
+                              kUpb_Copy_UnlimitedDepth, NULL);
+}
+
 static bool upb_Message_Array_DeepClone(const upb_Array* array,
                                         const upb_MiniTable* mini_table,
                                         const upb_MiniTableField* field,
-                                        upb_Message* clone, upb_Arena* arena) {
+                                        upb_Message* clone, upb_Arena* arena,
+                                        int remaining_depth,
+                                        upb_ErrorCode* status) {
   UPB_ASSERT(!upb_Message_IsFrozen(clone));
   UPB_PRIVATE(_upb_MiniTableField_CheckIsArray)(field);
   upb_Array* cloned_array =
-      upb_Array_DeepClone(array, upb_MiniTableField_CType(field),
-                          upb_MiniTableField_CType(field) == kUpb_CType_Message
-                              ? upb_MiniTable_GetSubMessageTable(field)
-                              : NULL,
-                          arena);
+      _upb_Array_DeepClone(array, upb_MiniTableField_CType(field),
+                           upb_MiniTableField_CType(field) == kUpb_CType_Message
+                               ? upb_MiniTable_GetSubMessageTable(field)
+                               : NULL,
+                           arena, remaining_depth, status);
   if (!cloned_array) return false;
 
   // Clear out upb_Array* due to parent memcpy.
@@ -10567,20 +10645,27 @@ static bool upb_Message_Array_DeepClone(const upb_Array* array,
 
 static bool upb_Clone_ExtensionValue(const upb_MiniTableField* field,
                                      const upb_AuxField* source,
-                                     upb_AuxField* dest, upb_Arena* arena) {
+                                     upb_AuxField* dest, upb_Arena* arena,
+                                     int remaining_depth,
+                                     upb_ErrorCode* status) {
   upb_MessageValue val = upb_Extension_GetValue(source);
   if (!upb_Clone_MessageValue(&val, upb_MiniTableField_CType(field),
-                              upb_MiniTable_SubMessage(field), arena)) {
+                              upb_MiniTable_SubMessage(field), arena,
+                              remaining_depth, status)) {
     return false;
   }
   upb_Extension_SetValue(dest, val);
   return true;
 }
 
-upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
-                               const upb_MiniTable* mini_table,
-                               upb_Arena* arena) {
+static upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
+                                      const upb_MiniTable* mini_table,
+                                      upb_Arena* arena, int remaining_depth,
+                                      upb_ErrorCode* status) {
   UPB_ASSERT(!upb_Message_IsFrozen(dst));
+  if (UPB_UNLIKELY(mini_table->UPB_PRIVATE(size) < sizeof(upb_Message))) {
+    return NULL;
+  }
   upb_StringView empty_string = upb_StringView_FromDataAndSize(NULL, 0);
   // Only copy message area skipping upb_Message_Internal.
   memcpy(dst + 1, src + 1, mini_table->UPB_PRIVATE(size) - sizeof(upb_Message));
@@ -10594,8 +10679,8 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
           if (sub_message != NULL) {
             const upb_MiniTable* sub_message_table =
                 upb_MiniTable_GetSubMessageTable(field);
-            upb_Message* dst_sub_message =
-                upb_Message_DeepClone(sub_message, sub_message_table, arena);
+            upb_Message* dst_sub_message = _upb_Message_DeepCloneChild(
+                sub_message, sub_message_table, arena, remaining_depth, status);
             if (dst_sub_message == NULL) goto err;
 
             upb_Message_SetBaseFieldMessage(dst, field, dst_sub_message);
@@ -10619,15 +10704,16 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
       if (upb_MiniTableField_IsMap(field)) {
         const upb_Map* map = upb_Message_GetMap(src, field);
         if (map != NULL) {
-          if (!upb_Message_Map_DeepClone(map, mini_table, field, dst, arena)) {
+          if (!upb_Message_Map_DeepClone(map, mini_table, field, dst, arena,
+                                         remaining_depth, status)) {
             goto err;
           }
         }
       } else {
         const upb_Array* array = upb_Message_GetArray(src, field);
         if (array != NULL) {
-          if (!upb_Message_Array_DeepClone(array, mini_table, field, dst,
-                                           arena)) {
+          if (!upb_Message_Array_DeepClone(array, mini_table, field, dst, arena,
+                                           remaining_depth, status)) {
             goto err;
           }
         }
@@ -10640,7 +10726,7 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
 
   for (size_t i = 0; i < in->size; i++) {
     upb_TaggedAuxPtr tagged_ptr = in->aux_data[i];
-    if (upb_TaggedAuxPtr_IsNonCanonicalExtension(tagged_ptr)) {
+    if (upb_TaggedAuxPtr_IsUnknownAuxField(tagged_ptr)) {
       // A non-canonical extension references a `upb_MiniTableExtension` (and
       // possibly its extendee and sub-message/enum tables) that belongs to a
       // foreign schema, e.g. the source schema of a `upb_Message_Convert()`.
@@ -10648,10 +10734,38 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
       // copy the pointer. Instead, serialize the extension into the
       // destination arena and store it as unknown bytes, preserving order.
       const upb_AuxField* msg_ext =
-          upb_TaggedAuxPtr_NonCanonicalExtension(tagged_ptr);
+          upb_TaggedAuxPtr_UnknownAuxField(tagged_ptr);
+      int encode_options = 0;
+      if (remaining_depth != kUpb_Copy_UnlimitedDepth) {
+        UPB_ASSERT(remaining_depth >= 0);
+        const upb_MiniTableField* ext_field =
+            upb_Extension_MiniTableField(msg_ext);
+        if (upb_MiniTableField_IsSubMessage(ext_field)) {
+          bool has_submsg = false;
+          if (upb_MiniTableField_IsArray(ext_field)) {
+            const upb_Array* arr = upb_Extension_GetArray(msg_ext);
+            has_submsg = arr != NULL && upb_Array_Size(arr) > 0;
+          } else {
+            has_submsg = upb_Extension_GetValue(msg_ext).msg_val != NULL;
+          }
+          if (has_submsg) {
+            if (UPB_UNLIKELY(remaining_depth == 0)) {
+              upb_Copy_SetMaxDepthExceeded(status);
+              goto err;
+            }
+            UPB_ASSERT(remaining_depth <= UINT16_MAX);
+            encode_options =
+                (int)upb_EncodeOptions_MaxDepth((uint16_t)remaining_depth);
+          }
+        }
+      }
       upb_StringView encoded;
-      if (upb_EncodeExtension(msg_ext, arena, &encoded, /*encode_options=*/0) !=
-          kUpb_EncodeStatus_Ok) {
+      upb_EncodeStatus encode_status =
+          upb_EncodeExtension(msg_ext, arena, &encoded, encode_options);
+      if (encode_status != kUpb_EncodeStatus_Ok) {
+        if (encode_status == kUpb_EncodeStatus_MaxDepthExceeded) {
+          upb_Copy_SetMaxDepthExceeded(status);
+        }
         goto err;
       }
       if (encoded.size != 0 &&
@@ -10664,11 +10778,12 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
           upb_TaggedAuxPtr_CanonicalExtension(tagged_ptr);
       const upb_MiniTableField* field = upb_Extension_MiniTableField(msg_ext);
       upb_AuxField* dst_ext = UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(
-          dst, upb_Extension_MiniTableExtension(msg_ext), arena);
+          dst, UPB_PRIVATE(_upb_Extension_MiniTableExtension)(msg_ext), arena);
       if (!dst_ext) goto err;
 
       if (upb_MiniTableField_IsScalar(field)) {
-        if (!upb_Clone_ExtensionValue(field, msg_ext, dst_ext, arena)) {
+        if (!upb_Clone_ExtensionValue(field, msg_ext, dst_ext, arena,
+                                      remaining_depth, status)) {
           goto err;
         }
       } else {
@@ -10676,9 +10791,9 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
         UPB_ASSERT(upb_MiniTableField_IsArray(field));
         const upb_Array* msg_array = upb_Extension_GetArray(msg_ext);
         UPB_ASSERT(msg_array);
-        upb_Array* cloned_array =
-            upb_Array_DeepClone(msg_array, upb_MiniTableField_CType(field),
-                                upb_MiniTable_SubMessage(field), arena);
+        upb_Array* cloned_array = _upb_Array_DeepClone(
+            msg_array, upb_MiniTableField_CType(field),
+            upb_MiniTable_SubMessage(field), arena, remaining_depth, status);
         if (!cloned_array) goto err;
 
         upb_Extension_SetArray(dst_ext, cloned_array);
@@ -10700,21 +10815,40 @@ err:
   return NULL;
 }
 
+bool upb_Message_DeepCopyWithMaxDepth(upb_Message* dst, const upb_Message* src,
+                                      const upb_MiniTable* mini_table,
+                                      upb_Arena* arena, int max_depth) {
+  UPB_ASSERT(!upb_Message_IsFrozen(dst));
+  upb_Message_Clear(dst, mini_table);
+  if (UPB_UNLIKELY(max_depth < 0)) return false;
+  if (max_depth > UINT16_MAX) max_depth = UINT16_MAX;
+  return _upb_Message_Copy(dst, src, mini_table, arena, max_depth, NULL) !=
+         NULL;
+}
+
 bool upb_Message_DeepCopy(upb_Message* dst, const upb_Message* src,
                           const upb_MiniTable* mini_table, upb_Arena* arena) {
   UPB_ASSERT(!upb_Message_IsFrozen(dst));
   upb_Message_Clear(dst, mini_table);
-  return _upb_Message_Copy(dst, src, mini_table, arena) != NULL;
+  return _upb_Message_Copy(dst, src, mini_table, arena,
+                           kUpb_Copy_UnlimitedDepth, NULL) != NULL;
 }
 
 // Deep clones a message using the provided target arena.
 //
 // Returns NULL on failure.
+upb_Message* upb_Message_DeepCloneWithMaxDepth(const upb_Message* msg,
+                                               const upb_MiniTable* m,
+                                               upb_Arena* arena,
+                                               int max_depth) {
+  if (UPB_UNLIKELY(max_depth < 0)) return NULL;
+  if (max_depth > UINT16_MAX) max_depth = UINT16_MAX;
+  return _upb_Message_DeepClone(msg, m, arena, max_depth, NULL);
+}
+
 upb_Message* upb_Message_DeepClone(const upb_Message* msg,
                                    const upb_MiniTable* m, upb_Arena* arena) {
-  upb_Message* clone = upb_Message_New(m, arena);
-  if (!clone) return NULL;
-  return _upb_Message_Copy(clone, msg, m, arena);
+  return _upb_Message_DeepClone(msg, m, arena, kUpb_Copy_UnlimitedDepth, NULL);
 }
 
 // Performs a shallow copy.
@@ -10739,39 +10873,502 @@ upb_Message* upb_Message_ShallowClone(const upb_Message* msg,
   return clone;
 }
 
-
-#include "stddef.h"
-
-// Must be last.
-
-bool upb_Message_MergeFrom(upb_Message* dst, const upb_Message* src,
-                           const upb_MiniTable* mt,
-                           const upb_ExtensionRegistry* extreg,
-                           upb_Arena* arena) {
-  char* buf = NULL;
-  size_t size = 0;
-  // This tmp arena is used to hold the bytes for `src` serialized. This bends
-  // the typical "no hidden allocations" design of upb, but under a properly
-  // optimized implementation this extra allocation would not be necessary and
-  // so we don't want to unnecessarily have the bad API or bloat the passed-in
-  // arena with this very-short-term allocation.
-  upb_Arena* encode_arena = upb_Arena_New();
-  if (!encode_arena) return false;
-  upb_EncodeStatus e_status = upb_Encode(src, mt, 0, encode_arena, &buf, &size);
-  if (e_status != kUpb_EncodeStatus_Ok) {
-    upb_Arena_Free(encode_arena);
-    return false;
+// Sets `*status` for a clone that returned `ret`: Ok on success, otherwise
+// MaxDepthExceeded if that was recorded, and OutOfMemory if not.
+static void upb_Copy_FinishStatus(const void* ret, upb_ErrorCode* status) {
+  if (ret) {
+    *status = kUpb_ErrorCode_Ok;
+  } else if (*status != kUpb_ErrorCode_MaxDepthExceeded) {
+    *status = kUpb_ErrorCode_OutOfMemory;
   }
-  upb_DecodeStatus d_status = upb_Decode(buf, size, dst, mt, extreg, 0, arena);
-  if (d_status != kUpb_DecodeStatus_Ok) {
-    upb_Arena_Free(encode_arena);
-    return false;
+}
+
+static int upb_Copy_ClampMaxDepth(int max_depth) {
+  return max_depth > UINT16_MAX ? UINT16_MAX : max_depth;
+}
+
+upb_Message* UPB_PRIVATE(_upb_Message_DeepCloneWithStatus)(
+    const upb_Message* msg, const upb_MiniTable* m, upb_Arena* arena,
+    int max_depth, upb_ErrorCode* status) {
+  *status = kUpb_ErrorCode_Ok;
+  upb_Message* ret = NULL;
+  if (UPB_UNLIKELY(max_depth < 0)) {
+    upb_Copy_SetMaxDepthExceeded(status);
+  } else {
+    ret = _upb_Message_DeepClone(msg, m, arena,
+                                 upb_Copy_ClampMaxDepth(max_depth), status);
   }
-  upb_Arena_Free(encode_arena);
-  return true;
+  upb_Copy_FinishStatus(ret, status);
+  return ret;
+}
+
+upb_Array* UPB_PRIVATE(_upb_Array_DeepCloneWithStatus)(
+    const upb_Array* array, upb_CType value_type, const upb_MiniTable* sub,
+    upb_Arena* arena, int max_depth, upb_ErrorCode* status) {
+  UPB_ASSERT(max_depth >= 0);
+  *status = kUpb_ErrorCode_Ok;
+  upb_Array* ret = _upb_Array_DeepClone(
+      array, value_type, sub, arena, upb_Copy_ClampMaxDepth(max_depth), status);
+  upb_Copy_FinishStatus(ret, status);
+  return ret;
+}
+
+upb_Map* UPB_PRIVATE(_upb_Map_DeepCloneWithStatus)(
+    const upb_Map* map, upb_CType key_type, upb_CType value_type,
+    const upb_MiniTable* map_entry_table, upb_Arena* arena, int max_depth,
+    upb_ErrorCode* status) {
+  UPB_ASSERT(max_depth >= 0);
+  *status = kUpb_ErrorCode_Ok;
+  upb_Map* ret =
+      _upb_Map_DeepClone(map, key_type, value_type, map_entry_table, arena,
+                         upb_Copy_ClampMaxDepth(max_depth), status);
+  upb_Copy_FinishStatus(ret, status);
+  return ret;
 }
 
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+
+// Must be last.
+
+typedef struct {
+  upb_ErrorHandler* err;
+  int options;
+  upb_Arena* arena;
+  int depth;
+} upb_MergeCtx;
+
+// Clones of submessages (and of arrays and maps, which may contain them) must
+// respect the merge's depth limit. `ctx->depth` is the remaining number of
+// nested submessage levels allowed beneath the current message (0 means no
+// submessages are allowed), so a direct submessage of it may have at most
+// `ctx->depth - 1` levels beneath it, and an array or map of it at most
+// `ctx->depth` levels, counting its elements.
+static void upb_Merge_ThrowIfFailed(upb_MergeCtx* ctx, const void* ret,
+                                    upb_ErrorCode status) {
+  if (!ret) upb_ErrorHandler_ThrowError(ctx->err, status);
+}
+
+static upb_Message* upb_Merge_CloneOrAliasSubMessage(
+    upb_MergeCtx* ctx, const upb_Message* sub_msg,
+    const upb_MiniTable* sub_mt) {
+  if (sub_msg == NULL) return NULL;
+  if (ctx->options & kUpb_MergeOption_Alias) {
+    return (upb_Message*)sub_msg;
+  }
+  upb_ErrorCode status;
+  upb_Message* ret = UPB_PRIVATE(_upb_Message_DeepCloneWithStatus)(
+      sub_msg, sub_mt, ctx->arena, ctx->depth - 1, &status);
+  upb_Merge_ThrowIfFailed(ctx, ret, status);
+  return ret;
+}
+
+static upb_Array* upb_Merge_CloneOrAliasArray(upb_MergeCtx* ctx,
+                                              const upb_Array* src_arr,
+                                              upb_CType value_type,
+                                              const upb_MiniTable* sub_mt) {
+  if (src_arr == NULL) return NULL;
+  if (ctx->options & kUpb_MergeOption_Alias) {
+    return (upb_Array*)src_arr;
+  }
+  upb_ErrorCode status;
+  upb_Array* ret = UPB_PRIVATE(_upb_Array_DeepCloneWithStatus)(
+      src_arr, value_type, sub_mt, ctx->arena, ctx->depth, &status);
+  upb_Merge_ThrowIfFailed(ctx, ret, status);
+  return ret;
+}
+
+static const upb_Map* upb_Merge_CloneOrAliasMap(
+    upb_MergeCtx* ctx, const upb_Map* src_map, upb_CType key_type,
+    upb_CType value_type, const upb_MiniTable* map_entry_mt) {
+  if (src_map == NULL) return NULL;
+  if (ctx->options & kUpb_MergeOption_Alias) return src_map;
+  upb_ErrorCode status;
+  upb_Map* ret = UPB_PRIVATE(_upb_Map_DeepCloneWithStatus)(
+      src_map, key_type, value_type, map_entry_mt, ctx->arena, ctx->depth,
+      &status);
+  upb_Merge_ThrowIfFailed(ctx, ret, status);
+  return ret;
+}
+
+static upb_StringView upb_Merge_CloneOrAliasStringView(upb_MergeCtx* ctx,
+                                                       upb_StringView str) {
+  if (ctx->options & kUpb_MergeOption_Alias) return str;
+  if (str.size == 0) return upb_StringView_FromDataAndSize(NULL, 0);
+
+  void* cloned_data = upb_Arena_Malloc(ctx->arena, str.size);
+  if (cloned_data == NULL) {
+    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+  }
+  memcpy(cloned_data, str.data, str.size);
+  return upb_StringView_FromDataAndSize(cloned_data, str.size);
+}
+
+static void upb_Merge_CloneOrAliasMessageValue(upb_MergeCtx* ctx,
+                                               upb_MessageValue* value,
+                                               upb_CType value_type,
+                                               const upb_MiniTable* sub) {
+  switch (value_type) {
+    case kUpb_CType_Bool:
+    case kUpb_CType_Float:
+    case kUpb_CType_Int32:
+    case kUpb_CType_UInt32:
+    case kUpb_CType_Enum:
+    case kUpb_CType_Double:
+    case kUpb_CType_Int64:
+    case kUpb_CType_UInt64:
+      break;  // Scalar types are copied directly.
+    case kUpb_CType_String:
+    case kUpb_CType_Bytes:
+      value->str_val = upb_Merge_CloneOrAliasStringView(ctx, value->str_val);
+      break;
+    case kUpb_CType_Message:
+      value->msg_val =
+          upb_Merge_CloneOrAliasSubMessage(ctx, value->msg_val, sub);
+      break;
+    default:
+      UPB_UNREACHABLE();
+  }
+}
+
+static void upb_Message_MergeFromInternal(upb_MergeCtx* ctx, upb_Message* dst,
+                                          const upb_Message* src,
+                                          const upb_MiniTable* mt);
+
+static void upb_Message_MergeSubMessage(upb_MergeCtx* ctx, upb_Message* dst,
+                                        const upb_Message* src,
+                                        const upb_MiniTable* mt) {
+  ctx->depth--;
+  upb_Message_MergeFromInternal(ctx, dst, src, mt);
+  ctx->depth++;
+}
+
+static bool upb_Array_Merge(upb_MergeCtx* ctx, upb_Array** dst_arr_ptr,
+                            const upb_Array* src_arr,
+                            const upb_MiniTableField* field,
+                            const upb_MiniTable* sub_mt) {
+  if (src_arr == NULL || upb_Array_Size(src_arr) == 0) return false;
+
+  upb_Array* dst_arr = *dst_arr_ptr;
+  if (dst_arr == src_arr) {
+    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_SelfMerge);
+  }
+
+  if (dst_arr == NULL) {
+    // Array does not exist in destination message, so just clone/alias the
+    // source array.
+    *dst_arr_ptr = upb_Merge_CloneOrAliasArray(
+        ctx, src_arr, upb_MiniTableField_CType(field), sub_mt);
+    return true;  // Need to set the array in the destination message.
+  }
+
+  // Array already exists in destination message, so we need to append.
+  upb_CType type = upb_MiniTableField_CType(field);
+  const bool can_shallow_copy =
+      (type != kUpb_CType_Message && type != kUpb_CType_String &&
+       type != kUpb_CType_Bytes) ||
+      (ctx->options & kUpb_MergeOption_Alias);
+  if (can_shallow_copy) {
+    if (!upb_Array_AppendAll(dst_arr, src_arr, ctx->arena)) {
+      upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+    }
+  } else {
+    size_t src_size = upb_Array_Size(src_arr);
+    size_t dst_size = upb_Array_Size(dst_arr);
+    if (!upb_Array_Resize(dst_arr, dst_size + src_size, ctx->arena)) {
+      upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+    }
+    for (size_t i = 0; i < src_size; ++i) {
+      upb_MessageValue val = upb_Array_Get(src_arr, i);
+      upb_Merge_CloneOrAliasMessageValue(ctx, &val, type, sub_mt);
+      upb_Array_Set(dst_arr, dst_size + i, val);
+    }
+  }
+
+  return false;  // No need to set the array in the destination message.
+}
+
+// Merges a canonical extension value from the source message into the
+// destination message, recursively merging into an existing destination value.
+static void upb_Message_MergeExtension(upb_MergeCtx* ctx, upb_Message* dst,
+                                       const upb_MiniTableExtension* ext_def,
+                                       upb_MessageValue msg_ext_val) {
+  const upb_MiniTableField* ext_field = &ext_def->UPB_PRIVATE(field);
+
+  if (!upb_MiniTableField_IsScalar(ext_field)) {
+    UPB_ASSERT(upb_MiniTableField_IsArray(ext_field));
+    const upb_Array* src_arr = (const upb_Array*)msg_ext_val.array_val;
+    if (src_arr == NULL || upb_Array_Size(src_arr) == 0) return;
+  }
+
+  upb_CType type = upb_MiniTableField_CType(ext_field);
+  const upb_MiniTable* sub_mt = upb_MiniTableExtension_GetSubMessage(ext_def);
+  upb_AuxField* dst_ext =
+      (upb_AuxField*)UPB_PRIVATE(_upb_Message_Getext)(dst, ext_def);
+
+  if (dst_ext) {
+    // We might need to merge instead of just copying/aliasing.
+    if (upb_MiniTableField_IsArray(ext_field)) {
+      upb_Array* dst_arr = upb_Extension_GetMutableArray(dst_ext);
+      if (upb_Array_Merge(ctx, &dst_arr, msg_ext_val.array_val, ext_field,
+                          sub_mt)) {
+        upb_Extension_SetArray(dst_ext, dst_arr);
+      }
+      return;
+    } else if (type == kUpb_CType_Message) {
+      upb_Message* dst_sub =
+          (upb_Message*)upb_Extension_GetValue(dst_ext).msg_val;
+      if (dst_sub) {
+        if (msg_ext_val.msg_val != NULL) {
+          upb_Message_MergeSubMessage(ctx, dst_sub, msg_ext_val.msg_val,
+                                      sub_mt);
+        }
+        return;
+      }
+    }
+  }
+
+  // Simple copy/alias.
+  dst_ext =
+      UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(dst, ext_def, ctx->arena);
+  if (!dst_ext) {
+    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+  }
+
+  if (upb_MiniTableField_IsArray(ext_field)) {
+    upb_Extension_SetArray(
+        dst_ext,
+        upb_Merge_CloneOrAliasArray(ctx, msg_ext_val.array_val, type, sub_mt));
+  } else {
+    upb_MessageValue val = msg_ext_val;
+    upb_Merge_CloneOrAliasMessageValue(ctx, &val, type, sub_mt);
+    upb_Extension_SetValue(dst_ext, val);
+  }
+}
+
+// Copies a non-canonical aux field (an unknown field in parsed form) from the
+// source message into the destination message as unknown bytes.
+//
+// Like upb_Message_DeepClone(), we serialize it rather than copying the
+// pointer: the aux field references a upb_MiniTableField (and possibly
+// sub-message/enum tables) from a foreign schema that is not guaranteed to
+// outlive the destination.
+static void upb_Message_MergeUnknownAuxField(upb_MergeCtx* ctx,
+                                             upb_Message* dst,
+                                             const upb_AuxField* aux_field) {
+  int encode_options = 0;
+  const upb_MiniTableField* ext_field = upb_Extension_MiniTableField(aux_field);
+  if (upb_MiniTableField_IsSubMessage(ext_field)) {
+    bool has_submsg = false;
+    if (upb_MiniTableField_IsArray(ext_field)) {
+      const upb_Array* arr = upb_Extension_GetArray(aux_field);
+      has_submsg = arr != NULL && upb_Array_Size(arr) > 0;
+    } else {
+      has_submsg = upb_Extension_GetValue(aux_field).msg_val != NULL;
+    }
+    if (has_submsg) {
+      if (UPB_UNLIKELY(ctx->depth == 0)) {
+        upb_ErrorHandler_ThrowError(ctx->err,
+                                    kUpb_MergeStatus_MaxDepthExceeded);
+      }
+      UPB_ASSERT(ctx->depth > 0 && ctx->depth <= UINT16_MAX);
+      encode_options = (int)upb_EncodeOptions_MaxDepth((uint16_t)ctx->depth);
+    }
+  }
+  upb_StringView encoded;
+  upb_EncodeStatus encode_status =
+      upb_EncodeExtension(aux_field, ctx->arena, &encoded, encode_options);
+  if (encode_status != kUpb_EncodeStatus_Ok) {
+    upb_ErrorHandler_ThrowError(
+        ctx->err, encode_status == kUpb_EncodeStatus_MaxDepthExceeded
+                      ? kUpb_MergeStatus_MaxDepthExceeded
+                      : kUpb_MergeStatus_OutOfMemory);
+  }
+  if (encoded.size != 0 &&
+      !UPB_PRIVATE(_upb_Message_AddUnknown)(
+          dst, encoded.data, encoded.size, ctx->arena, kUpb_AddUnknown_Alias)) {
+    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+  }
+}
+
+static bool upb_Map_Merge(upb_MergeCtx* ctx, upb_Map** dst_map_ptr,
+                          const upb_Map* src_map,
+                          const upb_MiniTableField* field,
+                          const upb_MiniTable* sub_mt) {
+  if (src_map == NULL || upb_Map_Size(src_map) == 0) return false;
+
+  upb_Map* dst_map = *dst_map_ptr;
+  const upb_MiniTable* map_entry_mt = sub_mt;
+  const upb_MiniTableField* value_field = upb_MiniTable_MapValue(map_entry_mt);
+  upb_CType value_type = upb_MiniTableField_CType(value_field);
+  const upb_MiniTable* value_sub =
+      value_type == kUpb_CType_Message
+          ? upb_MiniTable_GetSubMessageTable(value_field)
+          : NULL;
+
+  // Self-merge is disallowed.
+  if (*dst_map_ptr == src_map) {
+    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_SelfMerge);
+  }
+
+  if (*dst_map_ptr == NULL) {
+    const upb_MiniTableField* key_field = upb_MiniTable_MapKey(map_entry_mt);
+    // We pretend that the map is mutable so that we can alias it, but this is
+    // subject to the warning in kUpb_MergeOption_Alias.
+    *dst_map_ptr = (upb_Map*)upb_Merge_CloneOrAliasMap(
+        ctx, src_map, upb_MiniTableField_CType(key_field), value_type,
+        map_entry_mt);
+    return true;  // Need to set the map in the destination message.
+  }
+
+  // Map entries from `src` replace any entry with the same key in `dst`; unlike
+  // singular submessage fields, message values are not merged recursively.
+  // This matches the proto merge semantics (and what parsing a serialized
+  // `src` into `dst` would do).
+  upb_MessageValue key, val;
+  size_t iter = kUpb_Map_Begin;
+  while (upb_Map_Next(src_map, &key, &val, &iter)) {
+    upb_Merge_CloneOrAliasMessageValue(ctx, &val, value_type, value_sub);
+    if (!upb_Map_Set(dst_map, key, val, ctx->arena)) {
+      upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+    }
+  }
+
+  return false;  // No need to set the map in the destination message.
+}
+
+static void upb_Message_MergeField(upb_MergeCtx* ctx, upb_Message* dst,
+                                   const upb_Message* src,
+                                   const upb_MiniTableField* field) {
+  upb_MessageValue dfl = {0};
+  upb_MessageValue src_val = upb_Message_GetField(src, field, dfl);
+  const upb_MiniTable* sub_mt = upb_MiniTable_SubMessage(field);
+
+  switch (UPB_PRIVATE(_upb_MiniTableField_Mode)(field)) {
+    case kUpb_FieldMode_Scalar: {
+      if (upb_MiniTableField_CType(field) == kUpb_CType_Message) {
+        if (!src_val.msg_val) break;
+        upb_Message* dst_sub = upb_Message_GetMutableMessage(dst, field);
+        if (dst_sub) {
+          // Dst message exists, so recursively merge the submessage.
+          upb_Message_MergeSubMessage(ctx, dst_sub, src_val.msg_val, sub_mt);
+        } else {
+          // Copy src value to dst.
+          upb_Merge_CloneOrAliasMessageValue(ctx, &src_val, kUpb_CType_Message,
+                                             sub_mt);
+          upb_Message_SetBaseField(dst, field, &src_val);
+        }
+      } else {
+        // Copy src value to dst.
+        upb_Merge_CloneOrAliasMessageValue(
+            ctx, &src_val, upb_MiniTableField_CType(field), sub_mt);
+        upb_Message_SetBaseField(dst, field, &src_val);
+      }
+      break;
+    }
+    case kUpb_FieldMode_Array: {
+      upb_Array* dst_arr = upb_Message_GetMutableArray(dst, field);
+      if (upb_Array_Merge(ctx, &dst_arr, src_val.array_val, field, sub_mt)) {
+        upb_Message_SetBaseFieldArray(dst, field, dst_arr, sub_mt);
+      }
+      break;
+    }
+    case kUpb_FieldMode_Map: {
+      upb_Map* dst_map = upb_Message_GetMutableMap(dst, field);
+      if (upb_Map_Merge(ctx, &dst_map, src_val.map_val, field, sub_mt)) {
+        upb_Message_SetBaseFieldMap(dst, field, dst_map, sub_mt);
+      }
+      break;
+    }
+  }
+}
+
+static void upb_Message_MergeFromInternal(upb_MergeCtx* ctx, upb_Message* dst,
+                                          const upb_Message* src,
+                                          const upb_MiniTable* mt) {
+  UPB_ASSERT(dst != NULL);
+  UPB_ASSERT(!upb_Message_IsFrozen(dst));
+  // Self-merge is disallowed.
+  if (dst == src) {
+    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_SelfMerge);
+  }
+  // If src is NULL, we don't need to merge anything.
+  if (src == NULL) return;
+  if (ctx->depth < 0) {
+    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_MaxDepthExceeded);
+  }
+
+  const upb_MiniTableField* field = NULL;
+  uintptr_t iter = kUpb_Message_SerializableFieldBegin;
+  while (upb_Message_NextSerializableField(src, mt, &field, &iter)) {
+    upb_Message_MergeField(ctx, dst, src, field);
+  }
+
+  // Merge extensions (canonical extensions only).
+  const upb_MiniTableExtension* ext = NULL;
+  upb_MessageValue ext_val;
+  uintptr_t ext_iter = kUpb_Message_ExtensionBegin;
+  while (upb_Message_NextExtension(src, &ext, &ext_val, &ext_iter)) {
+    upb_Message_MergeExtension(ctx, dst, ext, ext_val);
+  }
+
+  // Merge unknown fields & non-canonical extensions.
+  uintptr_t unknown_iter = kUpb_Message_UnknownBegin;
+  upb_MessageUnknown unknown;
+  upb_AddUnknownMode unknown_mode = (ctx->options & kUpb_MergeOption_Alias)
+                                        ? kUpb_AddUnknown_Alias
+                                        : kUpb_AddUnknown_Copy;
+  while (upb_Message_NextUnknown2(src, &unknown, &unknown_iter)) {
+    if (unknown.type == kUpb_MessageUnknownType_StringView) {
+      upb_StringView data = unknown.value.bytes;
+      if (!UPB_PRIVATE(_upb_Message_AddUnknown)(dst, data.data, data.size,
+                                                ctx->arena, unknown_mode)) {
+        upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+      }
+    } else {
+      UPB_ASSERT(unknown.type == kUpb_MessageUnknownType_AuxField);
+      upb_Message_MergeUnknownAuxField(ctx, dst, unknown.value.aux_field);
+    }
+  }
+}
+
+static upb_MergeStatus upb_Message_DoMerge(upb_MergeCtx* ctx, upb_Message* dst,
+                                           const upb_Message* src,
+                                           const upb_MiniTable* mt) {
+  if (UPB_SETJMP(ctx->err->buf) == 0) {
+    upb_Message_MergeFromInternal(ctx, dst, src, mt);
+    UPB_ASSERT(ctx->err->code == kUpb_MergeStatus_Ok);
+  } else {
+    UPB_ASSERT(ctx->err->code != kUpb_MergeStatus_Ok);
+  }
+  return (upb_MergeStatus)ctx->err->code;
+}
+
+static uint16_t upb_MergeOptions_GetEffectiveMaxDepth(uint32_t options) {
+  uint16_t max_depth = upb_MergeOptions_GetMaxDepth(options);
+  return max_depth ? max_depth : kUpb_WireFormat_DefaultDepthLimit;
+}
+
+upb_MergeStatus upb_Message_MergeFrom(upb_Message* dst, const upb_Message* src,
+                                      const upb_MiniTable* mt, int options,
+                                      upb_Arena* arena) {
+  upb_MergeCtx ctx = {
+      .options = options,
+      .arena = arena,
+      .depth = upb_MergeOptions_GetEffectiveMaxDepth((uint32_t)options),
+  };
+  upb_ErrorHandler err;
+  upb_ErrorHandler_Init(&err);
+  ctx.err = &err;
+  return upb_Message_DoMerge(&ctx, dst, src, mt);
+}
+
+
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -10802,40 +11399,75 @@ const upb_AuxField* UPB_PRIVATE(_upb_Message_Getext)(
       msg, upb_MiniTableExtension_ToField(e));
 }
 
-upb_AuxField* UPB_PRIVATE(_upb_Message_GetOrCreateExtensionWithTag)(
-    struct upb_Message* msg, const upb_MiniTableExtension* e, upb_Arena* a,
-    upb_TaggedAuxType tag) {
-  UPB_ASSERT(!upb_Message_IsFrozen(msg));
-  UPB_ASSERT(!upb_MiniTableField_IsMap(upb_MiniTableExtension_ToField(e)));
-  // For Canonical Extensions, we check whether the extension has already been
-  // set. If we find an extension with the same pointer and tag, we reuse it to
-  // prevent duplicate entries for the same extension.
-  //
-  // For Non-Canonical Extensions, we do NOT reuse them, matching the behavior
-  // of adding a unknown StringView (through `_upb_Message_AddUnknown`) which
-  // accumulates.
-  if (tag == kUpb_TaggedAuxType_CanonicalExtension) {
-    upb_AuxField* ext = (upb_AuxField*)UPB_PRIVATE(_upb_Message_Getext)(msg, e);
-    if (ext) return ext;
-  }
+// Appends a new zero-initialized entry described by `f` to the aux data of
+// `msg`, with the given tag. Returns NULL on allocation failure.
+static upb_AuxField* _upb_Message_AppendAuxField(struct upb_Message* msg,
+                                                 const upb_MiniTableField* f,
+                                                 upb_Arena* a,
+                                                 upb_TaggedAuxType tag) {
   if (!UPB_PRIVATE(_upb_Message_ReserveSlot)(msg, a)) return NULL;
   upb_Message_Internal* in = UPB_PRIVATE(_upb_Message_GetInternal)(msg);
-  upb_AuxField* ext = UPB_PRIVATE(_upb_Extension_New)(e, a);
+  upb_AuxField* ext = UPB_PRIVATE(_upb_Extension_New)(f, a);
   if (!ext) return NULL;
-  in->aux_data[in->size++] = upb_TaggedAuxPtr_MakeExtension(ext, tag);
+  in->aux_data[in->size++] = upb_TaggedAuxPtr_MakeAuxField(ext, tag);
   return ext;
 }
 
 upb_AuxField* UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(
     struct upb_Message* msg, const upb_MiniTableExtension* e, upb_Arena* a) {
-  return UPB_PRIVATE(_upb_Message_GetOrCreateExtensionWithTag)(
-      msg, e, a, kUpb_TaggedAuxType_CanonicalExtension);
+  UPB_ASSERT(!upb_Message_IsFrozen(msg));
+  const upb_MiniTableField* f = upb_MiniTableExtension_ToField(e);
+  UPB_ASSERT(!upb_MiniTableField_IsMap(f));
+  // Reuse an existing canonical extension to prevent duplicate entries for the
+  // same extension.
+  upb_AuxField* ext =
+      (upb_AuxField*)UPB_PRIVATE(_upb_Message_GetExtension)(msg, f);
+  if (ext) return ext;
+  return _upb_Message_AppendAuxField(msg, f, a,
+                                     kUpb_TaggedAuxType_CanonicalExtension);
 }
 
-upb_AuxField* UPB_PRIVATE(_upb_Message_CreateNonCanonicalExtension)(
+upb_AuxField* UPB_PRIVATE(_upb_Message_CreateUnknownExtension)(
     struct upb_Message* msg, const upb_MiniTableExtension* e, upb_Arena* a) {
-  return UPB_PRIVATE(_upb_Message_GetOrCreateExtensionWithTag)(
-      msg, e, a, kUpb_TaggedAuxType_NonCanonicalExtension);
+  return UPB_PRIVATE(_upb_Message_CreateUnknownField)(
+      msg, upb_MiniTableExtension_ToField(e), a);
+}
+
+upb_AuxField* UPB_PRIVATE(_upb_Message_CreateUnknownField)(
+    struct upb_Message* msg, const upb_MiniTableField* f, upb_Arena* a) {
+  UPB_ASSERT(!upb_Message_IsFrozen(msg));
+  // Non-canonical entries are never maps.
+  UPB_ASSERT(!upb_MiniTableField_IsMap(f));
+  // Like for an extension field, the value lives in the upb_AuxField and the
+  // entry is present iff it exists, so the field has no offset or presence.
+  UPB_ASSERT(UPB_PRIVATE(_upb_MiniTableField_Offset)(f) == 0);
+  UPB_ASSERT(f->presence == 0);
+  // Like unknown fields (see `_upb_Message_AddUnknown`), non-canonical entries
+  // accumulate; an existing entry for the same field is never reused.
+  return _upb_Message_AppendAuxField(msg, f, a,
+                                     kUpb_TaggedAuxType_UnknownAuxField);
+}
+
+const upb_MiniTableField* upb_MiniTableField_ConvertToAuxField(
+    const upb_MiniTableField* f, upb_Arena* a) {
+  typedef struct {
+    upb_MiniTableField field;
+    upb_MiniTableSubInternal sub;
+  } upb_FieldWithSub;
+  UPB_ASSERT(!upb_MiniTableField_IsExtension(f));
+  const bool has_sub = f->UPB_PRIVATE(submsg_ofs) != kUpb_NoSub;
+  upb_FieldWithSub* ret = upb_Arena_Malloc(
+      a, has_sub ? sizeof(upb_FieldWithSub) : sizeof(upb_MiniTableField));
+  if (!ret) return NULL;
+  upb_MiniTableField* aux = &ret->field;
+  *aux = *f;
+  aux->UPB_PRIVATE(offset) = 0;
+  aux->presence = 0;
+  if (has_sub) {
+    ret->sub = *UPB_PRIVATE(_upb_MiniTableField_Sub)(f);
+    UPB_PRIVATE(_upb_MiniTableField_SetSub)(aux, &ret->sub);
+  }
+  return aux;
 }
 
 
@@ -10960,11 +11592,11 @@ bool UPB_PRIVATE(_upb_Message_CopyInternal)(struct upb_Message* dst,
 
   for (size_t i = 0; i < in->size; i++) {
     upb_TaggedAuxPtr tagged_ptr = in->aux_data[i];
-    if (upb_TaggedAuxPtr_IsExtension(tagged_ptr)) {
-      const upb_AuxField* msg_ext = upb_TaggedAuxPtr_Extension(tagged_ptr);
+    if (upb_TaggedAuxPtr_IsAuxField(tagged_ptr)) {
+      const upb_AuxField* msg_ext = upb_TaggedAuxPtr_AuxField(tagged_ptr);
       upb_AuxField* dst_ext = UPB_PRIVATE(_upb_Extension_Clone)(msg_ext, arena);
       if (!dst_ext) return false;
-      dst_in->aux_data[dst_in->size++] = upb_TaggedAuxPtr_MakeExtension(
+      dst_in->aux_data[dst_in->size++] = upb_TaggedAuxPtr_MakeAuxField(
           dst_ext, upb_TaggedAuxPtr_Type(tagged_ptr));
     } else if (upb_TaggedAuxPtr_IsUnknownStringView(tagged_ptr)) {
       upb_StringView* dst_sv = upb_Arena_Malloc(arena, sizeof(upb_StringView));
@@ -11081,7 +11713,7 @@ static upb_MiniTableEnum* _upb_MiniTable_AddEnumDataMember(upb_MdEnumDecoder* d,
 static void upb_MiniTableEnum_BuildValue(upb_MdEnumDecoder* d, uint32_t val) {
   upb_MiniTableEnum* table = d->enum_table;
   d->enum_value_count++;
-  if (table->UPB_PRIVATE(value_count) ||
+  if (table->UPB_PRIVATE(value_count) || val > UINT32_MAX - 32 ||
       (val > 512 && d->enum_value_count < val / 32)) {
     if (table->UPB_PRIVATE(value_count) == 0) {
       UPB_ASSERT(d->enum_data_count == table->UPB_PRIVATE(mask_limit) / 32);
@@ -11230,7 +11862,7 @@ typedef struct {
   upb_Arena* arena;
   // Initially tracks the count of each field rep type; then, during assignment,
   // tracks the base offset for the next processed field of the given rep.
-  uint16_t rep_counts_offsets[kUpb_FieldRep_Max + 1];
+  uint32_t rep_counts_offsets[kUpb_FieldRep_Max + 1];
   uint32_t sub_count;
   bool is_extension;
 
@@ -11745,7 +12377,7 @@ static void upb_MtDecoder_CalculateAlignments(upb_MtDecoder* d) {
   //    to trailing padding doesn't save us anything.
   for (upb_FieldRep rep = kUpb_FieldRep_1Byte; rep <= kUpb_FieldRep_Max;
        rep++) {
-    uint16_t count = d->rep_counts_offsets[rep];
+    uint32_t count = d->rep_counts_offsets[rep];
     if (count) {
       base = UPB_ALIGN_UP(base, upb_MtDecoder_AlignOfRep(rep, d->platform));
       // This entry now tracks the base offset for this field representation
@@ -11754,6 +12386,13 @@ static void upb_MtDecoder_CalculateAlignments(upb_MtDecoder* d) {
       base += upb_MtDecoder_SizeOfRep(rep, d->platform) * count;
     }
   }
+  // Since messages are always allocated on arenas, we can save repeatedly
+  // realigning by doing alignment at minitable construction time. We don't want
+  // to align to UPB_MALLOC_ALIGN because it can change with sanitizers, and if
+  // we're generating code we don't want to calculate size differently depending
+  // on the proto compiler's host or build configuration.
+  base = UPB_ALIGN_UP(base, kUpb_Message_Align);
+
   static const size_t max = UINT16_MAX;
   if (base > max) {
     upb_MdDecoder_ErrorJmp(
@@ -11841,14 +12480,6 @@ static void upb_MtDecoder_AssignOffsets(upb_MtDecoder* d) {
       f = &d->fields[next_offset - kOneofBase];
     }
   }
-
-  // Since messages are always allocated on arenas, we can save repeatedly
-  // realigning by doing alignment at minitable construction time. We don't want
-  // to align to UPB_MALLOC_ALIGN because it can change with sanitizers, and if
-  // we're generating code we don't want to calculate size differently depending
-  // on the proto compiler's host or build configuration.
-  d->table.UPB_PRIVATE(size) =
-      UPB_ALIGN_UP(d->table.UPB_PRIVATE(size), kUpb_Message_Align);
 }
 
 static void upb_MtDecoder_ValidateEntryField(upb_MtDecoder* d,
@@ -12091,6 +12722,13 @@ static const char* upb_MtDecoder_DoBuildMiniTableExtension(
   f->presence = 0;
 
   if (UPB_PRIVATE(_upb_MiniTableField_HasSub)(f)) {
+    if (upb_MiniTableField_IsSubMessage(f)) {
+      const upb_MiniTable* submsg = upb_MiniTableSub_Message(sub);
+      if (submsg && (submsg->UPB_PRIVATE(ext) & kUpb_ExtMode_IsMapEntry)) {
+        upb_MdDecoder_ErrorJmp(&decoder->base,
+                               "Extension cannot be a map entry");
+      }
+    }
     // The sub is stored immediately after the upb_MiniTableExtension, whose
     // layout is `field` followed by the pointer-sized `extendee`. Compute the
     // offset for the target platform, since the generator emits it into
@@ -12704,6 +13342,8 @@ UPB_API upb_ExtensionRegistryStatus upb_ExtensionRegistry_Add(
       offsetof(upb_MiniTableExtension,
                UPB_PRIVATE(field).UPB_PRIVATE(number)) == 0,
       "Extension must be first-member-of-struct convertable with uint32_t");
+  // Only actual extension fields can be registered.
+  UPB_ASSERT(upb_MiniTableField_IsExtension(upb_MiniTableExtension_ToField(e)));
   uint32_t fieldnum = upb_MiniTableExtension_Number(e);
   const upb_MiniTable* extendee = upb_MiniTableExtension_Extendee(e);
 
@@ -12719,6 +13359,11 @@ UPB_API upb_ExtensionRegistryStatus upb_ExtensionRegistry_Add(
 
 upb_ExtensionRegistryStatus upb_ExtensionRegistry_AddArray(
     upb_ExtensionRegistry* r, const upb_MiniTableExtension** e, size_t count) {
+  size_t byte_len;
+  if (UPB_UNLIKELY(upb_MulOverflow(count, sizeof(*e), &byte_len) ||
+                   (uintptr_t)e > UINTPTR_MAX - byte_len)) {
+    return kUpb_ExtensionRegistryStatus_OutOfMemory;
+  }
   const upb_MiniTableExtension** start = e;
   const upb_MiniTableExtension** end = UPB_PTRADD(e, count);
   upb_ExtensionRegistryStatus status = kUpb_ExtensionRegistryStatus_Ok;
@@ -13429,61 +14074,142 @@ static const upb_FileDef* _upb_DefPool_AddFile(
   return upb_DefBuilder_AddFileToPool(&ctx, s, file_proto, name, status);
 }
 
+static const size_t kUpb_MaxPackageNameLength = 511;
+static const size_t kUpb_MaxPackagePeriods = 64;
+
 const upb_FileDef* upb_DefPool_AddFile(
     upb_DefPool* s, const google_protobuf_FileDescriptorProto* file_proto,
     upb_Status* status) {
+  const upb_StringView package = google_protobuf_FileDescriptorProto_package(file_proto);
+  if (package.size > kUpb_MaxPackageNameLength) {
+    upb_Status_SetErrorFormat(
+        status, "Package name is too long (exceeds limit of %zu characters)",
+        kUpb_MaxPackageNameLength);
+    return NULL;
+  }
+  size_t dots = 0;
+  for (size_t i = 0; i < package.size; i++) {
+    if (package.data[i] == '.' && ++dots > kUpb_MaxPackagePeriods) {
+      upb_Status_SetErrorFormat(
+          status,
+          "Package name has too many components (exceeds limit of %zu "
+          "periods)",
+          kUpb_MaxPackagePeriods);
+      return NULL;
+    }
+  }
   return _upb_DefPool_AddFile(s, file_proto, NULL, status);
+}
+
+typedef struct {
+  // Current init
+  const _upb_DefPool_Init* init;
+  // A list of deps of the current init
+  _upb_DefPool_Init** next_dep;
+} upb_LoadDefInitFrame;
+
+// Loads a single def init node into the def pool. This should only be called
+// internally by _upb_DefPool_LoadDefInitEx.
+static bool load_def_init_node(upb_DefPool* s, const _upb_DefPool_Init* init,
+                               bool rebuild_minitable, upb_Status* status) {
+  upb_Arena* arena = upb_Arena_New();
+  if (!arena) {
+    upb_Status_SetErrorMessage(status, "out of memory");
+    return false;
+  }
+  google_protobuf_FileDescriptorProto* file = google_protobuf_FileDescriptorProto_parse_ex(
+      init->descriptor.data, init->descriptor.size, NULL,
+      kUpb_DecodeOption_AliasString, arena);
+  s->bytes_loaded += init->descriptor.size;
+  bool ok = false;
+  if (!file) {
+    upb_Status_SetErrorFormat(
+        status,
+        "Failed to parse compiled-in descriptor for file '%s'. This should "
+        "never happen.",
+        init->filename);
+  } else {
+    const upb_MiniTableFile* mt = rebuild_minitable ? NULL : init->layout;
+    ok = _upb_DefPool_AddFile(s, file, mt, status) != NULL;
+  }
+  upb_Arena_Free(arena);
+  return ok;
 }
 
 bool _upb_DefPool_LoadDefInitEx(upb_DefPool* s, const _upb_DefPool_Init* init,
                                 bool rebuild_minitable) {
   /* Since this function should never fail (it would indicate a bug in upb) we
    * print errors to stderr instead of returning error status to the user. */
-  _upb_DefPool_Init** deps = init->deps;
-  google_protobuf_FileDescriptorProto* file;
-  upb_Arena* arena;
-  upb_Status status;
-
-  upb_Status_Clear(&status);
-
   if (upb_DefPool_FindFileByName(s, init->filename)) {
     return true;
   }
 
-  arena = upb_Arena_New();
+  upb_Status status;
+  upb_Status_Clear(&status);
+  const char* err_file = init->filename;
 
-  for (; *deps; deps++) {
-    if (!_upb_DefPool_LoadDefInitEx(s, *deps, rebuild_minitable)) goto err;
-  }
-
-  file = google_protobuf_FileDescriptorProto_parse_ex(
-      init->descriptor.data, init->descriptor.size, NULL,
-      kUpb_DecodeOption_AliasString, arena);
-  s->bytes_loaded += init->descriptor.size;
-
-  if (!file) {
-    upb_Status_SetErrorFormat(
-        &status,
-        "Failed to parse compiled-in descriptor for file '%s'. This should "
-        "never happen.",
-        init->filename);
+  size_t cap = 16;
+  size_t len = 0;
+  upb_LoadDefInitFrame* stack = upb_gmalloc(cap * sizeof(*stack));
+  if (!stack) {
+    upb_Status_SetErrorMessage(&status, "out of memory");
     goto err;
   }
 
-  const upb_MiniTableFile* mt = rebuild_minitable ? NULL : init->layout;
-  if (!_upb_DefPool_AddFile(s, file, mt, &status)) {
-    goto err;
+  stack[len++] = (upb_LoadDefInitFrame){init, init->deps};
+
+  while (len > 0) {
+    // Post-order traversal requires popping the last frame on the stack.
+    upb_LoadDefInitFrame* top = &stack[len - 1];
+
+    if (top->next_dep != NULL && *top->next_dep != NULL) {
+      // There are more deps to process.
+      const _upb_DefPool_Init* dep = *top->next_dep++;
+      if (upb_DefPool_FindFileByName(s, dep->filename)) continue;
+
+      // Grow stack if necessary.
+      if (len == cap) {
+        size_t new_cap, old_bytes, new_bytes;
+        if (upb_MulOverflow(cap, (size_t)2, &new_cap) ||
+            upb_MulOverflow(cap, sizeof(*stack), &old_bytes) ||
+            upb_MulOverflow(new_cap, sizeof(*stack), &new_bytes)) {
+          err_file = dep->filename;
+          upb_Status_SetErrorMessage(&status, "out of memory");
+          goto err;
+        }
+        upb_LoadDefInitFrame* new_stack =
+            upb_grealloc(stack, old_bytes, new_bytes);
+        if (!new_stack) {
+          err_file = dep->filename;
+          upb_Status_SetErrorMessage(&status, "out of memory");
+          goto err;
+        }
+        stack = new_stack;
+        cap = new_cap;
+      }
+
+      stack[len++] = (upb_LoadDefInitFrame){dep, dep->deps};
+    } else {
+      // Current init has no more deps.
+      const _upb_DefPool_Init* cur = top->init;
+      len--;
+      // Load the current init into the def pool.
+      if (!load_def_init_node(s, cur, rebuild_minitable, &status)) {
+        err_file = cur->filename;
+        goto err;
+      }
+    }
   }
 
-  upb_Arena_Free(arena);
+  upb_gfree(stack);
   return true;
 
 err:
   fprintf(stderr,
           "Error loading compiled-in descriptor for file '%s' (this should "
           "never happen): %s\n",
-          init->filename, upb_Status_ErrorMessage(&status));
-  upb_Arena_Free(arena);
+          err_file, upb_Status_ErrorMessage(&status));
+  if (stack) upb_gfree(stack);
   return false;
 }
 
@@ -14235,7 +14961,7 @@ upb_ExtensionRange* _upb_ExtensionRanges_New(
 
 typedef struct {
   size_t len;
-  char str[1];  // Null-terminated string data follows.
+  char str[];  // Null-terminated string data follows.
 } str_t;
 
 struct upb_FieldDef {
@@ -14506,7 +15232,8 @@ bool upb_FieldDef_IsEnum(const upb_FieldDef* f) {
 }
 
 bool upb_FieldDef_IsMap(const upb_FieldDef* f) {
-  return upb_FieldDef_IsRepeated(f) && upb_FieldDef_IsSubMessage(f) &&
+  return upb_FieldDef_IsRepeated(f) && !upb_FieldDef_IsExtension(f) &&
+         upb_FieldDef_Type(f) == kUpb_FieldType_Message &&
          upb_MessageDef_IsMapEntry(upb_FieldDef_MessageSubDef(f));
 }
 
@@ -14573,9 +15300,18 @@ static char* make_json_name(const char* name, size_t size, upb_Arena* a) {
   return out;
 }
 
+// Allocates a str_t with room for `len` bytes plus a null terminator.
+static str_t* alloc_str(upb_DefBuilder* ctx, size_t len) {
+  size_t count;
+  if (upb_AddOverflow(len, (size_t)1, &count) ||
+      UPB_SIZEOF_FLEX_WOULD_OVERFLOW(str_t, str, count)) {
+    _upb_DefBuilder_OomErr(ctx);
+  }
+  return _upb_DefBuilder_Alloc(ctx, UPB_SIZEOF_FLEX(str_t, str, count));
+}
+
 static str_t* newstr(upb_DefBuilder* ctx, const char* data, size_t len) {
-  str_t* ret = _upb_DefBuilder_Alloc(ctx, sizeof(*ret) + len);
-  if (!ret) _upb_DefBuilder_OomErr(ctx);
+  str_t* ret = alloc_str(ctx, len);
   ret->len = len;
   if (len) memcpy(ret->str, data, len);
   ret->str[len] = '\0';
@@ -14585,7 +15321,7 @@ static str_t* newstr(upb_DefBuilder* ctx, const char* data, size_t len) {
 static str_t* unescape(upb_DefBuilder* ctx, const upb_FieldDef* f,
                        const char* data, size_t len) {
   // Size here is an upper bound; escape sequences could ultimately shrink it.
-  str_t* ret = _upb_DefBuilder_Alloc(ctx, sizeof(*ret) + len);
+  str_t* ret = alloc_str(ctx, len);
   char* dst = &ret->str[0];
   const char* src = data;
   const char* end = UPB_PTRADD(data, len);
@@ -14600,6 +15336,7 @@ static str_t* unescape(upb_DefBuilder* ctx, const upb_FieldDef* f,
   }
 
   ret->len = dst - &ret->str[0];
+  *dst = '\0';
   return ret;
 }
 
@@ -15079,6 +15816,11 @@ static void resolve_subdef(upb_DefBuilder* ctx, const char* prefix,
       // No resolution necessary.
       break;
   }
+
+  if (upb_FieldDef_IsSubMessage(f) &&
+      upb_MessageDef_IsMapEntry(f->sub.msgdef) && !upb_FieldDef_IsMap(f)) {
+    _upb_DefBuilder_Errf(ctx, "invalid map entry field (%s)", f->full_name);
+  }
 }
 
 static int _upb_FieldDef_Compare(const void* p1, const void* p2) {
@@ -15415,15 +16157,69 @@ void _upb_FileDef_SetExtensionMiniTable(upb_FileDef* f, int i,
   f->ext_layouts[i] = ext;
 }
 
-// Note: Import cycles are not allowed so this will terminate.
 bool upb_FileDef_Resolves(const upb_FileDef* f, const char* path) {
-  if (!strcmp(f->name, path)) return true;
+  if (strcmp(f->name, path) == 0) return true;
+  if (f->public_dep_count == 0) return false;
+  const upb_FileDef* target = upb_DefPool_FindFileByName(f->symtab, path);
+  if (!target) return false;
 
-  for (int i = 0; i < upb_FileDef_PublicDependencyCount(f); i++) {
-    const upb_FileDef* dep = upb_FileDef_PublicDependency(f, i);
-    if (upb_FileDef_Resolves(dep, path)) return true;
+  // Allocate an arena for:
+  // - stack: stack of files to visit
+  // - visited: set of visited files
+  bool ret = false;
+  upb_Arena* tmp = upb_Arena_New();
+  if (!tmp) return false;
+  upb_inttable visited;
+  size_t cap = 16;
+  const upb_FileDef** stack = upb_Arena_Malloc(tmp, cap * sizeof(*stack));
+  if (!stack || !upb_inttable_init(&visited, tmp) ||
+      !upb_inttable_insert(&visited, (uintptr_t)f, upb_value_bool(true), tmp)) {
+    goto done;
   }
-  return false;
+
+  size_t len = 0;
+  stack[len++] = f;
+
+  while (len > 0) {
+    const upb_FileDef* cur = stack[--len];
+    for (int i = 0; i < cur->public_dep_count; i++) {
+      const upb_FileDef* dep = upb_FileDef_PublicDependency(cur, i);
+      if (dep == target) {
+        ret = true;
+        goto done;
+      }
+      if (dep->public_dep_count == 0) continue;
+
+      // Check if the current dependency has already been visited.
+      bool replaced = false;
+      if (!upb_inttable_insert_or_replace(
+              &visited, (uintptr_t)dep, upb_value_bool(true), &replaced, tmp)) {
+        goto done;
+      }
+      if (replaced) continue;
+
+      // Grow stack if necessary.
+      if (len == cap) {
+        size_t new_cap, old_bytes, new_bytes;
+        if (upb_MulOverflow(cap, (size_t)2, &new_cap) ||
+            upb_MulOverflow(cap, sizeof(*stack), &old_bytes) ||
+            upb_MulOverflow(new_cap, sizeof(*stack), &new_bytes)) {
+          goto done;
+        }
+        const upb_FileDef** new_stack =
+            upb_Arena_Realloc(tmp, stack, old_bytes, new_bytes);
+        if (!new_stack) goto done;
+        stack = new_stack;
+        cap = new_cap;
+      }
+
+      stack[len++] = dep;
+    }
+  }
+
+done:
+  upb_Arena_Free(tmp);
+  return ret;
 }
 
 static char* _strviewdup(upb_DefBuilder* ctx, upb_StringView view) {
@@ -15436,10 +16232,10 @@ static bool streql_view(upb_StringView view, const char* b) {
   return view.size == strlen(b) && memcmp(view.data, b, view.size) == 0;
 }
 
-static int count_exts_in_msg(const google_protobuf_DescriptorProto* msg_proto) {
+static size_t count_exts_in_msg(const google_protobuf_DescriptorProto* msg_proto) {
   size_t n;
   google_protobuf_DescriptorProto_extension(msg_proto, &n);
-  int ext_count = n;
+  size_t ext_count = n;
 
   const google_protobuf_DescriptorProto* const* nested_msgs =
       google_protobuf_DescriptorProto_nested_type(msg_proto, &n);
@@ -15528,12 +16324,17 @@ void _upb_FileDef_Create(upb_DefBuilder* ctx,
 
   // Count all extensions in the file, to build a flat array of layouts.
   google_protobuf_FileDescriptorProto_extension(file_proto, &n);
-  int ext_count = n;
+  size_t ext_count = n;
   msgs = google_protobuf_FileDescriptorProto_message_type(file_proto, &n);
   for (size_t i = 0; i < n; i++) {
     ext_count += count_exts_in_msg(msgs[i]);
   }
-  file->ext_count = ext_count;
+  // upb_FieldDef stores layout_index and index_ as uint16_t.
+  if (ext_count > (size_t)UINT16_MAX) {
+    _upb_DefBuilder_Errf(ctx, "Extensions in file exceed the limit of %u",
+                         (unsigned)UINT16_MAX);
+  }
+  file->ext_count = (int)ext_count;
 
   if (ctx->layout) {
     // We are using the ext layouts that were passed in.
@@ -16311,7 +17112,7 @@ bool upb_Message_Next(const upb_Message* msg, const upb_MessageDef* m,
             upb_TaggedAuxPtr_CanonicalExtension(tagged_ptr);
         *out_val = upb_Extension_GetValue(ext);
         *out_f = upb_DefPool_FindExtensionByMiniTable(
-            ext_pool, upb_Extension_MiniTableExtension(ext));
+            ext_pool, UPB_PRIVATE(_upb_Extension_MiniTableExtension)(ext));
         *iter = i;
         return true;
       }
@@ -16330,7 +17131,8 @@ bool _upb_Message_DiscardUnknown(upb_Message* msg, const upb_MessageDef* m,
   upb_MessageValue val;
   bool ret = true;
 
-  if (--depth == 0) return false;
+  if (depth < 0) return false;
+  depth--;
 
   _upb_Message_DiscardUnknown_shallow(msg);
 
@@ -16429,46 +17231,121 @@ struct upb_MessageDef {
   google_protobuf_SymbolVisibility visibility;
 };
 
+static bool has_wkt_field(const upb_MessageDef* m, uint32_t num,
+                          upb_Label label, upb_FieldType type) {
+  const upb_FieldDef* f = upb_MessageDef_FindFieldByNumber(m, num);
+  return f != NULL && upb_FieldDef_Label(f) == label &&
+         upb_FieldDef_Type(f) == type;
+}
+
+static bool has_wkt_submsg(const upb_FieldDef* f, const char* full_name) {
+  if (upb_FieldDef_Type(f) != kUpb_FieldType_Message) return false;
+  const upb_MessageDef* sub = upb_FieldDef_MessageSubDef(f);
+  return sub->containing_type == NULL && !upb_MessageDef_IsMapEntry(sub) &&
+         strcmp(sub->full_name, full_name) == 0;
+}
+
+static bool check_wkt1(const upb_MessageDef* m, upb_Label label,
+                       upb_FieldType type) {
+  return m->field_count == 1 && m->real_oneof_count == 0 &&
+         has_wkt_field(m, 1, label, type);
+}
+
+static bool check_wkt2(const upb_MessageDef* m, upb_FieldType t1,
+                       upb_FieldType t2) {
+  return m->field_count == 2 && m->real_oneof_count == 0 &&
+         has_wkt_field(m, 1, kUpb_Label_Optional, t1) &&
+         has_wkt_field(m, 2, kUpb_Label_Optional, t2);
+}
+
 static void assign_msg_wellknowntype(upb_MessageDef* m) {
-  const char* name = m->full_name;
-  if (name == NULL) {
-    m->well_known_type = kUpb_WellKnown_Unspecified;
+  m->well_known_type = kUpb_WellKnown_Unspecified;
+  if (m->full_name == NULL || m->containing_type != NULL ||
+      upb_MessageDef_IsMapEntry(m)) {
     return;
   }
-  if (!strcmp(name, "google.protobuf.Any")) {
-    m->well_known_type = kUpb_WellKnown_Any;
-  } else if (!strcmp(name, "google.protobuf.FieldMask")) {
-    m->well_known_type = kUpb_WellKnown_FieldMask;
-  } else if (!strcmp(name, "google.protobuf.Duration")) {
-    m->well_known_type = kUpb_WellKnown_Duration;
-  } else if (!strcmp(name, "google.protobuf.Timestamp")) {
-    m->well_known_type = kUpb_WellKnown_Timestamp;
-  } else if (!strcmp(name, "google.protobuf.DoubleValue")) {
-    m->well_known_type = kUpb_WellKnown_DoubleValue;
-  } else if (!strcmp(name, "google.protobuf.FloatValue")) {
-    m->well_known_type = kUpb_WellKnown_FloatValue;
-  } else if (!strcmp(name, "google.protobuf.Int64Value")) {
-    m->well_known_type = kUpb_WellKnown_Int64Value;
-  } else if (!strcmp(name, "google.protobuf.UInt64Value")) {
-    m->well_known_type = kUpb_WellKnown_UInt64Value;
-  } else if (!strcmp(name, "google.protobuf.Int32Value")) {
-    m->well_known_type = kUpb_WellKnown_Int32Value;
-  } else if (!strcmp(name, "google.protobuf.UInt32Value")) {
-    m->well_known_type = kUpb_WellKnown_UInt32Value;
-  } else if (!strcmp(name, "google.protobuf.BoolValue")) {
-    m->well_known_type = kUpb_WellKnown_BoolValue;
-  } else if (!strcmp(name, "google.protobuf.StringValue")) {
-    m->well_known_type = kUpb_WellKnown_StringValue;
-  } else if (!strcmp(name, "google.protobuf.BytesValue")) {
-    m->well_known_type = kUpb_WellKnown_BytesValue;
-  } else if (!strcmp(name, "google.protobuf.Value")) {
-    m->well_known_type = kUpb_WellKnown_Value;
-  } else if (!strcmp(name, "google.protobuf.ListValue")) {
-    m->well_known_type = kUpb_WellKnown_ListValue;
-  } else if (!strcmp(name, "google.protobuf.Struct")) {
-    m->well_known_type = kUpb_WellKnown_Struct;
+  static const char kPrefix[] = "google.protobuf.";
+  if (strncmp(m->full_name, kPrefix, sizeof(kPrefix) - 1) != 0) return;
+  const char* name = m->full_name + (sizeof(kPrefix) - 1);
+
+  if (!strcmp(name, "Any")) {
+    if (check_wkt2(m, kUpb_FieldType_String, kUpb_FieldType_Bytes)) {
+      m->well_known_type = kUpb_WellKnown_Any;
+    }
+  } else if (!strcmp(name, "FieldMask")) {
+    if (check_wkt1(m, kUpb_Label_Repeated, kUpb_FieldType_String)) {
+      m->well_known_type = kUpb_WellKnown_FieldMask;
+    }
+  } else if (!strcmp(name, "Duration")) {
+    if (check_wkt2(m, kUpb_FieldType_Int64, kUpb_FieldType_Int32)) {
+      m->well_known_type = kUpb_WellKnown_Duration;
+    }
+  } else if (!strcmp(name, "Timestamp")) {
+    if (check_wkt2(m, kUpb_FieldType_Int64, kUpb_FieldType_Int32)) {
+      m->well_known_type = kUpb_WellKnown_Timestamp;
+    }
+  } else if (!strcmp(name, "ListValue")) {
+    if (check_wkt1(m, kUpb_Label_Repeated, kUpb_FieldType_Message) &&
+        has_wkt_submsg(upb_MessageDef_Field(m, 0), "google.protobuf.Value")) {
+      m->well_known_type = kUpb_WellKnown_ListValue;
+    }
+  } else if (!strcmp(name, "Struct")) {
+    const upb_FieldDef* f = upb_MessageDef_FindFieldByNumber(m, 1);
+    if (m->field_count == 1 && m->real_oneof_count == 0 && f != NULL &&
+        upb_FieldDef_IsMap(f) &&
+        upb_FieldDef_Type(f) == kUpb_FieldType_Message &&
+        strcmp(upb_FieldDef_Name(f), "fields") == 0) {
+      const upb_MessageDef* entry = upb_FieldDef_MessageSubDef(f);
+      if (entry->containing_type == m &&
+          upb_FieldDef_Type(upb_MessageDef_Field(entry, 0)) ==
+              kUpb_FieldType_String &&
+          has_wkt_submsg(upb_MessageDef_Field(entry, 1),
+                         "google.protobuf.Value")) {
+        m->well_known_type = kUpb_WellKnown_Struct;
+      }
+    }
+  } else if (!strcmp(name, "Value")) {
+    static const upb_FieldType kTypes[6] = {
+        kUpb_FieldType_Enum, kUpb_FieldType_Double,  kUpb_FieldType_String,
+        kUpb_FieldType_Bool, kUpb_FieldType_Message, kUpb_FieldType_Message,
+    };
+    if (m->field_count == 6 && m->oneof_count == 1 &&
+        m->real_oneof_count == 1 &&
+        upb_OneofDef_FieldCount(upb_MessageDef_Oneof(m, 0)) == 6) {
+      for (int i = 0; i < 6; i++) {
+        if (!has_wkt_field(m, i + 1, kUpb_Label_Optional, kTypes[i])) return;
+      }
+      if (has_wkt_submsg(upb_MessageDef_FindFieldByNumber(m, 5),
+                         "google.protobuf.Struct") &&
+          has_wkt_submsg(upb_MessageDef_FindFieldByNumber(m, 6),
+                         "google.protobuf.ListValue")) {
+        m->well_known_type = kUpb_WellKnown_Value;
+      }
+    }
   } else {
-    m->well_known_type = kUpb_WellKnown_Unspecified;
+    static const struct {
+      const char* name;
+      upb_FieldType type;
+      upb_WellKnown wkt;
+    } kWrappers[] = {
+        {"DoubleValue", kUpb_FieldType_Double, kUpb_WellKnown_DoubleValue},
+        {"FloatValue", kUpb_FieldType_Float, kUpb_WellKnown_FloatValue},
+        {"Int64Value", kUpb_FieldType_Int64, kUpb_WellKnown_Int64Value},
+        {"UInt64Value", kUpb_FieldType_UInt64, kUpb_WellKnown_UInt64Value},
+        {"Int32Value", kUpb_FieldType_Int32, kUpb_WellKnown_Int32Value},
+        {"UInt32Value", kUpb_FieldType_UInt32, kUpb_WellKnown_UInt32Value},
+        {"BoolValue", kUpb_FieldType_Bool, kUpb_WellKnown_BoolValue},
+        {"StringValue", kUpb_FieldType_String, kUpb_WellKnown_StringValue},
+        {"BytesValue", kUpb_FieldType_Bytes, kUpb_WellKnown_BytesValue},
+    };
+    for (size_t i = 0; i < sizeof(kWrappers) / sizeof(kWrappers[0]); i++) {
+      if (!strcmp(name, kWrappers[i].name)) {
+        if (check_wkt1(m, kUpb_Label_Optional, kWrappers[i].type)) {
+          m->well_known_type = kWrappers[i].wkt;
+        }
+        return;
+      }
+    }
   }
 }
 
@@ -16714,10 +17591,85 @@ static upb_MiniTable* _upb_MessageDef_MakeMiniTable(upb_DefBuilder* ctx,
   return ret;
 }
 
+static bool is_valid_map_key_type(upb_FieldType type) {
+  switch (type) {
+    case kUpb_FieldType_Double:
+    case kUpb_FieldType_Float:
+    case kUpb_FieldType_Group:
+    case kUpb_FieldType_Message:
+    case kUpb_FieldType_Bytes:
+    case kUpb_FieldType_Enum:
+      return false;
+    default:
+      return true;
+  }
+}
+
+static void validate_map_entry(upb_DefBuilder* ctx, const upb_MessageDef* m) {
+  if (m->nested_ext_count != 0 || m->ext_range_count != 0 ||
+      m->nested_msg_count != 0 || m->nested_enum_count != 0 ||
+      m->oneof_count != 0) {
+    _upb_DefBuilder_Errf(ctx,
+                         "map entry (%s) cannot contain extensions, extension "
+                         "ranges, nested types, or oneofs",
+                         m->full_name);
+  }
+
+  if (m->field_count != 2) {
+    _upb_DefBuilder_Errf(ctx, "map entry (%s) must have exactly 2 fields",
+                         m->full_name);
+  }
+
+  const upb_FieldDef* key = upb_MessageDef_Field(m, 0);
+  if (upb_FieldDef_Label(key) != kUpb_Label_Optional ||
+      upb_FieldDef_Number(key) != kUpb_MapEntry_KeyFieldNumber ||
+      strcmp(upb_FieldDef_Name(key), "key") != 0) {
+    _upb_DefBuilder_Errf(ctx,
+                         "map entry (%s) first field must be optional key = 1",
+                         m->full_name);
+  }
+
+  const upb_FieldDef* val = upb_MessageDef_Field(m, 1);
+  if (upb_FieldDef_Label(val) != kUpb_Label_Optional ||
+      upb_FieldDef_Number(val) != kUpb_MapEntry_ValueFieldNumber ||
+      strcmp(upb_FieldDef_Name(val), "value") != 0) {
+    _upb_DefBuilder_Errf(
+        ctx, "map entry (%s) second field must be optional value = 2",
+        m->full_name);
+  }
+
+  if (!is_valid_map_key_type(upb_FieldDef_Type(key))) {
+    _upb_DefBuilder_Errf(ctx, "invalid key type for map entry (%s)",
+                         m->full_name);
+  }
+
+  const upb_FieldType val_type = upb_FieldDef_Type(val);
+  if (val_type == kUpb_FieldType_Group) {
+    _upb_DefBuilder_Errf(ctx, "map entry (%s) value cannot be a group",
+                         m->full_name);
+  } else if (val_type == kUpb_FieldType_Message) {
+    if (upb_MessageDef_IsMapEntry(upb_FieldDef_MessageSubDef(val))) {
+      _upb_DefBuilder_Errf(ctx,
+                           "map entry (%s) value cannot be another map entry",
+                           m->full_name);
+    }
+  } else if (val_type == kUpb_FieldType_Enum) {
+    if (upb_EnumDef_Default(upb_FieldDef_EnumSubDef(val)) != 0) {
+      _upb_DefBuilder_Errf(
+          ctx, "enum value in map entry (%s) must define 0 as the first value",
+          m->full_name);
+    }
+  }
+}
+
 void _upb_MessageDef_Resolve(upb_DefBuilder* ctx, upb_MessageDef* m) {
   for (int i = 0; i < m->field_count; i++) {
     upb_FieldDef* f = (upb_FieldDef*)upb_MessageDef_Field(m, i);
     _upb_FieldDef_Resolve(ctx, m->full_name, f);
+  }
+
+  if (upb_MessageDef_IsMapEntry(m)) {
+    validate_map_entry(ctx, m);
   }
 
   m->in_message_set = false;
@@ -16737,6 +17689,8 @@ void _upb_MessageDef_Resolve(upb_DefBuilder* ctx, upb_MessageDef* m) {
     upb_MessageDef* n = (upb_MessageDef*)upb_MessageDef_NestedMessage(m, i);
     _upb_MessageDef_Resolve(ctx, n);
   }
+
+  assign_msg_wellknowntype(m);
 }
 
 void _upb_MessageDef_InsertField(upb_DefBuilder* ctx, upb_MessageDef* m,
@@ -16855,10 +17809,13 @@ void _upb_MessageDef_LinkMiniTable(upb_DefBuilder* ctx,
     UPB_ASSERT(layout_index < upb_MiniTable_FieldCount(m->layout));
     const upb_MiniTableField* mt_f =
         &m->layout->UPB_PRIVATE(fields)[layout_index];
+    UPB_ASSERT(upb_FieldDef_Number(f) == upb_MiniTableField_Number(mt_f));
     UPB_ASSERT(upb_FieldDef_Type(f) == upb_MiniTableField_Type(mt_f));
     UPB_ASSERT(upb_FieldDef_CType(f) == upb_MiniTableField_CType(mt_f));
     UPB_ASSERT(upb_FieldDef_HasPresence(f) ==
                upb_MiniTableField_HasPresence(mt_f));
+    UPB_ASSERT((upb_FieldDef_RealContainingOneof(f) != NULL) ==
+               upb_MiniTableField_IsInOneof(mt_f));
   }
 #endif
 }
@@ -17087,7 +18044,7 @@ static void create_msgdef(upb_DefBuilder* ctx, const char* prefix,
   const size_t synthetic_count = _upb_OneofDefs_Finalize(ctx, m);
   m->real_oneof_count = m->oneof_count - synthetic_count;
 
-  assign_msg_wellknowntype(m);
+  m->well_known_type = kUpb_WellKnown_Unspecified;
 
   const google_protobuf_EnumDescriptorProto* const* enums =
       google_protobuf_DescriptorProto_enum_type(msg_proto, &n_enum);
@@ -18379,13 +19336,23 @@ enum {
 #define OP_VARPCK_LG2(n) (n + 9) /* n in [0, 2, 3] => op in [9, 11, 12] */
 
 static bool _upb_Decoder_Reserve(upb_Decoder* d, upb_Array* arr, size_t elem) {
-  bool need_realloc =
-      arr->UPB_PRIVATE(capacity) - arr->UPB_PRIVATE(size) < elem;
-  if (need_realloc && !UPB_PRIVATE(_upb_Array_Realloc)(
-                          arr, arr->UPB_PRIVATE(size) + elem, &d->arena)) {
+  const size_t size = UPB_PRIVATE(_upb_Array_GetSize)(arr);
+  bool need_realloc = UPB_PRIVATE(_upb_Array_GetCapacity)(arr) - size < elem;
+  if (need_realloc &&
+      !UPB_PRIVATE(_upb_Array_Realloc)(arr, size + elem, &d->arena)) {
     upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
   }
   return need_realloc;
+}
+
+// Adds `count` to the size of `arr`, which must already have room for them
+// (see _upb_Decoder_Reserve()).
+UPB_FORCEINLINE void _upb_Decoder_AddToArraySize(upb_Array* arr, size_t count) {
+  size_t size;
+  const bool overflow =
+      upb_AddOverflow(UPB_PRIVATE(_upb_Array_GetSize)(arr), count, &size);
+  UPB_ASSERT(!overflow);
+  UPB_PRIVATE(_upb_Array_SetSize)(arr, size);
 }
 
 typedef struct {
@@ -18542,8 +19509,8 @@ const char* _upb_Decoder_DecodeFixedPacked(upb_Decoder* d, const char* ptr,
   if (count == 0) return ptr;
   _upb_Decoder_Reserve(d, arr, count);
   void* mem = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                         arr->UPB_PRIVATE(size) << lg2, void);
-  arr->UPB_PRIVATE(size) += count;
+                         UPB_PRIVATE(_upb_Array_GetSize)(arr) << lg2, void);
+  _upb_Decoder_AddToArraySize(arr, count);
   if (upb_IsLittleEndian()) {
     memcpy(mem, sv.data, sv.size);
   } else {
@@ -18579,16 +19546,16 @@ const char* _upb_Decoder_DecodeVarintPacked(upb_Decoder* d, const char* ptr,
   int scale = 1 << lg2;
   ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(&d->input, ptr, val->size);
   char* out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                         arr->UPB_PRIVATE(size) << lg2, void);
+                         UPB_PRIVATE(_upb_Array_GetSize)(arr) << lg2, void);
   while (!upb_EpsCopyInputStream_IsDone(EPS(d), &ptr)) {
     wireval elem;
     ptr = upb_WireReader_ReadVarint(ptr, &elem.uint64_val, EPS(d));
     _upb_Decoder_Munge(field, &elem);
     if (_upb_Decoder_Reserve(d, arr, 1)) {
       out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                       arr->UPB_PRIVATE(size) << lg2, void);
+                       UPB_PRIVATE(_upb_Array_GetSize)(arr) << lg2, void);
     }
-    arr->UPB_PRIVATE(size)++;
+    _upb_Decoder_AddToArraySize(arr, 1);
     memcpy(out, &elem, scale);
     out += scale;
   }
@@ -18603,7 +19570,7 @@ static const char* _upb_Decoder_DecodeEnumPacked(
   const upb_MiniTableEnum* e = upb_MiniTable_GetSubEnumTable(field);
   ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(&d->input, ptr, val->size);
   char* out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                         arr->UPB_PRIVATE(size) * 4, void);
+                         UPB_PRIVATE(_upb_Array_GetSize)(arr) * 4, void);
   while (!upb_EpsCopyInputStream_IsDone(EPS(d), &ptr)) {
     wireval elem;
     ptr = upb_WireReader_ReadVarint(ptr, &elem.uint64_val, EPS(d));
@@ -18622,9 +19589,9 @@ static const char* _upb_Decoder_DecodeEnumPacked(
     _upb_Decoder_MungeInt32(&elem);
     if (_upb_Decoder_Reserve(d, arr, 1)) {
       out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                       arr->UPB_PRIVATE(size) * 4, void);
+                       UPB_PRIVATE(_upb_Array_GetSize)(arr) * 4, void);
     }
-    arr->UPB_PRIVATE(size)++;
+    _upb_Decoder_AddToArraySize(arr, 1);
     memcpy(out, &elem, 4);
     out += 4;
   }
@@ -18666,35 +19633,35 @@ static const char* _upb_Decoder_DecodeToArray(upb_Decoder* d, const char* ptr,
     case kUpb_DecodeOp_Scalar8Byte:
       /* Append scalar value. */
       mem = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                       arr->UPB_PRIVATE(size) << op, void);
-      arr->UPB_PRIVATE(size)++;
+                       UPB_PRIVATE(_upb_Array_GetSize)(arr) << op, void);
+      _upb_Decoder_AddToArraySize(arr, 1);
       memcpy(mem, val, 1 << op);
       return ptr;
     case kUpb_DecodeOp_String: {
       /* Append string. */
       upb_StringView* str = (upb_StringView*)upb_Array_MutableDataPtr(arr) +
-                            arr->UPB_PRIVATE(size);
+                            UPB_PRIVATE(_upb_Array_GetSize)(arr);
       ptr = _upb_Decoder_ReadString2(d, ptr, val->size, str,
                                      /*validate_utf8=*/true);
-      arr->UPB_PRIVATE(size)++;
+      _upb_Decoder_AddToArraySize(arr, 1);
       return ptr;
     }
     case kUpb_DecodeOp_Bytes: {
       /* Append bytes. */
       upb_StringView* str = (upb_StringView*)upb_Array_MutableDataPtr(arr) +
-                            arr->UPB_PRIVATE(size);
+                            UPB_PRIVATE(_upb_Array_GetSize)(arr);
       ptr = _upb_Decoder_ReadString2(d, ptr, val->size, str,
                                      /*validate_utf8=*/false);
-      arr->UPB_PRIVATE(size)++;
+      _upb_Decoder_AddToArraySize(arr, 1);
       return ptr;
     }
     case kUpb_DecodeOp_SubMessage: {
       /* Append submessage / group. */
-      upb_Message** target =
-          UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                     arr->UPB_PRIVATE(size) * sizeof(void*), upb_Message*);
+      upb_Message** target = UPB_PTR_AT(
+          upb_Array_MutableDataPtr(arr),
+          UPB_PRIVATE(_upb_Array_GetSize)(arr) * sizeof(void*), upb_Message*);
       upb_Message* submsg = _upb_Decoder_NewSubMessage(d, field, target);
-      arr->UPB_PRIVATE(size)++;
+      _upb_Decoder_AddToArraySize(arr, 1);
       if (UPB_UNLIKELY(field->UPB_PRIVATE(descriptortype) ==
                        kUpb_FieldType_Group)) {
         return _upb_Decoder_DecodeKnownGroup(d, ptr, submsg, field);
@@ -19732,15 +20699,14 @@ const char* upb_EncodeStatus_String(upb_EncodeStatus status) {
 
 static upb_EncodeStatus upb_DoEncodeExtension(upb_encstate* encoder, char* ptr,
                                               const struct upb_AuxField* ext,
-                                              bool is_message_set,
                                               upb_StringView* view,
                                               int encode_options) {
   if (UPB_SETJMP(*encoder->err) == 0) {
     char* buf = ptr;
     size_t size = 0;
     UPB_PRIVATE(_upb_Encode_Extension)(
-        encoder, upb_Extension_MiniTableExtension(ext),
-        upb_Extension_GetValue(ext), is_message_set, &buf, &size,
+        encoder, upb_Extension_MiniTableField(ext), upb_Extension_GetValue(ext),
+        UPB_PRIVATE(_upb_Extension_IsMessageSetItem)(ext), &buf, &size,
         encode_options);
     view->data = buf;
     view->size = size;
@@ -19757,15 +20723,10 @@ static upb_EncodeStatus upb_DoEncodeExtension(upb_encstate* encoder, char* ptr,
 upb_EncodeStatus upb_EncodeExtension(const struct upb_AuxField* ext,
                                      struct upb_Arena* arena,
                                      upb_StringView* view, int encode_options) {
-  const upb_MiniTable* extendee =
-      upb_MiniTableExtension_Extendee(upb_Extension_MiniTableExtension(ext));
-  bool is_message_set =
-      extendee != NULL && upb_MiniTable_IsMessageSet(extendee);
   upb_encstate e;
   jmp_buf err;
   char* ptr = UPB_PRIVATE(_upb_encstate_init)(&e, &err, arena);
-  return upb_DoEncodeExtension(&e, ptr, ext, is_message_set, view,
-                               encode_options);
+  return upb_DoEncodeExtension(&e, ptr, ext, view, encode_options);
 }
 
 
@@ -19820,14 +20781,15 @@ static char* upb_BackAlloc_Realloc(upb_BackAlloc* a, char* ptr, size_t n) {
   bool one_off = false;
   size_t size = upb_BackAlloc_CalcBlockSize(a, required_block_size, &one_off);
 
+  size_t requested_size = size;
   char* block = UPB_PRIVATE(_upb_Arena_AllocBlock)(a->arena, &size);
 
   if (!block) {
     return NULL;
   }
 
-  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a->arena, required_block_size, size,
-                                            one_off);
+  UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(a->arena, required_block_size,
+                                            requested_size, one_off);
 
   char* dst = block + size - copy;
   memcpy(dst, ptr, copy);
@@ -20525,10 +21487,15 @@ static char* encode_msgset_item(char* ptr, upb_encstate* e,
   // extension that is encoded as a MessageSet item.
   UPB_ASSERT(upb_MiniTableField_IsScalar(f));
   UPB_ASSERT(upb_MiniTableField_CType(f) == kUpb_CType_Message);
+  if (ext_val.msg_val == NULL) {
+    return ptr;
+  }
+  if (--e->depth < 0) encode_err(e, kUpb_EncodeStatus_MaxDepthExceeded);
   size_t size;
   ptr = encode_tag(ptr, e, kUpb_MsgSet_Item, kUpb_WireType_EndGroup);
   ptr = encode_message(ptr, e, ext_val.msg_val, upb_MiniTable_SubMessage(f),
                        &size);
+  e->depth++;
   ptr = encode_varint(ptr, e, size);
   ptr = encode_tag(ptr, e, kUpb_MsgSet_Message, kUpb_WireType_Delimited);
   ptr = encode_varint(ptr, e, upb_MiniTableField_Number(f));
@@ -20567,6 +21534,12 @@ static char* encode_exts(char* ptr, upb_encstate* e, const upb_MiniTable* m,
     return ptr;
   }
 
+  // Canonical extensions extend `m`, so whether they are MessageSet items is
+  // decided by `m` once, rather than per extension with
+  // _upb_Extension_IsMessageSetItem() (which would give the same answer).
+  const bool is_message_set =
+      UPB_PRIVATE(_upb_MiniTable_ExtModeBase)(m) == kUpb_ExtMode_IsMessageSet;
+
   if (e->options & kUpb_EncodeOption_Deterministic) {
     _upb_sortedmap sorted;
     if (!_upb_mapsorter_pushexts(&e->sorter, in, &sorted)) {
@@ -20575,15 +21548,12 @@ static char* encode_exts(char* ptr, upb_encstate* e, const upb_MiniTable* m,
     const upb_AuxField* ext;
     while (_upb_sortedmap_nextext(&e->sorter, &sorted, &ext)) {
       ptr = encode_ext(ptr, e, upb_Extension_MiniTableField(ext),
-                       upb_Extension_GetValue(ext),
-                       UPB_PRIVATE(_upb_MiniTable_ExtModeBase)(m) ==
-                           kUpb_ExtMode_IsMessageSet);
+                       upb_Extension_GetValue(ext), is_message_set);
     }
     _upb_mapsorter_popmap(&e->sorter, &sorted);
   } else {
     do {
-      ptr = encode_ext(ptr, e, f, ext_val,
-                       m->UPB_PRIVATE(ext) == kUpb_ExtMode_IsMessageSet);
+      ptr = encode_ext(ptr, e, f, ext_val, is_message_set);
     } while (UPB_PRIVATE(_upb_Message_NextExtensionFieldReverse)(
         msg, &f, &ext_val, &iter));
   }
@@ -20616,13 +21586,11 @@ char* encode_message(char* ptr, upb_encstate* e, const upb_Message* msg,
         const upb_StringView* unknown =
             upb_TaggedPtrAux_StringViewRepr(tagged_ptr);
         ptr = encode_bytes(ptr, e, unknown->data, unknown->size);
-      } else if (upb_TaggedAuxPtr_IsNonCanonicalExtension(tagged_ptr)) {
-        const upb_AuxField* ext =
-            upb_TaggedAuxPtr_NonCanonicalExtension(tagged_ptr);
+      } else if (upb_TaggedAuxPtr_IsUnknownAuxField(tagged_ptr)) {
+        const upb_AuxField* ext = upb_TaggedAuxPtr_UnknownAuxField(tagged_ptr);
         ptr = encode_ext(ptr, e, upb_Extension_MiniTableField(ext),
                          upb_Extension_GetValue(ext),
-                         UPB_PRIVATE(_upb_MiniTable_ExtModeBase)(m) ==
-                             kUpb_ExtMode_IsMessageSet);
+                         UPB_PRIVATE(_upb_Extension_IsMessageSetItem)(ext));
       }
     }
   }
@@ -20712,14 +21680,12 @@ upb_EncodeStatus UPB_PRIVATE(_upb_Encode_Field)(upb_encstate* e,
 }
 
 upb_EncodeStatus UPB_PRIVATE(_upb_Encode_Extension)(
-    upb_encstate* e, const upb_MiniTableExtension* ext,
-    upb_MessageValue ext_val, bool is_message_set, char** buf, size_t* size,
-    int options) {
+    upb_encstate* e, const upb_MiniTableField* f, upb_MessageValue ext_val,
+    bool is_message_set, char** buf, size_t* size, int options) {
   e->options = options;
   e->depth = upb_EncodeOptions_GetEffectiveMaxDepth(options);
   char* ptr = *buf;
-  ptr = encode_ext(ptr, e, upb_MiniTableExtension_ToField(ext), ext_val,
-                   is_message_set);
+  ptr = encode_ext(ptr, e, f, ext_val, is_message_set);
   *size = upb_BackAlloc_Finish(&e->alloc, ptr);
   *buf = ptr;
   return e->status;

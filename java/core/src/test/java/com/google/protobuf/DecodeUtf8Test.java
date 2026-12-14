@@ -7,11 +7,13 @@
 
 package com.google.protobuf;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.assertThrows;
+
 import com.google.protobuf.Utf8.MobileProcessor;
 import com.google.protobuf.Utf8.Processor;
 import com.google.protobuf.Utf8.ServerProcessor;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Logger;
@@ -167,6 +169,84 @@ public class DecodeUtf8Test extends TestCase {
     assertInvalid(0xed, 0xaf, 0xbf, 0xed, 0xbf, 0xbf);
   }
 
+  public void testReplacementCharacter() throws Exception {
+    assertRoundTrips("\uFFFD");
+    assertRoundTrips("\uFFFD\uFFFD");
+    assertRoundTrips("\uFFFDabc");
+    assertRoundTrips("abc\uFFFD");
+    assertRoundTrips("ascii \uFFFD \u00e6 \u3044 \uD841\uDF0E \uFFFD tail");
+
+    // Valid slice containing U+FFFD surrounded by invalid UTF-8 bytes outside the slice bounds.
+    byte[] validWithReplacement = "a\uFFFDb".getBytes(UTF_8);
+    byte[] paddedWithInvalid = new byte[validWithReplacement.length + 2];
+    paddedWithInvalid[0] = (byte) 0xFF;
+    System.arraycopy(validWithReplacement, 0, paddedWithInvalid, 1, validWithReplacement.length);
+    paddedWithInvalid[paddedWithInvalid.length - 1] = (byte) 0x80;
+    assertDecode(
+        "a\uFFFDb", SERVER_PROCESSOR.decodeUtf8(paddedWithInvalid, 1, validWithReplacement.length));
+    assertDecode(
+        "a\uFFFDb", MOBILE_PROCESSOR.decodeUtf8(paddedWithInvalid, 1, validWithReplacement.length));
+    assertDecode("a\uFFFDb", Utf8.decodeUtf8(paddedWithInvalid, 1, validWithReplacement.length));
+
+    // Empty slices on arrays containing invalid UTF-8 bytes.
+    assertDecode("", SERVER_PROCESSOR.decodeUtf8(paddedWithInvalid, 0, 0));
+    assertDecode("", SERVER_PROCESSOR.decodeUtf8(paddedWithInvalid, paddedWithInvalid.length, 0));
+    assertDecode("", Utf8.decodeUtf8(paddedWithInvalid, 0, 0));
+
+    // Heap ByteBuffer with non-zero arrayOffset() slicing valid U+FFFD between invalid bytes.
+    ByteBuffer heapSlice =
+        ByteBuffer.wrap(paddedWithInvalid, 1, validWithReplacement.length).slice();
+    assertDecode(
+        "a\uFFFDb", SERVER_PROCESSOR.decodeUtf8(heapSlice, 0, validWithReplacement.length));
+    assertDecode(
+        "a\uFFFDb", MOBILE_PROCESSOR.decodeUtf8(heapSlice, 0, validWithReplacement.length));
+  }
+
+  public void testReplacementCharacterMixedWithInvalidUtf8() throws Exception {
+    // Valid U+FFFD (EF BF BD) followed, preceded, or split by invalid UTF-8 sequences.
+    assertInvalid(0xef, 0xbf, 0xbd, 0x80);
+    assertInvalid(0x80, 0xef, 0xbf, 0xbd);
+    assertInvalid(0xff, 0xef, 0xbf, 0xbd);
+    assertInvalid(0xef, 0xbf, 0xbd, 0x80, 0xef, 0xbf, 0xbd);
+    assertInvalid(0xef, 0xbf, 0xbd, 0xc2);
+    assertInvalid(0xef, 0xbf, 0xbd, 0xc0, 0xaf);
+    assertInvalid(0xef, 0xbf, 0xbd, 0xe0, 0xa0);
+    assertInvalid(0xef, 0xbf, 0xbd, 0xef, 0xbf);
+    assertInvalid(0xef, 0xbf, 0xbd, 0xe0, 0x80, 0xaf);
+    assertInvalid(0xef, 0xbf, 0xbd, 0xed, 0xa0, 0x80);
+    assertInvalid(0xef, 0xbf, 0xbd, 0xed, 0xa0, 0x80, 0xed, 0xb0, 0x80);
+    assertInvalid(0xef, 0xbf, 0xbd, 0xf0, 0x90, 0x80);
+    assertInvalid(0xef, 0xbf, 0xbd, 0xf4, 0x90, 0x80, 0x80);
+
+    // Non-zero slice offset containing valid U+FFFD + invalid byte.
+    byte[] sliceBytes = new byte[] {'a', (byte) 0xef, (byte) 0xbf, (byte) 0xbd, (byte) 0x80, 'z'};
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> SERVER_PROCESSOR.decodeUtf8(sliceBytes, 1, 4));
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> MOBILE_PROCESSOR.decodeUtf8(sliceBytes, 1, 4));
+    assertThrows(InvalidProtocolBufferException.class, () -> Utf8.decodeUtf8(sliceBytes, 1, 4));
+
+    ByteBuffer invalidHeapSlice = ByteBuffer.wrap(sliceBytes, 1, 4).slice();
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> SERVER_PROCESSOR.decodeUtf8(invalidHeapSlice, 0, 4));
+
+    // Slices that cut a valid U+FFFD byte sequence across the slice boundary must be rejected.
+    byte[] validReplacementBytes = "\uFFFD".getBytes(UTF_8);
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> SERVER_PROCESSOR.decodeUtf8(validReplacementBytes, 0, 2));
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> SERVER_PROCESSOR.decodeUtf8(validReplacementBytes, 1, 2));
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> MOBILE_PROCESSOR.decodeUtf8(validReplacementBytes, 0, 2));
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> MOBILE_PROCESSOR.decodeUtf8(validReplacementBytes, 1, 2));
+  }
+
   public void testBufferSlice() throws Exception {
     String str = "The quick brown fox jumps over the lazy dog";
     assertRoundTrips(str, 10, 4);
@@ -174,7 +254,7 @@ public class DecodeUtf8Test extends TestCase {
   }
 
   public void testInvalidBufferSlice() throws Exception {
-    byte[] bytes = "The quick brown fox jumps over the lazy dog".getBytes(StandardCharsets.UTF_8);
+    byte[] bytes = "The quick brown fox jumps over the lazy dog".getBytes(UTF_8);
     assertInvalidSlice(bytes, bytes.length - 3, 4);
     assertInvalidSlice(bytes, bytes.length, 1);
     assertInvalidSlice(bytes, bytes.length + 1, 0);
@@ -279,36 +359,30 @@ public class DecodeUtf8Test extends TestCase {
   }
 
   private void assertRoundTrips(String str, int index, int size) throws Exception {
-    byte[] bytes = str.getBytes(StandardCharsets.UTF_8);
+    byte[] bytes = str.getBytes(UTF_8);
     if (size == -1) {
       size = bytes.length;
     }
     assertDecode(
-        new String(bytes, index, size, StandardCharsets.UTF_8),
-        SERVER_PROCESSOR.decodeUtf8(bytes, index, size));
+        new String(bytes, index, size, UTF_8), SERVER_PROCESSOR.decodeUtf8(bytes, index, size));
     assertDecode(
-        new String(bytes, index, size, StandardCharsets.UTF_8),
-        MOBILE_PROCESSOR.decodeUtf8(bytes, index, size));
+        new String(bytes, index, size, UTF_8), MOBILE_PROCESSOR.decodeUtf8(bytes, index, size));
 
     ByteBuffer direct = ByteBuffer.allocateDirect(bytes.length);
     direct.put(bytes);
     direct.flip();
     assertDecode(
-        new String(bytes, index, size, StandardCharsets.UTF_8),
-        SERVER_PROCESSOR.decodeUtf8(direct, index, size));
+        new String(bytes, index, size, UTF_8), SERVER_PROCESSOR.decodeUtf8(direct, index, size));
     assertDecode(
-        new String(bytes, index, size, StandardCharsets.UTF_8),
-        MOBILE_PROCESSOR.decodeUtf8(direct, index, size));
+        new String(bytes, index, size, UTF_8), MOBILE_PROCESSOR.decodeUtf8(direct, index, size));
 
     ByteBuffer heap = ByteBuffer.allocate(bytes.length);
     heap.put(bytes);
     heap.flip();
     assertDecode(
-        new String(bytes, index, size, StandardCharsets.UTF_8),
-        SERVER_PROCESSOR.decodeUtf8(heap, index, size));
+        new String(bytes, index, size, UTF_8), SERVER_PROCESSOR.decodeUtf8(heap, index, size));
     assertDecode(
-        new String(bytes, index, size, StandardCharsets.UTF_8),
-        MOBILE_PROCESSOR.decodeUtf8(heap, index, size));
+        new String(bytes, index, size, UTF_8), MOBILE_PROCESSOR.decodeUtf8(heap, index, size));
   }
 
   private void assertDecode(String expected, String actual) {

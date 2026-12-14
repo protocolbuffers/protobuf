@@ -10,6 +10,7 @@
 //  Sanjay Ghemawat, Jeff Dean, and others.
 #include "google/protobuf/reflection_ops.h"
 
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
@@ -62,21 +63,14 @@ void ReflectionOps::Merge(const Message& from, Message* to) {
 
   const Reflection* from_reflection = GetReflectionOrDie(from);
   const Reflection* to_reflection = GetReflectionOrDie(*to);
-  bool is_from_generated = (from_reflection->GetMessageFactory() ==
-                            google::protobuf::MessageFactory::generated_factory());
-  bool is_to_generated = (to_reflection->GetMessageFactory() ==
-                          google::protobuf::MessageFactory::generated_factory());
 
   std::vector<const FieldDescriptor*> fields;
   from_reflection->ListFields(from, &fields);
   for (const FieldDescriptor* field : fields) {
     if (field->is_repeated()) {
-      // Use map reflection if both are in map status and have the
-      // same map type to avoid sync with repeated field.
-      // Note: As from and to messages have the same descriptor, the
-      // map field types are the same if they are both generated
-      // messages or both dynamic messages.
-      if (is_from_generated == is_to_generated && field->is_map()) {
+      // Use map reflection if both are in map status to avoid sync with
+      // repeated field.
+      if (field->is_map()) {
         const MapFieldBase* from_field =
             from_reflection->GetMapData(from, field);
         MapFieldBase* to_field = to_reflection->MutableMapData(to, field);
@@ -361,24 +355,33 @@ void ReflectionOps::DiscardUnknownFields(Message* message) {
   }
 }
 
-static std::string SubMessagePrefix(const std::string& prefix,
-                                    const FieldDescriptor* field, int index) {
-  std::string result(prefix);
+static void AppendSubMessagePrefix(std::string& prefix,
+                                   const FieldDescriptor* field, int index) {
   if (field->is_extension()) {
-    absl::StrAppend(&result, "(", field->full_name(), ")");
+    absl::StrAppend(&prefix, "(", field->full_name(), ")");
   } else {
-    absl::StrAppend(&result, field->name());
+    absl::StrAppend(&prefix, field->name());
   }
   if (index != -1) {
-    absl::StrAppend(&result, "[", index, "]");
+    absl::StrAppend(&prefix, "[", index, "]");
   }
-  result.append(".");
-  return result;
+  prefix.push_back('.');
 }
+
+// Truncate error output past this size so error messages remain readable.
+constexpr size_t kMaxInitializationErrorBytes = 1024;
 
 void ReflectionOps::FindInitializationErrors(const Message& message,
                                              const std::string& prefix,
                                              std::vector<std::string>* errors) {
+  std::string current_prefix = prefix;
+  size_t bytes_used = 0;
+  FindInitializationErrorsImpl(message, current_prefix, *errors, bytes_used);
+}
+
+bool ReflectionOps::FindInitializationErrorsImpl(
+    const Message& message, std::string& prefix,
+    std::vector<std::string>& errors, size_t& bytes_used) {
   const Descriptor* descriptor = message.GetDescriptor();
   const Reflection* reflection = GetReflectionOrDie(message);
 
@@ -386,36 +389,51 @@ void ReflectionOps::FindInitializationErrors(const Message& message,
   {
     const int field_count = descriptor->field_count();
     for (int i = 0; i < field_count; i++) {
-      if (descriptor->field(i)->is_required()) {
-        if (!reflection->HasField(message, descriptor->field(i))) {
-          errors->push_back(absl::StrCat(prefix, descriptor->field(i)->name()));
-        }
+      const FieldDescriptor* field = descriptor->field(i);
+      if (!field->is_required() || reflection->HasField(message, field)) {
+        continue;
       }
+      // Always report at least one error so callers never see an empty list
+      // for an uninitialized message.
+      if (bytes_used >= kMaxInitializationErrorBytes) {
+        errors.push_back("...");
+        return false;
+      }
+      errors.push_back(absl::StrCat(prefix, field->name()));
+      // Count the error length plus 2 bytes for the ", " separator used when
+      // joining errors.
+      bytes_used += errors.back().size() + 2;
     }
   }
 
   // Check sub-messages.
   std::vector<const FieldDescriptor*> fields;
   reflection->ListFields(message, &fields);
+  const size_t saved_prefix_size = prefix.size();
   for (const FieldDescriptor* field : fields) {
-    if (field->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
+    if (field->cpp_type() != FieldDescriptor::CPPTYPE_MESSAGE) continue;
 
-      if (field->is_repeated()) {
-        int size = reflection->FieldSize(message, field);
-
-        for (int j = 0; j < size; j++) {
-          const Message& sub_message =
-              reflection->GetRepeatedMessage(message, field, j);
-          FindInitializationErrors(sub_message,
-                                   SubMessagePrefix(prefix, field, j), errors);
+    if (field->is_repeated()) {
+      const int size = reflection->FieldSize(message, field);
+      for (int j = 0; j < size; j++) {
+        AppendSubMessagePrefix(prefix, field, j);
+        if (!FindInitializationErrorsImpl(
+                reflection->GetRepeatedMessage(message, field, j), prefix,
+                errors, bytes_used)) {
+          return false;
         }
-      } else {
-        const Message& sub_message = reflection->GetMessage(message, field);
-        FindInitializationErrors(sub_message,
-                                 SubMessagePrefix(prefix, field, -1), errors);
+        prefix.resize(saved_prefix_size);
       }
+    } else {
+      AppendSubMessagePrefix(prefix, field, -1);
+      if (!FindInitializationErrorsImpl(reflection->GetMessage(message, field),
+                                        prefix, errors, bytes_used)) {
+        return false;
+      }
+      prefix.resize(saved_prefix_size);
     }
   }
+  return true;
 }
 
 void GenericSwap(Message* lhs, Message* rhs) {

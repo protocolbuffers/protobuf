@@ -7,6 +7,8 @@
 
 """Unittest for thread safe"""
 
+from importlib import util as importlib_util
+import os
 import sys
 import threading
 import time
@@ -16,7 +18,10 @@ import unittest
 from google.protobuf import descriptor_database
 from google.protobuf import descriptor_pb2
 from google.protobuf import descriptor_pool
+from google.protobuf import message
 from google.protobuf import message_factory
+from google.protobuf import reflection
+from google.protobuf import unknown_fields
 from google.protobuf.internal import api_implementation
 from google.protobuf.internal import test_proto2_pb2
 from google.protobuf.internal import testing_refleaks
@@ -457,6 +462,26 @@ class FreeThreadingTest(unittest.TestCase):
       for thread in threads:
         thread.join()
 
+  def testConcurrentExtensionAccessRace(self):
+    """Tests concurrent lazy extension submessage wrapper creation."""
+
+    def AccessExtension(msg, barrier) -> None:
+      barrier.wait()
+      _ = msg.Extensions[unittest_pb2.optional_nested_message_extension]
+
+    for _ in range(100):
+      threads = []
+      msg = unittest_pb2.TestAllExtensions()
+      barrier = threading.Barrier(10)
+
+      for _ in range(10):
+        thread = threading.Thread(target=AccessExtension, args=(msg, barrier))
+        threads.append(thread)
+        thread.start()
+
+      for thread in threads:
+        thread.join()
+
   def testConcurrentGetOptionsRace(self):
     """Reproduces a data race in GetOptions."""
 
@@ -607,6 +632,101 @@ class FreeThreadingTest(unittest.TestCase):
     for t in threads:
       t.join()
     self.assertEqual([], errors)
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'upb',
+      'upb DescriptorPool.AddSerializedFile is not yet thread-safe.',
+  )
+  def testConcurrentAddSerializedFileDataRace(self):
+    """Tests concurrent AddSerializedFile on the default descriptor pool."""
+    pool = descriptor_pool.Default()
+    num_threads = 10
+    files_per_thread = 5
+    protos = []
+    for t in range(num_threads):
+      thread_protos = []
+      for i in range(files_per_thread):
+        f = descriptor_pb2.FileDescriptorProto()
+        f.name = f'concurrent_add_{t}_{i}.proto'
+        msg = f.message_type.add()
+        msg.name = f'Msg_{t}_{i}'
+        thread_protos.append(f.SerializeToString())
+      protos.append(thread_protos)
+
+    barrier = threading.Barrier(num_threads)
+    errors = []
+
+    def Worker(t):
+      try:
+        barrier.wait()
+        for serialized in protos[t]:
+          pool.AddSerializedFile(serialized)
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        errors.append(e)
+
+    threads = [
+        threading.Thread(target=Worker, args=(t,)) for t in range(num_threads)
+    ]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+
+    self.assertEqual([], errors)
+    for t in range(num_threads):
+      for i in range(files_per_thread):
+        self.assertIsNotNone(
+            pool.FindFileByName(f'concurrent_add_{t}_{i}.proto')
+        )
+        self.assertIsNotNone(pool.FindMessageTypeByName(f'Msg_{t}_{i}'))
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'upb',
+      'upb DescriptorPool.AddSerializedFile is not yet thread-safe.',
+  )
+  def testConcurrentAddSerializedFileCustomPoolDataRace(self):
+    """Tests concurrent AddSerializedFile on a custom descriptor pool."""
+    pool = descriptor_pool.DescriptorPool()
+    num_threads = 10
+    files_per_thread = 5
+    protos = []
+    for t in range(num_threads):
+      thread_protos = []
+      for i in range(files_per_thread):
+        f = descriptor_pb2.FileDescriptorProto()
+        f.name = f'custom_pool_concurrent_add_{t}_{i}.proto'
+        msg = f.message_type.add()
+        msg.name = f'CustomMsg_{t}_{i}'
+        thread_protos.append(f.SerializeToString())
+      protos.append(thread_protos)
+
+    barrier = threading.Barrier(num_threads)
+    errors = []
+
+    def Worker(t):
+      try:
+        barrier.wait()
+        for serialized in protos[t]:
+          pool.AddSerializedFile(serialized)
+      except Exception as e:  # pylint: disable=broad-exception-caught
+        errors.append(e)
+
+    threads = [
+        threading.Thread(target=Worker, args=(t,)) for t in range(num_threads)
+    ]
+    for t in threads:
+      t.start()
+    for t in threads:
+      t.join()
+
+    self.assertEqual([], errors)
+
+    for t in range(num_threads):
+      for i in range(files_per_thread):
+        self.assertIsNotNone(
+            pool.FindFileByName(f'custom_pool_concurrent_add_{t}_{i}.proto')
+        )
+        self.assertIsNotNone(pool.FindMessageTypeByName(f'CustomMsg_{t}_{i}'))
 
   def testConcurrentDescriptorDeallocRace(self):
     """Tests descriptor cache interning under concurrent deallocation."""
@@ -1088,6 +1208,148 @@ class FreeThreadingTest(unittest.TestCase):
       t.join()
 
     self.assertEqual(errors, [])
+
+  @testing_refleaks.SkipReferenceLeakChecker(
+      'singlephase_test_ext import is not repeatable'
+  )
+  @unittest.skipIf(
+      getattr(sys, '_is_gil_enabled', lambda: True)(),
+      'Requires free-threaded Python (PYTHON_GIL=0).',
+  )
+  def testConcurrentPyStateFindModuleRace(self):
+    """Verifies protobuf operations do not race with single-phase imports.
+
+    In CPython 3.14 free-threaded builds, PyState_FindModule reads
+    interp->imports.modules_by_index without synchronization while finishing a
+    single-phase extension import resizes that list. None of the protobuf
+    runtime operations exercised below may call PyState_FindModule.
+    """
+    ext_name = 'google.protobuf.internal.singlephase_test_ext'
+    self.assertNotIn(ext_name, sys.modules)
+
+    spec = importlib_util.find_spec(ext_name)
+    if spec is None:
+      self.skipTest('singlephase_test_ext is not built in this environment')
+    self.assertIsNotNone(spec.loader)
+    loader = spec.loader
+
+    # Warm up protobuf modules/state so only modules_by_index remains
+    # unsynchronized across the two threads.
+    warmup_file_proto = descriptor_pb2.FileDescriptorProto(
+        name='pystate_race_test.proto',
+    )
+    msg_proto = warmup_file_proto.message_type.add(name='RaceMsg')
+    msg_proto.field.add(
+        name='x',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+    )
+    enum_proto = msg_proto.enum_type.add(name='RaceEnum')
+    enum_proto.value.add(name='VALUE', number=1)
+    serialized_file_proto = warmup_file_proto.SerializeToString()
+
+    unittest_pb2.TestAllTypes()
+    unittest_pb2.TestAllExtensions()
+    unittest_pb2.TestEmptyMessage()
+    test_proto2_pb2.MessageWithRepeatedAndMap()
+    _ = unittest_pb2.TestAllTypes.DESCRIPTOR.GetOptions()
+
+    # Signal create_module completion via list length (relaxed atomic, no
+    # happens-before edge) and park the importer in os.read() so TSan with
+    # history_size=1 retains the list_resize write stack.
+    created = []
+    errors = []
+    resume_read_fd, resume_write_fd = os.pipe()
+    self.addCleanup(os.close, resume_read_fd)
+    self.addCleanup(os.close, resume_write_fd)
+
+    def CreateExtension():
+      try:
+        loader.create_module(spec)
+      # Record any worker-thread exception so the main thread asserts cleanly
+      # rather than leaving an unhandled thread failure.
+      except Exception as exc:  # pylint: disable=broad-exception-caught
+        errors.append(exc)
+      finally:
+        created.append(None)
+        os.read(resume_read_fd, 1)
+
+    importer = threading.Thread(target=CreateExtension, name='importer')
+    importer.start()
+    while not created:
+      pass
+
+    try:
+      # Message creation, serialization, parsing, DiscardUnknownFields.
+      msg = unittest_pb2.TestAllTypes(optional_int32=1, optional_string='x')
+      data = msg.SerializeToString()
+      parsed = unittest_pb2.TestAllTypes()
+      parsed.ParseFromString(data)
+      parsed.DiscardUnknownFields()
+
+      # Repeated container extend + slice assignment.
+      other = unittest_pb2.TestAllTypes(repeated_int32=[1, 2, 3])
+      msg.repeated_int32.extend(other.repeated_int32)
+      msg.repeated_int32[0:1] = other.repeated_int32
+
+      # Map container iteration and MergeFrom.
+      map_msg = test_proto2_pb2.MessageWithRepeatedAndMap()
+      map_msg.scalar_map['k'] = 'v'
+      self.assertEqual(list(iter(map_msg.scalar_map)), ['k'])
+      map_msg.map_items['k'].value = 'v'
+      self.assertEqual(list(iter(map_msg.map_items)), ['k'])
+      map_msg2 = test_proto2_pb2.MessageWithRepeatedAndMap()
+      map_msg2.map_items.MergeFrom(map_msg.map_items)
+
+      # Extensions, extension iteration, and out-of-order ListFields sorting.
+      ext_msg = unittest_pb2.TestAllExtensions()
+      ext_msg.Extensions[unittest_pb2.optional_string_extension] = 's'
+      ext_msg.Extensions[unittest_pb2.optional_int32_extension] = 7
+      self.assertEqual(len(list(iter(ext_msg.Extensions))), 2)
+      self.assertEqual(len(ext_msg.ListFields()), 2)
+
+      # UnknownFieldSet with varint and nested group unknown fields.
+      unknown_msg = unittest_pb2.TestEmptyMessage()
+      unknown_msg.ParseFromString(b'\x88\x0f\x01\x93\x0f\x08\x01\x94\x0f')
+      self.assertEqual(len(unknown_fields.UnknownFieldSet(unknown_msg)), 2)
+
+      # Descriptor containers, options, frozen error, and type-check error path.
+      desc = unittest_pb2.TestAllTypes.DESCRIPTOR
+      opts = desc.GetOptions()
+      self.assertGreater(len(list(iter(desc.fields_by_name))), 0)
+      self.assertGreater(len(list(iter(desc.fields_by_number))), 0)
+      self.assertGreater(len(desc.fields), 0)
+      with self.assertRaises(message.FrozenInstanceError):
+        opts.deprecated = True
+      with self.assertRaises((TypeError, KeyError)):
+        _ = ext_msg.Extensions['not_a_descriptor']
+
+      # DescriptorPool creation, duplicate file check, MessageMeta subclassing,
+      # and dynamic enum lookup.
+      pool = descriptor_pool.DescriptorPool()
+      pool.AddSerializedFile(serialized_file_proto)
+      pool.AddSerializedFile(serialized_file_proto)
+      race_desc = pool.FindMessageTypeByName('RaceMsg')
+      # Call GetOptions() on a fresh descriptor so uncached options creation
+      # runs inside the race window.
+      race_opts = race_desc.GetOptions()
+      with self.assertRaises(message.FrozenInstanceError):
+        race_opts.deprecated = True
+      dyn_cls = reflection.GeneratedProtocolMessageType(
+          'RaceMsg', (message.Message,), {'DESCRIPTOR': race_desc}
+      )
+      self.assertEqual(dyn_cls.RaceEnum.VALUE, 1)
+      self.assertEqual(dyn_cls(x=42).x, 42)
+
+      if api_implementation.Type() == 'upb':
+        api_implementation._c_module.SetAllowOversizeProtos(False)  # pylint: disable=protected-access
+    finally:
+      os.write(resume_write_fd, b'x')
+      importer.join()
+
+    self.assertEqual(errors, [])
+    self.assertFalse(sys._is_gil_enabled())  # pylint: disable=protected-access
 
 
 if __name__ == '__main__':

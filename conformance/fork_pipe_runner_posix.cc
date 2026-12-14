@@ -28,6 +28,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,7 +38,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 
 #define STRINGIFY(x) #x
@@ -192,10 +192,10 @@ WaitOutcome WaitForExit(pid_t pid, absl::Duration timeout) {
 struct ForkPipeRunner::State {
   // Ends of the to-testee and from-testee pipes owned by this process; nullopt
   // when not open.
-  absl::optional<int> write_fd;
-  absl::optional<int> read_fd;
+  std::optional<int> write_fd;
+  std::optional<int> read_fd;
   // nullopt when there is no live, unreaped testee.
-  absl::optional<pid_t> child_pid;
+  std::optional<pid_t> child_pid;
 };
 
 ForkPipeRunner::ForkPipeRunner(absl::string_view executable,

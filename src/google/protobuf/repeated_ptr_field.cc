@@ -23,10 +23,12 @@
 #include "absl/log/absl_check.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/class_data.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/repeated_field.h"
+#include "google/protobuf/serial_arena.h"
 #include "google/protobuf/type_id.h"
 
 // Must be included last.
@@ -86,9 +88,10 @@ void** RepeatedPtrFieldBase::InternalExtend(int extend_amount,
           return r->elements + current_size_;
         }
       }
-      auto* alloc =
-          arena->AllocateAligned<internal::AllocationClient::kArray>(bytes);
-      new_rep = reinterpret_cast<Rep*>(alloc);
+      auto res =
+          arena->AllocateDefaultAligned<internal::AllocationClient::kArray>(
+              bytes);
+      new_rep = reinterpret_cast<Rep*>(res.ptr);
     }
   }
 
@@ -125,34 +128,62 @@ void RepeatedPtrFieldBase::ReserveWithArena(Arena* arena, int capacity) {
 }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
-void RepeatedPtrFieldBase::DestroyMessageLites(const ClassData* class_data) {
+void RepeatedPtrFieldBase::DebugAssertAllSameType(
+    const ClassData* class_data) const {
+  using H = GenericTypeHandler<MessageLite>;
+  const int n = allocated_size();
+  void* const* elems = elements();
+  for (int i = 0; i < n; ++i) {
+    const auto* ptr = cast<H>(elems[i]);
+    ABSL_DCHECK_EQ(GetClassData(*ptr), class_data)
+        << "Type mismatch in RepeatedPtrField: found element of type "
+        << GetClassData(*ptr)->DebugName() << " at index " << i
+        << " in a repeated field of " << class_data->DebugName();
+  }
+}
+
+template <bool kCheckElementType>
+PROTOBUF_ALWAYS_INLINE void RepeatedPtrFieldBase::DestroyMessageLitesImpl(
+    const ClassData* class_data) {
   ABSL_DCHECK(NeedsDestroy());
   ABSL_DCHECK_EQ(GetArena(), nullptr);
 
   using H = GenericTypeHandler<MessageLite>;
-  const int n = allocated_size();
-  ABSL_DCHECK_LE(n, Capacity());
-  void** elems = elements();
   void (*destroy)(MessageLite&) = class_data->destroy_message;
   const size_t allocation_size = class_data->allocation_size();
-  for (int i = 0; i < n; i++) {
-    if (i + 5 < n) {
-      absl::PrefetchToLocalCacheNta(elems[i + 5]);
+  auto destroy_elem = [&](void* elem) {
+    auto* ptr = cast<H>(elem);
+    if constexpr (kCheckElementType) {
+      if (ABSL_PREDICT_FALSE(ptr->class_data() != class_data)) {
+        ptr->DeleteInstance();
+        return;
+      }
     }
-    auto* ptr = cast<H>(elems[i]);
-
-    ABSL_DCHECK_EQ(GetClassData(*ptr), class_data)
-        << "Type mismatch in RepeatedPtrFieldBase::DestroyMessageLites: found "
-           "element of type "
-        << GetClassData(*ptr)->DebugName() << " at index " << i
-        << " in a repeated field of " << class_data->DebugName();
-
     destroy(*ptr);
     internal::SizedDelete(ptr, allocation_size);
+  };
+  if (using_sso()) {
+    PROTOBUF_ALWAYS_INLINE_CALL destroy_elem(tagged_rep_or_elem_);
+    return;
   }
-  if (!using_sso()) {
-    internal::SizedDelete(rep(), Capacity() * sizeof(void*) + kRepHeaderSize);
+  Rep* r = rep();
+  const int n = r->allocated_size;
+  ABSL_DCHECK_LE(n, r->capacity);
+  void** elems = r->elements;
+  int i = 0;
+  for (; i < n - 5; i++) {
+    absl::PrefetchToLocalCacheNta(elems[i + 5]);
+    PROTOBUF_ALWAYS_INLINE_CALL destroy_elem(elems[i]);
   }
+  for (; i < n; i++) {
+    PROTOBUF_ALWAYS_INLINE_CALL destroy_elem(elems[i]);
+  }
+  internal::SizedDelete(r, r->capacity * sizeof(void*) + kRepHeaderSize);
+}
+
+void RepeatedPtrFieldBase::DestroyMessageLites(const ClassData* class_data) {
+  PROTOBUF_ALWAYS_INLINE_CALL
+  DestroyMessageLitesImpl</*kCheckElementType=*/false>(class_data);
 }
 #endif  // PROTOBUF_CUSTOM_VTABLE
 
@@ -161,7 +192,11 @@ void RepeatedPtrFieldBase::DestroyProtos() {
   if (allocated_size() > 0) {
     using H = GenericTypeHandler<MessageLite>;
     const ClassData* class_data = cast<H>(elements()[0])->GetClassData();
-    PROTOBUF_ALWAYS_INLINE_CALL DestroyMessageLites(class_data);
+#ifndef NDEBUG
+    DebugAssertAllSameType(class_data);
+#endif
+    PROTOBUF_ALWAYS_INLINE_CALL
+    DestroyMessageLitesImpl</*kCheckElementType=*/true>(class_data);
   } else if (!using_sso()) {
     internal::SizedDelete(rep(), Capacity() * sizeof(void*) + kRepHeaderSize);
   }

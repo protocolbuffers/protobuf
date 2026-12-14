@@ -7,6 +7,7 @@
 
 // Author: kenton@google.com (Kenton Varda)
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -14,6 +15,7 @@
 
 #include "google/protobuf/testing/file.h"
 #include "google/protobuf/testing/file.h"
+#include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>
 #include "absl/log/absl_check.h"
 #include "absl/strings/match.h"
@@ -251,6 +253,126 @@ TEST_P(PythonGeneratorTest, PyiMessageFieldsUseFullyTypedMappingInitType) {
       "def __init__(self, x: _Optional[_Union[X, _Mapping[_Any, _Any]]] = ..., "
       "xs: _Optional[_Iterable[_Union[X, _Mapping[_Any, _Any]]]] = ...)"
       " -> None: ...");
+}
+
+TEST_P(PythonGeneratorTest, PublicImportDiamondCopiesAliasesOnce) {
+  CreateTempFile("base.proto", R"schema(
+    syntax = "proto3";
+    package pkg;
+    message Base {}
+  )schema");
+  CreateTempFile("left.proto", R"schema(
+    syntax = "proto3";
+    package pkg;
+    import public "base.proto";
+  )schema");
+  CreateTempFile("right.proto", R"schema(
+    syntax = "proto3";
+    package pkg;
+    import public "base.proto";
+  )schema");
+  CreateTempFile("shim.proto", R"schema(
+    syntax = "proto3";
+    package pkg;
+    import public "left.proto";
+    import public "right.proto";
+  )schema");
+  CreateTempFile("consumer.proto", R"schema(
+    syntax = "proto3";
+    package pkg;
+    import "shim.proto";
+    message Consumer {
+      Base b = 1;
+    }
+  )schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --python_out=$tmpdir "
+      "base.proto left.proto right.proto shim.proto consumer.proto");
+
+  ExpectNoErrors();
+  std::string consumer_py = FileContents("consumer_pb2.py");
+  size_t base_pos = consumer_py.find("base__pb2\n");
+  size_t left_pos = consumer_py.find("left__pb2\n");
+  size_t right_pos = consumer_py.find("right__pb2\n");
+  ASSERT_NE(base_pos, std::string::npos) << consumer_py;
+  ASSERT_NE(left_pos, std::string::npos) << consumer_py;
+  ASSERT_NE(right_pos, std::string::npos) << consumer_py;
+  EXPECT_LT(base_pos, left_pos) << consumer_py;
+  EXPECT_LT(base_pos, right_pos) << consumer_py;
+  EXPECT_EQ(consumer_py.find("base__pb2\n", base_pos + 1), std::string::npos)
+      << consumer_py;
+}
+
+constexpr char kGenericServicesProto[] = R"schema(
+    syntax = "proto2";
+    package foo;
+    option py_generic_services = true;
+    message Foo {}
+    service TestService {
+      rpc Method(Foo) returns (Foo);
+    })schema";
+
+TEST_P(PythonGeneratorTest, GenericServicesDefault) {
+  CreateTempFile("foo.proto", kGenericServicesProto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --python_out=$tmpdir "
+      "--python_opt=pyi_out foo.proto");
+
+  ExpectWarningSubstring("Generic services");
+  ExpectFileContentNotContainsSubstring("foo_pb2.py",
+                                        "_builder.BuildServices(");
+  ExpectFileContentNotContainsSubstring("foo_pb2.pyi", "_service.service");
+}
+
+TEST_P(PythonGeneratorTest, GenericServicesRequireFileOption) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto2";
+    package foo;
+    message Foo {}
+    service TestService {
+      rpc Method(Foo) returns (Foo);
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --python_out=$tmpdir "
+      "--python_opt=pyi_out,allow_legacy_generic_services foo.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentNotContainsSubstring("foo_pb2.py",
+                                        "_builder.BuildServices(");
+  ExpectFileContentNotContainsSubstring("foo_pb2.pyi", "_service.service");
+}
+
+TEST_P(PythonGeneratorTest, GenericServicesGeneratedWithLegacyOption) {
+  CreateTempFile("foo.proto", kGenericServicesProto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --python_out=$tmpdir "
+      "--python_opt=pyi_out,allow_legacy_generic_services foo.proto");
+
+  ExpectWarningSubstring("Generic services");
+  ExpectFileContentContainsSubstring("foo_pb2.py", "_builder.BuildServices(");
+  ExpectFileContentContainsSubstring("foo_pb2.pyi",
+                                     "class TestService(_service.service)");
+}
+
+TEST_P(PythonGeneratorTest, PyiLegacyGenericServicesOptionIsPerRun) {
+  RegisterGenerator("--pyi_out", std::make_unique<PyiGenerator>(),
+                    "Python pyi test generator");
+  CreateTempFile("foo.proto", kGenericServicesProto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--pyi_out=allow_legacy_generic_services:$tmpdir foo.proto");
+  ExpectFileContentContainsSubstring("foo_pb2.pyi",
+                                     "class TestService(_service.service)");
+
+  // The generator instance is reused, so the option must not carry over.
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --pyi_out=$tmpdir foo.proto");
+  ExpectFileContentNotContainsSubstring("foo_pb2.pyi", "_service.service");
 }
 
 INSTANTIATE_TEST_SUITE_P(PythonGeneratorTest, PythonGeneratorTest,

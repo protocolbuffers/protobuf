@@ -17,6 +17,7 @@
 #include <limits>
 #include <list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -30,7 +31,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/arena_test_util.h"
 #include "google/protobuf/io/coded_stream.h"
@@ -42,6 +42,7 @@
 #include "google/protobuf/test_textproto.h"
 #include "google/protobuf/unittest.pb.h"
 #include "google/protobuf/unittest_import.pb.h"
+#include "google/protobuf/unknown_field_set.h"
 
 
 // Must be included last.
@@ -105,6 +106,11 @@ class RepeatedPtrFieldTest : public testing::Test {
   static void TryShrinkToFit(RepeatedPtrField<T>& field, SerialArena* arena) {
     RepeatedPtrFieldBase* base = &field;
     base->TryShrinkToFit(arena);
+  }
+
+  template <typename T>
+  static RepeatedPtrFieldBase& AsBase(RepeatedPtrField<T>& field) {
+    return field;
   }
 };
 
@@ -350,25 +356,52 @@ TEST_F(RepeatedPtrFieldTest, DestroyErroneousIncorrectElement) {
   // The destructor of `RepeatedPtrField` verifies that all elements are of the
   // expected type.
   ASSERT_DEATH(destroy_wrong_element_type(),
-               "Type mismatch in RepeatedPtrFieldBase::DestroyMessageLites");
+               "Type mismatch in RepeatedPtrField");
 #endif
 }
 
 TEST_F(RepeatedPtrFieldTest, DestroyErroneousMixedElements) {
-#if defined(NDEBUG) || !defined(PROTOBUF_CUSTOM_VTABLE)
-  GTEST_SKIP() << "The `DCHECK` is disabled in release builds / "
-                  "!PROTOBUF_CUSTOM_VTABLE.";
+#if !defined(PROTOBUF_CUSTOM_VTABLE) || !defined(GTEST_HAS_DEATH_TEST)
+  GTEST_SKIP() << "!PROTOBUF_CUSTOM_VTABLE || !GTEST_HAS_DEATH_TEST";
 #else
-  auto destroy_heterogenous_repeated_field = []() {
-    RepeatedPtrField<google::protobuf::MessageLite> field;
-    field.AddAllocated(new TestAllTypes);
-    field.AddAllocated(new proto2_unittest::NestedTestAllTypes);
-  };
-  // The destructor of `RepeatedPtrField` verifies that all elements are of the
-  // same type if the element type is `Message` or `MessageLite`.
-  ASSERT_DEATH(destroy_heterogenous_repeated_field(),
-               "Type mismatch in RepeatedPtrFieldBase::DestroyMessageLites");
+  EXPECT_DEBUG_DEATH(
+      {
+        RepeatedPtrField<google::protobuf::Message> field;
+        field.AddAllocated(new proto2_unittest::ForeignMessage);
+        for (int i = 0; i < 6; ++i) {
+          auto* elem = new TestAllTypes;
+          elem->set_optional_string("element string longer than SSO buffer");
+          field.AddAllocated(elem);
+        }
+      },
+      "Type mismatch in RepeatedPtrField");
 #endif
+}
+
+TEST_F(RepeatedPtrFieldTest, DestroyErroneousMixedElementsLite) {
+#if !defined(PROTOBUF_CUSTOM_VTABLE) || !defined(GTEST_HAS_DEATH_TEST)
+  GTEST_SKIP() << "!PROTOBUF_CUSTOM_VTABLE || !GTEST_HAS_DEATH_TEST";
+#else
+  EXPECT_DEBUG_DEATH(
+      {
+        RepeatedPtrField<google::protobuf::MessageLite> field;
+        field.AddAllocated(new proto2_unittest::ForeignMessage);
+        for (int i = 0; i < 6; ++i) {
+          auto* elem = new TestAllTypes;
+          elem->set_optional_string("element string longer than SSO buffer");
+          field.AddAllocated(elem);
+        }
+      },
+      "Type mismatch in RepeatedPtrField");
+#endif
+}
+
+TEST_F(RepeatedPtrFieldTest, DestroyElementsWithUnknownFields) {
+  RepeatedPtrField<google::protobuf::MessageLite> field;
+  auto* first = new TestAllTypes;
+  first->mutable_unknown_fields()->AddVarint(999999, 1);
+  field.AddAllocated(first);
+  field.AddAllocated(new TestAllTypes);
 }
 
 namespace {
@@ -419,7 +452,7 @@ TEST_F(RepeatedPtrFieldTest, NaturalGrowthOnArenasGrowsTheTail) {
   std::vector<Field*> fields;
   static constexpr int kNumFields = 100;
   static constexpr int kNumElems = 100;
-  absl::optional<int> common_capacity;
+  std::optional<int> common_capacity;
   size_t total_pointers_seen = 0;
 
   for (int i = 0; i < kNumFields; ++i) {
@@ -488,7 +521,7 @@ TEST_F(RepeatedPtrFieldTest,
   static constexpr int kNumFields = 100;
   static constexpr int kNumElems = 1000;
   size_t dummy_alloc = 0;
-  absl::optional<int> common_capacity;
+  std::optional<int> common_capacity;
   for (int i = 0; i < kNumFields; ++i) {
     fields.push_back(Arena::Create<Field>(&arena));
     auto& field = *fields.back();
@@ -975,6 +1008,26 @@ TEST_F(RepeatedPtrFieldTest, CopyFromSelf) {
   me.CopyFrom(me);
   ASSERT_EQ(1, me.size());
   EXPECT_EQ("1", me.Get(0));
+}
+
+TEST_F(RepeatedPtrFieldTest, RustRepeatedMessageHelperCopyFrom) {
+  using Field = RepeatedPtrField<TestAllTypes::NestedMessage>;
+  Field empty_src, reserved_src, dst;
+
+  dst.Add()->set_bb(42);
+  RustRepeatedMessageHelper::CopyFrom(AsBase(empty_src), AsBase(dst));
+  EXPECT_EQ(dst.size(), 0);
+
+  RustRepeatedMessageHelper::Reserve(AsBase(reserved_src), 2);
+  RustRepeatedMessageHelper::Reserve(AsBase(reserved_src), 16);
+  dst.Add()->set_bb(11);
+  RustRepeatedMessageHelper::CopyFrom(AsBase(reserved_src), AsBase(dst));
+  EXPECT_EQ(dst.size(), 0);
+
+  dst.Add()->set_bb(123);
+  RustRepeatedMessageHelper::CopyFrom(AsBase(dst), AsBase(dst));
+  ASSERT_EQ(dst.size(), 1);
+  EXPECT_EQ(dst.Get(0).bb(), 123);
 }
 
 TEST_F(RepeatedPtrFieldTest, Erase) {

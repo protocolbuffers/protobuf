@@ -2628,6 +2628,7 @@ namespace Google.Protobuf.Reflection {
     /**
      * <summary>
      *  Any features defined in the specific edition.
+     *  See https://protobuf.dev/editions/features/
      * </summary>
      */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -7058,6 +7059,8 @@ namespace Google.Protobuf.Reflection {
     /**
      * <summary>
      *  Any features defined in the specific edition.
+     *  See https://protobuf.dev/editions/features/
+     * 
      *  WARNING: This field should only be used by protobuf plugins or special
      *  cases like the proto compiler. Other uses are discouraged and
      *  developers should rely on the protoreflect APIs for their client language.
@@ -8061,6 +8064,8 @@ namespace Google.Protobuf.Reflection {
     /**
      * <summary>
      *  Any features defined in the specific edition.
+     *  See https://protobuf.dev/editions/features/
+     * 
      *  WARNING: This field should only be used by protobuf plugins or special
      *  cases like the proto compiler. Other uses are discouraged and
      *  developers should rely on the protoreflect APIs for their client language.
@@ -8844,6 +8849,8 @@ namespace Google.Protobuf.Reflection {
     /**
      * <summary>
      *  Any features defined in the specific edition.
+     *  See https://protobuf.dev/editions/features/
+     * 
      *  WARNING: This field should only be used by protobuf plugins or special
      *  cases like the proto compiler. Other uses are discouraged and
      *  developers should rely on the protoreflect APIs for their client language.
@@ -10236,6 +10243,8 @@ namespace Google.Protobuf.Reflection {
     /**
      * <summary>
      *  Any features defined in the specific edition.
+     *  See https://protobuf.dev/editions/features/
+     * 
      *  WARNING: This field should only be used by protobuf plugins or special
      *  cases like the proto compiler. Other uses are discouraged and
      *  developers should rely on the protoreflect APIs for their client language.
@@ -10640,6 +10649,8 @@ namespace Google.Protobuf.Reflection {
     /**
      * <summary>
      *  Any features defined in the specific edition.
+     *  See https://protobuf.dev/editions/features/
+     * 
      *  WARNING: This field should only be used by protobuf plugins or special
      *  cases like the proto compiler. Other uses are discouraged and
      *  developers should rely on the protoreflect APIs for their client language.
@@ -11043,6 +11054,8 @@ namespace Google.Protobuf.Reflection {
     /**
      * <summary>
      *  Any features defined in the specific edition.
+     *  See https://protobuf.dev/editions/features/
+     * 
      *  WARNING: This field should only be used by protobuf plugins or special
      *  cases like the proto compiler. Other uses are discouraged and
      *  developers should rely on the protoreflect APIs for their client language.
@@ -11469,6 +11482,8 @@ namespace Google.Protobuf.Reflection {
     /**
      * <summary>
      *  Any features defined in the specific edition.
+     *  See https://protobuf.dev/editions/features/
+     * 
      *  WARNING: This field should only be used by protobuf plugins or special
      *  cases like the proto compiler. Other uses are discouraged and
      *  developers should rely on the protoreflect APIs for their client language.
@@ -11885,6 +11900,8 @@ namespace Google.Protobuf.Reflection {
     /**
      * <summary>
      *  Any features defined in the specific edition.
+     *  See https://protobuf.dev/editions/features/
+     * 
      *  WARNING: This field should only be used by protobuf plugins or special
      *  cases like the proto compiler. Other uses are discouraged and
      *  developers should rely on the protoreflect APIs for their client language.
@@ -12999,6 +13016,11 @@ namespace Google.Protobuf.Reflection {
 
   /**
    * <summary>
+   *  Represents the set of Protobuf Editions features that configure schema
+   *  validation, wire encoding, and code generation behavior across files and
+   *  individual descriptors.
+   *  See https://protobuf.dev/editions/features/
+   * 
    *  TODO Enums in C++ gencode (and potentially other languages) are
    *  not well scoped.  This means that each of the feature enums below can clash
    *  with each other.  The short names we've chosen maximize call-site
@@ -13070,6 +13092,13 @@ namespace Google.Protobuf.Reflection {
     private readonly static global::Google.Protobuf.Reflection.FeatureSet.Types.FieldPresence FieldPresenceDefaultValue = global::Google.Protobuf.Reflection.FeatureSet.Types.FieldPresence.Unknown;
 
     private global::Google.Protobuf.Reflection.FeatureSet.Types.FieldPresence fieldPresence_;
+    /**
+     * <summary>
+     *  Controls how field presence is tracked for singular fields, replacing the
+     *  `optional` and `required` labels from proto2 and proto3.
+     *  See https://protobuf.dev/editions/features/#field_presence
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public global::Google.Protobuf.Reflection.FeatureSet.Types.FieldPresence FieldPresence {
@@ -13097,6 +13126,13 @@ namespace Google.Protobuf.Reflection {
     private readonly static global::Google.Protobuf.Reflection.FeatureSet.Types.EnumType EnumTypeDefaultValue = global::Google.Protobuf.Reflection.FeatureSet.Types.EnumType.Unknown;
 
     private global::Google.Protobuf.Reflection.FeatureSet.Types.EnumType enumType_;
+    /**
+     * <summary>
+     *  Controls how enum values outside the defined set are handled during
+     *  parsing and code generation.
+     *  See https://protobuf.dev/editions/features/#enum_type
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public global::Google.Protobuf.Reflection.FeatureSet.Types.EnumType EnumType {
@@ -13124,6 +13160,13 @@ namespace Google.Protobuf.Reflection {
     private readonly static global::Google.Protobuf.Reflection.FeatureSet.Types.RepeatedFieldEncoding RepeatedFieldEncodingDefaultValue = global::Google.Protobuf.Reflection.FeatureSet.Types.RepeatedFieldEncoding.Unknown;
 
     private global::Google.Protobuf.Reflection.FeatureSet.Types.RepeatedFieldEncoding repeatedFieldEncoding_;
+    /**
+     * <summary>
+     *  Controls wire encoding for repeated primitive fields, replacing the
+     *  `packed` field option from proto2 and proto3.
+     *  See https://protobuf.dev/editions/features/#repeated_field_encoding
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public global::Google.Protobuf.Reflection.FeatureSet.Types.RepeatedFieldEncoding RepeatedFieldEncoding {
@@ -13151,6 +13194,13 @@ namespace Google.Protobuf.Reflection {
     private readonly static global::Google.Protobuf.Reflection.FeatureSet.Types.Utf8Validation Utf8ValidationDefaultValue = global::Google.Protobuf.Reflection.FeatureSet.Types.Utf8Validation.Unknown;
 
     private global::Google.Protobuf.Reflection.FeatureSet.Types.Utf8Validation utf8Validation_;
+    /**
+     * <summary>
+     *  Controls whether string fields are validated for UTF-8 conformance during
+     *  wire parsing, unless overridden by a language-specific feature.
+     *  See https://protobuf.dev/editions/features/#utf8_validation
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public global::Google.Protobuf.Reflection.FeatureSet.Types.Utf8Validation Utf8Validation {
@@ -13178,6 +13228,13 @@ namespace Google.Protobuf.Reflection {
     private readonly static global::Google.Protobuf.Reflection.FeatureSet.Types.MessageEncoding MessageEncodingDefaultValue = global::Google.Protobuf.Reflection.FeatureSet.Types.MessageEncoding.Unknown;
 
     private global::Google.Protobuf.Reflection.FeatureSet.Types.MessageEncoding messageEncoding_;
+    /**
+     * <summary>
+     *  Controls whether message-typed fields are serialized as length-prefixed
+     *  records or tag-delimited groups.
+     *  See https://protobuf.dev/editions/features/#message_encoding
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public global::Google.Protobuf.Reflection.FeatureSet.Types.MessageEncoding MessageEncoding {
@@ -13205,6 +13262,13 @@ namespace Google.Protobuf.Reflection {
     private readonly static global::Google.Protobuf.Reflection.FeatureSet.Types.JsonFormat JsonFormatDefaultValue = global::Google.Protobuf.Reflection.FeatureSet.Types.JsonFormat.Unknown;
 
     private global::Google.Protobuf.Reflection.FeatureSet.Types.JsonFormat jsonFormat_;
+    /**
+     * <summary>
+     *  Controls JSON parsing, serialization, and schema-level JSON mapping
+     *  validation.
+     *  See https://protobuf.dev/editions/features/#json_format
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public global::Google.Protobuf.Reflection.FeatureSet.Types.JsonFormat JsonFormat {
@@ -13232,6 +13296,13 @@ namespace Google.Protobuf.Reflection {
     private readonly static global::Google.Protobuf.Reflection.FeatureSet.Types.EnforceNamingStyle EnforceNamingStyleDefaultValue = global::Google.Protobuf.Reflection.FeatureSet.Types.EnforceNamingStyle.Unknown;
 
     private global::Google.Protobuf.Reflection.FeatureSet.Types.EnforceNamingStyle enforceNamingStyle_;
+    /**
+     * <summary>
+     *  Controls compile-time enforcement of Protobuf naming conventions across
+     *  schema declarations.
+     *  See https://protobuf.dev/editions/features/#enforce_naming
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public global::Google.Protobuf.Reflection.FeatureSet.Types.EnforceNamingStyle EnforceNamingStyle {
@@ -13259,6 +13330,14 @@ namespace Google.Protobuf.Reflection {
     private readonly static global::Google.Protobuf.Reflection.FeatureSet.Types.VisibilityFeature.Types.DefaultSymbolVisibility DefaultSymbolVisibilityDefaultValue = global::Google.Protobuf.Reflection.FeatureSet.Types.VisibilityFeature.Types.DefaultSymbolVisibility.Unknown;
 
     private global::Google.Protobuf.Reflection.FeatureSet.Types.VisibilityFeature.Types.DefaultSymbolVisibility defaultSymbolVisibility_;
+    /**
+     * <summary>
+     *  Controls default symbol import visibility (`export` vs `local`) for
+     *  messages and enums when imported by other `.proto` files. Does not affect
+     *  generated code visibility.
+     *  See https://protobuf.dev/editions/features/#symbol-vis
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public global::Google.Protobuf.Reflection.FeatureSet.Types.VisibilityFeature.Types.DefaultSymbolVisibility DefaultSymbolVisibility {
@@ -13286,6 +13365,13 @@ namespace Google.Protobuf.Reflection {
     private readonly static global::Google.Protobuf.Reflection.FeatureSet.Types.ProtoLimitsFeature.Types.EnforceProtoLimits EnforceProtoLimitsDefaultValue = global::Google.Protobuf.Reflection.FeatureSet.Types.ProtoLimitsFeature.Types.EnforceProtoLimits.ProtoLimitsUnknown;
 
     private global::Google.Protobuf.Reflection.FeatureSet.Types.ProtoLimitsFeature.Types.EnforceProtoLimits enforceProtoLimits_;
+    /**
+     * <summary>
+     *  Controls compile-time enforcement of maximum field, oneof, and enum-value
+     *  counts to prevent oversized message and enum definitions.
+     *  See https://protobuf.dev/editions/features/#enforce_proto_limits
+     * </summary>
+     */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public global::Google.Protobuf.Reflection.FeatureSet.Types.ProtoLimitsFeature.Types.EnforceProtoLimits EnforceProtoLimits {
@@ -13686,50 +13772,234 @@ namespace Google.Protobuf.Reflection {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static partial class Types {
+      /**
+       * <summary>
+       *  Possible field presence behaviors for singular fields in Editions.
+       *  See https://protobuf.dev/editions/features/#field_presence
+       * </summary>
+       */
       public enum FieldPresence {
+        /**
+         * <summary>
+         *  Unknown or unspecified field presence; do not use explicitly.
+         * </summary>
+         */
         [pbr::OriginalName("FIELD_PRESENCE_UNKNOWN")] Unknown = 0,
+        /**
+         * <summary>
+         *  Explicit presence tracking: any explicitly set value is serialized onto
+         *  the wire (even if equal to the default value), and singular non-message
+         *  fields generate `has_*` accessors (matching `optional` in proto2/proto3).
+         * </summary>
+         */
         [pbr::OriginalName("EXPLICIT")] Explicit = 1,
+        /**
+         * <summary>
+         *  Implicit presence: default values are not serialized onto the wire (even
+         *  if explicitly set), and singular non-message fields do not generate
+         *  `has_*` accessors (matching singular scalar fields without `optional` in
+         *  proto3).
+         * </summary>
+         */
         [pbr::OriginalName("IMPLICIT")] Implicit = 2,
+        /**
+         * <summary>
+         *  Legacy required presence: the field is required for parsing and
+         *  serialization, and any explicitly set value is serialized onto the wire
+         *  (matching `required` in proto2).
+         * </summary>
+         */
         [pbr::OriginalName("LEGACY_REQUIRED")] LegacyRequired = 3,
       }
 
+      /**
+       * <summary>
+       *  Possible behaviors for handling unrecognized enum values.
+       *  See https://protobuf.dev/editions/features/#enum_type
+       * </summary>
+       */
       public enum EnumType {
+        /**
+         * <summary>
+         *  Unknown or unspecified enum type; do not use explicitly.
+         * </summary>
+         */
         [pbr::OriginalName("ENUM_TYPE_UNKNOWN")] Unknown = 0,
+        /**
+         * <summary>
+         *  Open enums parse unrecognized out-of-range values directly into the enum
+         *  field (matching proto3 enum behavior).
+         * </summary>
+         */
         [pbr::OriginalName("OPEN")] Open = 1,
+        /**
+         * <summary>
+         *  Closed enums store unrecognized out-of-range values in the message's
+         *  unknown field set (matching proto2 enum behavior).
+         * </summary>
+         */
         [pbr::OriginalName("CLOSED")] Closed = 2,
       }
 
+      /**
+       * <summary>
+       *  Possible wire encodings for repeated primitive fields.
+       *  See https://protobuf.dev/editions/features/#repeated_field_encoding
+       * </summary>
+       */
       public enum RepeatedFieldEncoding {
+        /**
+         * <summary>
+         *  Unknown or unspecified encoding; do not use explicitly.
+         * </summary>
+         */
         [pbr::OriginalName("REPEATED_FIELD_ENCODING_UNKNOWN")] Unknown = 0,
+        /**
+         * <summary>
+         *  Encodes repeated primitive fields as a single length-delimited record
+         *  containing concatenated elements (matching default proto3 behavior).
+         * </summary>
+         */
         [pbr::OriginalName("PACKED")] Packed = 1,
+        /**
+         * <summary>
+         *  Encodes each element of a repeated field individually with its own field
+         *  number tag (matching default proto2 behavior).
+         * </summary>
+         */
         [pbr::OriginalName("EXPANDED")] Expanded = 2,
       }
 
+      /**
+       * <summary>
+       *  Possible UTF-8 validation behaviors for string fields.
+       *  See https://protobuf.dev/editions/features/#utf8_validation
+       * </summary>
+       */
       public enum Utf8Validation {
+        /**
+         * <summary>
+         *  Unknown or unspecified UTF-8 validation; do not use explicitly.
+         * </summary>
+         */
         [pbr::OriginalName("UTF8_VALIDATION_UNKNOWN")] Unknown = 0,
+        /**
+         * <summary>
+         *  Verifies that string fields contain valid UTF-8 on the wire (matching
+         *  default proto3 behavior).
+         * </summary>
+         */
         [pbr::OriginalName("VERIFY")] Verify = 2,
+        /**
+         * <summary>
+         *  Disables wire-level UTF-8 verification so string fields behave like
+         *  unverified `bytes` on the wire (matching default proto2 behavior).
+         * </summary>
+         */
         [pbr::OriginalName("NONE")] None = 3,
       }
 
+      /**
+       * <summary>
+       *  Possible wire encodings for message-typed fields.
+       *  See https://protobuf.dev/editions/features/#message_encoding
+       * </summary>
+       */
       public enum MessageEncoding {
+        /**
+         * <summary>
+         *  Unknown or unspecified message encoding; do not use explicitly.
+         * </summary>
+         */
         [pbr::OriginalName("MESSAGE_ENCODING_UNKNOWN")] Unknown = 0,
+        /**
+         * <summary>
+         *  Encodes message fields using the standard length-delimited wire type.
+         * </summary>
+         */
         [pbr::OriginalName("LENGTH_PREFIXED")] LengthPrefixed = 1,
+        /**
+         * <summary>
+         *  Encodes message fields using start/end group tags instead of a length
+         *  prefix, providing wire compatibility with legacy proto2 `group` fields.
+         * </summary>
+         */
         [pbr::OriginalName("DELIMITED")] Delimited = 2,
       }
 
+      /**
+       * <summary>
+       *  Possible JSON support and schema-validation modes.
+       *  See https://protobuf.dev/editions/features/#json_format
+       * </summary>
+       */
       public enum JsonFormat {
+        /**
+         * <summary>
+         *  Unknown or unspecified JSON format mode; do not use explicitly.
+         * </summary>
+         */
         [pbr::OriginalName("JSON_FORMAT_UNKNOWN")] Unknown = 0,
+        /**
+         * <summary>
+         *  Requires runtimes to support JSON parsing and serialization and enforces
+         *  compile-time checks for a well-defined JSON mapping (matching proto3).
+         * </summary>
+         */
         [pbr::OriginalName("ALLOW")] Allow = 1,
+        /**
+         * <summary>
+         *  Performs best-effort JSON parsing and serialization without strict
+         *  compile-time JSON mapping checks (matching proto2).
+         * </summary>
+         */
         [pbr::OriginalName("LEGACY_BEST_EFFORT")] LegacyBestEffort = 2,
       }
 
+      /**
+       * <summary>
+       *  Possible style-enforcement levels for `.proto` identifier names.
+       *  See https://protobuf.dev/editions/features/#enforce_naming
+       * </summary>
+       */
       public enum EnforceNamingStyle {
+        /**
+         * <summary>
+         *  Unknown or unspecified naming style; do not use explicitly.
+         * </summary>
+         */
         [pbr::OriginalName("ENFORCE_NAMING_STYLE_UNKNOWN")] Unknown = 0,
+        /**
+         * <summary>
+         *  Enforces strict adherence to the Edition 2024 Protobuf naming style
+         *  guide (`TitleCase` messages/enums/services, `lower_snake_case` fields,
+         *  `UPPER_SNAKE_CASE` enum values).
+         * </summary>
+         */
         [pbr::OriginalName("STYLE2024")] Style2024 = 1,
+        /**
+         * <summary>
+         *  Applies legacy pre-Edition 2024 naming enforcement, allowing
+         *  non-conformant identifier names.
+         * </summary>
+         */
         [pbr::OriginalName("STYLE_LEGACY")] StyleLegacy = 2,
+        /**
+         * <summary>
+         *  Enforces the Edition 2026 naming style guide, adding checks that
+         *  discourage common generated-accessor field-name collisions (e.g. `x` and
+         *  `has_x`).
+         * </summary>
+         */
         [pbr::OriginalName("STYLE2026")] Style2026 = 3,
       }
 
+      /**
+       * <summary>
+       *  Container message for scoping `DefaultSymbolVisibility` enum values.
+       *  See https://protobuf.dev/editions/features/#symbol-vis
+       * </summary>
+       */
       [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
       public sealed partial class VisibilityFeature : pb::IMessage<VisibilityFeature>
       #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
@@ -13894,7 +14164,18 @@ namespace Google.Protobuf.Reflection {
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
         [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
         public static partial class Types {
+          /**
+           * <summary>
+           *  Possible default import-visibility modes for messages and enums.
+           *  See https://protobuf.dev/editions/features/#symbol-vis
+           * </summary>
+           */
           public enum DefaultSymbolVisibility {
+            /**
+             * <summary>
+             *  Unknown or unspecified visibility; do not use explicitly.
+             * </summary>
+             */
             [pbr::OriginalName("DEFAULT_SYMBOL_VISIBILITY_UNKNOWN")] Unknown = 0,
             /**
              * <summary>
@@ -13929,6 +14210,12 @@ namespace Google.Protobuf.Reflection {
 
       }
 
+      /**
+       * <summary>
+       *  Container message for scoping `EnforceProtoLimits` enum values.
+       *  See https://protobuf.dev/editions/features/#enforce_proto_limits
+       * </summary>
+       */
       [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
       public sealed partial class ProtoLimitsFeature : pb::IMessage<ProtoLimitsFeature>
       #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
@@ -14093,7 +14380,18 @@ namespace Google.Protobuf.Reflection {
         [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
         [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
         public static partial class Types {
+          /**
+           * <summary>
+           *  Possible structure-size limit enforcement modes in `protoc`.
+           *  See https://protobuf.dev/editions/features/#enforce_proto_limits
+           * </summary>
+           */
           public enum EnforceProtoLimits {
+            /**
+             * <summary>
+             *  Unknown or unspecified limit mode; do not use explicitly.
+             * </summary>
+             */
             [pbr::OriginalName("PROTO_LIMITS_UNKNOWN")] ProtoLimitsUnknown = 0,
             /**
              * <summary>
@@ -14106,8 +14404,10 @@ namespace Google.Protobuf.Reflection {
             [pbr::OriginalName("LEGACY_NO_EXPLICIT_LIMITS")] LegacyNoExplicitLimits = 1,
             /**
              * <summary>
-             *  A set of limits enforced by Edition 2026 by default. For a detailed
-             *  list of all the limits please consult the Edition 2026 documentation.
+             *  A set of limits enforced by Edition 2026 by default (up to 1500 fields
+             *  and 1000 oneofs per message, 1200 fields per oneof, and 1700 values
+             *  per enum). For a detailed list of all the limits please consult the
+             *  Edition 2026 documentation.
              * </summary>
              */
             [pbr::OriginalName("PROTO_LIMITS2026")] ProtoLimits2026 = 2,

@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <new>
+#include <optional>
 #include <utility>
 
 #include "google/protobuf/descriptor.pb.h"
@@ -23,7 +25,6 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_replace.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
@@ -71,9 +72,9 @@ TcFieldData Xor2SerializedBytes(TcFieldData tfd, const char* ptr) {
   return tfd;
 }
 
-absl::optional<const char*> fallback_ptr_received;
-absl::optional<uint64_t> fallback_hasbits_received;
-absl::optional<uint64_t> fallback_tag_received;
+std::optional<const char*> fallback_ptr_received;
+std::optional<uint64_t> fallback_hasbits_received;
+std::optional<uint64_t> fallback_tag_received;
 PROTOBUF_CC const char* FastParserGaveUp(
     ::google::protobuf::MessageLite*, const char* ptr, ::google::protobuf::internal::ParseContext*,
     ::google::protobuf::internal::TcFieldData data,
@@ -229,9 +230,9 @@ TEST(FastVarints, NameHere) {
             fn = &TcParser::FastV64S1;
             break;
         }
-        fallback_ptr_received = absl::nullopt;
-        fallback_hasbits_received = absl::nullopt;
-        fallback_tag_received = absl::nullopt;
+        fallback_ptr_received = std::nullopt;
+        fallback_hasbits_received = std::nullopt;
+        fallback_tag_received = std::nullopt;
         end_ptr = fn(reinterpret_cast<MessageLite*>(fake_msg), ptr, &ctx,
                      Xor2SerializedBytes(parse_table.fast_entries[0].bits, ptr),
                      &parse_table.header, /*hasbits=*/0);
@@ -346,6 +347,10 @@ TEST(IsEntryForFieldNumTest, Matcher) {
 class FindFieldEntryTest : public ::testing::Test {
  public:
   // Calls the private `FindFieldEntry` function.
+  static const TcParseTableBase::FieldEntry* FindFieldEntry(
+      const TcParseTableBase* table, uint32_t field_num) {
+    return TcParser::FindFieldEntry(table, field_num);
+  }
   template <size_t kFastTableSizeLog2, size_t kNumEntries, size_t kNumFieldAux,
             size_t kNameTableSize, size_t kFieldLookupTableSize>
   static const TcParseTableBase::FieldEntry* FindFieldEntry(
@@ -648,6 +653,33 @@ TEST_F(FindFieldEntryTest, EmptyMessage) {
     EXPECT_THAT(FindFieldEntry(table, i), Eq(nullptr));
   }
   EXPECT_THAT(MessageName(table), Eq("MessageName"));
+}
+
+TEST_F(FindFieldEntryTest, SentinelDoesNotReadPastEnd) {
+  constexpr uint16_t kLookupOffset = sizeof(TcParseTableBase);
+  constexpr uint16_t kSentinel[] = {0xFFFF, 0xFFFF};
+  constexpr size_t kByteSize = kLookupOffset + sizeof(kSentinel);
+
+  void* mem =
+      AllocateAligned(kByteSize, std::align_val_t{alignof(TcParseTableBase)});
+  auto* table = ::new (mem)
+      TcParseTableBase(0, 0, 0, 0, kLookupOffset, 0xFFFFFFFFu, kLookupOffset, 0,
+                       0, kLookupOffset, kByteSize, nullptr, nullptr, nullptr);
+  std::memcpy(table->field_lookup_begin(), kSentinel, sizeof(kSentinel));
+
+  for (uint32_t field_num : {0u, 33u, 0x1FFFFFFFu}) {
+    EXPECT_THAT(FindFieldEntry(table, field_num), Eq(nullptr))
+        << "field_num=" << field_num;
+  }
+  SizedAlignedDelete(mem, kByteSize,
+                     std::align_val_t{alignof(TcParseTableBase)});
+
+  DynamicMessageFactory factory;
+  std::unique_ptr<Message> msg(
+      factory.GetPrototype(proto2_unittest::TestEmptyMessage::descriptor())
+          ->New());
+  EXPECT_FALSE(msg->ParseFromString(absl::string_view("\x00", 1)));
+  EXPECT_TRUE(msg->ParseFromString(absl::string_view("\x88\x02\x00", 3)));
 }
 
 // Make a monster with lots of field numbers

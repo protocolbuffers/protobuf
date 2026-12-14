@@ -11,11 +11,13 @@
 
 #include "google/protobuf/message.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <new>  // IWYU pragma: keep for operator new().
+#include <optional>
 #include <queue>
 #include <string>
 #include <utility>
@@ -39,7 +41,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/types/optional.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/dynamic_message.h"
@@ -74,23 +76,39 @@ void RegisterFileLevelMetadata(const DescriptorTable* descriptor_table);
 
 namespace {
 
-Metadata GetMetadataImpl(const internal::ClassData& data) {
-  auto* table = data.descriptor_table();
+PROTOBUF_NOINLINE Metadata GetMetadataImplSlow(const ClassDataPrefix& data) {
+  const ReflectionData* rd = data.reflection_data();
+  if (rd->get_metadata_tracker != nullptr) {
+    rd->get_metadata_tracker();
+  }
+  const Descriptor* descriptor = rd->descriptor.load(std::memory_order_acquire);
+  if (descriptor != nullptr) {
+    return {descriptor, rd->reflection};
+  }
+  auto* table = rd->descriptor_table;
   // Only codegen types provide a table. DynamicMessage does not provide a table
   // and instead eagerly initializes the descriptor/reflection members.
   if (ABSL_PREDICT_TRUE(table != nullptr)) {
-    if (ABSL_PREDICT_FALSE(data.has_get_metadata_tracker())) {
-      data.get_metadata_tracker();
-    }
     absl::call_once(*table->once, [table] {
       internal::AssignDescriptorsOnceInnerCall(table);
     });
+    descriptor = rd->descriptor.load(std::memory_order_acquire);
   }
-  return {data.descriptor(), data.reflection()};
+  return {descriptor, rd->reflection};
+}
+
+Metadata GetMetadataImpl(const ClassDataPrefix& data) {
+  const ReflectionData* rd = data.reflection_data();
+  const Descriptor* descriptor = rd->descriptor.load(std::memory_order_acquire);
+  if (ABSL_PREDICT_TRUE(rd->get_metadata_tracker == nullptr &&
+                        descriptor != nullptr)) {
+    return {descriptor, rd->reflection};
+  }
+  PROTOBUF_MUSTTAIL return GetMetadataImplSlow(data);
 }
 
 // Helper function to get type name - logic from Message::GetTypeNameImpl
-absl::string_view GetTypeNameImpl(const ClassData* data) {
+absl::string_view GetTypeNameImpl(const ClassDataPrefix* data) {
   return GetMetadataImpl(*data).descriptor->full_name();
 }
 
@@ -103,7 +121,7 @@ std::string InitializationErrorStringImpl(const MessageLite& msg) {
 }  // namespace
 
 struct DescriptorMethodsFriend {
-  static const TcParseTableBase* GetTcParseTable(const ClassData* data) {
+  static const TcParseTableBase* GetTcParseTable(const ClassDataPrefix* data) {
     return GetMetadataImpl(*data).reflection->GetTcParseTable();
   }
 };
@@ -111,7 +129,8 @@ struct DescriptorMethodsFriend {
 namespace {
 
 // Helper function to get TcParseTable - logic from Message::GetTcParseTableImpl
-const internal::TcParseTableBase* GetTcParseTableImpl(const ClassData* data) {
+const internal::TcParseTableBase* GetTcParseTableImpl(
+    const ClassDataPrefix* data) {
   return DescriptorMethodsFriend::GetTcParseTable(data);
 }
 
@@ -431,10 +450,10 @@ void Message::DiscardUnknownFields() {
 }
 
 Metadata Message::GetMetadata() const {
-  return GetMetadataImpl(*GetClassData());
+  return GetMetadataImpl(*GetClassDataPrefix());
 }
 
-Metadata Message::GetMetadataImpl(const internal::ClassData& data) {
+Metadata Message::GetMetadataImpl(const internal::ClassDataPrefix& data) {
   return internal::GetMetadataImpl(data);
 }
 
@@ -470,7 +489,7 @@ size_t Message::MaybeComputeUnknownFieldsSize(
 }
 
 size_t Message::SpaceUsedLong() const {
-  return GetClassData()->descriptor_methods()->space_used_long(*this);
+  return GetClassDataPrefix()->descriptor_methods()->space_used_long(*this);
 }
 
 namespace internal {
@@ -498,6 +517,8 @@ class GeneratedMessageFactory final : public MessageFactory {
   void RegisterType(const Descriptor* descriptor, const Message* prototype);
 
   const Message* TryGetPrototype(const Descriptor* type);
+  const Message* TryGetPrototypeForDynamicFactory(
+      const Descriptor* type, const DynamicMessageFactory* caller);
 
   // implements MessageFactory ---------------------------------------
   const Message* GetPrototype(const Descriptor* type) override;
@@ -507,11 +528,11 @@ class GeneratedMessageFactory final : public MessageFactory {
     dropped_defaults_factory_.SetDelegateToGeneratedFactory(true);
   }
 
-  absl::optional<const Message*> FindInTypeMap(const Descriptor* type)
+  std::optional<const Message*> FindInTypeMap(const Descriptor* type)
       ABSL_SHARED_LOCKS_REQUIRED(mutex_)
   {
     auto it = type_map_.find(type);
-    if (it == type_map_.end()) return absl::nullopt;
+    if (it == type_map_.end()) return std::nullopt;
     return it->second.get();
   }
 
@@ -626,7 +647,7 @@ const Message* GeneratedMessageFactory::GetPrototype(const Descriptor* type) {
 
 const Message* GeneratedMessageFactory::TryGetPrototype(
     const Descriptor* type) {
-  absl::optional<const Message*> result;
+  std::optional<const Message*> result;
   {
     absl::ReaderMutexLock lock(mutex_);
     result = FindInTypeMap(type);
@@ -666,11 +687,22 @@ const Message* GeneratedMessageFactory::TryGetPrototype(
   return *result;
 }
 
+const Message* GeneratedMessageFactory::TryGetPrototypeForDynamicFactory(
+    const Descriptor* type, const DynamicMessageFactory* caller) {
+  if (caller == &dropped_defaults_factory_) {
+    // Avoid re-entering GetPrototype() to prevent mutex deadlock.
+    return TryGetPrototype(type);
+  }
+  // Materialize null-default types in dropped_defaults_factory_.
+  return GetPrototype(type);
+}
+
 }  // namespace
 
 const Message* MessageFactory::TryGetGeneratedPrototype(
-    const Descriptor* type) {
-  return GeneratedMessageFactory::singleton()->TryGetPrototype(type);
+    const Descriptor* type, const DynamicMessageFactory* caller) {
+  return GeneratedMessageFactory::singleton()->TryGetPrototypeForDynamicFactory(
+      type, caller);
 }
 
 MessageFactory* MessageFactory::generated_factory() {

@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -25,7 +26,6 @@
 #include "absl/status/status.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
@@ -53,6 +53,8 @@ struct SizeVisitor {
     return 1;
   }
 };
+
+class UntypedMessage;
 
 // A DescriptorPool-like type for caching lookups from a TypeResolver.
 //
@@ -87,10 +89,12 @@ class ResolverPool {
    public:
     Message(const Message&) = delete;
     Message& operator=(const Message&) = delete;
+    ~Message();
 
     absl::Span<const Field> FieldsByIndex() const;
     const Field* FindField(absl::string_view name) const;
     const Field* FindField(int32_t number) const;
+    const UntypedMessage& default_instance() const;
 
     const google::protobuf::Type& proto() const { return raw_; }
     ResolverPool* pool() const { return pool_; }
@@ -98,11 +102,12 @@ class ResolverPool {
    private:
     friend class ResolverPool;
 
-    explicit Message(ResolverPool* pool) : pool_(pool) {}
+    explicit Message(ResolverPool* pool);
 
     ResolverPool* pool_;
     google::protobuf::Type raw_;
     mutable std::unique_ptr<Field[]> fields_;
+    mutable std::unique_ptr<UntypedMessage> default_instance_;
     mutable absl::flat_hash_map<absl::string_view, const Field*>
         fields_by_name_;
     mutable absl::flat_hash_map<int32_t, const Field*> fields_by_number_;
@@ -210,12 +215,13 @@ class UntypedMessage final {
   const ResolverPool::Message& desc() const { return *desc_; }
 
  private:
+  friend class ResolverPool;
   enum Cardinality { kSingular, kRepeated };
 
   explicit UntypedMessage(const ResolverPool::Message* desc) : desc_(desc) {}
 
   absl::Status Decode(io::CodedInputStream& stream,
-                      absl::optional<int32_t> current_group = absl::nullopt);
+                      std::optional<int32_t> current_group = std::nullopt);
 
   absl::Status DecodeVarint(io::CodedInputStream& stream,
                             const ResolverPool::Field& field);
