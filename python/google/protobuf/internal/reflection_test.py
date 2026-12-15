@@ -1450,6 +1450,26 @@ class Proto2ReflectionTest(unittest.TestCase):
     # Remove a non-existent element.
     self.assertRaises(ValueError, proto.repeated_int32.remove, 123)
 
+  def testRepeatedScalarInsertShrinkDuringConversion(self):
+    # Regression test: inserting a scalar value whose conversion to the field
+    # type runs arbitrary Python (via __index__) must not corrupt memory if
+    # that code mutates the same repeated field. The index is validated against
+    # the size seen before conversion; if conversion shrinks the field, the
+    # insert must re-clamp rather than pass a stale index that underflows the
+    # internal memmove length.
+    proto = unittest_pb2.TestAllTypes()
+    proto.repeated_int32.append(0)
+
+    class Shrinker:
+
+      def __index__(self):
+        del proto.repeated_int32[:]
+        return 7
+
+    # Must not crash; value is inserted at the (new, clamped) end.
+    proto.repeated_int32.insert(1, Shrinker())
+    self.assertEqual([7], list(proto.repeated_int32))
+
   def testRepeatedScalarsReverse_Empty(self):
     proto = unittest_pb2.TestAllTypes()
 

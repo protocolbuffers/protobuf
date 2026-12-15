@@ -1244,6 +1244,16 @@ static PyObject* PyUpb_RepeatedContainer_Insert(PyObject* _self,
     if (!PyUpb_PyToUpb(value, f, &msgval, arena)) return NULL;
   }
 
+  // Converting `value` above can run arbitrary Python code (e.g. `__index__`
+  // on a custom object when assigning to a scalar field), which may mutate
+  // this same repeated field. If it shrank the field, the `index` computed
+  // from the old size may now exceed the current size; passing index > size to
+  // upb_Array_Insert() underflows `oldsize - index` and triggers an
+  // out-of-bounds memmove. Re-clamp against the current size, matching
+  // list.insert() semantics.
+  size = upb_Array_Size(arr);
+  if (index > size) index = size;
+
   if (!upb_Array_Insert(arr, index, 1, arena)) {
     PyErr_SetNone(PyExc_MemoryError);
     return NULL;
