@@ -1228,7 +1228,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED UninterpretedOption
   using Super_ = ::google::protobuf::Message;
 
  public:
-  UninterpretedOption_NamePart() : UninterpretedOption_NamePart(nullptr) {}
+  UninterpretedOption_NamePart() : UninterpretedOption_NamePart(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~UninterpretedOption_NamePart() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -1247,8 +1247,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED UninterpretedOption
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  UninterpretedOption_NamePart(const UninterpretedOption_NamePart& from) : UninterpretedOption_NamePart(nullptr, from) {}
-  UninterpretedOption_NamePart(UninterpretedOption_NamePart&& from) noexcept : UninterpretedOption_NamePart(nullptr, ::std::move(from)) {}
+  UninterpretedOption_NamePart(const UninterpretedOption_NamePart& from) : UninterpretedOption_NamePart(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  UninterpretedOption_NamePart(UninterpretedOption_NamePart&& from) noexcept
+      : UninterpretedOption_NamePart(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   UninterpretedOption_NamePart& operator=(const UninterpretedOption_NamePart& from) {
     CopyFrom(from);
     return *this;
@@ -1382,11 +1383,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED UninterpretedOption
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.UninterpretedOption.NamePart"; }
 
-  explicit UninterpretedOption_NamePart(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  UninterpretedOption_NamePart(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const UninterpretedOption_NamePart& from);
+  explicit UninterpretedOption_NamePart(::google::protobuf::internal::ArenaBundle arena_bundle);
+  UninterpretedOption_NamePart(::google::protobuf::internal::ArenaBundle arena_bundle, const UninterpretedOption_NamePart& from);
   UninterpretedOption_NamePart(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, UninterpretedOption_NamePart&& from) noexcept
-      : UninterpretedOption_NamePart(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, UninterpretedOption_NamePart&& from) noexcept
+      : UninterpretedOption_NamePart(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -1437,7 +1438,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED SourceCodeInfo_Loca
   using Super_ = ::google::protobuf::Message;
 
  public:
-  SourceCodeInfo_Location() : SourceCodeInfo_Location(nullptr) {}
+  SourceCodeInfo_Location() : SourceCodeInfo_Location(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~SourceCodeInfo_Location() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -1456,8 +1457,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED SourceCodeInfo_Loca
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  SourceCodeInfo_Location(const SourceCodeInfo_Location& from) : SourceCodeInfo_Location(nullptr, from) {}
-  SourceCodeInfo_Location(SourceCodeInfo_Location&& from) noexcept : SourceCodeInfo_Location(nullptr, ::std::move(from)) {}
+  SourceCodeInfo_Location(const SourceCodeInfo_Location& from) : SourceCodeInfo_Location(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  SourceCodeInfo_Location(SourceCodeInfo_Location&& from) noexcept
+      : SourceCodeInfo_Location(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   SourceCodeInfo_Location& operator=(const SourceCodeInfo_Location& from) {
     CopyFrom(from);
     return *this;
@@ -1632,11 +1634,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED SourceCodeInfo_Loca
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.SourceCodeInfo.Location"; }
 
-  explicit SourceCodeInfo_Location(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  SourceCodeInfo_Location(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const SourceCodeInfo_Location& from);
+  explicit SourceCodeInfo_Location(::google::protobuf::internal::ArenaBundle arena_bundle);
+  SourceCodeInfo_Location(::google::protobuf::internal::ArenaBundle arena_bundle, const SourceCodeInfo_Location& from);
   SourceCodeInfo_Location(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, SourceCodeInfo_Location&& from) noexcept
-      : SourceCodeInfo_Location(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, SourceCodeInfo_Location&& from) noexcept
+      : SourceCodeInfo_Location(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -1704,7 +1706,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED GeneratedCodeInfo_A
   using Super_ = ::google::protobuf::Message;
 
  public:
-  GeneratedCodeInfo_Annotation() : GeneratedCodeInfo_Annotation(nullptr) {}
+  GeneratedCodeInfo_Annotation() : GeneratedCodeInfo_Annotation(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~GeneratedCodeInfo_Annotation() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -1723,8 +1725,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED GeneratedCodeInfo_A
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  GeneratedCodeInfo_Annotation(const GeneratedCodeInfo_Annotation& from) : GeneratedCodeInfo_Annotation(nullptr, from) {}
-  GeneratedCodeInfo_Annotation(GeneratedCodeInfo_Annotation&& from) noexcept : GeneratedCodeInfo_Annotation(nullptr, ::std::move(from)) {}
+  GeneratedCodeInfo_Annotation(const GeneratedCodeInfo_Annotation& from) : GeneratedCodeInfo_Annotation(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  GeneratedCodeInfo_Annotation(GeneratedCodeInfo_Annotation&& from) noexcept
+      : GeneratedCodeInfo_Annotation(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   GeneratedCodeInfo_Annotation& operator=(const GeneratedCodeInfo_Annotation& from) {
     CopyFrom(from);
     return *this;
@@ -1901,11 +1904,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED GeneratedCodeInfo_A
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.GeneratedCodeInfo.Annotation"; }
 
-  explicit GeneratedCodeInfo_Annotation(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  GeneratedCodeInfo_Annotation(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const GeneratedCodeInfo_Annotation& from);
+  explicit GeneratedCodeInfo_Annotation(::google::protobuf::internal::ArenaBundle arena_bundle);
+  GeneratedCodeInfo_Annotation(::google::protobuf::internal::ArenaBundle arena_bundle, const GeneratedCodeInfo_Annotation& from);
   GeneratedCodeInfo_Annotation(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, GeneratedCodeInfo_Annotation&& from) noexcept
-      : GeneratedCodeInfo_Annotation(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, GeneratedCodeInfo_Annotation&& from) noexcept
+      : GeneratedCodeInfo_Annotation(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -1969,7 +1972,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldOptions_Featur
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FieldOptions_FeatureSupport() : FieldOptions_FeatureSupport(nullptr) {}
+  FieldOptions_FeatureSupport() : FieldOptions_FeatureSupport(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FieldOptions_FeatureSupport() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -1988,8 +1991,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldOptions_Featur
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FieldOptions_FeatureSupport(const FieldOptions_FeatureSupport& from) : FieldOptions_FeatureSupport(nullptr, from) {}
-  FieldOptions_FeatureSupport(FieldOptions_FeatureSupport&& from) noexcept : FieldOptions_FeatureSupport(nullptr, ::std::move(from)) {}
+  FieldOptions_FeatureSupport(const FieldOptions_FeatureSupport& from) : FieldOptions_FeatureSupport(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FieldOptions_FeatureSupport(FieldOptions_FeatureSupport&& from) noexcept
+      : FieldOptions_FeatureSupport(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FieldOptions_FeatureSupport& operator=(const FieldOptions_FeatureSupport& from) {
     CopyFrom(from);
     return *this;
@@ -2145,11 +2149,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldOptions_Featur
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FieldOptions.FeatureSupport"; }
 
-  explicit FieldOptions_FeatureSupport(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FieldOptions_FeatureSupport(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FieldOptions_FeatureSupport& from);
+  explicit FieldOptions_FeatureSupport(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FieldOptions_FeatureSupport(::google::protobuf::internal::ArenaBundle arena_bundle, const FieldOptions_FeatureSupport& from);
   FieldOptions_FeatureSupport(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FieldOptions_FeatureSupport&& from) noexcept
-      : FieldOptions_FeatureSupport(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FieldOptions_FeatureSupport&& from) noexcept
+      : FieldOptions_FeatureSupport(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -2212,7 +2216,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldOptions_Editio
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FieldOptions_EditionDefault() : FieldOptions_EditionDefault(nullptr) {}
+  FieldOptions_EditionDefault() : FieldOptions_EditionDefault(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FieldOptions_EditionDefault() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -2231,8 +2235,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldOptions_Editio
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FieldOptions_EditionDefault(const FieldOptions_EditionDefault& from) : FieldOptions_EditionDefault(nullptr, from) {}
-  FieldOptions_EditionDefault(FieldOptions_EditionDefault&& from) noexcept : FieldOptions_EditionDefault(nullptr, ::std::move(from)) {}
+  FieldOptions_EditionDefault(const FieldOptions_EditionDefault& from) : FieldOptions_EditionDefault(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FieldOptions_EditionDefault(FieldOptions_EditionDefault&& from) noexcept
+      : FieldOptions_EditionDefault(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FieldOptions_EditionDefault& operator=(const FieldOptions_EditionDefault& from) {
     CopyFrom(from);
     return *this;
@@ -2366,11 +2371,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldOptions_Editio
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FieldOptions.EditionDefault"; }
 
-  explicit FieldOptions_EditionDefault(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FieldOptions_EditionDefault(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FieldOptions_EditionDefault& from);
+  explicit FieldOptions_EditionDefault(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FieldOptions_EditionDefault(::google::protobuf::internal::ArenaBundle arena_bundle, const FieldOptions_EditionDefault& from);
   FieldOptions_EditionDefault(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FieldOptions_EditionDefault&& from) noexcept
-      : FieldOptions_EditionDefault(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FieldOptions_EditionDefault&& from) noexcept
+      : FieldOptions_EditionDefault(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -2420,7 +2425,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSet_Visibili
   using Super_ = ::google::protobuf::internal::ZeroFieldsBase;
 
  public:
-  FeatureSet_VisibilityFeature() : FeatureSet_VisibilityFeature(nullptr) {}
+  FeatureSet_VisibilityFeature() : FeatureSet_VisibilityFeature(::google::protobuf::internal::ArenaBundle::NoArena()) {}
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(FeatureSet_VisibilityFeature* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -2434,8 +2439,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSet_Visibili
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FeatureSet_VisibilityFeature(const FeatureSet_VisibilityFeature& from) : FeatureSet_VisibilityFeature(nullptr, from) {}
-  FeatureSet_VisibilityFeature(FeatureSet_VisibilityFeature&& from) noexcept : FeatureSet_VisibilityFeature(nullptr, ::std::move(from)) {}
+  FeatureSet_VisibilityFeature(const FeatureSet_VisibilityFeature& from) : FeatureSet_VisibilityFeature(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FeatureSet_VisibilityFeature(FeatureSet_VisibilityFeature&& from) noexcept
+      : FeatureSet_VisibilityFeature(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FeatureSet_VisibilityFeature& operator=(const FeatureSet_VisibilityFeature& from) {
     CopyFrom(from);
     return *this;
@@ -2549,11 +2555,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSet_Visibili
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FeatureSet.VisibilityFeature"; }
 
-  explicit FeatureSet_VisibilityFeature(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FeatureSet_VisibilityFeature(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FeatureSet_VisibilityFeature& from);
+  explicit FeatureSet_VisibilityFeature(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FeatureSet_VisibilityFeature(::google::protobuf::internal::ArenaBundle arena_bundle, const FeatureSet_VisibilityFeature& from);
   FeatureSet_VisibilityFeature(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FeatureSet_VisibilityFeature&& from) noexcept
-      : FeatureSet_VisibilityFeature(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FeatureSet_VisibilityFeature&& from) noexcept
+      : FeatureSet_VisibilityFeature(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -2569,7 +2575,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSet_ProtoLim
   using Super_ = ::google::protobuf::internal::ZeroFieldsBase;
 
  public:
-  FeatureSet_ProtoLimitsFeature() : FeatureSet_ProtoLimitsFeature(nullptr) {}
+  FeatureSet_ProtoLimitsFeature() : FeatureSet_ProtoLimitsFeature(::google::protobuf::internal::ArenaBundle::NoArena()) {}
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(FeatureSet_ProtoLimitsFeature* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -2583,8 +2589,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSet_ProtoLim
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FeatureSet_ProtoLimitsFeature(const FeatureSet_ProtoLimitsFeature& from) : FeatureSet_ProtoLimitsFeature(nullptr, from) {}
-  FeatureSet_ProtoLimitsFeature(FeatureSet_ProtoLimitsFeature&& from) noexcept : FeatureSet_ProtoLimitsFeature(nullptr, ::std::move(from)) {}
+  FeatureSet_ProtoLimitsFeature(const FeatureSet_ProtoLimitsFeature& from) : FeatureSet_ProtoLimitsFeature(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FeatureSet_ProtoLimitsFeature(FeatureSet_ProtoLimitsFeature&& from) noexcept
+      : FeatureSet_ProtoLimitsFeature(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FeatureSet_ProtoLimitsFeature& operator=(const FeatureSet_ProtoLimitsFeature& from) {
     CopyFrom(from);
     return *this;
@@ -2696,11 +2703,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSet_ProtoLim
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FeatureSet.ProtoLimitsFeature"; }
 
-  explicit FeatureSet_ProtoLimitsFeature(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FeatureSet_ProtoLimitsFeature(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FeatureSet_ProtoLimitsFeature& from);
+  explicit FeatureSet_ProtoLimitsFeature(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FeatureSet_ProtoLimitsFeature(::google::protobuf::internal::ArenaBundle arena_bundle, const FeatureSet_ProtoLimitsFeature& from);
   FeatureSet_ProtoLimitsFeature(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FeatureSet_ProtoLimitsFeature&& from) noexcept
-      : FeatureSet_ProtoLimitsFeature(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FeatureSet_ProtoLimitsFeature&& from) noexcept
+      : FeatureSet_ProtoLimitsFeature(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -2716,7 +2723,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSet final : 
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FeatureSet() : FeatureSet(nullptr) {}
+  FeatureSet() : FeatureSet(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FeatureSet() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -2735,8 +2742,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSet final : 
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FeatureSet(const FeatureSet& from) : FeatureSet(nullptr, from) {}
-  FeatureSet(FeatureSet&& from) noexcept : FeatureSet(nullptr, ::std::move(from)) {}
+  FeatureSet(const FeatureSet& from) : FeatureSet(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FeatureSet(FeatureSet&& from) noexcept
+      : FeatureSet(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FeatureSet& operator=(const FeatureSet& from) {
     CopyFrom(from);
     return *this;
@@ -3242,11 +3250,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSet final : 
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FeatureSet"; }
 
-  explicit FeatureSet(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FeatureSet(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FeatureSet& from);
+  explicit FeatureSet(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FeatureSet(::google::protobuf::internal::ArenaBundle arena_bundle, const FeatureSet& from);
   FeatureSet(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FeatureSet&& from) noexcept
-      : FeatureSet(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FeatureSet&& from) noexcept
+      : FeatureSet(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -3325,7 +3333,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ExtensionRangeOptio
   using Super_ = ::google::protobuf::Message;
 
  public:
-  ExtensionRangeOptions_Declaration() : ExtensionRangeOptions_Declaration(nullptr) {}
+  ExtensionRangeOptions_Declaration() : ExtensionRangeOptions_Declaration(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~ExtensionRangeOptions_Declaration() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -3344,8 +3352,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ExtensionRangeOptio
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  ExtensionRangeOptions_Declaration(const ExtensionRangeOptions_Declaration& from) : ExtensionRangeOptions_Declaration(nullptr, from) {}
-  ExtensionRangeOptions_Declaration(ExtensionRangeOptions_Declaration&& from) noexcept : ExtensionRangeOptions_Declaration(nullptr, ::std::move(from)) {}
+  ExtensionRangeOptions_Declaration(const ExtensionRangeOptions_Declaration& from) : ExtensionRangeOptions_Declaration(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  ExtensionRangeOptions_Declaration(ExtensionRangeOptions_Declaration&& from) noexcept
+      : ExtensionRangeOptions_Declaration(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   ExtensionRangeOptions_Declaration& operator=(const ExtensionRangeOptions_Declaration& from) {
     CopyFrom(from);
     return *this;
@@ -3501,11 +3510,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ExtensionRangeOptio
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.ExtensionRangeOptions.Declaration"; }
 
-  explicit ExtensionRangeOptions_Declaration(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  ExtensionRangeOptions_Declaration(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const ExtensionRangeOptions_Declaration& from);
+  explicit ExtensionRangeOptions_Declaration(::google::protobuf::internal::ArenaBundle arena_bundle);
+  ExtensionRangeOptions_Declaration(::google::protobuf::internal::ArenaBundle arena_bundle, const ExtensionRangeOptions_Declaration& from);
   ExtensionRangeOptions_Declaration(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, ExtensionRangeOptions_Declaration&& from) noexcept
-      : ExtensionRangeOptions_Declaration(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, ExtensionRangeOptions_Declaration&& from) noexcept
+      : ExtensionRangeOptions_Declaration(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -3568,7 +3577,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumDescriptorProto
   using Super_ = ::google::protobuf::Message;
 
  public:
-  EnumDescriptorProto_EnumReservedRange() : EnumDescriptorProto_EnumReservedRange(nullptr) {}
+  EnumDescriptorProto_EnumReservedRange() : EnumDescriptorProto_EnumReservedRange(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~EnumDescriptorProto_EnumReservedRange() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -3587,8 +3596,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumDescriptorProto
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  EnumDescriptorProto_EnumReservedRange(const EnumDescriptorProto_EnumReservedRange& from) : EnumDescriptorProto_EnumReservedRange(nullptr, from) {}
-  EnumDescriptorProto_EnumReservedRange(EnumDescriptorProto_EnumReservedRange&& from) noexcept : EnumDescriptorProto_EnumReservedRange(nullptr, ::std::move(from)) {}
+  EnumDescriptorProto_EnumReservedRange(const EnumDescriptorProto_EnumReservedRange& from) : EnumDescriptorProto_EnumReservedRange(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  EnumDescriptorProto_EnumReservedRange(EnumDescriptorProto_EnumReservedRange&& from) noexcept
+      : EnumDescriptorProto_EnumReservedRange(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   EnumDescriptorProto_EnumReservedRange& operator=(const EnumDescriptorProto_EnumReservedRange& from) {
     CopyFrom(from);
     return *this;
@@ -3718,11 +3728,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumDescriptorProto
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.EnumDescriptorProto.EnumReservedRange"; }
 
-  explicit EnumDescriptorProto_EnumReservedRange(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  EnumDescriptorProto_EnumReservedRange(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const EnumDescriptorProto_EnumReservedRange& from);
+  explicit EnumDescriptorProto_EnumReservedRange(::google::protobuf::internal::ArenaBundle arena_bundle);
+  EnumDescriptorProto_EnumReservedRange(::google::protobuf::internal::ArenaBundle arena_bundle, const EnumDescriptorProto_EnumReservedRange& from);
   EnumDescriptorProto_EnumReservedRange(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, EnumDescriptorProto_EnumReservedRange&& from) noexcept
-      : EnumDescriptorProto_EnumReservedRange(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, EnumDescriptorProto_EnumReservedRange&& from) noexcept
+      : EnumDescriptorProto_EnumReservedRange(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -3771,7 +3781,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorProto_Res
   using Super_ = ::google::protobuf::Message;
 
  public:
-  DescriptorProto_ReservedRange() : DescriptorProto_ReservedRange(nullptr) {}
+  DescriptorProto_ReservedRange() : DescriptorProto_ReservedRange(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~DescriptorProto_ReservedRange() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -3790,8 +3800,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorProto_Res
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  DescriptorProto_ReservedRange(const DescriptorProto_ReservedRange& from) : DescriptorProto_ReservedRange(nullptr, from) {}
-  DescriptorProto_ReservedRange(DescriptorProto_ReservedRange&& from) noexcept : DescriptorProto_ReservedRange(nullptr, ::std::move(from)) {}
+  DescriptorProto_ReservedRange(const DescriptorProto_ReservedRange& from) : DescriptorProto_ReservedRange(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  DescriptorProto_ReservedRange(DescriptorProto_ReservedRange&& from) noexcept
+      : DescriptorProto_ReservedRange(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   DescriptorProto_ReservedRange& operator=(const DescriptorProto_ReservedRange& from) {
     CopyFrom(from);
     return *this;
@@ -3921,11 +3932,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorProto_Res
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.DescriptorProto.ReservedRange"; }
 
-  explicit DescriptorProto_ReservedRange(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  DescriptorProto_ReservedRange(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const DescriptorProto_ReservedRange& from);
+  explicit DescriptorProto_ReservedRange(::google::protobuf::internal::ArenaBundle arena_bundle);
+  DescriptorProto_ReservedRange(::google::protobuf::internal::ArenaBundle arena_bundle, const DescriptorProto_ReservedRange& from);
   DescriptorProto_ReservedRange(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, DescriptorProto_ReservedRange&& from) noexcept
-      : DescriptorProto_ReservedRange(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, DescriptorProto_ReservedRange&& from) noexcept
+      : DescriptorProto_ReservedRange(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -3974,7 +3985,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED UninterpretedOption
   using Super_ = ::google::protobuf::Message;
 
  public:
-  UninterpretedOption() : UninterpretedOption(nullptr) {}
+  UninterpretedOption() : UninterpretedOption(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~UninterpretedOption() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -3993,8 +4004,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED UninterpretedOption
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  UninterpretedOption(const UninterpretedOption& from) : UninterpretedOption(nullptr, from) {}
-  UninterpretedOption(UninterpretedOption&& from) noexcept : UninterpretedOption(nullptr, ::std::move(from)) {}
+  UninterpretedOption(const UninterpretedOption& from) : UninterpretedOption(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  UninterpretedOption(UninterpretedOption&& from) noexcept
+      : UninterpretedOption(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   UninterpretedOption& operator=(const UninterpretedOption& from) {
     CopyFrom(from);
     return *this;
@@ -4172,11 +4184,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED UninterpretedOption
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.UninterpretedOption"; }
 
-  explicit UninterpretedOption(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  UninterpretedOption(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const UninterpretedOption& from);
+  explicit UninterpretedOption(::google::protobuf::internal::ArenaBundle arena_bundle);
+  UninterpretedOption(::google::protobuf::internal::ArenaBundle arena_bundle, const UninterpretedOption& from);
   UninterpretedOption(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, UninterpretedOption&& from) noexcept
-      : UninterpretedOption(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, UninterpretedOption&& from) noexcept
+      : UninterpretedOption(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -4250,7 +4262,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED SourceCodeInfo fina
   using Super_ = ::google::protobuf::Message;
 
  public:
-  SourceCodeInfo() : SourceCodeInfo(nullptr) {}
+  SourceCodeInfo() : SourceCodeInfo(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~SourceCodeInfo() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -4269,8 +4281,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED SourceCodeInfo fina
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  SourceCodeInfo(const SourceCodeInfo& from) : SourceCodeInfo(nullptr, from) {}
-  SourceCodeInfo(SourceCodeInfo&& from) noexcept : SourceCodeInfo(nullptr, ::std::move(from)) {}
+  SourceCodeInfo(const SourceCodeInfo& from) : SourceCodeInfo(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  SourceCodeInfo(SourceCodeInfo&& from) noexcept
+      : SourceCodeInfo(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   SourceCodeInfo& operator=(const SourceCodeInfo& from) {
     CopyFrom(from);
     return *this;
@@ -4583,11 +4596,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED SourceCodeInfo fina
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.SourceCodeInfo"; }
 
-  explicit SourceCodeInfo(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  SourceCodeInfo(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const SourceCodeInfo& from);
+  explicit SourceCodeInfo(::google::protobuf::internal::ArenaBundle arena_bundle);
+  SourceCodeInfo(::google::protobuf::internal::ArenaBundle arena_bundle, const SourceCodeInfo& from);
   SourceCodeInfo(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, SourceCodeInfo&& from) noexcept
-      : SourceCodeInfo(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, SourceCodeInfo&& from) noexcept
+      : SourceCodeInfo(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -4635,7 +4648,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED GeneratedCodeInfo f
   using Super_ = ::google::protobuf::Message;
 
  public:
-  GeneratedCodeInfo() : GeneratedCodeInfo(nullptr) {}
+  GeneratedCodeInfo() : GeneratedCodeInfo(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~GeneratedCodeInfo() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -4654,8 +4667,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED GeneratedCodeInfo f
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  GeneratedCodeInfo(const GeneratedCodeInfo& from) : GeneratedCodeInfo(nullptr, from) {}
-  GeneratedCodeInfo(GeneratedCodeInfo&& from) noexcept : GeneratedCodeInfo(nullptr, ::std::move(from)) {}
+  GeneratedCodeInfo(const GeneratedCodeInfo& from) : GeneratedCodeInfo(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  GeneratedCodeInfo(GeneratedCodeInfo&& from) noexcept
+      : GeneratedCodeInfo(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   GeneratedCodeInfo& operator=(const GeneratedCodeInfo& from) {
     CopyFrom(from);
     return *this;
@@ -4785,11 +4799,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED GeneratedCodeInfo f
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.GeneratedCodeInfo"; }
 
-  explicit GeneratedCodeInfo(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  GeneratedCodeInfo(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const GeneratedCodeInfo& from);
+  explicit GeneratedCodeInfo(::google::protobuf::internal::ArenaBundle arena_bundle);
+  GeneratedCodeInfo(::google::protobuf::internal::ArenaBundle arena_bundle, const GeneratedCodeInfo& from);
   GeneratedCodeInfo(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, GeneratedCodeInfo&& from) noexcept
-      : GeneratedCodeInfo(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, GeneratedCodeInfo&& from) noexcept
+      : GeneratedCodeInfo(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -4835,7 +4849,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSetDefaults_
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FeatureSetDefaults_FeatureSetEditionDefault() : FeatureSetDefaults_FeatureSetEditionDefault(nullptr) {}
+  FeatureSetDefaults_FeatureSetEditionDefault() : FeatureSetDefaults_FeatureSetEditionDefault(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FeatureSetDefaults_FeatureSetEditionDefault() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -4854,8 +4868,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSetDefaults_
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FeatureSetDefaults_FeatureSetEditionDefault(const FeatureSetDefaults_FeatureSetEditionDefault& from) : FeatureSetDefaults_FeatureSetEditionDefault(nullptr, from) {}
-  FeatureSetDefaults_FeatureSetEditionDefault(FeatureSetDefaults_FeatureSetEditionDefault&& from) noexcept : FeatureSetDefaults_FeatureSetEditionDefault(nullptr, ::std::move(from)) {}
+  FeatureSetDefaults_FeatureSetEditionDefault(const FeatureSetDefaults_FeatureSetEditionDefault& from) : FeatureSetDefaults_FeatureSetEditionDefault(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FeatureSetDefaults_FeatureSetEditionDefault(FeatureSetDefaults_FeatureSetEditionDefault&& from) noexcept
+      : FeatureSetDefaults_FeatureSetEditionDefault(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FeatureSetDefaults_FeatureSetEditionDefault& operator=(const FeatureSetDefaults_FeatureSetEditionDefault& from) {
     CopyFrom(from);
     return *this;
@@ -4999,11 +5014,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSetDefaults_
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FeatureSetDefaults.FeatureSetEditionDefault"; }
 
-  explicit FeatureSetDefaults_FeatureSetEditionDefault(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FeatureSetDefaults_FeatureSetEditionDefault(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FeatureSetDefaults_FeatureSetEditionDefault& from);
+  explicit FeatureSetDefaults_FeatureSetEditionDefault(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FeatureSetDefaults_FeatureSetEditionDefault(::google::protobuf::internal::ArenaBundle arena_bundle, const FeatureSetDefaults_FeatureSetEditionDefault& from);
   FeatureSetDefaults_FeatureSetEditionDefault(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FeatureSetDefaults_FeatureSetEditionDefault&& from) noexcept
-      : FeatureSetDefaults_FeatureSetEditionDefault(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FeatureSetDefaults_FeatureSetEditionDefault&& from) noexcept
+      : FeatureSetDefaults_FeatureSetEditionDefault(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -5057,7 +5072,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ServiceOptions fina
   using Super_ = ::google::protobuf::Message;
 
  public:
-  ServiceOptions() : ServiceOptions(nullptr) {}
+  ServiceOptions() : ServiceOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~ServiceOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -5076,8 +5091,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ServiceOptions fina
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  ServiceOptions(const ServiceOptions& from) : ServiceOptions(nullptr, from) {}
-  ServiceOptions(ServiceOptions&& from) noexcept : ServiceOptions(nullptr, ::std::move(from)) {}
+  ServiceOptions(const ServiceOptions& from) : ServiceOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  ServiceOptions(ServiceOptions&& from) noexcept
+      : ServiceOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   ServiceOptions& operator=(const ServiceOptions& from) {
     CopyFrom(from);
     return *this;
@@ -5405,11 +5421,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ServiceOptions fina
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.ServiceOptions"; }
 
-  explicit ServiceOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  ServiceOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const ServiceOptions& from);
+  explicit ServiceOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
+  ServiceOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const ServiceOptions& from);
   ServiceOptions(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, ServiceOptions&& from) noexcept
-      : ServiceOptions(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, ServiceOptions&& from) noexcept
+      : ServiceOptions(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -5465,7 +5481,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED OneofOptions final 
   using Super_ = ::google::protobuf::Message;
 
  public:
-  OneofOptions() : OneofOptions(nullptr) {}
+  OneofOptions() : OneofOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~OneofOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -5484,8 +5500,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED OneofOptions final 
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  OneofOptions(const OneofOptions& from) : OneofOptions(nullptr, from) {}
-  OneofOptions(OneofOptions&& from) noexcept : OneofOptions(nullptr, ::std::move(from)) {}
+  OneofOptions(const OneofOptions& from) : OneofOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  OneofOptions(OneofOptions&& from) noexcept
+      : OneofOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   OneofOptions& operator=(const OneofOptions& from) {
     CopyFrom(from);
     return *this;
@@ -5807,11 +5824,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED OneofOptions final 
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.OneofOptions"; }
 
-  explicit OneofOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  OneofOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const OneofOptions& from);
+  explicit OneofOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
+  OneofOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const OneofOptions& from);
   OneofOptions(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, OneofOptions&& from) noexcept
-      : OneofOptions(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, OneofOptions&& from) noexcept
+      : OneofOptions(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -5863,7 +5880,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MethodOptions final
   using Super_ = ::google::protobuf::Message;
 
  public:
-  MethodOptions() : MethodOptions(nullptr) {}
+  MethodOptions() : MethodOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~MethodOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -5882,8 +5899,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MethodOptions final
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  MethodOptions(const MethodOptions& from) : MethodOptions(nullptr, from) {}
-  MethodOptions(MethodOptions&& from) noexcept : MethodOptions(nullptr, ::std::move(from)) {}
+  MethodOptions(const MethodOptions& from) : MethodOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  MethodOptions(MethodOptions&& from) noexcept
+      : MethodOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   MethodOptions& operator=(const MethodOptions& from) {
     CopyFrom(from);
     return *this;
@@ -6238,11 +6256,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MethodOptions final
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.MethodOptions"; }
 
-  explicit MethodOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  MethodOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const MethodOptions& from);
+  explicit MethodOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
+  MethodOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const MethodOptions& from);
   MethodOptions(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, MethodOptions&& from) noexcept
-      : MethodOptions(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, MethodOptions&& from) noexcept
+      : MethodOptions(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -6302,7 +6320,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MessageOptions fina
   using Super_ = ::google::protobuf::Message;
 
  public:
-  MessageOptions() : MessageOptions(nullptr) {}
+  MessageOptions() : MessageOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~MessageOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -6321,8 +6339,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MessageOptions fina
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  MessageOptions(const MessageOptions& from) : MessageOptions(nullptr, from) {}
-  MessageOptions(MessageOptions&& from) noexcept : MessageOptions(nullptr, ::std::move(from)) {}
+  MessageOptions(const MessageOptions& from) : MessageOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  MessageOptions(MessageOptions&& from) noexcept
+      : MessageOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   MessageOptions& operator=(const MessageOptions& from) {
     CopyFrom(from);
     return *this;
@@ -6674,11 +6693,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MessageOptions fina
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.MessageOptions"; }
 
-  explicit MessageOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  MessageOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const MessageOptions& from);
+  explicit MessageOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
+  MessageOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const MessageOptions& from);
   MessageOptions(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, MessageOptions&& from) noexcept
-      : MessageOptions(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, MessageOptions&& from) noexcept
+      : MessageOptions(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -6750,7 +6769,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FileOptions final :
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FileOptions() : FileOptions(nullptr) {}
+  FileOptions() : FileOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FileOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -6769,8 +6788,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FileOptions final :
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FileOptions(const FileOptions& from) : FileOptions(nullptr, from) {}
-  FileOptions(FileOptions&& from) noexcept : FileOptions(nullptr, ::std::move(from)) {}
+  FileOptions(const FileOptions& from) : FileOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FileOptions(FileOptions&& from) noexcept
+      : FileOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FileOptions& operator=(const FileOptions& from) {
     CopyFrom(from);
     return *this;
@@ -7267,11 +7287,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FileOptions final :
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FileOptions"; }
 
-  explicit FileOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FileOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FileOptions& from);
+  explicit FileOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FileOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const FileOptions& from);
   FileOptions(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FileOptions&& from) noexcept
-      : FileOptions(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FileOptions&& from) noexcept
+      : FileOptions(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -7409,7 +7429,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldOptions final 
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FieldOptions() : FieldOptions(nullptr) {}
+  FieldOptions() : FieldOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FieldOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -7428,8 +7448,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldOptions final 
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FieldOptions(const FieldOptions& from) : FieldOptions(nullptr, from) {}
-  FieldOptions(FieldOptions&& from) noexcept : FieldOptions(nullptr, ::std::move(from)) {}
+  FieldOptions(const FieldOptions& from) : FieldOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FieldOptions(FieldOptions&& from) noexcept
+      : FieldOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FieldOptions& operator=(const FieldOptions& from) {
     CopyFrom(from);
     return *this;
@@ -7929,11 +7950,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldOptions final 
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FieldOptions"; }
 
-  explicit FieldOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FieldOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FieldOptions& from);
+  explicit FieldOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FieldOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const FieldOptions& from);
   FieldOptions(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FieldOptions&& from) noexcept
-      : FieldOptions(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FieldOptions&& from) noexcept
+      : FieldOptions(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -8035,7 +8056,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSetDefaults 
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FeatureSetDefaults() : FeatureSetDefaults(nullptr) {}
+  FeatureSetDefaults() : FeatureSetDefaults(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FeatureSetDefaults() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -8054,8 +8075,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSetDefaults 
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FeatureSetDefaults(const FeatureSetDefaults& from) : FeatureSetDefaults(nullptr, from) {}
-  FeatureSetDefaults(FeatureSetDefaults&& from) noexcept : FeatureSetDefaults(nullptr, ::std::move(from)) {}
+  FeatureSetDefaults(const FeatureSetDefaults& from) : FeatureSetDefaults(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FeatureSetDefaults(FeatureSetDefaults&& from) noexcept
+      : FeatureSetDefaults(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FeatureSetDefaults& operator=(const FeatureSetDefaults& from) {
     CopyFrom(from);
     return *this;
@@ -8197,11 +8219,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FeatureSetDefaults 
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FeatureSetDefaults"; }
 
-  explicit FeatureSetDefaults(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FeatureSetDefaults(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FeatureSetDefaults& from);
+  explicit FeatureSetDefaults(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FeatureSetDefaults(::google::protobuf::internal::ArenaBundle arena_bundle, const FeatureSetDefaults& from);
   FeatureSetDefaults(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FeatureSetDefaults&& from) noexcept
-      : FeatureSetDefaults(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FeatureSetDefaults&& from) noexcept
+      : FeatureSetDefaults(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -8256,7 +8278,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ExtensionRangeOptio
   using Super_ = ::google::protobuf::Message;
 
  public:
-  ExtensionRangeOptions() : ExtensionRangeOptions(nullptr) {}
+  ExtensionRangeOptions() : ExtensionRangeOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~ExtensionRangeOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -8275,8 +8297,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ExtensionRangeOptio
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  ExtensionRangeOptions(const ExtensionRangeOptions& from) : ExtensionRangeOptions(nullptr, from) {}
-  ExtensionRangeOptions(ExtensionRangeOptions&& from) noexcept : ExtensionRangeOptions(nullptr, ::std::move(from)) {}
+  ExtensionRangeOptions(const ExtensionRangeOptions& from) : ExtensionRangeOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  ExtensionRangeOptions(ExtensionRangeOptions&& from) noexcept
+      : ExtensionRangeOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   ExtensionRangeOptions& operator=(const ExtensionRangeOptions& from) {
     CopyFrom(from);
     return *this;
@@ -8636,11 +8659,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ExtensionRangeOptio
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.ExtensionRangeOptions"; }
 
-  explicit ExtensionRangeOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  ExtensionRangeOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const ExtensionRangeOptions& from);
+  explicit ExtensionRangeOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
+  ExtensionRangeOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const ExtensionRangeOptions& from);
   ExtensionRangeOptions(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, ExtensionRangeOptions&& from) noexcept
-      : ExtensionRangeOptions(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, ExtensionRangeOptions&& from) noexcept
+      : ExtensionRangeOptions(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -8701,7 +8724,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumValueOptions fi
   using Super_ = ::google::protobuf::Message;
 
  public:
-  EnumValueOptions() : EnumValueOptions(nullptr) {}
+  EnumValueOptions() : EnumValueOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~EnumValueOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -8720,8 +8743,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumValueOptions fi
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  EnumValueOptions(const EnumValueOptions& from) : EnumValueOptions(nullptr, from) {}
-  EnumValueOptions(EnumValueOptions&& from) noexcept : EnumValueOptions(nullptr, ::std::move(from)) {}
+  EnumValueOptions(const EnumValueOptions& from) : EnumValueOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  EnumValueOptions(EnumValueOptions&& from) noexcept
+      : EnumValueOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   EnumValueOptions& operator=(const EnumValueOptions& from) {
     CopyFrom(from);
     return *this;
@@ -9065,11 +9089,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumValueOptions fi
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.EnumValueOptions"; }
 
-  explicit EnumValueOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  EnumValueOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const EnumValueOptions& from);
+  explicit EnumValueOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
+  EnumValueOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const EnumValueOptions& from);
   EnumValueOptions(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, EnumValueOptions&& from) noexcept
-      : EnumValueOptions(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, EnumValueOptions&& from) noexcept
+      : EnumValueOptions(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -9133,7 +9157,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumOptions final :
   using Super_ = ::google::protobuf::Message;
 
  public:
-  EnumOptions() : EnumOptions(nullptr) {}
+  EnumOptions() : EnumOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~EnumOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -9152,8 +9176,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumOptions final :
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  EnumOptions(const EnumOptions& from) : EnumOptions(nullptr, from) {}
-  EnumOptions(EnumOptions&& from) noexcept : EnumOptions(nullptr, ::std::move(from)) {}
+  EnumOptions(const EnumOptions& from) : EnumOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  EnumOptions(EnumOptions&& from) noexcept
+      : EnumOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   EnumOptions& operator=(const EnumOptions& from) {
     CopyFrom(from);
     return *this;
@@ -9493,11 +9518,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumOptions final :
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.EnumOptions"; }
 
-  explicit EnumOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  EnumOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const EnumOptions& from);
+  explicit EnumOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
+  EnumOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const EnumOptions& from);
   EnumOptions(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, EnumOptions&& from) noexcept
-      : EnumOptions(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, EnumOptions&& from) noexcept
+      : EnumOptions(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -9561,7 +9586,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED OneofDescriptorProt
   using Super_ = ::google::protobuf::Message;
 
  public:
-  OneofDescriptorProto() : OneofDescriptorProto(nullptr) {}
+  OneofDescriptorProto() : OneofDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~OneofDescriptorProto() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -9580,8 +9605,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED OneofDescriptorProt
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  OneofDescriptorProto(const OneofDescriptorProto& from) : OneofDescriptorProto(nullptr, from) {}
-  OneofDescriptorProto(OneofDescriptorProto&& from) noexcept : OneofDescriptorProto(nullptr, ::std::move(from)) {}
+  OneofDescriptorProto(const OneofDescriptorProto& from) : OneofDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  OneofDescriptorProto(OneofDescriptorProto&& from) noexcept
+      : OneofDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   OneofDescriptorProto& operator=(const OneofDescriptorProto& from) {
     CopyFrom(from);
     return *this;
@@ -9719,11 +9745,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED OneofDescriptorProt
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.OneofDescriptorProto"; }
 
-  explicit OneofDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  OneofDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const OneofDescriptorProto& from);
+  explicit OneofDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle);
+  OneofDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle, const OneofDescriptorProto& from);
   OneofDescriptorProto(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, OneofDescriptorProto&& from) noexcept
-      : OneofDescriptorProto(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, OneofDescriptorProto&& from) noexcept
+      : OneofDescriptorProto(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -9774,7 +9800,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MethodDescriptorPro
   using Super_ = ::google::protobuf::Message;
 
  public:
-  MethodDescriptorProto() : MethodDescriptorProto(nullptr) {}
+  MethodDescriptorProto() : MethodDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~MethodDescriptorProto() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -9793,8 +9819,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MethodDescriptorPro
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  MethodDescriptorProto(const MethodDescriptorProto& from) : MethodDescriptorProto(nullptr, from) {}
-  MethodDescriptorProto(MethodDescriptorProto&& from) noexcept : MethodDescriptorProto(nullptr, ::std::move(from)) {}
+  MethodDescriptorProto(const MethodDescriptorProto& from) : MethodDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  MethodDescriptorProto(MethodDescriptorProto&& from) noexcept
+      : MethodDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   MethodDescriptorProto& operator=(const MethodDescriptorProto& from) {
     CopyFrom(from);
     return *this;
@@ -9964,11 +9991,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MethodDescriptorPro
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.MethodDescriptorProto"; }
 
-  explicit MethodDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  MethodDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const MethodDescriptorProto& from);
+  explicit MethodDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle);
+  MethodDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle, const MethodDescriptorProto& from);
   MethodDescriptorProto(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, MethodDescriptorProto&& from) noexcept
-      : MethodDescriptorProto(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, MethodDescriptorProto&& from) noexcept
+      : MethodDescriptorProto(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -10037,7 +10064,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldDescriptorProt
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FieldDescriptorProto() : FieldDescriptorProto(nullptr) {}
+  FieldDescriptorProto() : FieldDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FieldDescriptorProto() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -10056,8 +10083,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldDescriptorProt
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FieldDescriptorProto(const FieldDescriptorProto& from) : FieldDescriptorProto(nullptr, from) {}
-  FieldDescriptorProto(FieldDescriptorProto&& from) noexcept : FieldDescriptorProto(nullptr, ::std::move(from)) {}
+  FieldDescriptorProto(const FieldDescriptorProto& from) : FieldDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FieldDescriptorProto(FieldDescriptorProto&& from) noexcept
+      : FieldDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FieldDescriptorProto& operator=(const FieldDescriptorProto& from) {
     CopyFrom(from);
     return *this;
@@ -10322,11 +10350,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldDescriptorProt
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FieldDescriptorProto"; }
 
-  explicit FieldDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FieldDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FieldDescriptorProto& from);
+  explicit FieldDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FieldDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle, const FieldDescriptorProto& from);
   FieldDescriptorProto(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FieldDescriptorProto&& from) noexcept
-      : FieldDescriptorProto(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FieldDescriptorProto&& from) noexcept
+      : FieldDescriptorProto(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -10417,7 +10445,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumValueDescriptor
   using Super_ = ::google::protobuf::Message;
 
  public:
-  EnumValueDescriptorProto() : EnumValueDescriptorProto(nullptr) {}
+  EnumValueDescriptorProto() : EnumValueDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~EnumValueDescriptorProto() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -10436,8 +10464,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumValueDescriptor
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  EnumValueDescriptorProto(const EnumValueDescriptorProto& from) : EnumValueDescriptorProto(nullptr, from) {}
-  EnumValueDescriptorProto(EnumValueDescriptorProto&& from) noexcept : EnumValueDescriptorProto(nullptr, ::std::move(from)) {}
+  EnumValueDescriptorProto(const EnumValueDescriptorProto& from) : EnumValueDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  EnumValueDescriptorProto(EnumValueDescriptorProto&& from) noexcept
+      : EnumValueDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   EnumValueDescriptorProto& operator=(const EnumValueDescriptorProto& from) {
     CopyFrom(from);
     return *this;
@@ -10581,11 +10610,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumValueDescriptor
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.EnumValueDescriptorProto"; }
 
-  explicit EnumValueDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  EnumValueDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const EnumValueDescriptorProto& from);
+  explicit EnumValueDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle);
+  EnumValueDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle, const EnumValueDescriptorProto& from);
   EnumValueDescriptorProto(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, EnumValueDescriptorProto&& from) noexcept
-      : EnumValueDescriptorProto(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, EnumValueDescriptorProto&& from) noexcept
+      : EnumValueDescriptorProto(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -10640,7 +10669,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorProto_Ext
   using Super_ = ::google::protobuf::Message;
 
  public:
-  DescriptorProto_ExtensionRange() : DescriptorProto_ExtensionRange(nullptr) {}
+  DescriptorProto_ExtensionRange() : DescriptorProto_ExtensionRange(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~DescriptorProto_ExtensionRange() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -10659,8 +10688,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorProto_Ext
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  DescriptorProto_ExtensionRange(const DescriptorProto_ExtensionRange& from) : DescriptorProto_ExtensionRange(nullptr, from) {}
-  DescriptorProto_ExtensionRange(DescriptorProto_ExtensionRange&& from) noexcept : DescriptorProto_ExtensionRange(nullptr, ::std::move(from)) {}
+  DescriptorProto_ExtensionRange(const DescriptorProto_ExtensionRange& from) : DescriptorProto_ExtensionRange(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  DescriptorProto_ExtensionRange(DescriptorProto_ExtensionRange&& from) noexcept
+      : DescriptorProto_ExtensionRange(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   DescriptorProto_ExtensionRange& operator=(const DescriptorProto_ExtensionRange& from) {
     CopyFrom(from);
     return *this;
@@ -10800,11 +10830,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorProto_Ext
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.DescriptorProto.ExtensionRange"; }
 
-  explicit DescriptorProto_ExtensionRange(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  DescriptorProto_ExtensionRange(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const DescriptorProto_ExtensionRange& from);
+  explicit DescriptorProto_ExtensionRange(::google::protobuf::internal::ArenaBundle arena_bundle);
+  DescriptorProto_ExtensionRange(::google::protobuf::internal::ArenaBundle arena_bundle, const DescriptorProto_ExtensionRange& from);
   DescriptorProto_ExtensionRange(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, DescriptorProto_ExtensionRange&& from) noexcept
-      : DescriptorProto_ExtensionRange(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, DescriptorProto_ExtensionRange&& from) noexcept
+      : DescriptorProto_ExtensionRange(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -10858,7 +10888,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ServiceDescriptorPr
   using Super_ = ::google::protobuf::Message;
 
  public:
-  ServiceDescriptorProto() : ServiceDescriptorProto(nullptr) {}
+  ServiceDescriptorProto() : ServiceDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~ServiceDescriptorProto() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -10877,8 +10907,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ServiceDescriptorPr
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  ServiceDescriptorProto(const ServiceDescriptorProto& from) : ServiceDescriptorProto(nullptr, from) {}
-  ServiceDescriptorProto(ServiceDescriptorProto&& from) noexcept : ServiceDescriptorProto(nullptr, ::std::move(from)) {}
+  ServiceDescriptorProto(const ServiceDescriptorProto& from) : ServiceDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  ServiceDescriptorProto(ServiceDescriptorProto&& from) noexcept
+      : ServiceDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   ServiceDescriptorProto& operator=(const ServiceDescriptorProto& from) {
     CopyFrom(from);
     return *this;
@@ -11027,11 +11058,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED ServiceDescriptorPr
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.ServiceDescriptorProto"; }
 
-  explicit ServiceDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  ServiceDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const ServiceDescriptorProto& from);
+  explicit ServiceDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle);
+  ServiceDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle, const ServiceDescriptorProto& from);
   ServiceDescriptorProto(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, ServiceDescriptorProto&& from) noexcept
-      : ServiceDescriptorProto(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, ServiceDescriptorProto&& from) noexcept
+      : ServiceDescriptorProto(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -11087,7 +11118,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumDescriptorProto
   using Super_ = ::google::protobuf::Message;
 
  public:
-  EnumDescriptorProto() : EnumDescriptorProto(nullptr) {}
+  EnumDescriptorProto() : EnumDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~EnumDescriptorProto() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -11106,8 +11137,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumDescriptorProto
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  EnumDescriptorProto(const EnumDescriptorProto& from) : EnumDescriptorProto(nullptr, from) {}
-  EnumDescriptorProto(EnumDescriptorProto&& from) noexcept : EnumDescriptorProto(nullptr, ::std::move(from)) {}
+  EnumDescriptorProto(const EnumDescriptorProto& from) : EnumDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  EnumDescriptorProto(EnumDescriptorProto&& from) noexcept
+      : EnumDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   EnumDescriptorProto& operator=(const EnumDescriptorProto& from) {
     CopyFrom(from);
     return *this;
@@ -11291,11 +11323,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED EnumDescriptorProto
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.EnumDescriptorProto"; }
 
-  explicit EnumDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  EnumDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const EnumDescriptorProto& from);
+  explicit EnumDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle);
+  EnumDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle, const EnumDescriptorProto& from);
   EnumDescriptorProto(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, EnumDescriptorProto&& from) noexcept
-      : EnumDescriptorProto(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, EnumDescriptorProto&& from) noexcept
+      : EnumDescriptorProto(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -11365,7 +11397,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorProto fin
   using Super_ = ::google::protobuf::Message;
 
  public:
-  DescriptorProto() : DescriptorProto(nullptr) {}
+  DescriptorProto() : DescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~DescriptorProto() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -11384,8 +11416,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorProto fin
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  DescriptorProto(const DescriptorProto& from) : DescriptorProto(nullptr, from) {}
-  DescriptorProto(DescriptorProto&& from) noexcept : DescriptorProto(nullptr, ::std::move(from)) {}
+  DescriptorProto(const DescriptorProto& from) : DescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  DescriptorProto(DescriptorProto&& from) noexcept
+      : DescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   DescriptorProto& operator=(const DescriptorProto& from) {
     CopyFrom(from);
     return *this;
@@ -11625,11 +11658,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED DescriptorProto fin
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.DescriptorProto"; }
 
-  explicit DescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  DescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const DescriptorProto& from);
+  explicit DescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle);
+  DescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle, const DescriptorProto& from);
   DescriptorProto(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, DescriptorProto&& from) noexcept
-      : DescriptorProto(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, DescriptorProto&& from) noexcept
+      : DescriptorProto(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -11724,7 +11757,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FileDescriptorProto
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FileDescriptorProto() : FileDescriptorProto(nullptr) {}
+  FileDescriptorProto() : FileDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FileDescriptorProto() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -11743,8 +11776,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FileDescriptorProto
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FileDescriptorProto(const FileDescriptorProto& from) : FileDescriptorProto(nullptr, from) {}
-  FileDescriptorProto(FileDescriptorProto&& from) noexcept : FileDescriptorProto(nullptr, ::std::move(from)) {}
+  FileDescriptorProto(const FileDescriptorProto& from) : FileDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FileDescriptorProto(FileDescriptorProto&& from) noexcept
+      : FileDescriptorProto(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FileDescriptorProto& operator=(const FileDescriptorProto& from) {
     CopyFrom(from);
     return *this;
@@ -12016,11 +12050,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FileDescriptorProto
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FileDescriptorProto"; }
 
-  explicit FileDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FileDescriptorProto(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FileDescriptorProto& from);
+  explicit FileDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FileDescriptorProto(::google::protobuf::internal::ArenaBundle arena_bundle, const FileDescriptorProto& from);
   FileDescriptorProto(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FileDescriptorProto&& from) noexcept
-      : FileDescriptorProto(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FileDescriptorProto&& from) noexcept
+      : FileDescriptorProto(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -12129,7 +12163,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FileDescriptorSet f
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FileDescriptorSet() : FileDescriptorSet(nullptr) {}
+  FileDescriptorSet() : FileDescriptorSet(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FileDescriptorSet() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -12148,8 +12182,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FileDescriptorSet f
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FileDescriptorSet(const FileDescriptorSet& from) : FileDescriptorSet(nullptr, from) {}
-  FileDescriptorSet(FileDescriptorSet&& from) noexcept : FileDescriptorSet(nullptr, ::std::move(from)) {}
+  FileDescriptorSet(const FileDescriptorSet& from) : FileDescriptorSet(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FileDescriptorSet(FileDescriptorSet&& from) noexcept
+      : FileDescriptorSet(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FileDescriptorSet& operator=(const FileDescriptorSet& from) {
     CopyFrom(from);
     return *this;
@@ -12461,11 +12496,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FileDescriptorSet f
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FileDescriptorSet"; }
 
-  explicit FileDescriptorSet(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FileDescriptorSet(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FileDescriptorSet& from);
+  explicit FileDescriptorSet(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FileDescriptorSet(::google::protobuf::internal::ArenaBundle arena_bundle, const FileDescriptorSet& from);
   FileDescriptorSet(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FileDescriptorSet&& from) noexcept
-      : FileDescriptorSet(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FileDescriptorSet&& from) noexcept
+      : FileDescriptorSet(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
