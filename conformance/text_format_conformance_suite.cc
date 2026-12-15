@@ -986,6 +986,39 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
           value: { corecursive: {} }
         }
         )");
+
+  // https://protobuf.dev/reference/protobuf/textformat-spec/#fields
+  // https://protobuf.dev/reference/protobuf/textformat-spec/#oneof
+  // Non-repeated fields and oneofs may be specified at most once.
+  ExpectParseFailure("DuplicateSingularInt32", REQUIRED,
+                     "optional_int32: 1 optional_int32: 2");
+  ExpectParseFailure("DuplicateSingularString", REQUIRED,
+                     "optional_string: 'a' optional_string: 'b'");
+  ExpectParseFailure("DuplicateSingularBool", REQUIRED,
+                     "optional_bool: true optional_bool: false");
+  ExpectParseFailure("DuplicateSingularEnum", REQUIRED,
+                     "optional_nested_enum: BAR optional_nested_enum: BAZ");
+  ExpectParseFailure(
+      "DuplicateSingularMessage", REQUIRED,
+      "optional_nested_message { a: 1 } optional_nested_message { a: 2 }");
+  ExpectParseFailure(
+      "DuplicateSingularEmptyMessage", REQUIRED,
+      "optional_nested_message {} optional_nested_message { a: 1 }");
+  ExpectParseFailure("DuplicateOneofSameField", REQUIRED,
+                     "oneof_uint32: 1 oneof_uint32: 2");
+  ExpectParseFailure("DuplicateOneofDifferentFields", REQUIRED,
+                     "oneof_uint32: 1 oneof_string: 'a'");
+  ExpectParseFailure("DuplicateOneofMessageAndScalar", REQUIRED,
+                     "oneof_nested_message { a: 1 } oneof_uint32: 1");
+  ExpectParseFailure("DuplicateOneofDefaultValue", REQUIRED,
+                     "oneof_uint32: 0 oneof_string: 'a'");
+  ExpectParseFailure("DuplicateMapEntryKey", REQUIRED,
+                     "map_int32_int32 { key: 1 key: 2 value: 3 }");
+  ExpectParseFailure("DuplicateMapEntryValue", REQUIRED,
+                     "map_int32_int32 { key: 1 value: 2 value: 3 }");
+  ExpectParseFailure(
+      "DuplicateMapEntryMessageValue", REQUIRED,
+      "map_string_nested_message { key: 'a' value { a: 1 } value { a: 2 } }");
 }
 
 template <typename MessageType>
