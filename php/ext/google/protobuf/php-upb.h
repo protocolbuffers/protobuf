@@ -934,6 +934,7 @@ Error, UINTPTR_MAX is undefined
 #ifndef UPB_MESSAGE_ACCESSORS_H_
 #define UPB_MESSAGE_ACCESSORS_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifndef UPB_BASE_STRING_VIEW_H_
@@ -6304,6 +6305,18 @@ upb_Message_GetString(const struct upb_Message* msg,
   return upb_Message_GetField(msg, f, def).str_val;
 }
 
+UPB_API_INLINE const char* upb_Message_GetStringData(
+    const struct upb_Message* msg, const upb_MiniTableField* f) {
+  return upb_Message_GetString(msg, f, upb_StringView_FromDataAndSize(NULL, 0))
+      .data;
+}
+
+UPB_API_INLINE size_t upb_Message_GetStringSize(const struct upb_Message* msg,
+                                                const upb_MiniTableField* f) {
+  return upb_Message_GetString(msg, f, upb_StringView_FromDataAndSize(NULL, 0))
+      .size;
+}
+
 UPB_API_INLINE uint32_t upb_Message_GetUInt32(const struct upb_Message* msg,
                                               const upb_MiniTableField* f,
                                               uint32_t default_val) {
@@ -7148,6 +7161,22 @@ UPB_NODISCARD UPB_API_INLINE upb_Message* upb_Message_GetOrCreateMutableMessage(
 UPB_API_INLINE upb_StringView
 upb_Message_GetString(const upb_Message* msg, const upb_MiniTableField* field,
                       upb_StringView default_val);
+
+// Scalar-returning variants of upb_Message_GetString (for both string and bytes
+// fields, including extensions) for FFI bindings where returning upb_StringView
+// by value is unsupported or allocates (e.g. Kotlin/Native, Wasm/JS, Dart FFI;
+// similar to accessors_split64.h).
+// Returns NULL / 0 when the field is unset; callers with non-empty defaults
+// should check presence first (via upb_Message_HasBaseField for
+// explicit-presence base fields, or upb_Message_HasExtension for extensions).
+// An explicitly set empty value has size 0 and may return a NULL or non-NULL
+// data pointer. Callers must ensure msg is not concurrently mutated between
+// upb_Message_GetStringSize and upb_Message_GetStringData.
+UPB_API_INLINE const char* upb_Message_GetStringData(
+    const upb_Message* msg, const upb_MiniTableField* field);
+
+UPB_API_INLINE size_t upb_Message_GetStringSize(
+    const upb_Message* msg, const upb_MiniTableField* field);
 
 UPB_API_INLINE uint32_t upb_Message_GetUInt32(const upb_Message* msg,
                                               const upb_MiniTableField* f,
