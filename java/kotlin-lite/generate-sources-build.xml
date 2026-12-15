@@ -17,6 +17,7 @@
         <arg value="${protobuf.source.dir}/google/protobuf/timestamp.proto"/>
         <arg value="${protobuf.source.dir}/google/protobuf/type.proto"/>
         <arg value="${protobuf.source.dir}/google/protobuf/wrappers.proto"/>
+        <arg value="${protobuf.source.dir}/google/protobuf/compiler/plugin.proto"/>
     </exec>
 </project>
 

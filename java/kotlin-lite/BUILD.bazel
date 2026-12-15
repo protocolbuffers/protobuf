@@ -24,6 +24,7 @@ internal_gen_kt_protos(
     deps = [
         "//:any_proto",
         "//:api_proto",
+        "//:compiler_plugin_proto",
         "//:descriptor_proto",
         "//:duration_proto",
         "//:empty_proto",
@@ -75,9 +76,7 @@ kt_jvm_export(
     maven_coordinates = "com.google.protobuf:protobuf-kotlin-lite:%s" % PROTOBUF_JAVA_VERSION,
     pom_template = "//java/kotlin-lite:pom_template.xml",
     resources = [
-        "//:java_features_proto",
-        "//:well_known_type_protos",
-        "//src/google/protobuf:descriptor_proto_srcs",
+        "//java/core:release_proto_srcs",
     ],
     tags = ["manual"],
     runtime_deps = [
