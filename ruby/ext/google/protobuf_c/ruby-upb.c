@@ -21782,6 +21782,7 @@ const char* UPB_PRIVATE(upb_EpsCopyInputStream_IsDoneFallback)(
     e->input_delta = (uintptr_t)old_end - (uintptr_t)new_start;
     UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
         e, kUpb_EpsCopyInputStream_SlopBytes);
+    UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
     return new_start;
   } else {
     UPB_ASSERT(overrun > e->limit);
