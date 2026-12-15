@@ -5,10 +5,12 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
+#import <math.h>
 #import <objc/runtime.h>
 
 #import "GPBMessage.h"
 #import "GPBTestUtilities.h"
+#import "GPBUtilities.h"
 #import "objectivec/Tests/MapProto2Unittest.pbobjc.h"
 #import "objectivec/Tests/MapUnittest.pbobjc.h"
 #import "objectivec/Tests/Unittest.pbobjc.h"
@@ -80,6 +82,162 @@
 
   data = [msg data];
   XCTAssertEqual([data length], 0U);
+
+  [msg release];
+}
+
+- (void)testProto3SerializationNegativeZero {
+  Message3 *msg = [[Message3 alloc] init];
+
+  // Implicit-presence (proto3) float/double fields must preserve -0.0.
+  msg.optionalFloat = -0.0f;
+  msg.optionalDouble = -0.0;
+  XCTAssertEqual(msg.optionalFloat, 0.0f);
+  XCTAssertNotEqual(signbit(msg.optionalFloat), 0);
+  XCTAssertEqual(msg.optionalDouble, 0.0);
+  XCTAssertNotEqual(signbit(msg.optionalDouble), 0);
+
+  NSData *data = [msg data];
+  // Field 11 (float, tag 0x5d) = -0.0f (0x80000000 LE),
+  // Field 12 (double, tag 0x61) = -0.0 (0x8000000000000000 LE).
+  const uint8_t expectedBytes[] = {
+      0x5d, 0x00, 0x00, 0x00, 0x80, 0x61, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
+  };
+  NSData *expected = [NSData dataWithBytes:expectedBytes length:sizeof(expectedBytes)];
+  XCTAssertEqualObjects(data, expected);
+
+  // Round-trip via wire parse preserves -0.0, equality, and hash.
+  NSError *err = nil;
+  Message3 *parsed = [Message3 parseFromData:data error:&err];
+  XCTAssertNotNil(parsed);
+  XCTAssertNil(err);
+  XCTAssertEqual(parsed.optionalFloat, 0.0f);
+  XCTAssertNotEqual(signbit(parsed.optionalFloat), 0);
+  XCTAssertEqual(parsed.optionalDouble, 0.0);
+  XCTAssertNotEqual(signbit(parsed.optionalDouble), 0);
+  XCTAssertEqualObjects(msg, parsed);
+  XCTAssertEqual([msg hash], [parsed hash]);
+  XCTAssertNotEqualObjects(msg, [Message3 message]);
+
+  // mergeFrom: preserves -0.0.
+  Message3 *merged = [[Message3 alloc] init];
+  [merged mergeFrom:msg];
+  XCTAssertNotEqual(signbit(merged.optionalFloat), 0);
+  XCTAssertNotEqual(signbit(merged.optionalDouble), 0);
+  XCTAssertEqualObjects(merged, msg);
+  [merged release];
+
+  // Reflection setters preserve -0.0 as well.
+  Message3 *reflected = [[Message3 alloc] init];
+  GPBDescriptor *desc = [Message3 descriptor];
+  GPBFieldDescriptor *reflectedFloatField =
+      [desc fieldWithNumber:Message3_FieldNumber_OptionalFloat];
+  GPBFieldDescriptor *reflectedDoubleField =
+      [desc fieldWithNumber:Message3_FieldNumber_OptionalDouble];
+  XCTAssertNotNil(reflectedFloatField);
+  XCTAssertNotNil(reflectedDoubleField);
+  GPBSetMessageFloatField(reflected, reflectedFloatField, -0.0f);
+  GPBSetMessageDoubleField(reflected, reflectedDoubleField, -0.0);
+  XCTAssertNotEqual(signbit(reflected.optionalFloat), 0);
+  XCTAssertNotEqual(signbit(reflected.optionalDouble), 0);
+  XCTAssertEqualObjects([reflected data], expected);
+  [reflected release];
+
+  // Overwriting with +0.0 clears the implicit-presence fields again.
+  msg.optionalFloat = 0.0f;
+  msg.optionalDouble = 0.0;
+  XCTAssertEqual(signbit(msg.optionalFloat), 0);
+  XCTAssertEqual(signbit(msg.optionalDouble), 0);
+  XCTAssertEqual([[msg data] length], 0U);
+  XCTAssertEqualObjects(msg, [Message3 message]);
+
+  // NaN still serializes on implicit-presence fields.
+  msg.optionalFloat = NAN;
+  msg.optionalDouble = NAN;
+  XCTAssertTrue(isnan(msg.optionalFloat));
+  XCTAssertTrue(isnan(msg.optionalDouble));
+  XCTAssertEqual([[msg data] length], sizeof(expectedBytes));
+
+  [msg release];
+
+  // Proto3 oneof and optional float/double fields also preserve -0.0.
+  Message3 *oneofMsg = [[Message3 alloc] init];
+  oneofMsg.oneofFloat = -0.0f;
+  NSData *oneofData = [oneofMsg data];
+  XCTAssertNotNil(oneofData);
+  Message3 *oneofParsed = [Message3 parseFromData:oneofData error:&err];
+  XCTAssertNil(err);
+  XCTAssertEqual(oneofParsed.oOneOfCase, Message3_O_OneOfCase_OneofFloat);
+  XCTAssertNotEqual(signbit(oneofParsed.oneofFloat), 0);
+  oneofMsg.oneofDouble = -0.0;
+  oneofData = [oneofMsg data];
+  XCTAssertNotNil(oneofData);
+  oneofParsed = [Message3 parseFromData:oneofData error:&err];
+  XCTAssertNil(err);
+  XCTAssertEqual(oneofParsed.oOneOfCase, Message3_O_OneOfCase_OneofDouble);
+  XCTAssertNotEqual(signbit(oneofParsed.oneofDouble), 0);
+  [oneofMsg release];
+
+  Message3Optional *optMsg = [[Message3Optional alloc] init];
+  optMsg.optionalFloat = -0.0f;
+  optMsg.optionalDouble = -0.0;
+  NSData *optData = [optMsg data];
+  XCTAssertNotNil(optData);
+  Message3Optional *optParsed = [Message3Optional parseFromData:optData error:&err];
+  XCTAssertNil(err);
+  XCTAssertTrue(optParsed.hasOptionalFloat);
+  XCTAssertNotEqual(signbit(optParsed.optionalFloat), 0);
+  XCTAssertTrue(optParsed.hasOptionalDouble);
+  XCTAssertNotEqual(signbit(optParsed.optionalDouble), 0);
+  [optMsg release];
+}
+
+- (void)testProto2NegativeZeroDefaultValues {
+  NegativeZeroDefaults *msg = [[NegativeZeroDefaults alloc] init];
+
+  XCTAssertFalse(msg.hasDefaultNegZeroFloat);
+  XCTAssertFalse(msg.hasDefaultNegZeroDouble);
+  XCTAssertEqual(msg.defaultNegZeroFloat, 0.0f);
+  XCTAssertNotEqual(signbit(msg.defaultNegZeroFloat), 0);
+  XCTAssertEqual(msg.defaultNegZeroDouble, 0.0);
+  XCTAssertNotEqual(signbit(msg.defaultNegZeroDouble), 0);
+
+  GPBDescriptor *desc = [NegativeZeroDefaults descriptor];
+  GPBFieldDescriptor *floatField =
+      [desc fieldWithNumber:NegativeZeroDefaults_FieldNumber_DefaultNegZeroFloat];
+  GPBFieldDescriptor *doubleField =
+      [desc fieldWithNumber:NegativeZeroDefaults_FieldNumber_DefaultNegZeroDouble];
+  XCTAssertTrue(floatField.hasDefaultValue);
+  XCTAssertNotEqual(signbit(floatField.defaultValue.valueFloat), 0);
+  XCTAssertTrue(doubleField.hasDefaultValue);
+  XCTAssertNotEqual(signbit(doubleField.defaultValue.valueDouble), 0);
+
+  // Setting to +0.0 overrides the default; clearing restores -0.0.
+  msg.defaultNegZeroFloat = 0.0f;
+  msg.defaultNegZeroDouble = 0.0;
+  XCTAssertTrue(msg.hasDefaultNegZeroFloat);
+  XCTAssertEqual(signbit(msg.defaultNegZeroFloat), 0);
+  XCTAssertTrue(msg.hasDefaultNegZeroDouble);
+  XCTAssertEqual(signbit(msg.defaultNegZeroDouble), 0);
+  msg.hasDefaultNegZeroFloat = NO;
+  msg.hasDefaultNegZeroDouble = NO;
+  XCTAssertNotEqual(signbit(msg.defaultNegZeroFloat), 0);
+  XCTAssertNotEqual(signbit(msg.defaultNegZeroDouble), 0);
+
+  // Extensions with [default = -0.0] also preserve -0.0.
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *floatExt = Objc_Protobuf_Tests_extension_NegZeroFloatExtension();
+  GPBExtensionDescriptor *doubleExt = Objc_Protobuf_Tests_extension_NegZeroDoubleExtension();
+#else
+  GPBExtensionDescriptor *floatExt = [UnittestRuntimeProto2Root negZeroFloatExtension];
+  GPBExtensionDescriptor *doubleExt = [UnittestRuntimeProto2Root negZeroDoubleExtension];
+#endif
+  NSNumber *floatExtDefault = [msg getExtension:floatExt];
+  NSNumber *doubleExtDefault = [msg getExtension:doubleExt];
+  XCTAssertEqual([floatExtDefault floatValue], 0.0f);
+  XCTAssertNotEqual(signbit([floatExtDefault floatValue]), 0);
+  XCTAssertEqual([doubleExtDefault doubleValue], 0.0);
+  XCTAssertNotEqual(signbit([doubleExtDefault doubleValue]), 0);
 
   [msg release];
 }

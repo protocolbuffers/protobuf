@@ -79,6 +79,11 @@ std::string HandleExtremeFloatingPoint(std::string val, bool add_float_suffix) {
     return "INFINITY";
   } else if (val == "-inf") {
     return "-INFINITY";
+  } else if (val == "-0") {
+    // SimpleDtoa/SimpleFtoa format -0.0 as "-0", which in C/Objective-C is an
+    // integer expression that evaluates to +0.0. Emit a floating-point literal
+    // so the negative sign bit is preserved.
+    return add_float_suffix ? "-0.0f" : "-0.0";
   } else {
     // float strings with ., e or E need to have f appended
     if (add_float_suffix &&
