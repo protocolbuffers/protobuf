@@ -25,6 +25,7 @@
 #include "absl/base/macros.h"
 #include "absl/base/nullability.h"
 #include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/private_access.h"
@@ -327,6 +328,7 @@ class PROTOBUF_EXPORT
   // that a series of allocations will fit in the initial block, especially if
   // Arena changes its alignment guarantees in the future!
   static const size_t kBlockOverhead =
+      internal::ArenaSeedPolicy::kArenaPtrSize +
       internal::ThreadSafeArena::kBlockHeaderSize +
       internal::ThreadSafeArena::kSerialArenaSize;
 

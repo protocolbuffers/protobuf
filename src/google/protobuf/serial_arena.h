@@ -15,9 +15,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <vector>
 
-#include "absl/base/attributes.h"
 #include "absl/base/optimization.h"
 #include "absl/base/prefetch.h"
 #include "absl/log/absl_check.h"
@@ -40,27 +40,91 @@ class Arena;
 
 namespace internal {
 
+struct ArenaBlock;
+
+struct ArenaBlockBase64Bit {
+  ArenaBlock* const next = nullptr;
+
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  const size_t is_arena_seeded : 1;
+  const size_t size : sizeof(size_t) * 8 - 1;
+
+  constexpr ArenaBlockBase64Bit() : is_arena_seeded(0), size(0) {}
+  ArenaBlockBase64Bit(ArenaBlock* next, size_t size, bool is_arena_seeded)
+      : next(next), is_arena_seeded(is_arena_seeded), size(size) {}
+#else
+  const size_t size = 0;
+
+  constexpr ArenaBlockBase64Bit() : size(0) {}
+  ArenaBlockBase64Bit(ArenaBlock* next, size_t size, bool is_arena_seeded)
+      : next(next), size(size) {}
+#endif
+};
+
+struct ArenaBlockBase32Bit {
+  ArenaBlock* const next = nullptr;
+  const size_t size = 0;
+
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  const bool is_arena_seeded = false;
+
+  ArenaBlockBase32Bit(ArenaBlock* next, size_t size, bool is_arena_seeded)
+      : next(next), size(size), is_arena_seeded(is_arena_seeded) {}
+#else
+  ArenaBlockBase32Bit(ArenaBlock* next, size_t size, bool is_arena_seeded)
+      : next(next), size(size) {}
+#endif
+
+  constexpr ArenaBlockBase32Bit() = default;
+};
+
+using ArenaBlockBase =
+    std::conditional_t<PtrIsAtLeast8BAligned(), ArenaBlockBase64Bit,
+                       ArenaBlockBase32Bit>;
+
 // Arena blocks are variable length malloc-ed objects.  The following structure
 // describes the common header for all blocks.
-struct alignas(ArenaAlignDefault::kAlign) ArenaBlock {
+struct alignas(ArenaAlignDefault::kAlign) ArenaBlock : ArenaBlockBase {
   // For the sentry block with zero-size where ptr_/limit_ both point to `this`.
-  constexpr ArenaBlock() : next(nullptr), size(0) {}
+  constexpr ArenaBlock() = default;
 
-  ArenaBlock(ArenaBlock* next, size_t size) : next(next), size(size) {
+  ArenaBlock(ArenaBlock* next_block, size_t size_param, bool is_arena_seeded)
+      : ArenaBlockBase(next_block, size_param, is_arena_seeded) {
     ABSL_DCHECK_GT(size, sizeof(ArenaBlock));
+    ABSL_DCHECK(ArenaSeedPolicy::kEnableArenaSeeding || !is_arena_seeded);
+  }
+
+  size_t allocation_size() const {
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+    return size + is_arena_seeded * ArenaSeedPolicy::kArenaPtrSize;
+#else
+    return size;
+#endif
+  }
+
+  SizedPtr MemPtr() {
+    char* ptr = reinterpret_cast<char*>(this);
+    size_t mem_size = size;
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+    // If the block has an arena seed, that arena seed is placed at the
+    // beginning of the block (so that it lies on an aligned address), before
+    // this `ArenaBlock` header.
+    if (is_arena_seeded) {
+      ptr -= ArenaSeedPolicy::kArenaPtrSize;
+      ABSL_DCHECK(ArenaSeedPolicy::kMinArenaSeedAlignment.IsAligned(ptr));
+      mem_size += ArenaSeedPolicy::kArenaPtrSize;
+    }
+#endif
+    return {ptr, mem_size};
   }
 
   char* Pointer(size_t n) {
     ABSL_DCHECK_LE(n, size);
     return reinterpret_cast<char*>(this) + n;
   }
-  char* Limit() { return Pointer(size & static_cast<size_t>(-8)); }
+  char* Limit() { return Pointer(ArenaAlignDefault{}.Floor(size)); }
 
   bool IsSentry() const { return size == 0; }
-
-  ArenaBlock* const next;
-  const size_t size;
-  // data follows
 };
 
 enum class AllocationClient { kDefault, kArray };
@@ -461,7 +525,7 @@ class PROTOBUF_EXPORT SerialArena {
   template <typename Align, typename Cleanup>
   AllocationResult AllocateFallbackImpl(size_t n, Align align, Cleanup cleanup);
   inline void AllocateNewBlock(size_t n);
-  inline void Init(ArenaBlock* b, size_t offset);
+  inline void Init(ArenaBlock* b, size_t offset, size_t allocation_size);
 
   // Members are declared here to track sizeof(SerialArena) and hotness
   // centrally. They are (roughly) laid out in descending order of hotness.
