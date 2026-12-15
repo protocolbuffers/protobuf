@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/base/no_destructor.h"
@@ -19,6 +20,7 @@
 #include "absl/functional/overload.h"
 #include "absl/log/absl_check.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/field_with_arena.h"
 #include "google/protobuf/memory_align.h"
 #include "google/protobuf/message_lite.h"
@@ -43,9 +45,13 @@ void UntypedMapBase::UntypedMergeFrom(Arena* arena,
   // `ClassData` to populate this map's message-valued nodes.
   ABSL_CHECK(type_info_ == other.type_info_)
       << "Merging maps with different layouts.";
-  MergeFromImpl(arena, other, [&](void* out, const MessageLite& in) {
-    GetClassData(in)->PlacementNew(out, arena)->CheckTypeAndMergeFrom(in);
-  });
+  MergeFromImpl(arena, other,
+                [&](void* out, const MessageLite& in,
+                    EncodedArenaAlignment arena_alignment) {
+                  GetClassData(in)
+                      ->PlacementNew(out, {arena, arena_alignment})
+                      ->CheckTypeAndMergeFrom(in);
+                });
 }
 
 void UntypedMapBase::MergeFromImpl(Arena* arena, const UntypedMapBase& other,
@@ -57,10 +63,16 @@ void UntypedMapBase::MergeFromImpl(Arena* arena, const UntypedMapBase& other,
   // reduce code duplication per instantation.
 
   // First, allocate all the nodes without types.
-  std::vector<NodeBase*> nodes;
+  std::vector<std::pair<NodeBase*, EncodedArenaAlignment>> nodes;
   nodes.reserve(other.num_elements_);
-  for (size_t i = 0; i < other.num_elements_; ++i) {
-    nodes.push_back(AllocNode(arena));
+  if (type_info_.value_type_kind() == TypeKind::kMessage) {
+    for (size_t i = 0; i < other.num_elements_; ++i) {
+      nodes.push_back(AllocMessageValuedNode(arena));
+    }
+  } else {
+    for (size_t i = 0; i < other.num_elements_; ++i) {
+      nodes.push_back({AllocNode(arena), EncodedArenaAlignment::NoArena()});
+    }
   }
 
   // Then, copy the values.
@@ -69,10 +81,11 @@ void UntypedMapBase::MergeFromImpl(Arena* arena, const UntypedMapBase& other,
     using Value = typename decltype(value_type)::type;
 
     for (auto it = other.begin(); !it.Equals(EndIterator()); it.PlusPlus()) {
-      Value* out = GetValue<Value>(nodes[i++]);
+      auto [node, arena_alignment] = nodes[i++];
+      Value* out = GetValue<Value>(node);
       auto& in = *other.GetValue<Value>(it.node_);
       if constexpr (std::is_same_v<MessageLite, Value>) {
-        init_value(out, in);
+        init_value(out, in, arena_alignment);
       } else {
         Arena::CreateInArenaStorage(out, arena, in);
       }
@@ -84,7 +97,7 @@ void UntypedMapBase::MergeFromImpl(Arena* arena, const UntypedMapBase& other,
   VisitKeyType([&](auto key_type) {
     using Key = typename decltype(key_type)::type;
     for (auto it = other.begin(); !it.Equals(EndIterator()); it.PlusPlus()) {
-      NodeBase* node = nodes[i++];
+      NodeBase* node = nodes[i++].first;
       const Key& in = *other.GetKey<Key>(it.node_);
       Key* out = GetKey<Key>(node);
       InitializeKey(out, in, arena);

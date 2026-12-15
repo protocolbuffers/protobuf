@@ -294,6 +294,7 @@ cc_library(
         "//src/google/protobuf",
         "//src/google/protobuf:arena",
         "//src/google/protobuf:message_traits",
+        "//src/google/protobuf:port",
         "//src/google/protobuf:protobuf_lite",
         "//src/google/protobuf/io",
         "//src/google/protobuf/util:differencer",

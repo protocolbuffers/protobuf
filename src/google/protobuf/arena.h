@@ -25,6 +25,7 @@
 #include "absl/base/macros.h"
 #include "absl/base/nullability.h"
 #include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/private_access.h"
@@ -327,6 +328,7 @@ class PROTOBUF_EXPORT
   // that a series of allocations will fit in the initial block, especially if
   // Arena changes its alignment guarantees in the future!
   static const size_t kBlockOverhead =
+      internal::ArenaSeedPolicy::kArenaPtrSize +
       internal::ThreadSafeArena::kBlockHeaderSize +
       internal::ThreadSafeArena::kSerialArenaSize;
 
@@ -634,6 +636,13 @@ class PROTOBUF_EXPORT
     }
 
     template <typename... Args>
+    static T* PROTOBUF_NONNULL
+    ConstructOnArena(void* PROTOBUF_NONNULL ptr,
+                     internal::ArenaBundle arena_bundle, Args&&... args) {
+      return new (ptr) T(arena_bundle, static_cast<Args&&>(args)...);
+    }
+
+    template <typename... Args>
     static T* PROTOBUF_NONNULL Construct(void* PROTOBUF_NONNULL ptr,
                                          Arena* PROTOBUF_NULLABLE arena,
                                          Args&&... args) {
@@ -651,6 +660,8 @@ class PROTOBUF_EXPORT
       if constexpr (internal::FieldHasArenaOffset<T>() ||
                     internal::HasDeprecatedArenaConstructor<T>()) {
         return new T();
+      } else if constexpr (std::is_base_of_v<MessageLite, T>) {
+        return new T(internal::ArenaBundle::NoArena());
       } else {
         return new T(nullptr);
       }
@@ -734,6 +745,9 @@ class PROTOBUF_EXPORT
       if constexpr (internal::FieldHasArenaOffset<T>() ||
                     internal::HasDeprecatedArenaConstructor<T>()) {
         return new T(static_cast<Args&&>(args)...);
+      } else if constexpr (std::is_base_of_v<MessageLite, T>) {
+        return new T(internal::ArenaBundle::NoArena(),
+                     static_cast<Args&&>(args)...);
       } else {
         return new T(nullptr, static_cast<Args&&>(args)...);
       }
@@ -797,8 +811,9 @@ class PROTOBUF_EXPORT
   template <typename T, typename... Args>
   PROTOBUF_NDEBUG_INLINE T* PROTOBUF_NONNULL DoCreateMessage(Args&&... args) {
     auto res = AllocateMessage<T>();
-    return InternalHelper<T>::ConstructOnArena(res.ptr, *this,
-                                               std::forward<Args>(args)...);
+    return InternalHelper<T>::ConstructOnArena(
+        res.ptr, internal::ArenaBundle{this, res.encoded_arena_alignment},
+        std::forward<Args>(args)...);
   }
 
   template <typename T, typename... Args>
@@ -820,6 +835,7 @@ class PROTOBUF_EXPORT
   static void CreateInArenaStorage(T* PROTOBUF_NONNULL ptr,
                                    Arena* PROTOBUF_NULLABLE arena,
                                    Args&&... args) {
+    static_assert(!std::is_base_of_v<MessageLite, T>);
     if constexpr (is_arena_constructable<T>::value) {
       InternalHelper<T>::Construct(ptr, arena, std::forward<Args>(args)...);
     } else {
@@ -830,6 +846,19 @@ class PROTOBUF_EXPORT
       if (ABSL_PREDICT_TRUE(arena != nullptr)) {
         arena->OwnDestructor(ptr);
       }
+    }
+  }
+
+  template <typename T, typename... Args>
+  static void CreateInArenaStorage(T* PROTOBUF_NONNULL ptr,
+                                   internal::ArenaBundle arena_bundle,
+                                   Args&&... args) {
+    static_assert(std::is_base_of_v<MessageLite, T>);
+    if (arena_bundle.arena == nullptr) {
+      new (ptr) T(static_cast<Args&&>(args)...);
+    } else {
+      InternalHelper<T>::ConstructOnArena(ptr, arena_bundle,
+                                          std::forward<Args>(args)...);
     }
   }
 
@@ -849,7 +878,18 @@ class PROTOBUF_EXPORT
     return AllocateMessageImpl(internal::ArenaAlignDefault{}.Ceil(sizeof(T)));
   }
 
+  template <typename T>
+  internal::MessageAllocationResult AllocateMessageValuedMapNode(
+      uint32_t value_offset) {
+    static_assert(alignof(T) <= internal::ArenaAlignDefault{}.align());
+    ABSL_DCHECK_NE(value_offset, 0u);
+    return AllocateWithInternalOffset(
+        internal::ArenaAlignDefault{}.Ceil(sizeof(T)), value_offset);
+  }
+
   internal::MessageAllocationResult AllocateMessageImpl(size_t n);
+  internal::MessageAllocationResult AllocateWithInternalOffset(size_t n,
+                                                               uint32_t offset);
   internal::AllocationResult AllocateDefaultAligned(size_t n);
   internal::AllocationResult AllocateOverAligned(size_t n, size_t align);
   internal::AllocationResult AllocateDefaultAlignedForArray(size_t n);
@@ -1177,16 +1217,19 @@ Arena::DefaultConstruct(Arena* PROTOBUF_NULLABLE arena) {
   static_assert(is_destructor_skippable<T>::value);
   static_assert(alignof(T) <= internal::ArenaAlignDefault{}.align());
   void* mem;
+  auto arena_bundle =
+      internal::ArenaBundle{arena, internal::EncodedArenaAlignment::NoArena()};
   if (arena != nullptr) {
     auto res = arena->AllocateMessage<T>();
     mem = res.ptr;
+    arena_bundle.encoded_arena_alignment = res.encoded_arena_alignment;
   } else {
     mem = internal::Allocate(sizeof(T));
   }
   if constexpr (internal::HasDeprecatedArenaConstructor<T>()) {
-    return new (mem) T(internal::InternalVisibility(), arena);
+    return new (mem) T(internal::InternalVisibility(), arena_bundle);
   } else {
-    return new (mem) T(arena);
+    return new (mem) T(arena_bundle);
   }
 }
 
@@ -1211,13 +1254,16 @@ PROTOBUF_NOINLINE void* PROTOBUF_NONNULL Arena::CopyConstruct(
   }
   static_assert(is_destructor_skippable<T>::value, "");
   void* mem;
+  auto arena_bundle =
+      internal::ArenaBundle{arena, internal::EncodedArenaAlignment::NoArena()};
   if (arena != nullptr) {
     auto res = arena->AllocateMessage<T>();
     mem = res.ptr;
+    arena_bundle.encoded_arena_alignment = res.encoded_arena_alignment;
   } else {
     mem = internal::Allocate(sizeof(T));
   }
-  return new (mem) T(arena, *typed_from);
+  return new (mem) T(arena_bundle, *typed_from);
 }
 
 template <>
@@ -1276,7 +1322,7 @@ inline MessageAllocationResult MessageCreator::AllocateMessage(
     return arena->AllocateMessageImpl(
         internal::ArenaAlignDefault{}.Ceil(allocation_size_));
   } else {
-    return {Allocate(allocation_size_)};
+    return {Allocate(allocation_size_), EncodedArenaAlignment::NoArena()};
   }
 }
 
@@ -1286,7 +1332,7 @@ inline MessageAllocationResult MessageCreator::AllocateMessage(
     return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
         ArenaAlignDefault{}.Ceil(allocation_size_));
   } else {
-    return {Allocate(allocation_size_)};
+    return {Allocate(allocation_size_), EncodedArenaAlignment::NoArena()};
   }
 }
 

@@ -9,10 +9,12 @@
 #define GOOGLE_PROTOBUF_ARENA_TEST_UTIL_H__
 
 #include <cstddef>
+#include <cstdint>
 
 #include "absl/container/flat_hash_set.h"
 #include "absl/log/absl_check.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 
@@ -35,6 +37,14 @@ struct ArenaTestPeer {
     return Arena::GetConstructType<T, U...>();
   }
   using ConstructType = Arena::ConstructType;
+  static MessageAllocationResult AllocateMessage(Arena& arena, size_t n) {
+    return arena.AllocateMessageImpl(n);
+  }
+  template <typename T>
+  static MessageAllocationResult AllocateMessageValuedMapNode(
+      Arena& arena, uint32_t value_offset) {
+    return arena.AllocateMessageValuedMapNode<T>(value_offset);
+  }
 };
 
 struct CleanupGrowthInfo {

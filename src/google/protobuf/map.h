@@ -39,6 +39,8 @@
 #include "absl/numeric/bits.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/field_with_arena.h"
 #include "google/protobuf/generated_enum_util.h"
@@ -494,13 +496,31 @@ class PROTOBUF_EXPORT UntypedMapBase {
                                       : arena->AllocateAligned(node_size));
   }
 
+  std::pair<NodeBase*, EncodedArenaAlignment> AllocMessageValuedNode(
+      Arena* arena) {
+    return AllocMessageValuedNode(arena, type_info_.node_size,
+                                  type_info_.value_offset);
+  }
+
+  std::pair<NodeBase*, EncodedArenaAlignment> AllocMessageValuedNode(
+      Arena* arena, size_t node_size, size_t value_offset) {
+    ABSL_DCHECK_EQ(arena, this->arena());
+    if (arena == nullptr) {
+      void* ptr = Allocate(node_size);
+      return {static_cast<NodeBase*>(ptr), EncodedArenaAlignment::NoArena()};
+    }
+
+    auto res = arena->AllocateWithInternalOffset(node_size, value_offset);
+    return {static_cast<NodeBase*>(res.ptr), res.encoded_arena_alignment};
+  }
+
   template <typename Key, typename K>
   static void InitializeKey(Key* ptr, K&& k, Arena* arena);
 
   void DeallocNode(NodeBase* node) { DeallocNode(node, type_info_.node_size); }
 
-  using InitMessageValueFn =
-      absl::FunctionRef<void(void* out, const MessageLite& in)>;
+  using InitMessageValueFn = absl::FunctionRef<void(
+      void* out, const MessageLite& in, EncodedArenaAlignment)>;
   void MergeFromImpl(Arena* arena, const UntypedMapBase& other,
                      InitMessageValueFn init_value);
 
@@ -1264,12 +1284,24 @@ class RustMapHelper {
   using NodeAndBucket = UntypedMapBase::NodeAndBucket;
 
   template <typename Map, typename Key>
-  static NodeBase* AllocNode(Map* m, Key&& key) {
-    Arena* arena = m->arena();
+  static NodeBase* AllocNode(Arena* arena, Map* m, Key&& key) {
+    ABSL_DCHECK_EQ(arena, m->arena());
+
     NodeBase* node = m->AllocNode(arena);
     UntypedMapBase::InitializeKey(m->GetKey(node), std::forward<Key>(key),
                                   arena);
     return node;
+  }
+
+  template <typename Map, typename Key>
+  static std::pair<NodeBase*, EncodedArenaAlignment> AllocMessageValuedNode(
+      Arena* arena, Map* m, Key&& key) {
+    ABSL_DCHECK_EQ(arena, m->arena());
+
+    auto result = m->AllocMessageValuedNode(arena);
+    UntypedMapBase::InitializeKey(m->GetKey(result.first),
+                                  std::forward<Key>(key), arena);
+    return result;
   }
 
   static void DeleteNode(UntypedMapBase* m, NodeBase* node) {
@@ -1825,19 +1857,41 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Map
   }
 
   template <typename K, typename... Args>
-  PROTOBUF_ALWAYS_INLINE Node* CreateNode(Arena* arena, K&& k, Args&&... args) {
+  PROTOBUF_ALWAYS_INLINE Node* CreateMessageValuedNode(Arena* arena, K&& k,
+                                                       Args&&... args) {
     ABSL_DCHECK_EQ(arena, this->arena());
-    Node* node = static_cast<Node*>(this->AllocNode(arena, sizeof(Node)));
+    auto [node_base, arena_alignment] = this->AllocMessageValuedNode(
+        arena, sizeof(Node), offsetof(Node, kv.second));
+    Node* node = static_cast<Node*>(node_base);
 
-    // Even when arena is nullptr, CreateInArenaStorage is still used to
-    // ensure the arena of submessage will be consistent. Otherwise,
-    // submessage may have its own arena when message-owned arena is enabled.
     this->InitializeKey(const_cast<Key*>(&node->kv.first), std::forward<K>(k),
                         arena);
-    // Note: if `T` is arena constructible, `Args` needs to be empty.
-    Arena::CreateInArenaStorage(&node->kv.second, arena,
+    auto arena_bundle = internal::ArenaBundle{arena, arena_alignment};
+    Arena::CreateInArenaStorage(&node->kv.second, arena_bundle,
                                 std::forward<Args>(args)...);
     return node;
+  }
+
+  template <typename K, typename... Args>
+  PROTOBUF_ALWAYS_INLINE Node* CreateNode(Arena* arena, K&& k, Args&&... args) {
+    ABSL_DCHECK_EQ(arena, this->arena());
+
+    if constexpr (std::is_base_of_v<MessageLite, T>) {
+      return CreateMessageValuedNode(arena, std::forward<K>(k),
+                                     std::forward<Args>(args)...);
+    } else {
+      Node* node = static_cast<Node*>(this->AllocNode(arena, sizeof(Node)));
+
+      // Even when arena is nullptr, CreateInArenaStorage is still used to
+      // ensure the arena of submessage will be consistent. Otherwise,
+      // submessage may have its own arena when message-owned arena is enabled.
+      this->InitializeKey(const_cast<Key*>(&node->kv.first), std::forward<K>(k),
+                          arena);
+      // Note: if `T` is arena constructible, `Args` needs to be empty.
+      Arena::CreateInArenaStorage(&node->kv.second, arena,
+                                  std::forward<Args>(args)...);
+      return node;
+    }
   }
 
   // Copy all elements from `other`, using the arena from `this`.
