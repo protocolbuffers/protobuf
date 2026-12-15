@@ -14,7 +14,9 @@ if [ ! -f "ext/google/protobuf/package_mirror.py" ]; then
   exit 1
 fi
 
-PIE_PHAR_URL="https://github.com/php/pie/releases/latest/download/pie.phar"
+PIE_VERSION="1.6.4"
+PIE_PHAR_URL="https://github.com/php/pie/releases/download/${PIE_VERSION}/pie.phar"
+PIE_PHAR_SHA256="16e87b4e3870dc3045690afaf0b6833dab4af23b418cebd121aedb96ffe1946d"
 TEST_DIR=$(mktemp -d -t pie_test_XXXXXX)
 PIE_BIN="$TEST_DIR/pie.phar"
 
@@ -28,8 +30,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "Downloading latest PIE installer..."
-curl -sSL -o "$PIE_BIN" "$PIE_PHAR_URL"
+echo "Downloading PIE ${PIE_VERSION}..."
+curl -fsSL -o "$PIE_BIN" "$PIE_PHAR_URL"
+echo "${PIE_PHAR_SHA256}  ${PIE_BIN}" | sha256sum -c -
 
 echo "Syncing package mirror structure into temporary test directory..."
 python3 ext/google/protobuf/package_mirror.py .. "$TEST_DIR/mirror"
