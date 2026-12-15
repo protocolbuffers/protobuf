@@ -184,10 +184,6 @@ jobs:
         with:
           ref: ${{ inputs.safe-checkout }}
 
-      - name: Install dependencies
-        if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        run: brew install coreutils gd
-
       - name: Pin PHP version
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0

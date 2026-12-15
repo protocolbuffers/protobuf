@@ -21,7 +21,14 @@ if [ "$1" != "--release" ]; then
   CONFIGURE_OPTIONS+=("CFLAGS=-g -O0 -Wall -DPBPHP_ENABLE_ASSERTS")
 fi
 
-FINGERPRINT="$(sha256sum $(which php)) ${CONFIGURE_OPTIONS[@]}"
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA256SUM=("sha256sum")
+else
+  # Fall back to macOS's built-in shasum when GNU coreutils is not installed.
+  SHA256SUM=("shasum" "-a" "256")
+fi
+
+FINGERPRINT="$("${SHA256SUM[@]}" "$(which php)") ${CONFIGURE_OPTIONS[*]}"
 
 # If the PHP interpreter we are building against or the arguments
 # have changed, we must regenerated the Makefile.
