@@ -578,11 +578,11 @@ class MessageReflection {
           subBuilder = newMessageFieldInstance(field, defaultInstance);
         }
         input.readGroup(field.getNumber(), subBuilder, extensionRegistry);
-        Object unused = setField(field, subBuilder.buildPartial());
+        var _ = setField(field, subBuilder.buildPartial());
       } else {
         Message.Builder subBuilder = newMessageFieldInstance(field, defaultInstance);
         input.readGroup(field.getNumber(), subBuilder, extensionRegistry);
-        Object unused = addRepeatedField(field, subBuilder.buildPartial());
+        var _ = addRepeatedField(field, subBuilder.buildPartial());
       }
     }
 
@@ -604,7 +604,7 @@ class MessageReflection {
               field.isExtension() ? getExtensions() : null;
           InternalLazyField lazyField = extensions != null ? extensions.getLazyField(field) : null;
           if ((isLazyField || isMessageSetExtension(field)) && lazyField != null) {
-            Object unused =
+            var _ =
                 setField(field, InternalLazyField.mergeFrom(lazyField, input, extensionRegistry));
             return;
           }
@@ -620,11 +620,11 @@ class MessageReflection {
           subBuilder = newMessageFieldInstance(field, defaultInstance);
         }
         input.readMessage(subBuilder, extensionRegistry);
-        Object unused = setField(field, subBuilder.buildPartial());
+        var _ = setField(field, subBuilder.buildPartial());
       } else {
         Message.Builder subBuilder = newMessageFieldInstance(field, defaultInstance);
         input.readMessage(subBuilder, extensionRegistry);
-        Object unused = addRepeatedField(field, subBuilder.buildPartial());
+        var _ = addRepeatedField(field, subBuilder.buildPartial());
       }
     }
 
@@ -867,16 +867,16 @@ class MessageReflection {
         if (hasField(field)) {
           MessageLite.Builder current = ((MessageLite) getField(field)).toBuilder();
           input.readGroup(field.getNumber(), current, extensionRegistry);
-          Object unused = setField(field, current.buildPartial());
+          var _ = setField(field, current.buildPartial());
           return;
         }
         Message.Builder subBuilder = defaultInstance.newBuilderForType();
         input.readGroup(field.getNumber(), subBuilder, extensionRegistry);
-        Object unused = setField(field, subBuilder.buildPartial());
+        var _ = setField(field, subBuilder.buildPartial());
       } else {
         Message.Builder subBuilder = defaultInstance.newBuilderForType();
         input.readGroup(field.getNumber(), subBuilder, extensionRegistry);
-        Object unused = addRepeatedField(field, subBuilder.buildPartial());
+        var _ = addRepeatedField(field, subBuilder.buildPartial());
       }
     }
 
@@ -891,16 +891,16 @@ class MessageReflection {
         if (hasField(field)) {
           MessageLite.Builder current = ((MessageLite) getField(field)).toBuilder();
           input.readMessage(current, extensionRegistry);
-          Object unused = setField(field, current.buildPartial());
+          var _ = setField(field, current.buildPartial());
           return;
         }
         Message.Builder subBuilder = defaultInstance.newBuilderForType();
         input.readMessage(subBuilder, extensionRegistry);
-        Object unused = setField(field, subBuilder.buildPartial());
+        var _ = setField(field, subBuilder.buildPartial());
       } else {
         Message.Builder subBuilder = defaultInstance.newBuilderForType();
         input.readMessage(subBuilder, extensionRegistry);
-        Object unused = addRepeatedField(field, subBuilder.buildPartial());
+        var _ = addRepeatedField(field, subBuilder.buildPartial());
       }
     }
 
@@ -1102,11 +1102,11 @@ class MessageReflection {
         }
         Message.Builder subBuilder = defaultInstance.newBuilderForType();
         input.readGroup(field.getNumber(), subBuilder, extensionRegistry);
-        Object unused = setField(field, subBuilder);
+        var _ = setField(field, subBuilder);
       } else {
         Message.Builder subBuilder = defaultInstance.newBuilderForType();
         input.readGroup(field.getNumber(), subBuilder, extensionRegistry);
-        Object unused = addRepeatedField(field, subBuilder.buildPartial());
+        var _ = addRepeatedField(field, subBuilder.buildPartial());
       }
     }
 
@@ -1125,7 +1125,7 @@ class MessageReflection {
         if (hasField(field)) {
           InternalLazyField lazyField = extensions.getLazyField(field);
           if ((isLazyField || isMessageSetExtension(field)) && lazyField != null) {
-            Object unused =
+            var _ =
                 setField(field, InternalLazyField.mergeFrom(lazyField, input, extensionRegistry));
             return;
           }
@@ -1142,7 +1142,7 @@ class MessageReflection {
         }
 
         if (isLazyField) {
-          Object unused =
+          var _ =
               setField(
                   field,
                   new InternalLazyField(
@@ -1152,11 +1152,11 @@ class MessageReflection {
 
         Message.Builder subBuilder = defaultInstance.newBuilderForType();
         input.readMessage(subBuilder, extensionRegistry);
-        Object unused = setField(field, subBuilder);
+        var _ = setField(field, subBuilder);
       } else {
         Message.Builder subBuilder = defaultInstance.newBuilderForType();
         input.readMessage(subBuilder, extensionRegistry);
-        Object unused = addRepeatedField(field, subBuilder.buildPartial());
+        var _ = addRepeatedField(field, subBuilder.buildPartial());
       }
     }
 

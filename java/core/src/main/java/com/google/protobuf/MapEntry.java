@@ -185,7 +185,6 @@ public final class MapEntry<K, V> extends AbstractMessage {
   @Override
   public boolean hasField(FieldDescriptor field) {
     checkFieldDescriptor(field);
-    ;
     // A MapEntry always contains two fields.
     return true;
   }
@@ -300,7 +299,6 @@ public final class MapEntry<K, V> extends AbstractMessage {
     @Override
     public Message.Builder newBuilderForField(FieldDescriptor field) {
       checkFieldDescriptor(field);
-      ;
       // This method should be called for message fields and in a MapEntry
       // message only the value field can possibly be a message field.
       if (field.getNumber() != 2 || field.getJavaType() != FieldDescriptor.JavaType.MESSAGE) {
