@@ -695,6 +695,19 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
     RunValidTextFormatTest(
         absl::StrCat("StringLiteralLongUnicodeEscapes", field_type),
         RECOMMENDED, absl::StrCat(field_name, ": '\\U00001234\\U00010437'"));
+    // Boundary Unicode scalar values adjacent to the surrogate range and at
+    // the upper Unicode limit (0x10ffff).
+    RunValidTextFormatTest(
+        absl::StrCat("StringLiteralShortUnicodeEscapeSurrogateBoundaries",
+                     field_type),
+        RECOMMENDED, absl::StrCat(field_name, ": '\\ud7ff\\ue000'"));
+    RunValidTextFormatTest(
+        absl::StrCat("StringLiteralLongUnicodeEscapeSurrogateBoundaries",
+                     field_type),
+        RECOMMENDED, absl::StrCat(field_name, ": '\\U0000d7ff\\U0000e000'"));
+    RunValidTextFormatTest(
+        absl::StrCat("StringLiteralLongUnicodeEscapeMaxScalar", field_type),
+        RECOMMENDED, absl::StrCat(field_name, ": '\\U0010ffff'"));
     // String literals don't include line feeds.
     ExpectParseFailure(absl::StrCat("StringLiteralIncludesLF", field_type),
                        REQUIRED,
