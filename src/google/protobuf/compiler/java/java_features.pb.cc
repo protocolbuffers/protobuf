@@ -620,13 +620,12 @@ void JavaFeatures::CopyFrom(const JavaFeatures& from) {
 void JavaFeatures::InternalSwap(JavaFeatures* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
-  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
-  ::google::protobuf::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(JavaFeatures, _impl_.nest_in_file_class_)
-      + sizeof(JavaFeatures::_impl_.nest_in_file_class_)
-      - PROTOBUF_FIELD_OFFSET(JavaFeatures, _impl_.utf8_validation_)>(
-          reinterpret_cast<char*>(&_impl_.utf8_validation_),
-          reinterpret_cast<char*>(&other->_impl_.utf8_validation_));
+  swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
+  ::google::protobuf::internal::memswap<PROTOBUF_FIELD_OFFSET(JavaFeatures, _impl_.nest_in_file_class_) +
+                 sizeof(JavaFeatures::_impl_.nest_in_file_class_) -
+                 PROTOBUF_FIELD_OFFSET(JavaFeatures, _impl_.utf8_validation_)>(
+      reinterpret_cast<char*>(&_impl_.utf8_validation_),
+      reinterpret_cast<char*>(&other->_impl_.utf8_validation_));
 }
 
 ::google::protobuf::Metadata JavaFeatures::GetMetadata() const {
