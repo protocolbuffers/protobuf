@@ -2413,8 +2413,7 @@ size_t MessageGenerator::GenerateOffsets(io::Printer* p) {
     return absl::StrCat("0x", absl::Hex(res, absl::kZeroPad3));
   };
 
-  const bool has_has_bits =
-      field_layout_.HasHasbits() || IsMapEntryMessage(descriptor_);
+  const bool has_has_bits = field_layout_.HasHasbits();
   const bool has_extensions = descriptor_->extension_range_count() > 0;
   const bool has_oneofs = descriptor_->real_oneof_decl_count() > 0;
   // NOTE: We can cleanup three bits from old logic.
@@ -2494,12 +2493,7 @@ size_t MessageGenerator::GenerateOffsets(io::Printer* p) {
   }
   ABSL_CHECK_EQ(count, descriptor_->real_oneof_decl_count());
 
-  if (IsMapEntryMessage(descriptor_)) {
-    entries += 2;
-    format(
-        "0,\n"
-        "1,\n");
-  } else if (field_layout_.HasHasbits()) {
+  if (field_layout_.HasHasbits()) {
     field_layout_.PrintHasBitIndicesForSchema(p, entries);
   }
 
