@@ -195,6 +195,7 @@ static void Arena_mark(void* data) {
 
 static void Arena_free(void* data) {
   Arena* arena = data;
+  upb_Arena_ExcludeFromFusedCount(arena->arena);
   upb_Arena_Free(arena->arena);
   xfree(arena);
 }
