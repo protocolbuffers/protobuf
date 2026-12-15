@@ -13,6 +13,8 @@ import static java.util.Arrays.asList;
 import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.Internal.IntList;
+import com.google.protobuf.Internal.IntListAdapter;
+import java.util.AbstractList;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.Iterator;
@@ -576,6 +578,200 @@ public class IntArrayListTest {
     List<Integer> hugeList = Collections.nCopies(Integer.MAX_VALUE, 0);
     assertThrows(
         OutOfMemoryError.class, () -> AbstractMessageLite.Builder.addAll(hugeList, list));
+  }
+
+  @Test
+  public void intListAdapter_toArray_emptyList() {
+    IntListAdapter<String> adapter =
+        new IntListAdapter<>(IntArrayList.emptyList(), String::valueOf);
+    Object[] arr = adapter.toArray();
+    assertThat(arr.getClass()).isEqualTo(Object[].class);
+    assertThat(arr).isEmpty();
+    assertThat(arr).isNotSameInstanceAs(adapter.toArray());
+  }
+
+  @Test
+  public void intListAdapter_toArray_singleElement() {
+    IntListAdapter<String> adapter = new IntListAdapter<>(UNARY_LIST, String::valueOf);
+    Object[] arr = adapter.toArray();
+    assertThat(arr.getClass()).isEqualTo(Object[].class);
+    assertThat(arr).asList().containsExactly("1").inOrder();
+  }
+
+  @Test
+  public void intListAdapter_toArray_multipleElements() {
+    IntListAdapter<String> adapter = new IntListAdapter<>(TERTIARY_LIST, String::valueOf);
+    Object[] arr = adapter.toArray();
+    assertThat(arr.getClass()).isEqualTo(Object[].class);
+    assertThat(arr).asList().containsExactly("1", "2", "3").inOrder();
+  }
+
+  @Test
+  public void intListAdapter_toArray_withSpareCapacity() {
+    list.addInt(10);
+    list.addInt(20);
+    list.addInt(30);
+    list.removeRange(2, 3);
+    IntListAdapter<String> adapter = new IntListAdapter<>(list, String::valueOf);
+    Object[] arr = adapter.toArray();
+    assertThat(arr.getClass()).isEqualTo(Object[].class);
+    assertThat(arr).asList().containsExactly("10", "20").inOrder();
+  }
+
+  @Test
+  public void intListAdapter_toArrayTyped_nullArrayOnEmptyThrowsNpe() {
+    IntListAdapter<String> adapter =
+        new IntListAdapter<>(IntArrayList.emptyList(), String::valueOf);
+    assertThrows(NullPointerException.class, () -> adapter.toArray((String[]) null));
+  }
+
+  @Test
+  public void intListAdapter_toArrayTyped_nullArrayOnNonEmptyThrowsNpe() {
+    IntListAdapter<String> adapter = new IntListAdapter<>(TERTIARY_LIST, String::valueOf);
+    assertThrows(NullPointerException.class, () -> adapter.toArray((String[]) null));
+  }
+
+  @Test
+  public void intListAdapter_toArrayTyped_emptyListReusesEmptyArray() {
+    IntListAdapter<String> adapter =
+        new IntListAdapter<>(IntArrayList.emptyList(), String::valueOf);
+    String[] empty = new String[0];
+    assertThat(adapter.toArray(empty)).isSameInstanceAs(empty);
+  }
+
+  @Test
+  public void intListAdapter_toArrayTyped_emptyListNullTerminatesOversizedArray() {
+    IntListAdapter<String> adapter =
+        new IntListAdapter<>(IntArrayList.emptyList(), String::valueOf);
+    String[] oversized = new String[] {"a", "b"};
+    assertThat(adapter.toArray(oversized)).isSameInstanceAs(oversized);
+    assertThat(oversized).asList().containsExactly(null, "b").inOrder();
+  }
+
+  @Test
+  public void intListAdapter_toArrayTyped_undersizedAllocatesMatchingType() {
+    IntListAdapter<String> adapter = new IntListAdapter<>(TERTIARY_LIST, String::valueOf);
+    String[] input = new String[] {"sentinel"};
+    String[] out = adapter.toArray(input);
+    assertThat(out).isNotSameInstanceAs(input);
+    assertThat(out.getClass()).isEqualTo(String[].class);
+    assertThat(out).asList().containsExactly("1", "2", "3").inOrder();
+    assertThat(input[0]).isEqualTo("sentinel");
+  }
+
+  @Test
+  public void intListAdapter_toArrayTyped_supertypeArray() {
+    IntListAdapter<String> adapter = new IntListAdapter<>(TERTIARY_LIST, String::valueOf);
+    CharSequence[] out = adapter.toArray(new CharSequence[0]);
+    assertThat(out.getClass()).isEqualTo(CharSequence[].class);
+    assertThat(out).asList().containsExactly("1", "2", "3").inOrder();
+  }
+
+  @Test
+  public void intListAdapter_toArrayTyped_exactSizedArrayReused() {
+    IntListAdapter<String> adapter = new IntListAdapter<>(TERTIARY_LIST, String::valueOf);
+    String[] exact = new String[3];
+    assertThat(adapter.toArray(exact)).isSameInstanceAs(exact);
+    assertThat(exact).asList().containsExactly("1", "2", "3").inOrder();
+  }
+
+  @Test
+  public void intListAdapter_toArrayTyped_oversizedArrayNullTerminated() {
+    IntListAdapter<String> adapter = new IntListAdapter<>(TERTIARY_LIST, String::valueOf);
+    String[] oversized = new String[] {"a", "b", "c", "d", "e"};
+    assertThat(adapter.toArray(oversized)).isSameInstanceAs(oversized);
+    assertThat(oversized).asList().containsExactly("1", "2", "3", null, "e").inOrder();
+  }
+
+  @Test
+  @SuppressWarnings("CollectionToArraySafeParameter")
+  public void intListAdapter_toArrayTyped_incompatibleEmptyListSucceeds() {
+    IntListAdapter<String> adapter =
+        new IntListAdapter<>(IntArrayList.emptyList(), String::valueOf);
+    Integer[] oversized = new Integer[] {9, 8};
+    assertThat(adapter.toArray(oversized)).isSameInstanceAs(oversized);
+    assertThat(oversized).asList().containsExactly(null, 8).inOrder();
+  }
+
+  @Test
+  @SuppressWarnings("CollectionToArraySafeParameter")
+  public void intListAdapter_toArrayTyped_incompatibleUndersizedThrowsArrayStoreException() {
+    IntListAdapter<String> adapter = new IntListAdapter<>(TERTIARY_LIST, String::valueOf);
+    assertThrows(ArrayStoreException.class, () -> adapter.toArray(new Integer[1]));
+  }
+
+  @Test
+  @SuppressWarnings("CollectionToArraySafeParameter")
+  public void intListAdapter_toArrayTyped_incompatibleOversizedThrowsArrayStoreException() {
+    IntListAdapter<String> adapter = new IntListAdapter<>(TERTIARY_LIST, String::valueOf);
+    Integer[] oversized = new Integer[] {10, 20, 30, 40, 50};
+    assertThrows(ArrayStoreException.class, () -> adapter.toArray(oversized));
+    assertThat(oversized).asList().containsExactly(10, 20, 30, 40, 50).inOrder();
+  }
+
+  @Test
+  public void intListAdapter_toArray_customIntListFallback() {
+    IntListAdapter<String> adapter =
+        new IntListAdapter<>(new NonIntArrayListIntList(TERTIARY_LIST), String::valueOf);
+    Object[] arr = adapter.toArray();
+    assertThat(arr.getClass()).isEqualTo(Object[].class);
+    assertThat(arr).asList().containsExactly("1", "2", "3").inOrder();
+  }
+
+  @Test
+  public void intListAdapter_toArrayTyped_customIntListFallback() {
+    IntListAdapter<String> adapter =
+        new IntListAdapter<>(new NonIntArrayListIntList(TERTIARY_LIST), String::valueOf);
+    String[] oversized = new String[] {"a", "b", "c", "d", "e"};
+    assertThat(adapter.toArray(oversized)).isSameInstanceAs(oversized);
+    assertThat(oversized).asList().containsExactly("1", "2", "3", null, "e").inOrder();
+  }
+
+  private static final class NonIntArrayListIntList extends AbstractList<Integer>
+      implements IntList {
+    private final IntList delegate;
+
+    NonIntArrayListIntList(IntList delegate) {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public Integer get(int index) {
+      return delegate.get(index);
+    }
+
+    @Override
+    public int size() {
+      return delegate.size();
+    }
+
+    @Override
+    public int getInt(int index) {
+      return delegate.getInt(index);
+    }
+
+    @Override
+    public void addInt(int element) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public int setInt(int index, int element) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public IntList mutableCopyWithCapacity(int capacity) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean isModifiable() {
+      return false;
+    }
+
+    @Override
+    public void makeImmutable() {}
   }
 
   private static IntArrayList newImmutableIntArrayList(int... elements) {

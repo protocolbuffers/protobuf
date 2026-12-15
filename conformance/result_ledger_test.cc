@@ -8,6 +8,7 @@
 #include "conformance/result_ledger.h"
 
 #include <initializer_list>
+#include <optional>
 #include <string>
 
 #include "google/protobuf/testing/file.h"
@@ -21,7 +22,6 @@
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "conformance/failure_list.h"
 #include "conformance/testee.h"
 
@@ -409,7 +409,7 @@ TEST_F(ResultLedgerTest, ReportFailureRejectsExpectedMessageSuffix) {
   // The mismatch is an unexpected failure (which --fix fixes); the entry
   // itself was seen, so Finalize() has nothing to add.
   EXPECT_THAT(ledger.UnexpectedFailures(),
-              ElementsAre(FieldsAre("foo", "abc", absl::nullopt)));
+              ElementsAre(FieldsAre("foo", "abc", std::nullopt)));
   EXPECT_THAT(ledger.Finalize(), IsOk());
   EXPECT_EQ(ledger.expected_failures(), 0);
   EXPECT_EQ(ledger.unexpected_failures(), 1);
@@ -495,11 +495,10 @@ TEST_F(ResultLedgerTest, UnexpectedFailures) {
   ASSERT_THAT(ledger.ReportSuccess("bbb"), IsOk());
   ASSERT_THAT(ledger.ReportSkip("ccc", "reason"), IsOk());
 
-  EXPECT_THAT(
-      ledger.UnexpectedFailures(),
-      ElementsAre(FieldsAre("aaa", std::string(128, 'x'), absl::nullopt),
-                  FieldsAre("foo.a.bar", "other message", absl::nullopt),
-                  FieldsAre("zzz", "newfailure", absl::nullopt)));
+  EXPECT_THAT(ledger.UnexpectedFailures(),
+              ElementsAre(FieldsAre("aaa", std::string(128, 'x'), std::nullopt),
+                          FieldsAre("foo.a.bar", "other message", std::nullopt),
+                          FieldsAre("zzz", "newfailure", std::nullopt)));
   EXPECT_EQ(ledger.unexpected_failures(), 3);
   EXPECT_THAT(ledger.Finalize(), IsOk());
 }
@@ -537,7 +536,7 @@ TEST_F(ResultLedgerTest, UnexpectedFailuresIgnoreDuplicateReports) {
                                  "now as a failure (second)")));
 
   EXPECT_THAT(ledger.UnexpectedFailures(),
-              ElementsAre(FieldsAre("foo", "first", absl::nullopt)));
+              ElementsAre(FieldsAre("foo", "first", std::nullopt)));
   EXPECT_EQ(ledger.unexpected_failures(), 1);
   EXPECT_THAT(ledger.Finalize(), IsOk());
 
@@ -705,7 +704,7 @@ TEST_F(ResultLedgerTest, ReportingAnotherOutcomeIsAnError) {
   EXPECT_EQ(ledger.unexpected_failures(), 1);
   EXPECT_EQ(ledger.skipped(), 1);
   EXPECT_THAT(ledger.UnexpectedFailures(),
-              ElementsAre(FieldsAre("failure", "abc", absl::nullopt)));
+              ElementsAre(FieldsAre("failure", "abc", std::nullopt)));
   EXPECT_THAT(ledger.Finalize(), IsOk());
 }
 
@@ -1003,8 +1002,8 @@ foo.*.bar # abc
   ASSERT_THAT(ledger.ReportFailure("foo.a.bar", kP0, "xyz"), Not(IsOk()));
   ASSERT_THAT(ledger.ReportFailure("foo.b.bar", kP0, "uvw"), Not(IsOk()));
   EXPECT_THAT(ledger.UnexpectedFailures(),
-              ElementsAre(FieldsAre("foo.a.bar", "xyz", absl::nullopt),
-                          FieldsAre("foo.b.bar", "uvw", absl::nullopt)));
+              ElementsAre(FieldsAre("foo.a.bar", "xyz", std::nullopt),
+                          FieldsAre("foo.b.bar", "uvw", std::nullopt)));
   ASSERT_THAT(ledger.Finalize(), IsOk());
 
   EXPECT_THAT(ledger.SaveFailureList(absl::StrCat(failure_list(), ".new")),
@@ -1032,8 +1031,8 @@ foo.*.bar # abc
   ASSERT_THAT(ledger.ReportFailure("foo.a.bar", kP0, "xyz"), Not(IsOk()));
   ASSERT_THAT(ledger.ReportFailure("foo.b.bar", kP0, "xyz"), Not(IsOk()));
   EXPECT_THAT(ledger.UnexpectedFailures(),
-              ElementsAre(FieldsAre("foo.a.bar", "xyz", absl::nullopt),
-                          FieldsAre("foo.b.bar", "xyz", absl::nullopt)));
+              ElementsAre(FieldsAre("foo.a.bar", "xyz", std::nullopt),
+                          FieldsAre("foo.b.bar", "xyz", std::nullopt)));
   ASSERT_THAT(ledger.Finalize(), IsOk());
 
   EXPECT_THAT(ledger.SaveFailureList(absl::StrCat(failure_list(), ".new")),
@@ -1156,7 +1155,7 @@ aaa # aaa
   ASSERT_THAT(ledger.ReportFailure("bbb", kP0, "xyz"), Not(IsOk()));
   ASSERT_THAT(ledger.ReportFailure("aaa", kP0, "aaa"), IsOk());
   EXPECT_THAT(ledger.UnexpectedFailures(),
-              ElementsAre(FieldsAre("bbb", "xyz", absl::nullopt)));
+              ElementsAre(FieldsAre("bbb", "xyz", std::nullopt)));
   ASSERT_THAT(ledger.Finalize(), IsOk());
 
   EXPECT_THAT(ledger.SaveFailureList(absl::StrCat(failure_list(), ".new")),
@@ -1294,7 +1293,7 @@ foo # abc
   ASSERT_THAT(ledger.LoadFailureList(failure_list()), IsOk());
   ASSERT_THAT(ledger.ReportFailure("foo", kP0, "zyx"), Not(IsOk()));
   EXPECT_THAT(ledger.UnexpectedFailures(),
-              ElementsAre(FieldsAre("foo", "zyx", absl::nullopt)));
+              ElementsAre(FieldsAre("foo", "zyx", std::nullopt)));
   ASSERT_THAT(ledger.Finalize(), IsOk());
 
   EXPECT_THAT(ledger.SaveFailureList(absl::StrCat(failure_list(), ".new")),

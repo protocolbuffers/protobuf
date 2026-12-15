@@ -19,6 +19,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -38,7 +39,6 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/cpp/enum.h"
 #include "google/protobuf/compiler/cpp/extension.h"
@@ -111,8 +111,8 @@ std::string ConditionalToCheckBitmasks(
 // _has_bits_ array, with has_array_index indicating which element of the array
 // to use.
 std::string GenerateConditionMaybeWithProbability(
-    uint32_t mask, absl::optional<float> probability, bool use_cached_has_bits,
-    absl::optional<int> has_array_index, bool is_batch) {
+    uint32_t mask, std::optional<float> probability, bool use_cached_has_bits,
+    std::optional<int> has_array_index, bool is_batch) {
   std::string condition;
   if (use_cached_has_bits) {
     condition = absl::StrFormat("%sCheckHasBit(cached_has_bits, 0x%08xU)",
@@ -136,22 +136,20 @@ std::string GenerateConditionMaybeWithProbabilityForField(
     int has_bit_index, const FieldDescriptor* field, const Options& options,
     PresenceType presence_type) {
   auto prob = GetPresenceProbability(field, options, presence_type);
-  return GenerateConditionMaybeWithProbability(
-      1u << (has_bit_index % 32), prob,
-      /*use_cached_has_bits*/ true,
-      /*has_array_index*/ absl::nullopt,
-      /*is_batch=*/false);
+  return GenerateConditionMaybeWithProbability(1u << (has_bit_index % 32), prob,
+                                               /*use_cached_has_bits*/ true,
+                                               /*has_array_index*/ std::nullopt,
+                                               /*is_batch=*/false);
 }
 
 std::string GenerateConditionMaybeWithProbabilityForGroup(
     uint32_t mask, const std::vector<const FieldDescriptor*>& fields,
     const Options& options, PresenceType presence_type) {
   auto prob = GetFieldGroupPresenceProbability(fields, options, presence_type);
-  return GenerateConditionMaybeWithProbability(
-      mask, prob,
-      /*use_cached_has_bits*/ true,
-      /*has_array_index*/ absl::nullopt,
-      /*is_batch*/ true);
+  return GenerateConditionMaybeWithProbability(mask, prob,
+                                               /*use_cached_has_bits*/ true,
+                                               /*has_array_index*/ std::nullopt,
+                                               /*is_batch*/ true);
 }
 
 void PrintPresenceCheckCondition(const FieldDescriptor* field,
@@ -1744,7 +1742,11 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
              if (HasSimpleBaseClass(descriptor_, options_)) return;
 
              p->Emit(R"cc(
-               ~$Msg$() PROTOBUF_FINAL;
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+               PROTOBUF_ALWAYS_INLINE ~$Msg$() { SharedDtor(*this); }
+#else   // PROTOBUF_CUSTOM_VTABLE
+               ~$Msg$() final;
+#endif  // PROTOBUF_CUSTOM_VTABLE
              )cc");
            }},
           {"decl_annotate", [&] { GenerateAnnotationDecl(p); }},
@@ -2411,8 +2413,7 @@ size_t MessageGenerator::GenerateOffsets(io::Printer* p) {
     return absl::StrCat("0x", absl::Hex(res, absl::kZeroPad3));
   };
 
-  const bool has_has_bits =
-      field_layout_.HasHasbits() || IsMapEntryMessage(descriptor_);
+  const bool has_has_bits = field_layout_.HasHasbits();
   const bool has_extensions = descriptor_->extension_range_count() > 0;
   const bool has_oneofs = descriptor_->real_oneof_decl_count() > 0;
   // NOTE: We can cleanup three bits from old logic.
@@ -2492,12 +2493,7 @@ size_t MessageGenerator::GenerateOffsets(io::Printer* p) {
   }
   ABSL_CHECK_EQ(count, descriptor_->real_oneof_decl_count());
 
-  if (IsMapEntryMessage(descriptor_)) {
-    entries += 2;
-    format(
-        "0,\n"
-        "1,\n");
-  } else if (field_layout_.HasHasbits()) {
+  if (field_layout_.HasHasbits()) {
     field_layout_.PrintHasBitIndicesForSchema(p, entries);
   }
 
@@ -3170,10 +3166,12 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
   } else {
     p->Emit(
         R"cc(
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
           $Msg$::~$Msg$() {
             // @@protoc_insertion_point(destructor:$full_name$)
             SharedDtor(*this);
           }
+#endif  // !PROTOBUF_CUSTOM_VTABLE
         )cc");
   }
 
@@ -3425,100 +3423,121 @@ void MessageGenerator::GenerateOneofClear(io::Printer* p) {
 
 void MessageGenerator::GenerateSwap(io::Printer* p) {
   if (HasSimpleBaseClass(descriptor_, options_)) return;
-  Formatter format(p);
-
-  format(
-      "void $Msg$::InternalSwap($Msg$* PROTOBUF_RESTRICT "
-      "$nonnull$ other) {\n");
-  format.Indent();
-  format("using ::std::swap;\n");
-  format("$WeakDescriptorSelfPin$");
-
-  if (HasGeneratedMethods(descriptor_->file(), options_)) {
-    if (descriptor_->extension_range_count() > 0) {
-      format(
-          "$extensions$.InternalSwap(&other->$extensions$);"
-          "\n");
-    }
-
-    if (HasNonSplitOptionalString(descriptor_, options_)) {
-      p->Emit(R"cc(
-        auto* arena = GetArena();
-        ABSL_DCHECK_EQ(arena, other->GetArena());
-      )cc");
-    }
-    format("_internal_metadata_.InternalSwap(&other->_internal_metadata_);\n");
-
-    if (field_layout_.HasHasbits()) {
-      for (size_t i = 0; i < static_cast<size_t>(field_layout_.HasBitsSize());
-           ++i) {
-        format("swap($has_bits$[$1$], other->$has_bits$[$1$]);\n", i);
+  if (!HasGeneratedMethods(descriptor_->file(), options_)) {
+    p->Emit(R"cc(
+      void $Msg$::InternalSwap($Msg$* PROTOBUF_RESTRICT $nonnull$ other) {
+        $WeakDescriptorSelfPin$;
+        GetReflection()->Swap(this, other);
       }
-    }
-
-    // If possible, we swap several fields at once, including padding.
-    const RunMap runs = FindRuns(
-        field_layout_.optimized_order(), [this](const FieldDescriptor* field) {
-          return !ShouldSplit(field, options_) &&
-                 HasTrivialSwap(field, options_);
-        });
-
-    const auto optimized_order = field_layout_.optimized_order();
-    for (size_t i = 0; i < optimized_order.size(); ++i) {
-      const FieldDescriptor* field = optimized_order[i];
-      if (ShouldSplit(field, options_)) {
-        continue;
-      }
-      const auto it = runs.find(field);
-
-      // We only apply the memswap technique to runs of more than one field, as
-      // `swap(field_, other.field_)` is better than
-      // `memswap<...>(&field_, &other.field_)` for generated code readability.
-      if (it != runs.end() && it->second > 1) {
-        // Use a memswap, then skip run_length fields.
-        const size_t run_length = it->second;
-        const std::string first_field_name =
-            FieldMemberName(field, /*split=*/false);
-        const std::string last_field_name = FieldMemberName(
-            optimized_order[i + run_length - 1], /*split=*/false);
-
-        auto v = p->WithVars({
-            {"first", first_field_name},
-            {"last", last_field_name},
-        });
-
-        format(
-            "$pbi$::memswap<\n"
-            "    PROTOBUF_FIELD_OFFSET($Msg$, $last$)\n"
-            "    + sizeof($Msg$::$last$)\n"
-            "    - PROTOBUF_FIELD_OFFSET($Msg$, $first$)>(\n"
-            "        reinterpret_cast<char*>(&$first$),\n"
-            "        reinterpret_cast<char*>(&other->$first$));\n");
-
-        i += run_length - 1;
-        // ++i at the top of the loop.
-      } else {
-        field_generators_.get(field).GenerateSwappingCode(p);
-      }
-    }
-    if (ShouldSplit(descriptor_, options_)) {
-      format("swap($split$, other->$split$);\n");
-    }
-
-    for (auto oneof : OneOfRange(descriptor_)) {
-      format("swap(_impl_.$1$_, other->_impl_.$1$_);\n", oneof->name());
-    }
-
-    for (int i = 0; i < descriptor_->real_oneof_decl_count(); ++i) {
-      format("swap($oneof_case$[$1$], other->$oneof_case$[$1$]);\n", i);
-    }
-
-  } else {
-    format("GetReflection()->Swap(this, other);");
+    )cc");
+    return;
   }
 
-  format.Outdent();
-  format("}\n");
+  p->Emit(
+      {{"dcheck_arena",
+        [&] {
+          if (HasNonSplitOptionalString(descriptor_, options_)) {
+            p->Emit(R"cc(
+              auto* arena = GetArena();
+              ABSL_DCHECK_EQ(arena, other->GetArena());
+            )cc");
+          }
+        }},
+       {"swap_extensions",
+        [&] {
+          if (descriptor_->extension_range_count() == 0) return;
+          p->Emit(R"cc(
+            $extensions$.InternalSwap(&other->$extensions$);
+          )cc");
+        }},
+       {"swap_hasbits",
+        [&] {
+          if (field_layout_.HasHasbits()) {
+            for (size_t i = 0;
+                 i < static_cast<size_t>(field_layout_.HasBitsSize()); ++i) {
+              p->Emit({{"index", i}}, R"cc(
+                swap($has_bits$[$index$], (*other).$has_bits$[$index$]);
+              )cc");
+            }
+          }
+        }},
+       {"swap_fields",
+        [&] {
+          // If possible, we swap several fields at once, including padding.
+          const RunMap runs = FindRuns(field_layout_.optimized_order(),
+                                       [this](const FieldDescriptor* field) {
+                                         return !ShouldSplit(field, options_) &&
+                                                HasTrivialSwap(field, options_);
+                                       });
+
+          const auto optimized_order = field_layout_.optimized_order();
+          for (size_t i = 0; i < optimized_order.size(); ++i) {
+            const FieldDescriptor* field = optimized_order[i];
+            if (ShouldSplit(field, options_)) {
+              continue;
+            }
+            const auto it = runs.find(field);
+
+            // We only apply the memswap technique to runs of more than one
+            // field, as `swap(field_, other.field_)` is better than
+            // `memswap<...>(&field_, &other.field_)` for generated code
+            // readability.
+            if (it != runs.end() && it->second > 1) {
+              // Use a memswap, then skip run_length fields.
+              const size_t run_length = it->second;
+              const std::string first_field_name =
+                  FieldMemberName(field, /*split=*/false);
+              const std::string last_field_name = FieldMemberName(
+                  optimized_order[i + run_length - 1], /*split=*/false);
+
+              auto v = p->WithVars({
+                  {"first", first_field_name},
+                  {"last", last_field_name},
+              });
+
+              p->Emit(R"cc(
+                $pbi$::memswap<PROTOBUF_FIELD_OFFSET($Msg$, $last$) +
+                               sizeof($Msg$::$last$) -
+                               PROTOBUF_FIELD_OFFSET($Msg$, $first$)>(
+                    reinterpret_cast<char*>(&$first$),
+                    reinterpret_cast<char*>(&other->$first$));
+              )cc");
+
+              i += run_length - 1;
+              // ++i at the top of the loop.
+            } else {
+              field_generators_.get(field).GenerateSwappingCode(p);
+            }
+          }
+          if (ShouldSplit(descriptor_, options_)) {
+            p->Emit(R"cc(
+              swap($split$, other->$split$);
+            )cc");
+          }
+
+          for (auto oneof : OneOfRange(descriptor_)) {
+            p->Emit({{"name", oneof->name()}}, R"cc(
+              swap(_impl_.$name$_, other->_impl_.$name$_);
+            )cc");
+          }
+
+          for (int i = 0; i < descriptor_->real_oneof_decl_count(); ++i) {
+            p->Emit({{"index", i}}, R"cc(
+              swap($oneof_case$[$index$], (*other).$oneof_case$[$index$]);
+            )cc");
+          }
+        }}},
+      R"cc(
+        void $Msg$::InternalSwap($Msg$* PROTOBUF_RESTRICT $nonnull$ other) {
+          using ::std::swap;
+          $WeakDescriptorSelfPin$;
+          $dcheck_arena$;
+          $swap_extensions$;
+          _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+          $swap_hasbits$;
+          $swap_fields$;
+        }
+      )cc");
 }
 
 MessageGenerator::NewOpRequirements MessageGenerator::GetNewOp() const {
@@ -3837,7 +3856,7 @@ bool MessageGenerator::EmitMergeChunks(io::Printer* p, bool is_split) {
   int cached_has_word_index = -1;
   auto emit_merge_chunk = [&](const std::vector<const FieldDescriptor*>&
                                   fields) {
-    const absl::optional<int> has_word_index =
+    const std::optional<int> has_word_index =
         field_layout_.GetHasWordIndex(fields.front());
     const bool cache_has_bits = has_word_index.has_value();
     const bool check_has_word = cache_has_bits && fields.size() > 1;
@@ -4286,7 +4305,7 @@ struct OneofChunk {
 
 struct SerializeFieldChunk {
   bool should_split;
-  absl::optional<int> hasword_index;
+  std::optional<int> hasword_index;
   std::vector<const FieldDescriptor*> fields;
 };
 
@@ -4433,7 +4452,7 @@ void MessageGenerator::GenerateSerializeWithCachedSizesBody(io::Printer* p) {
         CloseSplit();
       }
 
-      absl::optional<int> hasword_index = fields_chunk.hasword_index;
+      std::optional<int> hasword_index = fields_chunk.hasword_index;
       // We speculatively load the entire _has_bits_[index] contents, even
       // if it is for only one field.
       if (hasword_index.has_value() &&
@@ -4638,10 +4657,10 @@ std::vector<uint32_t> MessageGenerator::RequiredFieldsBitMask() const {
   return masks;
 }
 
-static absl::optional<int> FixedSize(const FieldDescriptor* field) {
+static std::optional<int> FixedSize(const FieldDescriptor* field) {
   if (field->is_repeated() || field->real_containing_oneof() ||
       !field->has_presence()) {
-    return absl::nullopt;
+    return std::nullopt;
   }
 
   const size_t tag_size = WireFormat::TagSize(field->number(), field->type());
@@ -4662,7 +4681,7 @@ static absl::optional<int> FixedSize(const FieldDescriptor* field) {
     case FieldDescriptor::TYPE_BOOL:
       return tag_size + WireFormatLite::kBoolSize;
     default:
-      return absl::nullopt;
+      return std::nullopt;
   }
 }
 
@@ -4726,7 +4745,7 @@ void MessageGenerator::EmitByteSizeChunks(io::Printer* p, bool is_split) {
 
     // If the chunk is a fixed size singular chunk, use a branchless
     // approach for it.
-    if (absl::optional<int> fsize = FixedSize(fields[0])) {
+    if (std::optional<int> fsize = FixedSize(fields[0])) {
       update_cached_has_bits(fields);
       // When a single field is the only field in its has_word, `GenChunkMask`
       // returns ~0u, which would fail the `absl::has_single_bit(mask)` check
@@ -5052,14 +5071,14 @@ void MessageGenerator::GenerateIsInitialized(io::Printer* p) {
                // XXX REMOVE? XXX
                const auto needs_verifier =
                    !f.NeedsIsInitialized()
-                       ? absl::make_optional(p->WithSubstitutionListener(
+                       ? std::make_optional(p->WithSubstitutionListener(
                              [&](auto label, auto loc) {
                                ABSL_LOG(FATAL)
                                    << "Field generated output but is marked as "
                                       "!NeedsIsInitialized"
                                    << field->full_name();
                              }))
-                       : absl::nullopt;
+                       : std::nullopt;
                f.GenerateIsInitialized(p);
              }
            }},

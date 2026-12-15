@@ -224,7 +224,9 @@ jobs:
     needs: [set-vars]
     uses: ./.github/workflows/test_rust.yml
     with:
+      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
       safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
+      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
     secrets: inherit
 
   upb:

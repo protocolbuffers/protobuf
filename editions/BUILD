@@ -170,9 +170,7 @@ cc_library(
     deps = [
         "//src/google/protobuf",
         "//src/google/protobuf:test_textproto",
-        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/strings:string_view",
-        "@abseil-cpp//absl/types:optional",
         "@googletest//:gtest",
     ],
 )
@@ -185,7 +183,6 @@ cc_test(
         "//src/google/protobuf",
         "//src/google/protobuf:test_textproto",
         "//src/google/protobuf:unittest_features_cc_proto",
-        "@abseil-cpp//absl/types:optional",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

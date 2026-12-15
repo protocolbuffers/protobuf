@@ -203,6 +203,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -221,7 +222,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/generated_enum_reflection.h"
 #include "google/protobuf/message_lite.h"
@@ -412,7 +412,7 @@ struct ChooseValues {
   using value_type = T;
   static constexpr size_t kSize = N;
   std::vector<T> values;
-  absl::optional<absl::string_view> name_prefix;
+  std::optional<absl::string_view> name_prefix;
   Printer printer;
 };
 
@@ -420,7 +420,7 @@ template <typename Tuple, typename Printer>
 struct ChooseConstexpr {
   using tuple_type = Tuple;
   Tuple values;
-  absl::optional<absl::string_view> name_prefix;
+  std::optional<absl::string_view> name_prefix;
   Printer printer;
 };
 
@@ -445,17 +445,17 @@ struct DefaultValuePrinter {
   static constexpr size_t kMaxPrintedLength = 20;
 
   template <typename T>
-  absl::optional<std::string> operator()(const T& value, size_t i) const {
-    absl::optional<std::string> out = Print(value, i);
+  std::optional<std::string> operator()(const T& value, size_t i) const {
+    std::optional<std::string> out = Print(value, i);
     if (out.has_value() && out->size() > kMaxPrintedLength) {
-      return absl::nullopt;
+      return std::nullopt;
     }
     return out;
   }
 
  private:
   template <typename T>
-  absl::optional<std::string> Print(const T& value, size_t i) const {
+  std::optional<std::string> Print(const T& value, size_t i) const {
     if constexpr (std::is_same_v<T, bool>) {
       return value ? "true" : "false";
     } else if constexpr (std::is_same_v<T, char>) {
@@ -478,13 +478,13 @@ struct DefaultValuePrinter {
       }
       return absl::StrCat(value);
     } else if constexpr (std::is_base_of_v<MessageLite, T>) {
-      return absl::nullopt;
+      return std::nullopt;
     } else if constexpr (absl::HasAbslStringify<T>::value ||
                          std::is_convertible_v<T, absl::string_view>) {
       return absl::StrCat(value);
     } else if constexpr (IsTupleOrPair<T>::value) {
       return std::apply(
-          [&](const auto&... elems) -> absl::optional<std::string> {
+          [&](const auto&... elems) -> std::optional<std::string> {
             std::string res;
             bool ok = true;
             auto append = [&](const auto& elem) {
@@ -496,12 +496,12 @@ struct DefaultValuePrinter {
               }
             };
             (append(elems), ...);
-            return ok ? absl::optional<std::string>(std::move(res))
-                      : absl::nullopt;
+            return ok ? std::optional<std::string>(std::move(res))
+                      : std::nullopt;
           },
           value);
     } else {
-      return absl::nullopt;
+      return std::nullopt;
     }
   }
 };
@@ -555,7 +555,7 @@ class PartialTestRegistry {
 
   static void SanitizeNames(
       std::vector<std::string>& names,
-      absl::optional<absl::string_view> name_prefix = absl::nullopt,
+      std::optional<absl::string_view> name_prefix = std::nullopt,
       bool is_bool = false);
   static void DedupNames(std::vector<std::string>& names);
 
@@ -563,7 +563,7 @@ class PartialTestRegistry {
   // from the beginning of `literal`, respecting nested `()`, `{}`, `[]`, string
   // and character literals, and (when `allow_angle_brackets` is true) `<>`.
   // On success, advances `literal` past `close` and returns the trimmed items.
-  static absl::optional<std::vector<std::string>> ConsumeList(
+  static std::optional<std::vector<std::string>> ConsumeList(
       absl::string_view& literal, char open = '(', char close = ')',
       bool allow_angle_brackets = false);
 
@@ -572,7 +572,7 @@ class PartialTestRegistry {
   // (to handle comparison operators like `a < b`), then retries with angle
   // bracket matching enabled (to handle template arguments with commas like
   // `Foo<int, int>()`).
-  static absl::optional<std::vector<std::string>> ConsumeExpressionList(
+  static std::optional<std::vector<std::string>> ConsumeExpressionList(
       absl::string_view& literal, size_t expected_size);
 
   // Extracts and sanitizes `size` element names from the stringified macro
@@ -586,8 +586,8 @@ class PartialTestRegistry {
   static std::string GetValueElementName(
       Printer& printer, const Elem& elem, size_t i, size_t size,
       absl::string_view literal,
-      absl::optional<std::vector<std::string>>& literal_names) {
-    if (absl::optional<std::string> res = printer(elem, i)) {
+      std::optional<std::vector<std::string>>& literal_names) {
+    if (std::optional<std::string> res = printer(elem, i)) {
       return *std::move(res);
     }
     if (!literal_names.has_value()) {
@@ -634,7 +634,7 @@ class PartialTestRegistry {
     auto& d = pf.per_instantiation[instantiation_key].dimensions[id];
     if (!d.names.empty()) return;
     d.kind = DimensionKind::kValue;
-    absl::optional<std::vector<std::string>> literal_names;
+    std::optional<std::vector<std::string>> literal_names;
     const size_t size = values.values.size();
     for (size_t i = 0; i < size; ++i) {
       d.names.push_back(
@@ -656,7 +656,7 @@ class PartialTestRegistry {
                   .dimensions[id];
     if (!d.names.empty()) return;
     d.kind = DimensionKind::kConstexprValue;
-    absl::optional<std::vector<std::string>> literal_names;
+    std::optional<std::vector<std::string>> literal_names;
     bool is_bool = false;
     std::apply(
         [&](const auto&... elems) {
@@ -676,15 +676,15 @@ class PartialTestRegistry {
 
   template <typename Fixture, CounterT id, typename Printer, typename... Types>
   void AddTypeDimension(const void* instantiation_key, std::tuple<Types...>*,
-                        absl::optional<absl::string_view> name_prefix,
+                        std::optional<absl::string_view> name_prefix,
                         absl::string_view literal) {
     auto& d = fixtures_[kKey<Fixture>]
                   .per_instantiation[instantiation_key]
                   .dimensions[id];
     if (!d.names.empty()) return;
     d.kind = DimensionKind::kType;
-    absl::optional<std::vector<std::string>> literal_names;
-    const auto get_name = [&](absl::optional<std::string> name, size_t i) {
+    std::optional<std::vector<std::string>> literal_names;
+    const auto get_name = [&](std::optional<std::string> name, size_t i) {
       if (name.has_value()) return *std::move(name);
       if (!literal_names.has_value()) {
         literal_names =
@@ -775,7 +775,7 @@ template <size_t N>
 struct ExplicitValuePrinter {
   std::array<absl::string_view, N> names;
   template <typename T>
-  absl::optional<std::string> operator()(const T&, size_t n) const {
+  std::optional<std::string> operator()(const T&, size_t n) const {
     return std::string(names[n]);
   }
 };
@@ -850,7 +850,7 @@ template <
     typename = std::enable_if_t<std::is_invocable_v<Printer, const T, size_t>>>
 auto ChooseValueImpl(C&& values, Printer printer = Printer{}) {
   return ChooseValues<T, Traits::kSize, Printer>{
-      Traits::ToVector(std::forward<C>(values)), absl::nullopt,
+      Traits::ToVector(std::forward<C>(values)), std::nullopt,
       std::move(printer)};
 }
 
@@ -871,7 +871,7 @@ template <typename C, size_t N, typename Traits = ChooseValueTraits<C>,
           typename = std::enable_if_t<N == Traits::kSize>>
 auto ChooseValueImpl(C&& values, const char* const (&names)[N]) {
   return ChooseValues<T, N, ExplicitValuePrinter<N>>{
-      Traits::ToVector(std::forward<C>(values)), absl::nullopt,
+      Traits::ToVector(std::forward<C>(values)), std::nullopt,
       MakeExplicitValuePrinter(names, std::make_index_sequence<N>{})};
 }
 
@@ -930,7 +930,7 @@ template <
     typename = std::enable_if_t<IsConstexprPrinter<Printer, Tuple>::value>>
 constexpr auto ChooseConstexprImpl(C values, Printer printer = Printer{}) {
   return ChooseConstexpr<Tuple, Printer>{Traits::ToTuple(std::move(values)),
-                                         absl::nullopt, printer};
+                                         std::nullopt, printer};
 }
 
 template <typename C, size_t N, typename Char, size_t M,
@@ -950,7 +950,7 @@ template <typename C, size_t N, typename Traits = ChooseConstexprTraits<C>,
           typename = std::enable_if_t<N == Traits::kSize>>
 constexpr auto ChooseConstexprImpl(C values, const char* const (&names)[N]) {
   return ChooseConstexpr<Tuple, ExplicitValuePrinter<N>>{
-      Traits::ToTuple(std::move(values)), absl::nullopt,
+      Traits::ToTuple(std::move(values)), std::nullopt,
       MakeExplicitValuePrinter(names, std::make_index_sequence<N>{})};
 }
 
@@ -999,9 +999,9 @@ struct ChooseTypes {
   using types = Types;
   using printer = Printer;
 
-  static constexpr absl::optional<absl::string_view> prefix() {
+  static constexpr std::optional<absl::string_view> prefix() {
     if constexpr (std::is_same_v<decltype(Prefix), int>) {
-      return absl::nullopt;
+      return std::nullopt;
     } else {
       return Prefix.buf;
     }
@@ -1010,7 +1010,7 @@ struct ChooseTypes {
 
 struct DefaultTypePrinter {
   template <typename T>
-  static absl::optional<std::string> Print(size_t) {
+  static std::optional<std::string> Print(size_t) {
     return GetTypeName<T>();
   }
 };
@@ -1066,9 +1066,9 @@ template <typename T, auto*>
 using WithRegistration = T;
 
 template <typename... Indices>
-constexpr absl::optional<CounterT> LargestCounter(void (*)(Indices...)) {
+constexpr std::optional<CounterT> LargestCounter(void (*)(Indices...)) {
   if constexpr (sizeof...(Indices) == 0) {
-    return absl::nullopt;
+    return std::nullopt;
   } else {
     return std::max({Indices::value.counter...});
   }

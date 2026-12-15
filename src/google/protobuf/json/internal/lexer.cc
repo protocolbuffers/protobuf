@@ -29,6 +29,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/json/internal/status_macros.h"
 #include "google/protobuf/json/internal/zero_copy_buffered_stream.h"
 #include "utf8_validity.h"
 #include "google/protobuf/stubs/status_macros.h"
@@ -103,6 +104,13 @@ absl::Status JsonLocation::Invalid(absl::string_view message,
   return absl::InvalidArgumentError(std::move(status_message));
 }
 
+// Out of line so callers pass `this` directly instead of hoisting/spilling
+// `&json_loc_` across recursive loops.
+PROTOBUF_NOINLINE absl::Status JsonLexer::Invalid(absl::string_view message,
+                                                  SourceLocation sl) {
+  return json_loc_.Invalid(message, sl);
+}
+
 absl::StatusOr<JsonLexer::Kind> JsonLexer::PeekKind() {
   RETURN_IF_ERROR(SkipToToken());
   char c = stream_.PeekChar();
@@ -148,8 +156,11 @@ absl::Status JsonLexer::SkipValue() {
 
   switch (*kind) {
     case JsonLexer::kObj:
-      return VisitObject(
-          [this](LocationWith<MaybeOwnedString>&) { return SkipValue(); });
+      return VisitObject([this](auto consume_key) -> absl::Status {
+        PB_JSON_INTERNAL_RETURN_IF_ERROR(
+            consume_key([](auto&) { return absl::OkStatus(); }));
+        return SkipValue();
+      });
     case JsonLexer::kArr:
       return VisitArray([this] { return SkipValue(); });
     case JsonLexer::kStr:

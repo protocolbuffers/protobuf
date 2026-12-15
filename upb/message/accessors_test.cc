@@ -34,6 +34,7 @@
 #include "upb/mini_descriptor/decode.h"
 #include "upb/mini_descriptor/internal/encode.hpp"
 #include "upb/mini_descriptor/internal/modifiers.h"
+#include "upb/mini_table/extension.h"
 #include "upb/mini_table/field.h"
 #include "upb/mini_table/message.h"
 
@@ -47,12 +48,14 @@ const uint32_t kFieldOptionalInt32 = 1;
 const uint32_t kFieldOptionalUInt32 = 3;
 const uint32_t kFieldOptionalBool = 13;
 const uint32_t kFieldOptionalString = 14;
+const uint32_t kFieldOptionalBytes = 15;
 const uint32_t kFieldOptionalNestedMessage = 18;
 const uint32_t kFieldOptionalRepeatedInt32 = 31;
 const uint32_t kFieldOptionalRepeatedNestedMessage = 48;
 const uint32_t kFieldOptionalNestedMessageA = 1;
 const uint32_t kFieldOptionalOneOfUInt32 = 111;
 const uint32_t kFieldOptionalOneOfString = 113;
+const uint32_t kFieldDefaultString = 254;
 
 const uint32_t kFieldProto3OptionalInt64 = 2;
 const uint32_t kFieldProto3OptionalUInt64 = 4;
@@ -276,6 +279,121 @@ TEST(GeneratedCode, Strings) {
   value = protobuf_test_messages_proto2_TestAllTypesProto2_optional_string(msg);
   read_value = std::string(value.data, value.size);
   EXPECT_EQ(kTestStr2, read_value);
+
+  upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, SplitStringAccessors) {
+  upb_Arena* arena = upb_Arena_New();
+  protobuf_test_messages_proto2_TestAllTypesProto2* msg =
+      protobuf_test_messages_proto2_TestAllTypesProto2_new(arena);
+  const upb_MiniTableField* optional_string =
+      find_proto2_field(kFieldOptionalString);
+
+  // Unset proto2 optional string returns NULL / 0.
+  EXPECT_EQ(nullptr,
+            upb_Message_GetStringData(UPB_UPCAST(msg), optional_string));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), optional_string));
+
+  // Explicitly set empty string (both NULL and non-NULL data).
+  upb_Message_SetBaseFieldString(UPB_UPCAST(msg), optional_string,
+                                 upb_StringView_FromDataAndSize(nullptr, 0));
+  EXPECT_EQ(nullptr,
+            upb_Message_GetStringData(UPB_UPCAST(msg), optional_string));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), optional_string));
+
+  const char kEmpty[] = "";
+  upb_Message_SetBaseFieldString(UPB_UPCAST(msg), optional_string,
+                                 upb_StringView_FromDataAndSize(kEmpty, 0));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), optional_string));
+
+  // Non-empty string, then clear back to NULL / 0.
+  upb_Message_SetBaseFieldString(UPB_UPCAST(msg), optional_string,
+                                 upb_StringView_FromString(kTestStr1));
+  const size_t len =
+      upb_Message_GetStringSize(UPB_UPCAST(msg), optional_string);
+  const char* data =
+      upb_Message_GetStringData(UPB_UPCAST(msg), optional_string);
+  EXPECT_EQ(std::string(kTestStr1), std::string(data, len));
+
+  upb_Message_ClearBaseField(UPB_UPCAST(msg), optional_string);
+  EXPECT_EQ(nullptr,
+            upb_Message_GetStringData(UPB_UPCAST(msg), optional_string));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), optional_string));
+
+  // Oneof string: unset, other arm active, active string, cleared.
+  const upb_MiniTableField* oneof_string =
+      find_proto2_field(kFieldOptionalOneOfString);
+  const upb_MiniTableField* oneof_uint32 =
+      find_proto2_field(kFieldOptionalOneOfUInt32);
+  EXPECT_EQ(nullptr, upb_Message_GetStringData(UPB_UPCAST(msg), oneof_string));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), oneof_string));
+  upb_Message_SetBaseFieldUInt32(UPB_UPCAST(msg), oneof_uint32, kTestUInt32);
+  EXPECT_EQ(nullptr, upb_Message_GetStringData(UPB_UPCAST(msg), oneof_string));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), oneof_string));
+  upb_Message_SetBaseFieldString(UPB_UPCAST(msg), oneof_string,
+                                 upb_StringView_FromString(kTestStr2));
+  EXPECT_EQ(
+      std::string(kTestStr2),
+      std::string(upb_Message_GetStringData(UPB_UPCAST(msg), oneof_string),
+                  upb_Message_GetStringSize(UPB_UPCAST(msg), oneof_string)));
+  upb_Message_ClearBaseField(UPB_UPCAST(msg), oneof_string);
+  EXPECT_EQ(nullptr, upb_Message_GetStringData(UPB_UPCAST(msg), oneof_string));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), oneof_string));
+
+  // Unset proto2 string with a non-empty schema default returns NULL / 0.
+  const upb_MiniTableField* default_string =
+      find_proto2_field(kFieldDefaultString);
+  EXPECT_EQ(nullptr,
+            upb_Message_GetStringData(UPB_UPCAST(msg), default_string));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), default_string));
+
+  // Bytes field with embedded NUL bytes.
+  const upb_MiniTableField* optional_bytes =
+      find_proto2_field(kFieldOptionalBytes);
+  const std::string kBytesWithNul("a\0b\0c", 5);
+  upb_Message_SetBaseFieldString(
+      UPB_UPCAST(msg), optional_bytes,
+      upb_StringView_FromDataAndSize(kBytesWithNul.data(),
+                                     kBytesWithNul.size()));
+  const size_t bytes_len =
+      upb_Message_GetStringSize(UPB_UPCAST(msg), optional_bytes);
+  const char* bytes_data =
+      upb_Message_GetStringData(UPB_UPCAST(msg), optional_bytes);
+  ASSERT_NE(nullptr, bytes_data);
+  EXPECT_EQ(kBytesWithNul, std::string(bytes_data, bytes_len));
+
+  // Extension string field: unset, set, cleared.
+  const upb_MiniTableExtension* ext =
+      protobuf_test_messages_proto2_extension_string_ext;
+  const upb_MiniTableField* ext_field = upb_MiniTableExtension_ToField(ext);
+  EXPECT_EQ(nullptr, upb_Message_GetStringData(UPB_UPCAST(msg), ext_field));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), ext_field));
+  EXPECT_TRUE(upb_Message_SetExtensionString(
+      UPB_UPCAST(msg), ext, upb_StringView_FromString(kTestStr2), arena));
+  EXPECT_EQ(std::string(kTestStr2),
+            std::string(upb_Message_GetStringData(UPB_UPCAST(msg), ext_field),
+                        upb_Message_GetStringSize(UPB_UPCAST(msg), ext_field)));
+  upb_Message_ClearExtension(UPB_UPCAST(msg), ext);
+  EXPECT_EQ(nullptr, upb_Message_GetStringData(UPB_UPCAST(msg), ext_field));
+  EXPECT_EQ(0, upb_Message_GetStringSize(UPB_UPCAST(msg), ext_field));
+
+  // Proto3 implicit-presence string.
+  protobuf_test_messages_proto3_TestAllTypesProto3* proto3_msg =
+      protobuf_test_messages_proto3_TestAllTypesProto3_new(arena);
+  const upb_MiniTableField* proto3_string =
+      find_proto3_field(kFieldOptionalString);
+  EXPECT_EQ(nullptr,
+            upb_Message_GetStringData(UPB_UPCAST(proto3_msg), proto3_string));
+  EXPECT_EQ(0,
+            upb_Message_GetStringSize(UPB_UPCAST(proto3_msg), proto3_string));
+  upb_Message_SetBaseFieldString(UPB_UPCAST(proto3_msg), proto3_string,
+                                 upb_StringView_FromString(kTestStr1));
+  EXPECT_EQ(
+      std::string(kTestStr1),
+      std::string(
+          upb_Message_GetStringData(UPB_UPCAST(proto3_msg), proto3_string),
+          upb_Message_GetStringSize(UPB_UPCAST(proto3_msg), proto3_string)));
 
   upb_Arena_Free(arena);
 }

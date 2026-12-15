@@ -166,13 +166,14 @@ void ImmutableMapFieldLiteGenerator::GenerateInterfaceMembers(
   const FieldDescriptor* value = MapValueField(descriptor_);
   if (GetJavaType(value) == JAVATYPE_ENUM) {
     if (google::protobuf::internal::IsOss()) {
-      printer->Print(variables_,
-                     "/**\n"
-                     " * Use {@link #get$capitalized_name$Map()} instead.\n"
-                     " */\n"
-                     "@java.lang.Deprecated\n"
-                     "java.util.Map<$boxed_key_type$, $value_enum_type$>\n"
-                     "${$get$capitalized_name$$}$();\n");
+      printer->Print(
+          variables_,
+          "/**\n"
+          " * @deprecated Use {@link #get$capitalized_name$Map()} instead.\n"
+          " */\n"
+          "@java.lang.Deprecated\n"
+          "java.util.Map<$boxed_key_type$, $value_enum_type$>\n"
+          "${$get$capitalized_name$$}$();\n");
       printer->Annotate("{", "}", descriptor_);
     }
     WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -196,14 +197,14 @@ void ImmutableMapFieldLiteGenerator::GenerateInterfaceMembers(
         "    $key_type$ key);\n");
     printer->Annotate("{", "}", descriptor_);
     if (SupportUnknownEnumValue(value)) {
-      printer->Print(
-          variables_,
-          "/**\n"
-          " * Use {@link #get$capitalized_name$ValueMap()} instead.\n"
-          " */\n"
-          "@java.lang.Deprecated\n"
-          "java.util.Map<$type_parameters$>\n"
-          "${$get$capitalized_name$Value$}$();\n");
+      printer->Print(variables_,
+                     "/**\n"
+                     " * @deprecated Use {@link "
+                     "#get$capitalized_name$ValueMap()} instead.\n"
+                     " */\n"
+                     "@java.lang.Deprecated\n"
+                     "java.util.Map<$type_parameters$>\n"
+                     "${$get$capitalized_name$Value$}$();\n");
       printer->Annotate("{", "}", descriptor_);
       WriteFieldDocComment(printer, descriptor_, context_->options());
       printer->Print(variables_,
@@ -227,13 +228,14 @@ void ImmutableMapFieldLiteGenerator::GenerateInterfaceMembers(
     }
   } else {
     if (google::protobuf::internal::IsOss()) {
-      printer->Print(variables_,
-                     "/**\n"
-                     " * Use {@link #get$capitalized_name$Map()} instead.\n"
-                     " */\n"
-                     "@java.lang.Deprecated\n"
-                     "java.util.Map<$type_parameters$>\n"
-                     "${$get$capitalized_name$$}$();\n");
+      printer->Print(
+          variables_,
+          "/**\n"
+          " * @deprecated Use {@link #get$capitalized_name$Map()} instead.\n"
+          " */\n"
+          "@java.lang.Deprecated\n"
+          "java.util.Map<$type_parameters$>\n"
+          "${$get$capitalized_name$$}$();\n");
       printer->Annotate("{", "}", descriptor_);
     }
     WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -307,7 +309,7 @@ void ImmutableMapFieldLiteGenerator::GenerateMembers(
       printer->Print(
           variables_,
           "/**\n"
-          " * Use {@link #get$capitalized_name$Map()} instead.\n"
+          " * @deprecated Use {@link #get$capitalized_name$Map()} instead.\n"
           " */\n"
           "@java.lang.Deprecated\n"
           "public java.util.Map<$boxed_key_type$, $value_enum_type$>\n"
@@ -369,7 +371,8 @@ void ImmutableMapFieldLiteGenerator::GenerateMembers(
       printer->Print(
           variables_,
           "/**\n"
-          " * Use {@link #get$capitalized_name$ValueMap()} instead.\n"
+          " * @deprecated Use {@link #get$capitalized_name$ValueMap()} "
+          "instead.\n"
           " */\n"
           "@java.lang.Override\n"
           "@java.lang.Deprecated\n"
@@ -425,16 +428,17 @@ void ImmutableMapFieldLiteGenerator::GenerateMembers(
     }
   } else {
     if (google::protobuf::internal::IsOss()) {
-      printer->Print(variables_,
-                     "/**\n"
-                     " * Use {@link #get$capitalized_name$Map()} instead.\n"
-                     " */\n"
-                     "@java.lang.Override\n"
-                     "@java.lang.Deprecated\n"
-                     "public java.util.Map<$type_parameters$> "
-                     "${$get$capitalized_name$$}$() {\n"
-                     "  return get$capitalized_name$Map();\n"
-                     "}\n");
+      printer->Print(
+          variables_,
+          "/**\n"
+          " * @deprecated Use {@link #get$capitalized_name$Map()} instead.\n"
+          " */\n"
+          "@java.lang.Override\n"
+          "@java.lang.Deprecated\n"
+          "public java.util.Map<$type_parameters$> "
+          "${$get$capitalized_name$$}$() {\n"
+          "  return get$capitalized_name$Map();\n"
+          "}\n");
       printer->Annotate("{", "}", descriptor_);
     }
     WriteFieldDocComment(printer, descriptor_, context_->options());
@@ -561,7 +565,7 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
       printer->Print(
           variables_,
           "/**\n"
-          " * Use {@link #get$capitalized_name$Map()} instead.\n"
+          " * @deprecated Use {@link #get$capitalized_name$Map()} instead.\n"
           " */\n"
           "@java.lang.Deprecated\n"
           "public java.util.Map<$boxed_key_type$, $value_enum_type$>\n"
@@ -628,7 +632,8 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
       printer->Print(
           variables_,
           "/**\n"
-          " * Use {@link #get$capitalized_name$ValueMap()} instead.\n"
+          " * @deprecated Use {@link #get$capitalized_name$ValueMap()} "
+          "instead.\n"
           " */\n"
           "@java.lang.Override\n"
           "@java.lang.Deprecated\n"
@@ -694,16 +699,17 @@ void ImmutableMapFieldLiteGenerator::GenerateBuilderMembers(
     }
   } else {
     if (google::protobuf::internal::IsOss()) {
-      printer->Print(variables_,
-                     "/**\n"
-                     " * Use {@link #get$capitalized_name$Map()} instead.\n"
-                     " */\n"
-                     "@java.lang.Override\n"
-                     "@java.lang.Deprecated\n"
-                     "public java.util.Map<$type_parameters$> "
-                     "${$get$capitalized_name$$}$() {\n"
-                     "  return get$capitalized_name$Map();\n"
-                     "}\n");
+      printer->Print(
+          variables_,
+          "/**\n"
+          " * @deprecated Use {@link #get$capitalized_name$Map()} instead.\n"
+          " */\n"
+          "@java.lang.Override\n"
+          "@java.lang.Deprecated\n"
+          "public java.util.Map<$type_parameters$> "
+          "${$get$capitalized_name$$}$() {\n"
+          "  return get$capitalized_name$Map();\n"
+          "}\n");
       printer->Annotate("{", "}", descriptor_);
     }
     WriteFieldDocComment(printer, descriptor_, context_->options());

@@ -243,13 +243,68 @@ BOOL GPBMessageHasFieldSet(GPBMessage *self, GPBFieldDescriptor *field) {
   }
 }
 
+static void GPBClearAutocreatorForMapOrArray(GPBMessage *self, GPBFieldDescriptor *field,
+                                             id arrayOrMap) {
+  GPBDataType fieldDataType = GPBGetFieldDataType(field);
+  if (field.fieldType == GPBFieldTypeRepeated) {
+    // If the old array was autocreated by us, then clear it.
+    if (GPBDataTypeIsObject(fieldDataType)) {
+      if ([arrayOrMap isKindOfClass:[GPBAutocreatedArray class]]) {
+        GPBAutocreatedArray *autoArray = arrayOrMap;
+        if (autoArray->_autocreator == self) {
+          autoArray->_autocreator = nil;
+        }
+      }
+    } else {
+      // Type doesn't matter, it is a GPB*Array.
+      GPBInt32Array *gpbArray = arrayOrMap;
+      if (gpbArray->_autocreator == self) {
+        gpbArray->_autocreator = nil;
+      }
+    }
+  } else {  // GPBFieldTypeMap
+    // If the old map was autocreated by us, then clear it.
+    if ((field.mapKeyDataType == GPBDataTypeString) && GPBDataTypeIsObject(fieldDataType)) {
+      if ([arrayOrMap isKindOfClass:[GPBAutocreatedDictionary class]]) {
+        GPBAutocreatedDictionary *autoDict = arrayOrMap;
+        if (autoDict->_autocreator == self) {
+          autoDict->_autocreator = nil;
+        }
+      }
+    } else {
+      // Type doesn't matter, it is a GPB*Dictionary.
+      GPBInt32Int32Dictionary *gpbDict = arrayOrMap;
+      if (gpbDict->_autocreator == self) {
+        gpbDict->_autocreator = nil;
+      }
+    }
+  }
+}
+
 void GPBClearMessageField(GPBMessage *self, GPBFieldDescriptor *field) {
+  if (self == nil || field == nil) return;
+
+  GPBMessageFieldDescription *fieldDesc = field->description_;
+  if (GPBFieldIsMapOrArray(field)) {
+    if (self->messageStorage_ == NULL) {
+      return;
+    }
+    uint8_t *storage = (uint8_t *)self->messageStorage_;
+    id *typePtr = (id *)&storage[fieldDesc->offset];
+    id oldValue = *typePtr;
+    if (oldValue) {
+      *typePtr = nil;
+      GPBClearAutocreatorForMapOrArray(self, field, oldValue);
+      [oldValue release];
+    }
+    return;
+  }
+
   // If not set, nothing to do.
   if (!GPBGetHasIvarField(self, field)) {
     return;
   }
 
-  GPBMessageFieldDescription *fieldDesc = field->description_;
   if (GPBFieldStoresObject(field)) {
     // Object types are handled slightly differently, they need to be released.
     uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -424,39 +479,7 @@ void GPBSetRetainedObjectIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescript
 
   if (oldValue) {
     if (isMapOrArray) {
-      if (field.fieldType == GPBFieldTypeRepeated) {
-        // If the old array was autocreated by us, then clear it.
-        if (GPBDataTypeIsObject(fieldType)) {
-          if ([oldValue isKindOfClass:[GPBAutocreatedArray class]]) {
-            GPBAutocreatedArray *autoArray = oldValue;
-            if (autoArray->_autocreator == self) {
-              autoArray->_autocreator = nil;
-            }
-          }
-        } else {
-          // Type doesn't matter, it is a GPB*Array.
-          GPBInt32Array *gpbArray = oldValue;
-          if (gpbArray->_autocreator == self) {
-            gpbArray->_autocreator = nil;
-          }
-        }
-      } else {  // GPBFieldTypeMap
-        // If the old map was autocreated by us, then clear it.
-        if ((field.mapKeyDataType == GPBDataTypeString) && GPBDataTypeIsObject(fieldType)) {
-          if ([oldValue isKindOfClass:[GPBAutocreatedDictionary class]]) {
-            GPBAutocreatedDictionary *autoDict = oldValue;
-            if (autoDict->_autocreator == self) {
-              autoDict->_autocreator = nil;
-            }
-          }
-        } else {
-          // Type doesn't matter, it is a GPB*Dictionary.
-          GPBInt32Int32Dictionary *gpbDict = oldValue;
-          if (gpbDict->_autocreator == self) {
-            gpbDict->_autocreator = nil;
-          }
-        }
-      }
+      GPBClearAutocreatorForMapOrArray(self, field, oldValue);
     } else if (fieldIsMessage) {
       // If the old message value was autocreated by us, then clear it.
       GPBMessage *oldMessageValue = oldValue;
@@ -802,7 +825,12 @@ void GPBSetUInt64IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *fiel
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
+// @@protoc_objc_autogen_end
 
+GPB_INLINE BOOL GPBFloatIsNonZero(float value) { return GPBConvertFloatToInt32(value) != 0; }
+GPB_INLINE BOOL GPBDoubleIsNonZero(double value) { return GPBConvertDoubleToInt64(value) != 0; }
+
+// @@protoc_objc_exemplar: GPBUtilities.m:ivar_float_accessors(Float)
 float GPBGetMessageFloatField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
@@ -848,12 +876,18 @@ void GPBSetFloatIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field
   uint8_t *storage = (uint8_t *)self->messageStorage_;
   float *typePtr = (float *)&storage[fieldDesc->offset];
   *typePtr = value;
-  // If the value is zero, then we only count the field as "set" if the field
-  // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (float)0) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  // If the value is positive zero, then we only count the field as "set" if the
+  // field shouldn't auto clear on zero. Negative zero (-0.0) has a non-zero
+  // sign bit and must be preserved on implicit-presence fields.
+  BOOL hasValue =
+      (GPBFloatIsNonZero(value) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBUtilities.m:ivar_float_accessors
+// This block of code is generated, do not edit it directly.
 
 double GPBGetMessageDoubleField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
@@ -900,9 +934,11 @@ void GPBSetDoubleIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *fiel
   uint8_t *storage = (uint8_t *)self->messageStorage_;
   double *typePtr = (double *)&storage[fieldDesc->offset];
   *typePtr = value;
-  // If the value is zero, then we only count the field as "set" if the field
-  // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (double)0) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  // If the value is positive zero, then we only count the field as "set" if the
+  // field shouldn't auto clear on zero. Negative zero (-0.0) has a non-zero
+  // sign bit and must be preserved on implicit-presence fields.
+  BOOL hasValue =
+      (GPBDoubleIsNonZero(value) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }

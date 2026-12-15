@@ -11,11 +11,13 @@
 
 #include "google/protobuf/message.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <new>  // IWYU pragma: keep for operator new().
+#include <optional>
 #include <queue>
 #include <string>
 #include <utility>
@@ -39,7 +41,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
@@ -75,19 +76,35 @@ void RegisterFileLevelMetadata(const DescriptorTable* descriptor_table);
 
 namespace {
 
-Metadata GetMetadataImpl(const ClassDataPrefix& data) {
-  auto* table = data.descriptor_table();
+PROTOBUF_NOINLINE Metadata GetMetadataImplSlow(const ClassDataPrefix& data) {
+  const ReflectionData* rd = data.reflection_data();
+  if (rd->get_metadata_tracker != nullptr) {
+    rd->get_metadata_tracker();
+  }
+  const Descriptor* descriptor = rd->descriptor.load(std::memory_order_acquire);
+  if (descriptor != nullptr) {
+    return {descriptor, rd->reflection};
+  }
+  auto* table = rd->descriptor_table;
   // Only codegen types provide a table. DynamicMessage does not provide a table
   // and instead eagerly initializes the descriptor/reflection members.
   if (ABSL_PREDICT_TRUE(table != nullptr)) {
-    if (ABSL_PREDICT_FALSE(data.has_get_metadata_tracker())) {
-      data.get_metadata_tracker();
-    }
     absl::call_once(*table->once, [table] {
       internal::AssignDescriptorsOnceInnerCall(table);
     });
+    descriptor = rd->descriptor.load(std::memory_order_acquire);
   }
-  return {data.descriptor(), data.reflection()};
+  return {descriptor, rd->reflection};
+}
+
+Metadata GetMetadataImpl(const ClassDataPrefix& data) {
+  const ReflectionData* rd = data.reflection_data();
+  const Descriptor* descriptor = rd->descriptor.load(std::memory_order_acquire);
+  if (ABSL_PREDICT_TRUE(rd->get_metadata_tracker == nullptr &&
+                        descriptor != nullptr)) {
+    return {descriptor, rd->reflection};
+  }
+  PROTOBUF_MUSTTAIL return GetMetadataImplSlow(data);
 }
 
 // Helper function to get type name - logic from Message::GetTypeNameImpl
@@ -511,11 +528,11 @@ class GeneratedMessageFactory final : public MessageFactory {
     dropped_defaults_factory_.SetDelegateToGeneratedFactory(true);
   }
 
-  absl::optional<const Message*> FindInTypeMap(const Descriptor* type)
+  std::optional<const Message*> FindInTypeMap(const Descriptor* type)
       ABSL_SHARED_LOCKS_REQUIRED(mutex_)
   {
     auto it = type_map_.find(type);
-    if (it == type_map_.end()) return absl::nullopt;
+    if (it == type_map_.end()) return std::nullopt;
     return it->second.get();
   }
 
@@ -630,7 +647,7 @@ const Message* GeneratedMessageFactory::GetPrototype(const Descriptor* type) {
 
 const Message* GeneratedMessageFactory::TryGetPrototype(
     const Descriptor* type) {
-  absl::optional<const Message*> result;
+  std::optional<const Message*> result;
   {
     absl::ReaderMutexLock lock(mutex_);
     result = FindInTypeMap(type);

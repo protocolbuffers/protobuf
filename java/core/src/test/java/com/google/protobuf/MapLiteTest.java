@@ -461,6 +461,22 @@ public final class MapLiteTest {
   }
 
   @Test
+  public void testParseMergesDuplicateMessageValueInMapEntry() throws Exception {
+    // One int32_to_message_field entry with two values: {key: 1, value: {value: 2}, value: {}}.
+    // Like any singular message field, the second value is merged into the first one.
+    byte[] data = {0x2a, 0x08, 0x08, 0x01, 0x12, 0x02, 0x08, 0x02, 0x12, 0x00};
+    TestMap expected =
+        TestMap.newBuilder()
+            .putInt32ToMessageField(1, MessageValue.newBuilder().setValue(2).build())
+            .build();
+    ExtensionRegistryLite registry = ExtensionRegistryLite.getEmptyRegistry();
+
+    // byte[] and ByteString inputs are parsed by different code paths.
+    assertThat(TestMap.parseFrom(data, registry)).isEqualTo(expected);
+    assertThat(TestMap.parseFrom(ByteString.copyFrom(data), registry)).isEqualTo(expected);
+  }
+
+  @Test
   public void testMergeFrom() throws Exception {
     TestMap.Builder builder = TestMap.newBuilder();
     setMapValues(builder);

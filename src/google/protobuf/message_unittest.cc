@@ -9,6 +9,8 @@
 //  Based on original Protocol Buffers design by
 //  Sanjay Ghemawat, Jeff Dean, and others.
 
+#include "google/protobuf/message.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -30,6 +32,8 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/class_data.h"
+#include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/explicitly_constructed.h"
 #include "google/protobuf/generated_message_util.h"

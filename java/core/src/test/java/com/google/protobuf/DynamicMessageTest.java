@@ -29,6 +29,7 @@ import proto2_unittest.UnittestProto.TestOneof2;
 import proto2_unittest.UnittestProto.TestPackedTypes;
 import proto2_wireformat_unittest.UnittestMsetWireFormat.TestMessageSet;
 import proto3_unittest.UnittestProto3;
+import java.io.IOException;
 import java.util.ArrayList;
 import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
@@ -430,6 +431,56 @@ public class DynamicMessageTest {
 
     assertThat(complicatedlyBuiltMessage).isEqualTo(expectedMessage);
     assertThat(roundtrippedMessage).isEqualTo(expectedMessage);
+  }
+
+  @Test
+  public void serialize_lazyFieldInNonMessageSetExtension() throws Exception {
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+    registry.add(UnittestProto.optionalNestedMessageExtension);
+    ExtensionRegistryLite verifyOnAccessRegistry = registry.withLazyExtensionsOverride(true);
+    FieldDescriptor ext = UnittestProto.optionalNestedMessageExtension.getDescriptor();
+    DynamicMessage defaultNested = DynamicMessage.getDefaultInstance(NestedMessage.getDescriptor());
+    NestedMessage nested = NestedMessage.newBuilder().setBb(42).build();
+    ByteString suboptimal = nested.toByteString().concat(nested.toByteString());
+    ByteString corrupt = ByteString.copyFrom(new byte[] {(byte) 0xFF, (byte) 0xFF});
+
+    DynamicMessage suboptimalMsg =
+        DynamicMessage.newBuilder(TestAllExtensions.getDescriptor())
+            .setField(ext, new InternalLazyField(defaultNested, registry, suboptimal))
+            .build();
+    ByteString serializedSuboptimal = suboptimalMsg.toByteString();
+    assertThat(serializedSuboptimal).isEqualTo(expectedExtensionWire(ext.getNumber(), suboptimal));
+    DynamicMessage roundtripped =
+        DynamicMessage.newBuilder(TestAllExtensions.getDescriptor())
+            .mergeFrom(serializedSuboptimal, registry)
+            .build();
+    assertThat(roundtripped.getField(ext)).isEqualTo(nested);
+
+    DynamicMessage corruptMsg =
+        DynamicMessage.newBuilder(TestAllExtensions.getDescriptor())
+            .setField(ext, new InternalLazyField(defaultNested, registry, corrupt))
+            .build();
+    assertThat(corruptMsg.toByteString())
+        .isEqualTo(expectedExtensionWire(ext.getNumber(), corrupt));
+    assertThat(corruptMsg.getField(ext)).isEqualTo(defaultNested);
+
+    DynamicMessage corruptVerifyOnAccessMsg =
+        DynamicMessage.newBuilder(TestAllExtensions.getDescriptor())
+            .setField(ext, new InternalLazyField(defaultNested, verifyOnAccessRegistry, corrupt))
+            .build();
+    assertThat(corruptVerifyOnAccessMsg.toByteString())
+        .isEqualTo(expectedExtensionWire(ext.getNumber(), corrupt));
+    assertThrows(
+        InvalidProtobufRuntimeException.class, () -> corruptVerifyOnAccessMsg.getField(ext));
+  }
+
+  private static ByteString expectedExtensionWire(int fieldNumber, ByteString rawBytes)
+      throws IOException {
+    ByteString.Output out = ByteString.newOutput();
+    CodedOutputStream codedOut = CodedOutputStream.newInstance(out);
+    codedOut.writeBytes(fieldNumber, rawBytes);
+    codedOut.flush();
+    return out.toByteString();
   }
 
   @Test

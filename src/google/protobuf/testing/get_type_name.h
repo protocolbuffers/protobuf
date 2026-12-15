@@ -8,13 +8,13 @@
 #ifndef GOOGLE_PROTOBUF_TESTING_GET_TYPE_NAME_H__
 #define GOOGLE_PROTOBUF_TESTING_GET_TYPE_NAME_H__
 
+#include <optional>
 #include <string>
 #include <tuple>
 #include <type_traits>
 
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 
 namespace google {
@@ -22,42 +22,42 @@ namespace protobuf {
 namespace internal {
 
 // Returns a human-readable name for `T` (with a best-effort attempt to keep it
-// concise and consistent across compilers), or `absl::nullopt` if the type name
+// concise and consistent across compilers), or `std::nullopt` if the type name
 // cannot be determined on the current platform.
 template <typename T>
-absl::optional<std::string> GetTypeName();
+std::optional<std::string> GetTypeName();
 
 // Implementation below.
 
 struct RawPrettyFunction {
   template <typename T>
-  static constexpr absl::optional<absl::string_view> Get() {
+  static constexpr std::optional<absl::string_view> Get() {
 #if defined(_MSC_VER) && !defined(__clang__)
     return __FUNCSIG__;
 #elif defined(__clang__) || defined(__GNUC__)
     return __PRETTY_FUNCTION__;
 #else
-    return absl::nullopt;
+    return std::nullopt;
 #endif
   }
 
   template <template <typename...> class T>
-  static constexpr absl::optional<absl::string_view> Get() {
+  static constexpr std::optional<absl::string_view> Get() {
 #if defined(_MSC_VER) && !defined(__clang__)
     return __FUNCSIG__;
 #elif defined(__clang__) || defined(__GNUC__)
     return __PRETTY_FUNCTION__;
 #else
-    return absl::nullopt;
+    return std::nullopt;
 #endif
   }
 };
 
-absl::optional<std::string> CleanRawTypeName(
-    absl::optional<absl::string_view> raw);
-absl::optional<std::string> FormatTemplateTypeName(
-    absl::optional<absl::string_view> raw,
-    absl::Span<const absl::optional<std::string>> args);
+std::optional<std::string> CleanRawTypeName(
+    std::optional<absl::string_view> raw);
+std::optional<std::string> FormatTemplateTypeName(
+    std::optional<absl::string_view> raw,
+    absl::Span<const std::optional<std::string>> args);
 
 template <typename T>
 struct TypeIdentity {
@@ -98,7 +98,7 @@ struct StripDefaultTemplateArgs<Tmpl, Full, std::tuple<Prefix...>,
 
 template <typename T>
 struct TypeNameFormatter {
-  static absl::optional<std::string> Get() {
+  static std::optional<std::string> Get() {
     return CleanRawTypeName(RawPrettyFunction::Get<T>());
   }
 };
@@ -108,12 +108,12 @@ struct TypeNameFormatter {
 template <template <typename...> class Tmpl, typename... Args>
 struct TypeNameFormatter<Tmpl<Args...>> {
   template <typename... Prefix>
-  static absl::optional<std::string> Format(std::tuple<Prefix...>*) {
+  static std::optional<std::string> Format(std::tuple<Prefix...>*) {
     return FormatTemplateTypeName(RawPrettyFunction::Get<Tmpl>(),
                                   {GetTypeName<Prefix>()...});
   }
 
-  static absl::optional<std::string> Get() {
+  static std::optional<std::string> Get() {
     using KeptArgs =
         typename StripDefaultTemplateArgs<Tmpl, Tmpl<Args...>, std::tuple<>,
                                           std::tuple<Args...>>::type;
@@ -122,32 +122,32 @@ struct TypeNameFormatter<Tmpl<Args...>> {
 };
 
 template <typename T>
-absl::optional<std::string> GetTypeName() {
+std::optional<std::string> GetTypeName() {
   if constexpr (std::is_lvalue_reference_v<T>) {
     if (auto name = GetTypeName<std::remove_reference_t<T>>()) {
       return absl::StrCat(*name, "&");
     }
-    return absl::nullopt;
+    return std::nullopt;
   } else if constexpr (std::is_rvalue_reference_v<T>) {
     if (auto name = GetTypeName<std::remove_reference_t<T>>()) {
       return absl::StrCat(*name, "&&");
     }
-    return absl::nullopt;
+    return std::nullopt;
   } else if constexpr (std::is_const_v<T>) {
     if (auto name = GetTypeName<std::remove_const_t<T>>()) {
       return absl::StrCat("const ", *name);
     }
-    return absl::nullopt;
+    return std::nullopt;
   } else if constexpr (std::is_volatile_v<T>) {
     if (auto name = GetTypeName<std::remove_volatile_t<T>>()) {
       return absl::StrCat("volatile ", *name);
     }
-    return absl::nullopt;
+    return std::nullopt;
   } else if constexpr (std::is_pointer_v<T>) {
     if (auto name = GetTypeName<std::remove_pointer_t<T>>()) {
       return absl::StrCat(*name, "*");
     }
-    return absl::nullopt;
+    return std::nullopt;
   } else if constexpr (std::is_same_v<T, bool>) {
     return "bool";
   } else if constexpr (std::is_same_v<T, char>) {

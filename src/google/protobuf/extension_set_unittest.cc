@@ -15,6 +15,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,12 +28,14 @@
 #include "absl/strings/cord.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/cpp_features.pb.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/generated_message_util.h"
 #include "google/protobuf/io/coded_stream.h"
+#include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/port.h"
@@ -2193,6 +2196,69 @@ TEST_F(ExtensionSetTest, MoveExtensionSelfMoveAndReallocation) {
             .bb(),
         99);
   }
+}
+
+TEST_F(ExtensionSetTest, PackedExtensionTwoToFourGiB) {
+  if (!internal::RunLargeMemoryTests() || internal::HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  unittest::TestPackedExtensions msg;
+  // Each -1 int32 encodes as a 10-byte varint. Pick the smallest count whose
+  // packed payload exceeds INT32_MAX (0x80000002 bytes, in [2 GiB, 4 GiB)) so
+  // the 32-bit cached size is negative when interpreted as signed int.
+  constexpr int kElemWireSize = 10;
+  constexpr int kCount =
+      std::numeric_limits<int32_t>::max() / kElemWireSize + 1;
+  msg.MutableRepeatedExtension(unittest::packed_int32_extension)
+      ->resize(kCount, -1);
+
+  const size_t tag_size = io::CodedOutputStream::VarintSize32(
+      WireFormatLite::MakeTag(unittest::packed_int32_extension.number(),
+                              WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+  // Unsigned 32-bit varint length prefix for [2 GiB, 4 GiB) is 5 bytes (not 10
+  // as for a sign-extended int32).
+  constexpr size_t kLengthPrefixSize = 5;
+  constexpr size_t kPayloadBytes = size_t{kCount} * size_t{kElemWireSize};
+  const size_t expected_byte_size =
+      tag_size + kLengthPrefixSize + kPayloadBytes;
+  ASSERT_EQ(msg.ByteSizeLong(), expected_byte_size);
+
+  // Captures the first chunk and discards the rest to avoid allocating >2 GiB.
+  class DiscardingOutputStream final : public io::ZeroCopyOutputStream {
+   public:
+    bool Next(void** data, int* size) override {
+      *data = byte_count_ == 0 ? prefix_ : scratch_;
+      *size = static_cast<int>(byte_count_ == 0 ? sizeof(prefix_)
+                                                : sizeof(scratch_));
+      byte_count_ += *size;
+      return true;
+    }
+    void BackUp(int count) override { byte_count_ -= count; }
+    int64_t ByteCount() const override { return byte_count_; }
+    absl::string_view prefix() const {
+      return absl::string_view(prefix_, sizeof(prefix_));
+    }
+
+   private:
+    char prefix_[64] = {};
+    char scratch_[4096];
+    int64_t byte_count_ = 0;
+  };
+
+  DiscardingOutputStream raw_output;
+  {
+    io::CodedOutputStream output(&raw_output);
+    output.SetCur(msg._InternalSerialize(output.Cur(), output.EpsCopy()));
+    EXPECT_FALSE(output.HadError());
+  }
+  EXPECT_EQ(raw_output.ByteCount(), static_cast<int64_t>(expected_byte_size));
+  // Field 90 length-delimited tag (0xd2, 0x05), 5-byte uint32 length
+  // 0x80000002 (0x82, 0x80, 0x80, 0x80, 0x08), and first -1 element.
+  constexpr absl::string_view kExpectedPrefix(
+      "\xd2\x05\x82\x80\x80\x80\x08\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01",
+      17);
+  EXPECT_TRUE(absl::StartsWith(raw_output.prefix(), kExpectedPrefix));
 }
 
 }  // namespace

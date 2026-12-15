@@ -16,6 +16,7 @@
 
 #include "absl/strings/string_view.h"
 #include "json/json.h"
+#include "conformance/conformance.pb.h"
 #include "conformance/conformance_test.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/util/type_resolver.h"
@@ -73,9 +74,10 @@ class BinaryAndJsonConformanceSuite : public ConformanceTestSuite {
                                    const Message& prototype);
 
   template <typename MessageType>
-  void ExpectParseFailureForJson(const std::string& test_name,
-                                 ConformanceLevel level,
-                                 const std::string& input_json);
+  void ExpectParseFailureForJson(
+      const std::string& test_name, ConformanceLevel level,
+      const std::string& input_json,
+      ::conformance::TestCategory test_category = ::conformance::JSON_TEST);
 
   typedef std::function<bool(const Json::Value&)> Validator;
   void ValidateJsonResponse(const ConformanceRequestSetting& setting,
@@ -138,6 +140,7 @@ class BinaryAndJsonConformanceSuiteImpl {
   void RunJsonTestsForValue();
   void RunJsonTestsForAny();
   void RunJsonTestsForUnknownEnumStringValues();
+  void RunJsonTestsForOutOfRangeEnumValues();
   void RunJsonTestsForReservedFields();
   void RunValidJsonTest(const std::string& test_name, ConformanceLevel level,
                         const std::string& input_json,
@@ -184,6 +187,9 @@ class BinaryAndJsonConformanceSuiteImpl {
   void ExpectParseFailureForJson(const std::string& test_name,
                                  ConformanceLevel level,
                                  const std::string& input_json);
+  void ExpectParseFailureForJsonIgnoreUnknown(const std::string& test_name,
+                                              ConformanceLevel level,
+                                              const std::string& input_json);
   void RunValidJsonTestOrParseFailure(
       const std::string& test_name, ConformanceLevel level,
       const std::string& input_json, const std::string& equivalent_text_format);

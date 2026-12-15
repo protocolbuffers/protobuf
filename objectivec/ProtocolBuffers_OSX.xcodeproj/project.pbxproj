@@ -95,6 +95,10 @@
 		F47CF94223D902D500C7B24C /* GPBApi.pbobjc.m in Sources */ = {isa = PBXBuildFile; fileRef = F47CF93A23D902D500C7B24C /* GPBApi.pbobjc.m */; };
 		F47CF94323D902D500C7B24C /* GPBAny.pbobjc.m in Sources */ = {isa = PBXBuildFile; fileRef = F47CF93B23D902D500C7B24C /* GPBAny.pbobjc.m */; };
 		F47CF94623D902D500C7B24C /* GPBDuration.pbobjc.m in Sources */ = {isa = PBXBuildFile; fileRef = F47CF93E23D902D500C7B24C /* GPBDuration.pbobjc.m */; };
+		F47E00052F000001007E0001 /* GPBTestExtensionLinkShardReferenced.m in Sources */ = {isa = PBXBuildFile; fileRef = F47E00022F000001007E0001 /* GPBTestExtensionLinkShardReferenced.m */; };
+		F47E00062F000001007E0001 /* GPBTestExtensionLinkShardUnreferenced.m in Sources */ = {isa = PBXBuildFile; fileRef = F47E00032F000001007E0001 /* GPBTestExtensionLinkShardUnreferenced.m */; };
+		F47E00072F000001007E0001 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1D30AB110D05D00D00671497 /* Foundation.framework */; };
+		F47E00082F000001007E0001 /* libTestExtensionLinkShards.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F47E00042F000001007E0001 /* libTestExtensionLinkShards.a */; };
 		F4A92AFD2B88E105001E4F69 /* GPBCompileTest24.m in Sources */ = {isa = PBXBuildFile; fileRef = F4A92AFC2B88E105001E4F69 /* GPBCompileTest24.m */; };
 		F4B51B1E1BBC610700744318 /* GPBObjectiveCPlusPlusTest.mm in Sources */ = {isa = PBXBuildFile; fileRef = F4B51B1D1BBC610700744318 /* GPBObjectiveCPlusPlusTest.mm */; };
 		F4C4B9E41E1D976300D3B61D /* GPBDictionaryTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F4C4B9E21E1D974F00D3B61D /* GPBDictionaryTests.m */; };
@@ -117,6 +121,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = F45BBC141B0CE3C6002D064D;
 			remoteInfo = "Compile Unittest Protos";
+		};
+		F47E000F2F000001007E0001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 29B97313FDCFA39411CA2CEA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F47E000B2F000001007E0001;
+			remoteInfo = TestExtensionLinkShards;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -269,6 +280,10 @@
 		F47CF93C23D902D500C7B24C /* GPBDuration.pbobjc.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GPBDuration.pbobjc.h; sourceTree = "<group>"; };
 		F47CF93D23D902D500C7B24C /* GPBApi.pbobjc.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GPBApi.pbobjc.h; sourceTree = "<group>"; };
 		F47CF93E23D902D500C7B24C /* GPBDuration.pbobjc.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GPBDuration.pbobjc.m; sourceTree = "<group>"; };
+		F47E00012F000001007E0001 /* GPBTestExtensionLinkShards.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = GPBTestExtensionLinkShards.h; sourceTree = "<group>"; };
+		F47E00022F000001007E0001 /* GPBTestExtensionLinkShardReferenced.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GPBTestExtensionLinkShardReferenced.m; sourceTree = "<group>"; };
+		F47E00032F000001007E0001 /* GPBTestExtensionLinkShardUnreferenced.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GPBTestExtensionLinkShardUnreferenced.m; sourceTree = "<group>"; };
+		F47E00042F000001007E0001 /* libTestExtensionLinkShards.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libTestExtensionLinkShards.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		F4A92AFC2B88E105001E4F69 /* GPBCompileTest24.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GPBCompileTest24.m; sourceTree = "<group>"; };
 		F4AC9E1D1A8BEB3500BD6E83 /* unittest_cycle.proto */ = {isa = PBXFileReference; lastKnownFileType = text; path = unittest_cycle.proto; sourceTree = "<group>"; };
 		F4B51B1D1BBC610700744318 /* GPBObjectiveCPlusPlusTest.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = GPBObjectiveCPlusPlusTest.mm; sourceTree = "<group>"; };
@@ -304,6 +319,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8BBEA4BB147C729200C4ADB7 /* libProtocolBuffers.a in Frameworks */,
+				F47E00082F000001007E0001 /* libTestExtensionLinkShards.a in Frameworks */,
 				8BF8193514A0DDA600A2C982 /* Foundation.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -313,6 +329,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				F4487C4D1A9F8E0200531423 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F47E000A2F000001007E0001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F47E00072F000001007E0001 /* Foundation.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -341,6 +365,7 @@
 				7461B52E0F94FAF800A0C422 /* libProtocolBuffers.a */,
 				8BBEA4A6147C727100C4ADB7 /* UnitTests.xctest */,
 				F4487C511A9F8E0200531423 /* libTestSingleSourceBuild.a */,
+				F47E00042F000001007E0001 /* libTestExtensionLinkShards.a */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -513,6 +538,9 @@
 				F4B51B1D1BBC610700744318 /* GPBObjectiveCPlusPlusTest.mm */,
 				F41C175C1833D3310064ED4D /* GPBPerfTests.m */,
 				8B4248BA1A8C256A00BC1EC6 /* GPBSwiftTests.swift */,
+				F47E00022F000001007E0001 /* GPBTestExtensionLinkShardReferenced.m */,
+				F47E00032F000001007E0001 /* GPBTestExtensionLinkShardUnreferenced.m */,
+				F47E00012F000001007E0001 /* GPBTestExtensionLinkShards.h */,
 				7461B6AB0F94FDF800A0C422 /* GPBTestUtilities.h */,
 				7461B6AC0F94FDF800A0C422 /* GPBTestUtilities.m */,
 				8BD3981E14BE59D70081D629 /* GPBUnittestProtos.m */,
@@ -641,6 +669,7 @@
 			dependencies = (
 				8BBEA4BD147C729A00C4ADB7 /* PBXTargetDependency */,
 				F45BBC191B0CE3D7002D064D /* PBXTargetDependency */,
+				F47E00102F000001007E0001 /* PBXTargetDependency */,
 			);
 			name = UnitTests;
 			productName = UnitTests;
@@ -662,6 +691,22 @@
 			name = TestSingleSourceBuild;
 			productName = "ProtocolBuffers-iPhoneDevice";
 			productReference = F4487C511A9F8E0200531423 /* libTestSingleSourceBuild.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		F47E000B2F000001007E0001 /* TestExtensionLinkShards */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F47E000E2F000001007E0001 /* Build configuration list for PBXNativeTarget "TestExtensionLinkShards" */;
+			buildPhases = (
+				F47E00092F000001007E0001 /* Sources */,
+				F47E000A2F000001007E0001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TestExtensionLinkShards;
+			productName = TestExtensionLinkShards;
+			productReference = F47E00042F000001007E0001 /* libTestExtensionLinkShards.a */;
 			productType = "com.apple.product-type.library.static";
 		};
 /* End PBXNativeTarget section */
@@ -701,6 +746,7 @@
 				7461B52D0F94FAF800A0C422 /* ProtocolBuffers */,
 				8BBEA4A5147C727100C4ADB7 /* UnitTests */,
 				F4487C381A9F8E0200531423 /* TestSingleSourceBuild */,
+				F47E000B2F000001007E0001 /* TestExtensionLinkShards */,
 				F45BBC141B0CE3C6002D064D /* Compile Unittest Protos */,
 			);
 		};
@@ -826,6 +872,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F47E00092F000001007E0001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F47E00052F000001007E0001 /* GPBTestExtensionLinkShardReferenced.m in Sources */,
+				F47E00062F000001007E0001 /* GPBTestExtensionLinkShardUnreferenced.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -838,6 +893,11 @@
 			isa = PBXTargetDependency;
 			target = F45BBC141B0CE3C6002D064D /* Compile Unittest Protos */;
 			targetProxy = F45BBC181B0CE3D7002D064D /* PBXContainerItemProxy */;
+		};
+		F47E00102F000001007E0001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F47E000B2F000001007E0001 /* TestExtensionLinkShards */;
+			targetProxy = F47E000F2F000001007E0001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1117,6 +1177,28 @@
 			};
 			name = Release;
 		};
+		F47E000C2F000001007E0001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				PRODUCT_NAME = TestExtensionLinkShards;
+				USER_HEADER_SEARCH_PATHS = "$(SRCROOT)";
+			};
+			name = Debug;
+		};
+		F47E000D2F000001007E0001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEAD_CODE_STRIPPING = YES;
+				PRODUCT_NAME = TestExtensionLinkShards;
+				USER_HEADER_SEARCH_PATHS = "$(SRCROOT)";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1161,6 +1243,15 @@
 			buildConfigurations = (
 				F45BBC151B0CE3C6002D064D /* Debug */,
 				F45BBC161B0CE3C6002D064D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F47E000E2F000001007E0001 /* Build configuration list for PBXNativeTarget "TestExtensionLinkShards" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F47E000C2F000001007E0001 /* Debug */,
+				F47E000D2F000001007E0001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

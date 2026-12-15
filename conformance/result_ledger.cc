@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <fstream>
 #include <ios>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,7 +26,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "conformance/failure_list.h"
 #include "conformance/testee.h"
 
@@ -249,7 +249,7 @@ absl::Status ResultLedger::ReportSuccess(absl::string_view test_name) {
       RecordReportedOutcome(test_name, {ReportedOutcome::kSuccess, ""});
   if (!first_report.ok()) return first_report.status();
   if (!*first_report) return verdict;
-  absl::optional<std::string> failure_match = MarkMatched(test_name);
+  std::optional<std::string> failure_match = MarkMatched(test_name);
 
   if (failure_match.has_value()) {
     // This was expected to fail, but it succeeded.
@@ -276,7 +276,7 @@ absl::Status ResultLedger::ReportFailure(absl::string_view test_name,
       test_name, {ReportedOutcome::kFailure, formatted_failure_message});
   if (!first_report.ok()) return first_report.status();
   if (!*first_report) return verdict;
-  absl::optional<std::string> failure_match = MarkMatched(test_name);
+  std::optional<std::string> failure_match = MarkMatched(test_name);
 
   // Counts the failure as unexpected and records it for UnexpectedFailures().
   auto record_unexpected_failure = [&] {
@@ -330,7 +330,7 @@ absl::Status ResultLedger::ReportSkip(absl::string_view test_name,
   if (!*first_report) return verdict;
   ++skipped_;
   ABSL_LOG(INFO) << "Skipping test " << test_name << ": " << skip_reason;
-  absl::optional<std::string> failure_match = MarkMatched(test_name);
+  std::optional<std::string> failure_match = MarkMatched(test_name);
   if (!failure_match.has_value()) {
     return verdict;
   }
@@ -387,9 +387,9 @@ absl::StatusOr<bool> ResultLedger::RecordReportedOutcome(
       ".  A test has one outcome: check its result with one matcher."));
 }
 
-absl::optional<std::string> ResultLedger::MarkMatched(
+std::optional<std::string> ResultLedger::MarkMatched(
     absl::string_view test_name) {
-  absl::optional<std::string> failure_match =
+  std::optional<std::string> failure_match =
       failure_list_.MatchingEntry(test_name);
   if (failure_match.has_value()) {
     unmatched_expected_failures_.erase(*failure_match);

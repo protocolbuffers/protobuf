@@ -32,13 +32,13 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>
 #include "absl/base/nullability.h"
-#include "absl/types/optional.h"
 #include "conformance/result_ledger.h"
 #include "conformance/result_listener.h"
 #include "conformance/test_runner.h"
@@ -259,7 +259,7 @@ class ConformanceEnvironment : public testing::Environment {
 
   // What TearDown() takes the gtest run to be, instead of asking gtest whether
   // only some of the tests ran.  Set only by ScopedPartialRunOverride.
-  absl::optional<bool> partial_run_override_;
+  std::optional<bool> partial_run_override_;
 
   bool set_up_succeeded_ = false;
   // Records the statistics of what Yields() reported to `ledger_` as

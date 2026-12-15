@@ -250,6 +250,8 @@ void ImmutableMessageLiteGenerator::Generate(io::Printer* printer) {
       printer->Print(
           vars,
           "/**\n"
+          " * Returns the enum value of the specified field number.\n"
+          " *\n"
           " * @deprecated Use {@link #forNumber(int)} instead.\n"
           " */\n"
           "@java.lang.Deprecated\n"

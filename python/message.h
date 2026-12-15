@@ -46,6 +46,10 @@ upb_Message* PyUpb_Message_GetIfReified(PyObject* _self);
 PyObject* PyUpb_Message_GetPool(PyObject* self);
 PyObject* PyUpb_MessageClass_GetPool(PyObject* cls);
 
+// Returns the module state for a given Message instance (via its arena; cheap
+// and always valid while `self` is alive).
+PyUpb_ModuleState* PyUpb_Message_GetModuleState(PyObject* self);
+
 // Returns the Python class (PyTypeObject*) for sub-message field `f` of
 // `parent`.
 PyObject* PyUpb_MessageMeta_GetSubClass(PyObject* parent,

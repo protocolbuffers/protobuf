@@ -10,6 +10,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <type_traits>
@@ -27,7 +28,6 @@
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "conformance/binary_wireformat.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/global_test_environment.h"
@@ -1130,7 +1130,7 @@ TEST_F(YieldsTest, UnlistedFailureFails) {
               ElementsAre(FieldsAre(kP0Foo,
                                     "Output was not equivalent to reference "
                                     "message: modified: optional_int32: 1 -> 2",
-                                    absl::nullopt)));
+                                    std::nullopt)));
 }
 
 TEST_F(YieldsTest, UnlistedFailureIsCountedOnceDespiteGtestRetrying) {
@@ -1142,7 +1142,7 @@ TEST_F(YieldsTest, UnlistedFailureIsCountedOnceDespiteGtestRetrying) {
                                         /*unexpected_successes=*/0,
                                         /*unexpected_failures=*/1}));
   EXPECT_THAT(ledger_.UnexpectedFailures(),
-              ElementsAre(FieldsAre(kP0Foo, kNotAParseError, absl::nullopt)));
+              ElementsAre(FieldsAre(kP0Foo, kNotAParseError, std::nullopt)));
 }
 
 TEST_F(YieldsTest, PayloadBytesMismatchRecordsTheLegacyOctalMessage) {
@@ -1159,7 +1159,7 @@ TEST_F(YieldsTest, PayloadBytesMismatchRecordsTheLegacyOctalMessage) {
       ElementsAre(FieldsAre(kP0Foo,
                             "Output was not equivalent to reference message: "
                             "Expect: \\010\\001, but got: \\010\\002",
-                            absl::nullopt)));
+                            std::nullopt)));
 }
 
 TEST_F(YieldsTest, TextFormatOutput) {
@@ -1191,11 +1191,11 @@ TEST_F(YieldsTest, TextFormatOutput) {
           FieldsAre("Required.Proto2.ProtobufInput.mismatch.TextFormatOutput",
                     "Output was not equivalent to reference message: "
                     "modified: optional_int32: 1 -> 2",
-                    absl::nullopt),
+                    std::nullopt),
           FieldsAre(
               "Required.Proto2.ProtobufInput.unparseable.TextFormatOutput",
               "TEXT_FORMAT output we received from test was unparseable.",
-              absl::nullopt)));
+              std::nullopt)));
 }
 
 TEST_F(YieldsTest, ListedFailureWithMatchingMessagePasses) {
@@ -1259,7 +1259,7 @@ TEST_F(YieldsTest, ListedFailureWithDifferentMessageFails) {
                                         /*unexpected_successes=*/0,
                                         /*unexpected_failures=*/1}));
   EXPECT_THAT(ledger_.UnexpectedFailures(),
-              ElementsAre(FieldsAre(kP0Foo, kNotAParseError, absl::nullopt)));
+              ElementsAre(FieldsAre(kP0Foo, kNotAParseError, std::nullopt)));
 }
 
 TEST_F(YieldsTest, ListedSuccessFails) {
@@ -1333,7 +1333,7 @@ TEST_F(YieldsTest, P1FailureFailsWhenEnforced) {
                                         /*unexpected_successes=*/0,
                                         /*unexpected_failures=*/1}));
   EXPECT_THAT(ledger_.UnexpectedFailures(),
-              ElementsAre(FieldsAre(kP1Foo, kNotAParseError, absl::nullopt)));
+              ElementsAre(FieldsAre(kP1Foo, kNotAParseError, std::nullopt)));
 }
 
 TEST_F(YieldsTest, ListedP1FailureIsTrackedEvenWhenNotEnforced) {
@@ -1444,7 +1444,7 @@ TEST_F(YieldsTest, RuntimeErrorKeepsTheInnerMatchersFailureMessage) {
       ledger_.UnexpectedFailures(),
       ElementsAre(FieldsAre(
           kP0Foo, "Should have failed to parse, but raised an error instead.",
-          absl::nullopt)));
+          std::nullopt)));
 }
 
 TEST_F(YieldsTest, ListedRuntimeErrorIsAnExpectedFailure) {
@@ -1567,7 +1567,7 @@ TEST_F(YieldsTest, CheckingAFailedResultAgainRepeatsTheFailure) {
                                         /*unexpected_successes=*/0,
                                         /*unexpected_failures=*/1}));
   EXPECT_THAT(ledger_.UnexpectedFailures(),
-              ElementsAre(FieldsAre(kP0Foo, kNotAParseError, absl::nullopt)));
+              ElementsAre(FieldsAre(kP0Foo, kNotAParseError, std::nullopt)));
 }
 
 TEST_F(YieldsTest, ACopyOfACheckedResultIsNotCountedAgain) {

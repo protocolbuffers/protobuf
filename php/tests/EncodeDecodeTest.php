@@ -2170,22 +2170,37 @@ class EncodeDecodeTest extends TestBase
 
     public function testEncodeRecursionLimit()
     {
-        $msg = $this->makeRecursiveMessage(150);
+        $this->assertNotEquals(
+            '',
+            $this->makeRecursiveMessage(100)->serializeToString()
+        );
 
-        // The C extension enforces a depth limit on encode and throws past it;
-        // the pure-PHP encoder has no such guard, so only assert on the C ext.
-        if (extension_loaded('protobuf')) {
-            try {
-                $msg->serializeToString();
-                $this->fail('Expected an exception for exceeding the recursion limit');
-            } catch (Exception $e) {
-                $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
-            }
+        $threwDefault = false;
+        try {
+            $this->makeRecursiveMessage(101)->serializeToString();
+        } catch (Exception $e) {
+            $threwDefault = true;
+            $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
         }
+        $this->assertTrue($threwDefault, 'Expected an exception for exceeding the recursion limit');
 
-        // Raising the limit lets the deep message serialize.
-        $payload = $msg->serializeToString(200);
+        // Raising the limit lets a deeper message serialize.
+        $payload = $this->makeRecursiveMessage(150)->serializeToString(200);
         $this->assertNotEquals('', $payload);
+
+        // Lowering the limit rejects messages deeper than the custom limit.
+        $this->assertNotEquals(
+            '',
+            $this->makeRecursiveMessage(5)->serializeToString(5)
+        );
+        $threwCustom = false;
+        try {
+            $this->makeRecursiveMessage(5)->serializeToString(4);
+        } catch (Exception $e) {
+            $threwCustom = true;
+            $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
+        }
+        $this->assertTrue($threwCustom, 'Expected an exception for exceeding the custom recursion limit');
     }
 
     public function testInvalidRecursionLimit()

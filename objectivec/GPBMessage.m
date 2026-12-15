@@ -3001,14 +3001,14 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
           dataSize = count * 8;
           break;
 #define CASE_REPEATED_POD(NAME, TYPE, ARRAY_TYPE) CASE_REPEATED_POD_EXTRA(NAME, TYPE, ARRAY_TYPE, )
-#define CASE_REPEATED_POD_EXTRA(NAME, TYPE, ARRAY_TYPE, ARRAY_ACCESSOR_NAME)           \
-  case GPBDataType##NAME: {                                                            \
-    GPB##ARRAY_TYPE##Array *array = genericArray;                                      \
-    [array enumerate##ARRAY_ACCESSOR_NAME##                                            \
-        ValuesWithBlock:^(TYPE value, __unused NSUInteger idx, __unused BOOL * stop) { \
-          dataSize += GPBCompute##NAME##SizeNoTag(value);                              \
-        }];                                                                            \
-    break;                                                                             \
+#define CASE_REPEATED_POD_EXTRA(NAME, TYPE, ARRAY_TYPE, ARRAY_ACCESSOR_NAME)                      \
+  case GPBDataType##NAME: {                                                                       \
+    GPB##ARRAY_TYPE##Array *array = genericArray;                                                 \
+    [array enumerate##ARRAY_ACCESSOR_NAME##ValuesWithBlock:^(TYPE value, __unused NSUInteger idx, \
+                                                             __unused BOOL * stop) {              \
+      dataSize += GPBCompute##NAME##SizeNoTag(value);                                             \
+    }];                                                                                           \
+    break;                                                                                        \
   }
 #define CASE_REPEATED_OBJECT(NAME)                    \
   case GPBDataType##NAME: {                           \
@@ -3528,13 +3528,37 @@ GPB_INLINE BOOL GPBIsCaseOfSelForOneOf(const char *selName, size_t selNameLength
 - (instancetype)initWithCoder:(NSCoder *)aDecoder {
   self = [self init];
   if (self) {
-    NSData *data = [aDecoder decodeObjectOfClass:[NSData class] forKey:kGPBDataCoderKey];
-    if (data.length) {
-      GPBCodedInputStream *input = [[GPBCodedInputStream alloc] initWithData:data];
-      @try {
-        [self mergeFromCodedInputStream:input extensionRegistry:nil endingTag:0];
-      } @finally {
-        [input release];
+    NSData *data = nil;
+    @try {
+      data = [aDecoder decodeObjectOfClass:[NSData class] forKey:kGPBDataCoderKey];
+    } @catch (NSException *exception) {
+      [self release];
+      @throw;
+    }
+    if (!data) {
+      if (aDecoder.error != nil) {
+        [self release];
+        return nil;
+      }
+    } else if (![data isKindOfClass:[NSData class]]) {
+      // Non-secure coders ignore the class hint, and NSKeyedUnarchiver's safe-plist
+      // allowlist can still return non-NSData plist types even with requiresSecureCoding.
+      NSError *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                           code:NSCoderReadCorruptError
+                                       userInfo:nil];
+      // Release before calling -failWithError: because a decoder with
+      // NSDecodingFailurePolicyRaiseException throws synchronously.
+      [self release];
+      [aDecoder failWithError:error];
+      return nil;
+    } else if (data.length) {
+      NSError *error = nil;
+      if (![self mergeFromData:data extensionRegistry:nil error:&error]) {
+        // Release before calling -failWithError: because a decoder with
+        // NSDecodingFailurePolicyRaiseException throws synchronously.
+        [self release];
+        [aDecoder failWithError:error];
+        return nil;
       }
     }
   }

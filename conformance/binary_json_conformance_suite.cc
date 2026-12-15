@@ -966,13 +966,13 @@ void BinaryAndJsonConformanceSuite::RunValidJsonTestWithMessage(
 template <typename MessageType>
 void BinaryAndJsonConformanceSuite::ExpectParseFailureForJson(
     const std::string& test_name, ConformanceLevel level,
-    const std::string& input_json) {
+    const std::string& input_json, ::conformance::TestCategory test_category) {
   MessageType prototype;
   // We don't expect output, but if the program erroneously accepts the JSON
   // we let it send its response as this.  We must not leave it unspecified.
-  ConformanceRequestSetting setting(
-      level, ::conformance::JSON, ::conformance::JSON, ::conformance::JSON_TEST,
-      prototype, test_name, input_json);
+  ConformanceRequestSetting setting(level, ::conformance::JSON,
+                                    ::conformance::JSON, test_category,
+                                    prototype, test_name, input_json);
   const ConformanceRequest& request = setting.GetRequest();
   ConformanceResponse response;
   std::string effective_test_name =
@@ -1273,6 +1273,16 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::ExpectParseFailureForJson(
     const std::string& test_name, ConformanceLevel level,
     const std::string& input_json) {
   suite_.ExpectParseFailureForJson<MessageType>(test_name, level, input_json);
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuiteImpl<MessageType>::
+    ExpectParseFailureForJsonIgnoreUnknown(const std::string& test_name,
+                                           ConformanceLevel level,
+                                           const std::string& input_json) {
+  suite_.ExpectParseFailureForJson<MessageType>(
+      test_name, level, input_json,
+      ::conformance::JSON_IGNORE_UNKNOWN_PARSING_TEST);
 }
 
 template <typename MessageType>
@@ -1619,6 +1629,14 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::TestValidDataForType(
                                             ".PackedInput.UnpackedOutput"),
                                RECOMMENDED, unpacked_proto_packed,
                                unpacked_proto_expected);
+
+    // A zero-length packed repeated field frame must not populate the field.
+    std::string empty_packed_proto = absl::StrCat(
+        tag(packed_field->number(), WireFormatLite::WIRETYPE_LENGTH_DELIMITED),
+        delim(""));
+    RunValidProtobufTest(
+        absl::StrCat("ValidDataRepeated", type_name, ".EmptyPackedInput"),
+        REQUIRED, empty_packed_proto, "");
   } else {
     std::string proto;
     std::string expected_proto;
@@ -2765,6 +2783,7 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTests() {
   }
 
   RunJsonTestsForUnknownEnumStringValues();
+  RunJsonTestsForOutOfRangeEnumValues();
 
   RunValidJsonIgnoreUnknownTest("IgnoreUnknownJsonNumber", REQUIRED,
                                 R"({"unknown": 1})", "");
@@ -2890,6 +2909,36 @@ void BinaryAndJsonConformanceSuiteImpl<
       value: FOO
     }
   )");
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuiteImpl<
+    MessageType>::RunJsonTestsForOutOfRangeEnumValues() {
+  // Enum numeric values must fit in signed 32-bit integer range even when
+  // ignoring unknown fields.
+  struct FieldTemplate {
+    absl::string_view name_prefix;
+    absl::string_view json_template;
+  };
+  const std::vector<FieldTemplate> field_templates = {
+      {"EnumField", R"({"optionalNestedEnum": $0})"},
+      {"EnumRepeatedField", R"({"repeatedNestedEnum": [$0]})"},
+      {"EnumMapField", R"({"mapStringNestedEnum": {"key": $0}})"},
+  };
+  const std::vector<std::pair<absl::string_view, absl::string_view>> bounds = {
+      {"TooLarge", "2147483648"},
+      {"TooSmall", "-2147483649"},
+  };
+  for (const FieldTemplate& field : field_templates) {
+    for (const auto& [bound_name, value] : bounds) {
+      std::string input_json = absl::Substitute(field.json_template, value);
+      ExpectParseFailureForJson(absl::StrCat(field.name_prefix, bound_name),
+                                REQUIRED, input_json);
+      ExpectParseFailureForJsonIgnoreUnknown(
+          absl::StrCat(field.name_prefix, bound_name, "IgnoreUnknown"),
+          REQUIRED, input_json);
+    }
+  }
 }
 
 template <typename MessageType>
@@ -3045,6 +3094,21 @@ void BinaryAndJsonConformanceSuiteImpl<
         optional_int32: 1
         optional_int64: 2
       )");
+  // RFC 8259 Section 2 allows only space, horizontal tab, LF, and CR as
+  // insignificant whitespace, and Section 6 forbids whitespace between '-' and
+  // the first digit of a number.
+  ExpectParseFailureForJson("VerticalTabWhitespace", RECOMMENDED,
+                            "{\v\"optionalInt32\": 1}");
+  ExpectParseFailureForJson("FormFeedWhitespace", RECOMMENDED,
+                            "{\f\"optionalInt32\": 1}");
+  ExpectParseFailureForJson("Int32FieldSpaceAfterMinus", RECOMMENDED,
+                            R"({"optionalInt32": - 42})");
+  ExpectParseFailureForJson("Int32FieldNewlineAfterMinus", RECOMMENDED,
+                            "{\"optionalInt32\": -\n42}");
+  ExpectParseFailureForJson("DoubleFieldSpaceAfterMinus", RECOMMENDED,
+                            R"({"optionalDouble": - 1.5})");
+  ExpectParseFailureForJson("DoubleFieldNewlineAfterMinus", RECOMMENDED,
+                            "{\"optionalDouble\": -\n1.5}");
   // Missing comma between key/value pairs.
   ExpectParseFailureForJson("MissingCommaOneLine", RECOMMENDED,
                             "{ \"optionalInt32\": 1 \"optionalInt64\": 2 }");
@@ -4342,6 +4406,22 @@ void BinaryAndJsonConformanceSuiteImpl<
   RunValidJsonTest("TimestampWithComplexOffset", REQUIRED,
                    R"({"optionalTimestamp": "1970-01-01T00:00:00-11:30"})",
                    "optional_timestamp: {seconds: 41400}");
+  // ProtoJSON Timestamp uses RFC 3339
+  // (https://protobuf.dev/programming-guides/json/,
+  // https://www.rfc-editor.org/rfc/rfc3339#section-5.6), where time-numoffset
+  // allows time-hour 00-23 and time-minute 00-59 (-23:59 to +23:59).
+  RunValidJsonTest("TimestampWithPositiveOffset14", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00+14:00"})",
+                   "optional_timestamp: {seconds: -50400}");
+  RunValidJsonTest("TimestampWithNegativeOffset14", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00-14:00"})",
+                   "optional_timestamp: {seconds: 50400}");
+  RunValidJsonTest("TimestampWithMaxPositiveOffset", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00+23:59"})",
+                   "optional_timestamp: {seconds: -86340}");
+  RunValidJsonTest("TimestampWithMaxNegativeOffset", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00-23:59"})",
+                   "optional_timestamp: {seconds: 86340}");
 }
 
 template <typename MessageType>
@@ -4470,6 +4550,19 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForStruct() {
       "StructDeepNesting200", RECOMMENDED,
       absl::StrCat(R"({"optionalStruct": {)", str_repeat(R"("n": {)", 200),
                    R"("value": 1)", std::string(200, '}'), "}}"));
+
+  // https://protobuf.dev/programming-guides/json/
+  // Struct numbers map to JSON numbers (RFC 8259), which cannot represent NaN
+  // or Infinity.
+  ExpectSerializeFailureForJson(
+      "StructRejectNanNumberValue", RECOMMENDED,
+      R"(optional_struct: { fields: { key: "k" value: { number_value: nan } } })");
+  ExpectSerializeFailureForJson(
+      "StructRejectInfNumberValue", RECOMMENDED,
+      R"(optional_struct: { fields: { key: "k" value: { number_value: inf } } })");
+  ExpectSerializeFailureForJson(
+      "StructRejectNegInfNumberValue", RECOMMENDED,
+      R"(optional_struct: { fields: { key: "k" value: { number_value: -inf } } })");
 }
 
 template <typename MessageType>
@@ -4560,6 +4653,17 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForValue() {
                                 "optional_value: { number_value: nan}");
   ExpectSerializeFailureForJson("ValueRejectInfNumberValue", RECOMMENDED,
                                 "optional_value: { number_value: inf}");
+  ExpectSerializeFailureForJson("ValueRejectNegInfNumberValue", RECOMMENDED,
+                                "optional_value: { number_value: -inf}");
+  ExpectSerializeFailureForJson(
+      "ListValueRejectNanNumberValue", RECOMMENDED,
+      "repeated_list_value: { values: { number_value: nan } }");
+  ExpectSerializeFailureForJson(
+      "ListValueRejectInfNumberValue", RECOMMENDED,
+      "repeated_list_value: { values: { number_value: inf } }");
+  ExpectSerializeFailureForJson(
+      "ListValueRejectNegInfNumberValue", RECOMMENDED,
+      "repeated_list_value: { values: { number_value: -inf } }");
   RunValidJsonTest("ListValueDeepNesting25", RECOMMENDED,
                    absl::StrCat(R"({"optionalValue": )", std::string(25, '['),
                                 "1", std::string(25, ']'), "}"),
@@ -4740,6 +4844,23 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForAny() {
     }
   }
       )");
+  RunValidJsonTest("AnyWithListValue", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "@type": "type.googleapis.com/google.protobuf.ListValue",
+          "value": [1, "a"]
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.ListValue] {
+            values: [
+              { number_value: 1 },
+              { string_value: "a" }
+            ]
+          }
+        }
+      )");
   RunValidJsonTest("AnyWithValueForJsonObject", REQUIRED,
                    R"({
         "optionalAny": {
@@ -4777,6 +4898,147 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForAny() {
     }
   }
       )");
+  // Well-known types in Any with "@type" appearing after "value".
+  RunValidJsonTest("AnyWithInt32ValueWrapperUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": 12345,
+          "@type": "type.googleapis.com/google.protobuf.Int32Value"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Int32Value] {
+            value: 12345
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithDurationUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": "1.5s",
+          "@type": "type.googleapis.com/google.protobuf.Duration"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Duration] {
+            seconds: 1
+            nanos: 500000000
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithTimestampUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": "1970-01-01T00:00:00Z",
+          "@type": "type.googleapis.com/google.protobuf.Timestamp"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Timestamp] {
+            seconds: 0
+            nanos: 0
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithFieldMaskUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": "foo,barBaz",
+          "@type": "type.googleapis.com/google.protobuf.FieldMask"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.FieldMask] {
+            paths: ["foo", "bar_baz"]
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithStructUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": {
+            "foo": 1
+          },
+          "@type": "type.googleapis.com/google.protobuf.Struct"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Struct] {
+            fields: {
+              key: "foo"
+              value: {
+                number_value: 1
+              }
+            }
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithListValueUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": [1, "a"],
+          "@type": "type.googleapis.com/google.protobuf.ListValue"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.ListValue] {
+            values: [
+              { number_value: 1 },
+              { string_value: "a" }
+            ]
+          }
+        }
+      )");
+  RunValidJsonTest("AnyWithValueUnorderedTypeTag", REQUIRED,
+                   R"({
+        "optionalAny": {
+          "value": {
+            "foo": 1
+          },
+          "@type": "type.googleapis.com/google.protobuf.Value"
+        }
+      })",
+                   R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Value] {
+            struct_value: {
+              fields: {
+                key: "foo"
+                value: {
+                  number_value: 1
+                }
+              }
+            }
+          }
+        }
+      )");
+  RunValidJsonTest("AnyNestedUnorderedTypeTag", REQUIRED,
+                   absl::Substitute(R"({
+        "optionalAny": {
+          "value": {
+            "optionalInt32": 12345,
+            "@type": "$0"
+          },
+          "@type": "type.googleapis.com/google.protobuf.Any"
+        }
+      })",
+                                    type_url),
+                   absl::Substitute(R"(
+        optional_any: {
+          [type.googleapis.com/google.protobuf.Any] {
+            [$0] {
+              optional_int32: 12345
+            }
+          }
+        }
+      )",
+                                    type_url));
   // When the Any is in WKT form (with "@type"), the type_url must be present
   // and URL shaped, otherwise it should be a parse error (because it can't be
   // parsed into the Any schema).
@@ -4795,6 +5057,15 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForAny() {
           "value": ""
         }
       })");
+  // Serializing an Any with an unregistered type URL and payload to JSON must
+  // fail because the payload cannot be decoded without its schema.
+  ExpectSerializeFailureForJson("AnyUnknownTypeUrl", REQUIRED,
+                                R"(
+        optional_any: {
+          type_url: "type.googleapis.com/unknown.Message"
+          value: "\010\001"
+        }
+      )");
   // When the Any can be parsed as non-WKT form, the type_url could be missing
   // or invalid, since that can still be parsed into the Any schema.
   RunValidJsonTest("AnyWithNoType", REQUIRED,

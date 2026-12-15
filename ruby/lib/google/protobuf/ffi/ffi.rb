@@ -170,7 +170,12 @@ module Google
 
         def initialize
           super
+          clear
+        end
+
+        def clear
           FFI.clear self
+          self
         end
       end
 

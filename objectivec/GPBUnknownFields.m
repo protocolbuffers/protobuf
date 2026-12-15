@@ -165,7 +165,13 @@ static BOOL MergeFromInputStream(GPBUnknownFields *self, GPBCodedInputStream *in
 
 - (id)copyWithZone:(NSZone *)zone {
   GPBUnknownFields *copy = [[GPBUnknownFields allocWithZone:zone] init];
-  copy->fields_ = [[NSMutableArray allocWithZone:zone] initWithArray:fields_ copyItems:YES];
+  if (copy) {
+    for (GPBUnknownField *field in fields_) {
+      GPBUnknownField *fieldCopy = [field copyWithZone:zone];
+      [copy->fields_ addObject:fieldCopy];
+      [fieldCopy release];
+    }
+  }
   return copy;
 }
 

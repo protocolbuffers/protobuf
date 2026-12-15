@@ -3534,6 +3534,37 @@ TEST(DecodeTest, AliasedScalarStringWithBadUtf8LeavesValueUnchanged) {
   }
 }
 
+TEST(DecodeTest, DelimitedSizeInt32MaxOverflow) {
+  Arena mt_arena;
+  auto [mt, field] = MiniTable::MakeSingleFieldTable<field_types::Message>(
+      1, kUpb_DecodeFast_Scalar, mt_arena.ptr());
+  const upb_MiniTable* subs[1] = {mt};
+  ASSERT_TRUE(
+      upb_MiniTable_Link(const_cast<upb_MiniTable*>(mt), subs, 1, nullptr, 0));
+
+  // 24 bytes (> SlopBytes = 16), so e->end = buf + 8.
+  // Outer submessage of length 6 sets e->limit = 0 at buf + 8; two empty
+  // submessages advance ptr to buf + 6, then tag + 5-byte INT32_MAX advances
+  // ptr to buf + 12 (overrun = +4, size = INT32_MAX).
+  static constexpr char kPayload[24] = {
+      '\x0a', '\x06', '\x0a', '\x00', '\x0a', '\x00', '\x0a', '\xff',
+      '\xff', '\xff', '\xff', '\x07', '\x0a', '\x00', '\x0a', '\x00',
+      '\x0a', '\x00', '\x0a', '\x00', '\x0a', '\x00', '\x0a', '\x00',
+  };
+
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena msg_arena;
+    upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+    EXPECT_EQ(upb_Decode(kPayload, sizeof(kPayload), msg, mt, nullptr, options,
+                         msg_arena.ptr()),
+              kUpb_DecodeStatus_Malformed);
+    if (const upb_Message* sub1 = upb_Message_GetMessage(msg, field)) {
+      if (const upb_Message* sub2 = upb_Message_GetMessage(sub1, field)) {
+        EXPECT_EQ(upb_Message_GetMessage(sub2, field), nullptr);
+      }
+    }
+  }
+}
 }  // namespace
 
 }  // namespace test

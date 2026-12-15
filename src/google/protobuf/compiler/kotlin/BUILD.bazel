@@ -1,5 +1,6 @@
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("//build_defs:cpp_opts.bzl", "COPTS")
 
 cc_binary(
@@ -72,5 +73,17 @@ cc_library(
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "generator_unittest",
+    size = "small",
+    srcs = ["generator_unittest.cc"],
+    deps = [
+        ":kotlin",
+        "//src/google/protobuf/compiler:command_line_interface_tester",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
     ],
 )

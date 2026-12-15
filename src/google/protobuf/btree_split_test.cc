@@ -11,11 +11,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
 #include <gtest/gtest.h>
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/message_lite.h"
@@ -69,8 +69,8 @@ void CheckAddressRoundtrip(BtreeSplit& split,
     ASSERT_EQ(compact.Next(), hop);
     ASSERT_EQ(expanded.Next(), hop);
   }
-  ASSERT_EQ(compact.Next(), absl::nullopt);
-  ASSERT_EQ(expanded.Next(), absl::nullopt);
+  ASSERT_EQ(compact.Next(), std::nullopt);
+  ASSERT_EQ(expanded.Next(), std::nullopt);
   ASSERT_EQ(compact.Offset(), static_cast<uint32_t>(offset));
   ASSERT_EQ(expanded.Offset(), static_cast<uint32_t>(offset));
 

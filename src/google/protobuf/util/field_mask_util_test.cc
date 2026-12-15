@@ -156,6 +156,35 @@ TEST(FieldMaskUtilTest, JsonStringFormat) {
   EXPECT_FALSE(FieldMaskUtil::FromJsonString("foo_bar", &mask));
 }
 
+TEST(FieldMaskUtilTest, ToJsonStringRejectsInvalidCharacters) {
+  FieldMask mask;
+  std::string value;
+  mask.add_paths("foo_bar");
+  mask.add_paths("a1.b2");
+  mask.add_paths("*");
+  mask.add_paths("foo.*.bar_baz");
+  EXPECT_TRUE(FieldMaskUtil::ToJsonString(mask, &value));
+  EXPECT_EQ("fooBar,a1.b2,*,foo.*.barBaz", value);
+
+  for (absl::string_view bad_path :
+       {absl::string_view("a\"b"), absl::string_view("a\\b"),
+        absl::string_view("a\nb"), absl::string_view("a\0b", 3),
+        absl::string_view("a\x7f"), absl::string_view("a<b"),
+        absl::string_view("a>b"), absl::string_view("a&b"),
+        absl::string_view("a{b"), absl::string_view("a}b"),
+        absl::string_view("a:b"), absl::string_view("a[b"),
+        absl::string_view("a]b"), absl::string_view("a b"),
+        absl::string_view("a,b"), absl::string_view("a\x80"),
+        absl::string_view("Foo")}) {
+    mask.Clear();
+    mask.add_paths("foo_bar");
+    mask.add_paths(std::string(bad_path));
+    value = "stale";
+    EXPECT_FALSE(FieldMaskUtil::ToJsonString(mask, &value)) << bad_path;
+    EXPECT_TRUE(value.empty()) << bad_path;
+  }
+}
+
 TEST(FieldMaskUtilTest, FromFieldNumbers) {
   FieldMask mask;
   std::vector<int64_t> field_numbers = {

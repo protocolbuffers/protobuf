@@ -13,6 +13,7 @@
 #include <Python.h>
 #include <structmember.h>  // A Python header file.
 
+#include <atomic>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -30,7 +31,6 @@
 #include "absl/log/absl_check.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
-#include "google/protobuf/pyext/lazy_unique_ptr.h"
 
 #ifndef PyVarObject_HEAD_INIT
 #define PyVarObject_HEAD_INIT(type, size) PyObject_HEAD_INIT(type) size,
@@ -51,6 +51,7 @@
 #include "google/protobuf/text_format.h"
 #include "google/protobuf/unknown_field_set.h"
 #include "google/protobuf/util/message_differencer.h"
+#include "google/protobuf/breaking_changes.h"
 #include "google/protobuf/pyext/container_base.h"
 #include "google/protobuf/pyext/descriptor.h"
 #include "google/protobuf/pyext/descriptor_pool.h"
@@ -398,9 +399,9 @@ static PyObject* GetAttr(CMessageClass* self, PyObject* name) {
 // protobufs in chunks.  If you have protos this big you should break them up if
 // it is at all convenient to do so.
 #ifdef PROTOBUF_PYTHON_ALLOW_OVERSIZE_PROTOS
-static bool allow_oversize_protos = true;
+static std::atomic<bool> allow_oversize_protos{true};
 #else
-static bool allow_oversize_protos = false;
+static std::atomic<bool> allow_oversize_protos{false};
 #endif
 
 static PyTypeObject _CMessageClass_Type = {
@@ -482,12 +483,30 @@ struct Impl {
                                     const WriteReadSource* src);
   static PyObject* NewMessageOwnedExternally(Message* message,
                                              PyObject* py_message_factory);
+  static Message* GetMutableMessagePointer(PyObject* msg);
+  // `src` is the WriteReadSource when called from inside WithWriteRead(), else
+  // nullptr.
+  static int MaybeReleaseOneofBeforeMerge(CMessage* self, const Message& other,
+                                          const WriteAccess& lock,
+                                          const WriteReadSource* src);
+  static PyObject* GetFieldValue(CMessage* self,
+                                 const FieldDescriptor* field_descriptor);
+  static PyObject* GetCompositeField(const CMessage* self,
+                                     const FieldDescriptor* field_descriptor);
+  static void SetCompositeField(CMessage* self, const FieldDescriptor* field,
+                                PyObject*& value, const ReadAccess& access);
+  static void SetSubmessage(CMessage* self, CMessage*& submessage,
+                            const ReadAccess& access);
+  static int InternalReleaseFieldByDescriptor(
+      CMessage* self, const FieldDescriptor* field_descriptor,
+      const WriteAccess& lock, const WriteReadSource* src);
+  static int InternalClear(CMessage* self, const WriteAccess& w,
+                           const WriteReadSource* src);
+  static void DCheckChildWrapper(const CMessage* parent, const void* key,
+                                 PyObject* value, bool is_submessage_map,
+                                 const WriteAccess& child_lock);
 };
 
-int InternalReleaseFieldByDescriptor(CMessage* self,
-                                     const FieldDescriptor* field_descriptor,
-                                     const WriteAccess& lock,
-                                     const WriteReadSource* src);
 }  // namespace cmessage
 
 // ---------------------------------------------------------------------
@@ -515,26 +534,19 @@ int CheckFrozen(const CMessage* parent, const ReadAccess& access,
   return 0;
 }
 
-int CheckFrozen(CMessage* parent, const char* error_msg) {
-  return parent->WithRead(-1, [&](const ReadAccess& r) {
-    return CheckFrozen(parent, r, error_msg);
-  });
-}
-
 static bool HasAncestor(const CMessage* self, const CMessage* ancestor,
-                        const ReadAccess& /*access*/) {
+                        const ReadAccess& access) {
   if (self->GetTree() != ancestor->GetTree()) {
     return false;
   }
   // Externally owned root messages store Py_None as their parent sentinel.
-  for (const CMessage* curr = self->parent;
+  for (const CMessage* curr = self->parent.Get(access);
        curr != nullptr && reinterpret_cast<const PyObject*>(curr) != Py_None;
-       curr = curr->parent) {
+       curr = curr->parent.Get(access)) {
     if (curr == ancestor) return true;
   }
   return false;
 }
-
 // Format an error message for unexpected types.
 // Always return with an exception set.
 void FormatTypeError(PyObject* arg, const char* expected_types) {
@@ -803,10 +815,33 @@ PyMessageFactory* GetFactoryForMessage(CMessage* message) {
   return reinterpret_cast<CMessageClass*>(Py_TYPE(message))->py_message_factory;
 }
 
+// DCHECKs invariant (1) of ChildWrapperMap for the entry (key -> value) of one
+// of parent's maps, where `child_lock` is write access to the child's tree.
+// (This is parent's tree, except while MoveToTree() is moving parent's
+// subtree to a new tree.)
+void Impl::DCheckChildWrapper(const CMessage* parent, const void* key,
+                              PyObject* value, bool is_submessage_map,
+                              const WriteAccess& child_lock) {
+#ifndef NDEBUG
+  ContainerBase* child = reinterpret_cast<ContainerBase*>(value);
+  ABSL_DCHECK_EQ(child->parent.Get(child_lock), parent);
+  ABSL_DCHECK_EQ(&child->GetTree()->guard(), child_lock.guard());
+  if (is_submessage_map) {
+    ABSL_DCHECK(PyObject_TypeCheck(value, CMessage_Type));
+    ABSL_DCHECK_EQ(reinterpret_cast<CMessage*>(value)->message.Get(child_lock),
+                   key);
+  } else {
+    ABSL_DCHECK_EQ(child->parent_field_descriptor, key);
+  }
+#endif
+}
+
 }  // namespace cmessage
 
 // Moves this message's child wrappers from old_lock's tree to new_tree, one
-// node at a time (`this` itself has already been moved to new_tree).
+// node at a time (`this` itself has already been moved to new_tree, so its
+// maps are accessed with new_lock, while its children are still on the old
+// tree).
 //
 // While this runs, the subtree transiently contains nodes on both trees. That
 // state is never observable: the caller holds write access to BOTH trees'
@@ -818,25 +853,33 @@ PyMessageFactory* GetFactoryForMessage(CMessage* message) {
 void CMessage::UpdateSubtreeChildrenTree(MessageTree* new_tree,
                                          const WriteAccess& old_lock,
                                          const WriteAccess& new_lock) {
-  if (CompositeFieldsMap* fields = composite_fields.TryGet()) {
-    fields->ForEach([&](const void* key, PyObject* value) {
-      const FieldDescriptor* fd = reinterpret_cast<const FieldDescriptor*>(key);
-      if (!fd->is_repeated() &&
-          fd->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
+  composite_fields.ForEach(
+      [&](const void* key, PyObject* value) {
+        cmessage::Impl::DCheckChildWrapper(this, key, value,
+                                           /*is_submessage_map=*/false,
+                                           old_lock);
+        const FieldDescriptor* fd =
+            reinterpret_cast<const FieldDescriptor*>(key);
+        if (!fd->is_repeated() &&
+            fd->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
+          reinterpret_cast<CMessage*>(value)->MoveToTree(new_tree, old_lock,
+                                                         new_lock);
+        } else {
+          reinterpret_cast<FieldContainer*>(value)->MoveToTree(
+              new_tree, old_lock, new_lock);
+        }
+      },
+      new_lock);
+
+  child_submessages.ForEach(
+      [&](const void* key, PyObject* value) {
+        cmessage::Impl::DCheckChildWrapper(this, key, value,
+                                           /*is_submessage_map=*/true,
+                                           old_lock);
         reinterpret_cast<CMessage*>(value)->MoveToTree(new_tree, old_lock,
                                                        new_lock);
-      } else {
-        reinterpret_cast<ContainerBase*>(value)->SetTree(new_tree);
-      }
-    });
-  }
-
-  if (SubMessagesMap* submessages = child_submessages.TryGet()) {
-    submessages->ForEach([&](const void* key, PyObject* value) {
-      reinterpret_cast<CMessage*>(value)->MoveToTree(new_tree, old_lock,
-                                                     new_lock);
-    });
-  }
+      },
+      new_lock);
 }
 
 namespace cmessage {
@@ -862,54 +905,55 @@ static int MaybeReleaseOverlappingOneofField(CMessage* cmessage,
     // Non-message fields don't need to be released.
     return 0;
   }
-  if (InternalReleaseFieldByDescriptor(cmessage, existing_field, lock, src) <
-      0) {
+  if (Impl::InternalReleaseFieldByDescriptor(cmessage, existing_field, lock,
+                                             src) < 0) {
     return -1;
   }
   return 0;
 }
 
-// `src` is the WriteReadSource when called from inside WithWriteRead(), else
-// nullptr.
-int MaybeReleaseOneofBeforeMerge(CMessage* self, const Message& other,
-                                 const WriteAccess& lock,
-                                 const WriteReadSource* src) {
-  CMessage::CompositeFieldsMap* composite_fields =
-      self->composite_fields.TryGet();
-  if (!composite_fields) {
+int Impl::MaybeReleaseOneofBeforeMerge(CMessage* self, const Message& other,
+                                       const WriteAccess& lock,
+                                       const WriteReadSource* src) {
+  if (!self->composite_fields.WasEverUsed(lock)) {
     return 0;
   }
 
-  Message* message = Impl::AssureWritable(self, lock, src);
+  Message* message = AssureWritable(self, lock, src);
   if (message == nullptr) return -1;
   const Reflection* reflection = message->GetReflection();
   PyMessageFactory* factory = GetFactoryForMessage(self);
   std::vector<const FieldDescriptor*> fields_to_release;
   std::vector<std::pair<const FieldDescriptor*, ScopedPyObjectPtr>>
       nested_message_fields;
-  composite_fields->ForEach([&](const void* key, PyObject* value) {
-    const FieldDescriptor* descriptor =
-        reinterpret_cast<const FieldDescriptor*>(key);
-    if (descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE &&
-        // For normal repeated message, MergeFrom will append the messages.
-        // For message map with same keys, it is overwrite
-        !descriptor->is_repeated() &&
-        reflection->HasField(*message, descriptor)) {
-      if (reflection->HasField(other, descriptor)) {
-        Py_INCREF(value);
-        nested_message_fields.emplace_back(descriptor, value);
-      } else {
-        // Release oneof message if the other message has set a different oneof
-        const OneofDescriptor* oneof = descriptor->containing_oneof();
-        if (oneof && reflection->HasOneof(other, oneof)) {
-          fields_to_release.push_back(descriptor);
+  self->composite_fields.ForEach(
+      [&](const void* key, PyObject* value) {
+        Impl::DCheckChildWrapper(self, key, value, /*is_submessage_map=*/false,
+                                 lock);
+        const FieldDescriptor* descriptor =
+            reinterpret_cast<const FieldDescriptor*>(key);
+        if (descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE &&
+            // For normal repeated message, MergeFrom will append the messages.
+            // For message map with same keys, it is overwrite
+            !descriptor->is_repeated() &&
+            reflection->HasField(*message, descriptor)) {
+          if (reflection->HasField(other, descriptor)) {
+            Py_INCREF(value);
+            nested_message_fields.emplace_back(descriptor, value);
+          } else {
+            // Release oneof message if the other message has set a different
+            // oneof
+            const OneofDescriptor* oneof = descriptor->containing_oneof();
+            if (oneof && reflection->HasOneof(other, oneof)) {
+              fields_to_release.push_back(descriptor);
+            }
+          }
         }
-      }
-    }
-  });
+      },
+      lock);
 
   for (const auto& [field, value] : nested_message_fields) {
-    if (MaybeReleaseOneofBeforeMerge(
+    if (Impl::MaybeReleaseOneofBeforeMerge(
             reinterpret_cast<CMessage*>(value.get()),
             reflection->GetMessage(other, field, factory->message_factory),
             lock, src) < 0) {
@@ -918,7 +962,7 @@ int MaybeReleaseOneofBeforeMerge(CMessage* self, const Message& other,
   }
 
   for (const FieldDescriptor* field : fields_to_release) {
-    if (InternalReleaseFieldByDescriptor(self, field, lock, src) < 0) {
+    if (Impl::InternalReleaseFieldByDescriptor(self, field, lock, src) < 0) {
       return -1;
     }
   }
@@ -929,40 +973,39 @@ int MaybeReleaseOneofBeforeMerge(CMessage* self, const Message& other,
 // After a Merge, visit every sub-message that was read-only, and
 // eventually update their pointer if the Merge operation modified them.
 void CMessage::FixupAfterMerge(const WriteAccess& lock) {
-  CMessage::CompositeFieldsMap* composite_fields =
-      this->composite_fields.TryGet();
-  if (!composite_fields) {
-    return;
-  }
   PyMessageFactory* factory = cmessage::GetFactoryForMessage(this);
-  composite_fields->ForEach([&](const void* key, PyObject* value) {
-    const FieldDescriptor* descriptor =
-        reinterpret_cast<const FieldDescriptor*>(key);
-    if (descriptor->is_map()) {
-      reinterpret_cast<MapContainer*>(value)->version++;
-      return;
-    }
-    if (descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE &&
-        !descriptor->is_repeated()) {
-      CMessage* cmsg = reinterpret_cast<CMessage*>(value);
-      if (cmsg->state.Get(lock) != MESSAGE_UNPROMOTED) {
-        cmsg->FixupAfterMerge(lock);
-        return;
-      }
-      Message* message = cmessage::AssureWritable(this, lock);
-      if (message == nullptr) return;
-      const Reflection* reflection = message->GetReflection();
-      if (reflection->HasField(*message, descriptor)) {
-        // Message used to be a default instance, but is no longer. Get the new
-        // pointer and record it.
-        Message* mutable_message = reflection->MutableMessage(
-            message, descriptor, factory->message_factory);
-        cmsg->message.Set(mutable_message, lock);
-        cmsg->state.Set(MESSAGE_MUTABLE, lock);
-        cmsg->FixupAfterMerge(lock);
-      }
-    }
-  });
+  this->composite_fields.ForEach(
+      [&](const void* key, PyObject* value) {
+        cmessage::Impl::DCheckChildWrapper(this, key, value,
+                                           /*is_submessage_map=*/false, lock);
+        const FieldDescriptor* descriptor =
+            reinterpret_cast<const FieldDescriptor*>(key);
+        if (descriptor->is_map()) {
+          reinterpret_cast<MapContainer*>(value)->version++;
+          return;
+        }
+        if (descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE &&
+            !descriptor->is_repeated()) {
+          CMessage* cmsg = reinterpret_cast<CMessage*>(value);
+          if (cmsg->state.Get(lock) != MESSAGE_UNPROMOTED) {
+            cmsg->FixupAfterMerge(lock);
+            return;
+          }
+          Message* message = cmessage::AssureWritable(this, lock);
+          if (message == nullptr) return;
+          const Reflection* reflection = message->GetReflection();
+          if (reflection->HasField(*message, descriptor)) {
+            // Message used to be a default instance, but is no longer. Get the
+            // new pointer and record it.
+            Message* mutable_message = reflection->MutableMessage(
+                message, descriptor, factory->message_factory);
+            cmsg->message.Set(mutable_message, lock);
+            cmsg->state.Set(MESSAGE_MUTABLE, lock);
+            cmsg->FixupAfterMerge(lock);
+          }
+        }
+      },
+      lock);
 }
 
 namespace cmessage {
@@ -981,7 +1024,7 @@ Message* Impl::AssureWritable(CMessage* self, const WriteAccess& lock,
       if (self->has_mutable_map_ancestor.Get(lock)) {
         // This call to AssureWritable(parent, lock) ensures we update the
         // whole chain. It is load bearing.
-        auto* parent = AssureWritable(self->parent, lock, src);
+        auto* parent = AssureWritable(self->parent.Get(lock), lock, src);
         if (parent != nullptr && self->parent_field_descriptor != nullptr &&
             self->parent_field_descriptor->is_map()) {
           MakeMapFieldDirty(parent, self->parent_field_descriptor);
@@ -997,7 +1040,7 @@ Message* Impl::AssureWritable(CMessage* self, const WriteAccess& lock,
       break;
   }
 
-  CMessage* parent = self->parent;
+  CMessage* parent = self->parent.Get(lock);
 
   // Toplevel messages are never unpromoted instances.
   ABSL_DCHECK(parent);
@@ -1050,16 +1093,6 @@ Message* AssureWritable(CMessage* self, const WriteAccess& lock) {
 Message* AssureWritable(CMessage* self, const WriteAccess& lock,
                         const WriteReadSource& src) {
   return Impl::AssureWritable(self, lock, &src);
-}
-
-Message* AssureWritable(CMessage* self) {
-  if (self == nullptr) return nullptr;
-  return self->WithWrite(nullptr, [&](const WriteAccess& w) {
-    // WithWrite() has just promoted `self` via AssureWritable() (or failed if
-    // it is frozen), so TargetMessage() returns a mutable message.
-    ABSL_DCHECK(self->IsMutable(w));
-    return self->TargetMessage(w);
-  });
 }
 
 // --- Globals:
@@ -1132,19 +1165,12 @@ void DeleteLastRepeatedWithSize(CMessage* self,
             : reflection->ReleaseLast(message, field_descriptor);
     // If there is a live weak reference to an item being removed, we "Release"
     // it, and it takes ownership of the message.
-    if (!self->MaybeReleaseSubMessage(sub_message, lock)) {
+    if (!self->MaybeReleaseSubMessage(sub_message, lock, /*swap_to_new=*/false,
+                                      /*src=*/nullptr)) {
       // sub_message was not transferred, delete it.
       delete sub_message;
     }
   }
-}
-
-void DeleteLastRepeatedWithSize(CMessage* self,
-                                const FieldDescriptor* field_descriptor,
-                                Py_ssize_t n) {
-  self->WithWrite([&](const WriteAccess& w) {
-    DeleteLastRepeatedWithSize(self, field_descriptor, n, w);
-  });
 }
 
 // Delete a slice from a repeated field.
@@ -1228,21 +1254,16 @@ int DeleteRepeatedField(CMessage* self, const FieldDescriptor* field_descriptor,
   return 0;
 }
 
-int DeleteRepeatedField(CMessage* self, const FieldDescriptor* field_descriptor,
-                        PyObject* slice) {
-  return self->WithWrite(-1, [&](const WriteAccess& w) {
-    return DeleteRepeatedField(self, field_descriptor, slice, w);
-  });
-}
-
-int CheckRepeatedFieldDeletion(CMessage* parent,
-                               const FieldDescriptor* field_descriptor,
+int CheckRepeatedFieldDeletion(const FieldContainer* container,
                                PyObject* slice) {
-  return parent->WithRead(-1, [&](const ReadAccess& r) {
-    if (CheckFrozen(parent, r, "Message is immutable.") < 0) {
+  return container->WithRead(-1, [&](const ReadAccess& r) {
+    if (CheckFrozen(container->parent.Get(r), r, "Message is immutable.") < 0) {
       return -1;
     }
-    const Message* message = parent->TargetMessage(r);
+    const Message* message = container->TargetMessage(r);
+
+    const FieldDescriptor* field_descriptor =
+        container->parent_field_descriptor;
     const Reflection* reflection = message->GetReflection();
     Py_ssize_t length = reflection->FieldSize(*message, field_descriptor);
 
@@ -1294,7 +1315,7 @@ int InitWKTOrMerge(const Descriptor* descriptor, PyObject* py_message,
       if (PyDict_Contains(value, fields_str.get())) {
         // Fallback to init as normal message field.
         PyErr_Clear();
-        PyObject* tmp = Clear(cmessage);
+        PyObject* tmp = Clear(cmessage, nullptr);
         Py_DECREF(tmp);
         if (InitAttributes(cmessage, nullptr, value) < 0) {
           return -1;
@@ -1533,14 +1554,14 @@ CMessage* CMessage::NewEmpty(CMessageClass* type) {
   // bound to a tree guard when the caller calls InitTreeQuiescent().
   self->InitTreeQuiescent(nullptr);
   self->message.SetQuiescent(nullptr);
-  self->parent = nullptr;
+  self->parent.SetQuiescent(nullptr);
   self->parent_field_descriptor = nullptr;
   self->state.SetQuiescent(MESSAGE_MUTABLE);
   self->has_mutable_map_ancestor.SetQuiescent(false);
 
-  // Construct the lazy unique pointers using placement new.
-  new (&self->composite_fields) LazyUniquePtr<CMessage::CompositeFieldsMap>();
-  new (&self->child_submessages) LazyUniquePtr<CMessage::SubMessagesMap>();
+  // Construct the child wrapper maps using placement new.
+  new (&self->composite_fields) ChildWrapperMap();
+  new (&self->child_submessages) ChildWrapperMap();
 
   return self;
 }
@@ -1578,7 +1599,7 @@ CMessage* Impl::NewCMessage(CMessageClass* type) {
   // Ensures no arena is used.
   self->message.SetQuiescent(prototype->New(nullptr));
   // This message owns its data.
-  self->parent = nullptr;
+  self->parent.SetQuiescent(nullptr);
   self->InitTreeQuiescent(tree);
   return self;
 }
@@ -1608,17 +1629,15 @@ void Impl::Dealloc(CMessage* self) {
     PyObject_ClearWeakRefs(reinterpret_cast<PyObject*>(self));
   }
   // At this point all dependent objects have been removed.
-  ABSL_DCHECK(!self->child_submessages.TryGet() ||
-              self->child_submessages.Get()->IsEmpty());
-  ABSL_DCHECK(!self->composite_fields.TryGet() ||
-              self->composite_fields.Get()->IsEmpty());
+  ABSL_DCHECK(self->child_submessages.IsEmptyQuiescent());
+  ABSL_DCHECK(self->composite_fields.IsEmptyQuiescent());
   // Delete using placement delete.
-  self->child_submessages.~LazyUniquePtr();
-  self->composite_fields.~LazyUniquePtr();
+  self->child_submessages.~ChildWrapperMap();
+  self->composite_fields.~ChildWrapperMap();
 
   // tp_dealloc: no other thread can reach this object anymore.
   const Message* message = self->message.GetQuiescent();
-  CMessage* parent = self->parent;
+  CMessage* parent = self->parent.GetQuiescent();
   if (!parent) {
     // No parent, we own the message and the MessageTree reference.
     delete message;
@@ -1631,28 +1650,21 @@ void Impl::Dealloc(CMessage* self) {
     if (MessageTree* tree = self->GetTree(); tree != nullptr) {
       tree->Unref();
     }
-    Py_CLEAR(self->parent);
+    Py_DECREF(self->parent.TakeQuiescent());
   } else {
-    // Clear this message from its parent's map.
+    // Clear this message from its parent's map. No lock is needed (see
+    // ChildWrapperMap): since this message is dying, no other thread can be
+    // reparenting it, so `parent` is still its parent.
     if (self->parent_field_descriptor->is_repeated()) {
-      CMessage::SubMessagesMap* child_submessages =
-          parent->child_submessages.TryGet();
-      if (child_submessages) {
-        child_submessages->EraseIfEqual(message,
-                                        reinterpret_cast<PyObject*>(self));
-      }
+      parent->child_submessages.EraseIfEqualSelf(message, self->AsPyObject());
     } else {
-      CMessage::CompositeFieldsMap* composite_fields =
-          parent->composite_fields.TryGet();
-      if (composite_fields) {
-        composite_fields->EraseIfEqual(self->parent_field_descriptor,
-                                       reinterpret_cast<PyObject*>(self));
-      }
+      parent->composite_fields.EraseIfEqualSelf(self->parent_field_descriptor,
+                                                self->AsPyObject());
     }
     // Child messages do not own a reference to MessageTree; the root owns it.
-    // Py_CLEAR(self->parent) must be the final operation before tp_free,
+    // Py_DECREF(parent) must be the final operation before tp_free,
     // as it may trigger parent deallocation and free the MessageTree.
-    Py_CLEAR(self->parent);
+    Py_DECREF(self->parent.TakeQuiescent());
   }
   Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
@@ -1677,7 +1689,8 @@ PyObject* IsInitialized(CMessage* self, PyObject* args) {
     Py_RETURN_TRUE;
   }
   if (errors != nullptr) {
-    ScopedPyObjectPtr initialization_errors(FindInitializationErrors(self));
+    ScopedPyObjectPtr initialization_errors(
+        FindInitializationErrors(self, nullptr));
     if (initialization_errors == nullptr) {
       return nullptr;
     }
@@ -1861,14 +1874,6 @@ int Impl::InternalReparentFields(CMessage* self, const Vec& messages_to_release,
     // it owns the tree's initial reference.
     new_message->message.SetQuiescent(mutable_new);
     new_message->InitTreeQuiescent(new_tree);
-    CMessage::SubMessagesMap* new_child_submessages =
-        new_message->child_submessages.Get();
-    CMessage::CompositeFieldsMap* new_composite_fields =
-        new_message->composite_fields.Get();
-    CMessage::SubMessagesMap* self_child_submessages =
-        self->child_submessages.Get();
-    CMessage::CompositeFieldsMap* self_composite_fields =
-        self->composite_fields.Get();
     std::set<const FieldDescriptor*> fields_to_swap;
 
     // In case this the removed fields are the last reference to a message,
@@ -1878,14 +1883,17 @@ int Impl::InternalReparentFields(CMessage* self, const Vec& messages_to_release,
     for (const auto& to_release_ptr : messages_to_release) {
       CMessage* to_release = reinterpret_cast<CMessage*>(to_release_ptr.get());
       fields_to_swap.insert(to_release->parent_field_descriptor);
-      // Reparent
-      CMessage* old_parent = to_release->parent;
+      // Reparent. to_release is still bound to self's tree guard here, so
+      // its parent field is written with `lock`; MoveToTree() below
+      // then moves it to new_tree.
+      CMessage* old_parent = to_release->parent.Get(lock);
       Py_INCREF(new_message);
-      to_release->parent = new_message;
+      to_release->parent.Set(new_message, lock);
       Py_DECREF(old_parent);
       const Message* child_msg = to_release->message.Get(lock);
-      self_child_submessages->Erase(child_msg, to_release->AsPyObject());
-      new_child_submessages->Set(child_msg, to_release->AsPyObject());
+      self->child_submessages.Erase(child_msg, to_release->AsPyObject(), lock);
+      new_message->child_submessages.Set(child_msg, to_release->AsPyObject(),
+                                         new_tree_lock);
       to_release->MoveToTree(new_tree, lock, new_tree_lock);
     }
 
@@ -1893,19 +1901,22 @@ int Impl::InternalReparentFields(CMessage* self, const Vec& messages_to_release,
       ContainerBase* to_release =
           reinterpret_cast<ContainerBase*>(to_release_ptr.get());
       fields_to_swap.insert(to_release->parent_field_descriptor);
-      CMessage* old_parent = to_release->parent;
+      // Still bound to self's tree guard until moved below.
+      CMessage* old_parent = to_release->parent.Get(lock);
       Py_INCREF(new_message);
-      to_release->parent = new_message;
+      to_release->parent.Set(new_message, lock);
       Py_DECREF(old_parent);
-      self_composite_fields->Erase(to_release->parent_field_descriptor,
-                                   to_release->AsPyObject());
-      new_composite_fields->Set(to_release->parent_field_descriptor,
-                                to_release->AsPyObject());
+      self->composite_fields.Erase(to_release->parent_field_descriptor,
+                                   to_release->AsPyObject(), lock);
+      new_message->composite_fields.Set(to_release->parent_field_descriptor,
+                                        to_release->AsPyObject(),
+                                        new_tree_lock);
       if (PyObject_TypeCheck(to_release->AsPyObject(), CMessage_Type)) {
         reinterpret_cast<CMessage*>(to_release)
             ->MoveToTree(new_tree, lock, new_tree_lock);
       } else {
-        to_release->SetTree(new_tree);
+        reinterpret_cast<FieldContainer*>(to_release)
+            ->MoveToTree(new_tree, lock, new_tree_lock);
       }
     }
 
@@ -1936,10 +1947,9 @@ int Impl::InternalReparentFields(CMessage* self, const Vec& messages_to_release,
   return WithSplitTree(self->GetTree(), lock, src, move);
 }
 
-int InternalReleaseFieldByDescriptor(CMessage* self,
-                                     const FieldDescriptor* field_descriptor,
-                                     const WriteAccess& lock,
-                                     const WriteReadSource* src) {
+int Impl::InternalReleaseFieldByDescriptor(
+    CMessage* self, const FieldDescriptor* field_descriptor,
+    const WriteAccess& lock, const WriteReadSource* src) {
   if (!field_descriptor->is_repeated() &&
       field_descriptor->cpp_type() != FieldDescriptor::CPPTYPE_MESSAGE) {
     // Single scalars are not in any cache.
@@ -1947,23 +1957,25 @@ int InternalReleaseFieldByDescriptor(CMessage* self,
   }
   std::vector<ScopedPyObjectPtr> messages_to_release;
   std::vector<ScopedPyObjectPtr> containers_to_release;
-  if (CMessage::SubMessagesMap* subs = self->child_submessages.TryGet();
-      subs && field_descriptor->is_repeated() &&
+  if (field_descriptor->is_repeated() &&
       field_descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
-    subs->ForEach([&](const void* key, PyObject* value) {
-      CMessage* child = reinterpret_cast<CMessage*>(value);
-      if (child->parent_field_descriptor == field_descriptor) {
-        Py_INCREF(value);
-        messages_to_release.emplace_back(value);
-      }
-    });
+    self->child_submessages.ForEach(
+        [&](const void* key, PyObject* value) {
+          Impl::DCheckChildWrapper(self, key, value, /*is_submessage_map=*/true,
+                                   lock);
+          CMessage* child = reinterpret_cast<CMessage*>(value);
+          if (child->parent_field_descriptor == field_descriptor) {
+            Py_INCREF(value);
+            messages_to_release.emplace_back(value);
+          }
+        },
+        lock);
   }
 
-  if (CMessage::CompositeFieldsMap* fields = self->composite_fields.TryGet();
-      fields) {
-    if (PyObject* value = fields->Get(field_descriptor, nullptr)) {
-      containers_to_release.emplace_back(value);
-    }
+  if (PyObject* value = self->composite_fields.Get(field_descriptor)) {
+    Impl::DCheckChildWrapper(self, field_descriptor, value,
+                             /*is_submessage_map=*/false, lock);
+    containers_to_release.emplace_back(value);
   }
 
   return Impl::InternalReparentFields(self, messages_to_release,
@@ -1976,8 +1988,8 @@ int ClearFieldByDescriptor(CMessage* self,
   if (!CheckFieldBelongsToMessage(field_descriptor, self)) {
     return -1;
   }
-  if (InternalReleaseFieldByDescriptor(self, field_descriptor, w,
-                                       /*src=*/nullptr) < 0) {
+  if (Impl::InternalReleaseFieldByDescriptor(self, field_descriptor, w,
+                                             /*src=*/nullptr) < 0) {
     return -1;
   }
   Message* message = self->TargetMessage(w);
@@ -2024,26 +2036,27 @@ PyObject* ClearField(CMessage* self, PyObject* arg) {
   });
 }
 
-// `src` is the WriteReadSource when called from inside WithWriteRead(), else
-// nullptr.
-static int InternalClear(CMessage* self, const WriteAccess& w,
-                         const WriteReadSource* src) {
+int Impl::InternalClear(CMessage* self, const WriteAccess& w,
+                        const WriteReadSource* src) {
   // Detach all current fields of this message
   std::vector<ScopedPyObjectPtr> messages_to_release;
   std::vector<ScopedPyObjectPtr> containers_to_release;
-  if (CMessage::SubMessagesMap* subs = self->child_submessages.TryGet(); subs) {
-    subs->ForEach([&](const void* key, PyObject* value) {
-      Py_INCREF(value);
-      messages_to_release.emplace_back(value);
-    });
-  }
-  if (CMessage::CompositeFieldsMap* fields = self->composite_fields.TryGet();
-      fields) {
-    fields->ForEach([&](const void* key, PyObject* value) {
-      Py_INCREF(value);
-      containers_to_release.emplace_back(value);
-    });
-  }
+  self->child_submessages.ForEach(
+      [&](const void* key, PyObject* value) {
+        Impl::DCheckChildWrapper(self, key, value, /*is_submessage_map=*/true,
+                                 w);
+        Py_INCREF(value);
+        messages_to_release.emplace_back(value);
+      },
+      w);
+  self->composite_fields.ForEach(
+      [&](const void* key, PyObject* value) {
+        Impl::DCheckChildWrapper(self, key, value, /*is_submessage_map=*/false,
+                                 w);
+        Py_INCREF(value);
+        containers_to_release.emplace_back(value);
+      },
+      w);
   if (Impl::InternalReparentFields(self, messages_to_release,
                                    containers_to_release, w, src) < 0) {
     return -1;
@@ -2052,9 +2065,9 @@ static int InternalClear(CMessage* self, const WriteAccess& w,
   return 0;
 }
 
-PyObject* Clear(CMessage* self) {
+PyObject* Clear(CMessage* self, PyObject*) {
   return self->WithWrite(nullptr, [&](const WriteAccess& w) -> PyObject* {
-    if (InternalClear(self, w, /*src=*/nullptr) < 0) {
+    if (Impl::InternalClear(self, w, /*src=*/nullptr) < 0) {
       return nullptr;
     }
     Py_RETURN_NONE;
@@ -2092,7 +2105,7 @@ static PyObject* InternalSerializeToString(CMessage* self, PyObject* args,
   return self->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
     const Message* message = self->TargetMessage(r);
     if (require_initialized && !message->IsInitialized()) {
-      ScopedPyObjectPtr errors(FindInitializationErrors(self));
+      ScopedPyObjectPtr errors(FindInitializationErrors(self, nullptr));
       if (errors == nullptr) {
         return nullptr;
       }
@@ -2261,6 +2274,9 @@ PyObject* MergeFrom(CMessage* self, PyObject* arg) {
         std::string(other_message->GetDescriptor()->full_name()).c_str());
     return nullptr;
   }
+#if !PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+  bool warn_descendant_src = false;
+#endif
   bool ok = self->WithRead(false, [&](const ReadAccess& r) {
     if (CheckFrozen(self, r, "Message is immutable.") < 0) return false;
     if (other_message == self) {
@@ -2275,15 +2291,33 @@ PyObject* MergeFrom(CMessage* self, PyObject* arg) {
                       "Cannot merge a message into a submessage of itself.");
       return false;
     }
+    if (HasAncestor(other_message, self, r)) {
+#if PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+      PyErr_SetString(PyExc_AssertionError,
+                      "Cannot merge a submessage into an ancestor of itself.");
+      return false;
+#else
+      warn_descendant_src = true;
+#endif
+    }
     return true;
   });
   if (!ok) return nullptr;
+#if !PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+  if (warn_descendant_src &&
+      PyErr_WarnEx(PyExc_FutureWarning,
+                   "Merging a submessage into an ancestor of itself will raise "
+                   "AssertionError in a future release.",
+                   1) < 0) {
+    return nullptr;
+  }
+#endif
   return CMessage::WithWriteRead(
       self, other_message, nullptr,
       [&](const WriteAccess& w, const ReadAccess& r) -> PyObject* {
         const WriteReadSource src{other_message, r};
-        if (MaybeReleaseOneofBeforeMerge(self, *other_message->TargetMessage(r),
-                                         w, &src) < 0) {
+        if (Impl::MaybeReleaseOneofBeforeMerge(
+                self, *other_message->TargetMessage(r), w, &src) < 0) {
           return nullptr;
         }
         // If releasing a oneof detached other_message onto a new tree, r now
@@ -2339,7 +2373,7 @@ static PyObject* CopyFrom(CMessage* self, PyObject* arg) {
         // CopyFrom on the message will not clean up self->composite_fields,
         // which can leave us in an inconsistent state, so clear it out here.
         const WriteReadSource src{other_message, r};
-        if (InternalClear(self, w, &src) < 0) {
+        if (Impl::InternalClear(self, w, &src) < 0) {
           return nullptr;
         }
         // If clearing detached other_message (a descendant of self) onto a new
@@ -2357,12 +2391,21 @@ PyObject* SetAllowOversizeProtos(PyObject* m, PyObject* arg) {
                     "Argument to SetAllowOversizeProtos must be boolean");
     return nullptr;
   }
-  allow_oversize_protos = PyObject_IsTrue(arg);
-  if (allow_oversize_protos) {
+  bool allow = PyObject_IsTrue(arg);
+  allow_oversize_protos.store(allow, std::memory_order_relaxed);
+  if (allow) {
     Py_RETURN_TRUE;
   } else {
     Py_RETURN_FALSE;
   }
+}
+
+// Internal test-only hook: must be called single-threaded during test setup
+// before spawning worker threads (same contract as
+// AccessGuard::SetEnabledInTsanForTesting).
+PyObject* InternalForceEnableAccessGuard(PyObject* m, PyObject* unused) {
+  AccessGuard::SetEnabledInTsanForTesting(true);
+  Py_RETURN_NONE;
 }
 
 static PyObject* MergeFromStringImpl(CMessage* self, PyObject* arg,
@@ -2395,7 +2438,7 @@ static PyObject* MergeFromStringImpl(CMessage* self, PyObject* arg,
     }
 
     PyMessageFactory* factory = GetFactoryForMessage(self);
-    int depth = allow_oversize_protos
+    int depth = allow_oversize_protos.load(std::memory_order_relaxed)
                     ? INT_MAX
                     : io::CodedInputStream::GetDefaultRecursionLimit();
     const char* ptr;
@@ -2446,8 +2489,8 @@ static PyObject* MergeFromStringImpl(CMessage* self, PyObject* arg,
       // If we are doing a real merge, fix oneofs, merge the object, then do
       // after-merge fixup.
 
-      if (MaybeReleaseOneofBeforeMerge(self, *temp_message, w,
-                                       /*src=*/nullptr) < 0) {
+      if (Impl::MaybeReleaseOneofBeforeMerge(self, *temp_message, w,
+                                             /*src=*/nullptr) < 0) {
         return nullptr;
       }
 
@@ -2467,7 +2510,7 @@ static PyObject* MergeFromString(CMessage* self, PyObject* arg) {
 }
 
 static PyObject* ParseFromString(CMessage* self, PyObject* arg) {
-  if (ScopedPyObjectPtr(Clear(self)) == nullptr) {
+  if (ScopedPyObjectPtr(Clear(self, nullptr)) == nullptr) {
     return nullptr;
   }
   return MergeFromStringImpl(self, arg, true);
@@ -2513,7 +2556,7 @@ static PyObject* WhichOneof(CMessage* self, PyObject* arg) {
 
 static PyObject* GetExtensionDict(CMessage* self, void* closure);
 
-static PyObject* ListFields(CMessage* self) {
+static PyObject* ListFields(CMessage* self, PyObject*) {
   std::vector<const FieldDescriptor*> fields;
   if (!self->WithRead(false, [&](const ReadAccess& r) {
         const Message* message = self->TargetMessage(r);
@@ -2598,7 +2641,7 @@ static PyObject* ListFields(CMessage* self) {
   return all_fields.release();
 }
 
-static PyObject* DiscardUnknownFields(CMessage* self) {
+static PyObject* DiscardUnknownFields(CMessage* self, PyObject*) {
   return self->WithWrite(nullptr, [&](const WriteAccess& w) -> PyObject* {
     Message* message = self->TargetMessage(w);
     message->DiscardUnknownFields();
@@ -2606,7 +2649,7 @@ static PyObject* DiscardUnknownFields(CMessage* self) {
   });
 }
 
-PyObject* FindInitializationErrors(CMessage* self) {
+PyObject* FindInitializationErrors(CMessage* self, PyObject*) {
   return self->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
     const Message* message = self->TargetMessage(r);
     std::vector<std::string> errors;
@@ -2763,7 +2806,7 @@ CMessage* CMessage::GetSubMessage(const FieldDescriptor* field_descriptor,
   // composite_fields while still holding r), so its fields can be set
   // quiescently.
   Py_INCREF(this);
-  cmsg->parent = this;
+  cmsg->parent.SetQuiescent(this);
   cmsg->parent_field_descriptor = field_descriptor;
   // The new submessage is MESSAGE_UNPROMOTED (or frozen): it is never mutated
   // through this pointer, because AssureWritable() replaces it with a mutable
@@ -2778,20 +2821,6 @@ CMessage* CMessage::GetSubMessage(const FieldDescriptor* field_descriptor,
                                : MESSAGE_UNPROMOTED);
   cmsg->InitTreeQuiescent(this->GetTree());
   return cmsg;
-}
-
-CMessage* CMessage::GetSubMessage(const FieldDescriptor* field_descriptor) {
-  PyMessageFactory* factory = cmessage::GetFactoryForMessage(this);
-  CMessageClass* message_class = message_factory::GetOrCreateMessageClass(
-      factory, field_descriptor->message_type());
-  ScopedPyObjectPtr message_class_owner(
-      reinterpret_cast<PyObject*>(message_class));
-  if (message_class == nullptr) {
-    return nullptr;
-  }
-  return this->WithRead(nullptr, [&](const ReadAccess& r) {
-    return GetSubMessage(field_descriptor, message_class, r);
-  });
 }
 
 namespace cmessage {
@@ -2929,7 +2958,7 @@ PyObject* DeepCopy(CMessage* self, PyObject* arg) {
   return clone;
 }
 
-PyObject* ToUnicode(CMessage* self) {
+PyObject* ToUnicode(CMessage* self, PyObject*) {
   // Lazy import to prevent circular dependencies
   ScopedPyObjectPtr text_format(
       PyImport_ImportModule(PROTOBUF_PYTHON_PUBLIC ".text_format"));
@@ -3017,7 +3046,7 @@ static PyObject* GetExtensionDict(CMessage* self, void* closure) {
   return reinterpret_cast<PyObject*>(extension_dict);
 }
 
-static PyObject* GetUnknownFields(CMessage* self) {
+static PyObject* GetUnknownFields(CMessage* self, PyObject*) {
   PyErr_Format(PyExc_NotImplementedError,
                "Please use the add-on feature "
                "unknown_fields.UnknownFieldSet(message) in "
@@ -3085,18 +3114,32 @@ static PyMethodDef Methods[] = {
      "Raises TypeError if the caller is not in a _pb2.py file."},
     {nullptr, nullptr}};
 
-bool SetCompositeField(CMessage* self, const FieldDescriptor* field,
-                       PyObject*& value) {
-  self->composite_fields.Get()->TrySet(field, value);
-  return true;
+PyObject* Impl::GetCompositeField(const CMessage* self,
+                                  const FieldDescriptor* field_descriptor) {
+  return self->composite_fields.Get(field_descriptor);
 }
 
-bool SetSubmessage(CMessage* self, CMessage*& submessage,
-                   const ReadAccess& access) {
+PyObject* GetCompositeField(const CMessage* self,
+                            const FieldDescriptor* field_descriptor) {
+  return Impl::GetCompositeField(self, field_descriptor);
+}
+
+void Impl::SetCompositeField(CMessage* self, const FieldDescriptor* field,
+                             PyObject*& value, const ReadAccess& access) {
+  self->composite_fields.TrySet(field, value, access);
+}
+
+void SetCompositeField(CMessage* self, const FieldDescriptor* field,
+                       PyObject*& value, const ReadAccess& access) {
+  Impl::SetCompositeField(self, field, value, access);
+}
+
+void Impl::SetSubmessage(CMessage* self, CMessage*& submessage,
+                         const ReadAccess& access) {
   PyObject* obj = submessage->AsPyObject();
-  self->child_submessages.Get()->TrySet(submessage->TargetMessage(access), obj);
+  self->child_submessages.TrySet(submessage->TargetMessage(access), obj,
+                                 access);
   submessage = reinterpret_cast<CMessage*>(obj);
-  return true;
 }
 
 PyObject* GetAttr(PyObject* pself, PyObject* name) {
@@ -3144,13 +3187,10 @@ static bool ResolveFieldDescriptor(const CMessage* self, const Message* message,
   return true;
 }
 
-PyObject* GetFieldValue(CMessage* self,
-                        const FieldDescriptor* field_descriptor) {
-  if (CMessage::CompositeFieldsMap* fields = self->composite_fields.TryGet();
-      fields != nullptr) {
-    if (PyObject* value = fields->Get(field_descriptor, nullptr)) {
-      return value;
-    }
+PyObject* Impl::GetFieldValue(CMessage* self,
+                              const FieldDescriptor* field_descriptor) {
+  if (PyObject* value = self->composite_fields.Get(field_descriptor)) {
+    return value;
   }
 
   // Resolve and check field_descriptor against the C++ message, and read the
@@ -3176,46 +3216,73 @@ PyObject* GetFieldValue(CMessage* self,
     return scalar;
   }
 
-  ContainerBase* py_container = nullptr;
+  // Look up the message class first: this may run Python code, so it must not
+  // happen while holding the tree lock.
+  CMessageClass* message_class = nullptr;  // Borrowed.
+  ScopedPyObjectPtr message_class_owner;
   if (field_descriptor->is_map()) {
-    const Descriptor* entry_type = field_descriptor->message_type();
-    const FieldDescriptor* value_type = entry_type->map_value();
+    const FieldDescriptor* value_type =
+        field_descriptor->message_type()->map_value();
     if (value_type->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
-      CMessageClass* value_class = message_factory::GetMessageClass(
+      message_class = message_factory::GetMessageClass(
           GetFactoryForMessage(self), value_type->message_type());
-      if (value_class == nullptr) {
-        return nullptr;
-      }
-      py_container =
-          NewMessageMapContainer(self, field_descriptor, value_class);
-    } else {
-      py_container = NewScalarMapContainer(self, field_descriptor);
+      if (message_class == nullptr) return nullptr;
     }
   } else if (field_descriptor->is_repeated()) {
     if (field_descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
-      CMessageClass* message_class = message_factory::GetMessageClass(
+      message_class = message_factory::GetMessageClass(
           GetFactoryForMessage(self), field_descriptor->message_type());
-      if (message_class == nullptr) {
-        return nullptr;
-      }
-      py_container = repeated_composite_container::NewContainer(
-          self, field_descriptor, message_class);
-    } else {
-      py_container =
-          repeated_scalar_container::NewContainer(self, field_descriptor);
+      if (message_class == nullptr) return nullptr;
     }
   } else if (field_descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
-    py_container = self->GetSubMessage(field_descriptor);
+    message_class = message_factory::GetOrCreateMessageClass(
+        GetFactoryForMessage(self), field_descriptor->message_type());
+    message_class_owner.reset(reinterpret_cast<PyObject*>(message_class));
+    if (message_class == nullptr) return nullptr;
   } else {
     PyErr_SetString(PyExc_SystemError, "Should never happen");
-  }
-
-  if (py_container == nullptr) {
     return nullptr;
   }
-  PyObject* value = py_container->AsPyObject();
-  SetCompositeField(self, field_descriptor, value);
-  return value;
+
+  // Create the wrapper and register it in composite_fields under one read lock.
+  // A concurrent detach of self needs the write lock, so it either happens
+  // before the wrapper exists, or sees it in composite_fields and moves it to
+  // the new tree along with the rest of self's subtree. (Registering after
+  // releasing the lock would leave the wrapper on the old tree while its
+  // parent moved.)
+  return self->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
+    ContainerBase* py_container = nullptr;
+    if (field_descriptor->is_map()) {
+      if (message_class != nullptr) {
+        py_container =
+            NewMessageMapContainer(self, field_descriptor, message_class);
+      } else {
+        py_container = NewScalarMapContainer(self, field_descriptor);
+      }
+    } else if (field_descriptor->is_repeated()) {
+      if (message_class != nullptr) {
+        py_container = repeated_composite_container::NewContainer(
+            self, field_descriptor, message_class);
+      } else {
+        py_container =
+            repeated_scalar_container::NewContainer(self, field_descriptor);
+      }
+    } else {
+      py_container = self->GetSubMessage(field_descriptor, message_class, r);
+    }
+    if (py_container == nullptr) {
+      return nullptr;
+    }
+    PyObject* value = py_container->AsPyObject();
+    // If another thread registered a wrapper first, value is replaced by it.
+    SetCompositeField(self, field_descriptor, value, r);
+    return value;
+  });
+}
+
+PyObject* GetFieldValue(CMessage* self,
+                        const FieldDescriptor* field_descriptor) {
+  return Impl::GetFieldValue(self, field_descriptor);
 }
 
 int SetFieldValue(CMessage* self, const FieldDescriptor* field_descriptor,
@@ -3260,59 +3327,6 @@ int SetFieldValue(CMessage* self, const FieldDescriptor* field_descriptor,
 
 }  // namespace cmessage
 
-// All containers which are not messages:
-// - Make a new parent message
-// - Copy the field
-// - return the field.
-PyObject* ContainerBase::DeepCopy() {
-  CMessage* new_parent =
-      this->parent->WithRead(nullptr, [&](const ReadAccess& r) -> CMessage* {
-        const Message* parent_msg = this->parent->TargetMessage(r);
-        CMessage* new_parent =
-            CMessage::NewEmpty(this->parent->GetMessageClass());
-        if (new_parent == nullptr) {
-          return nullptr;
-        }
-        // new_parent is newly created and not yet published to other
-        // threads, so it can be initialized quiescently.
-        Message* mutable_new = parent_msg->New(nullptr);
-        new_parent->message.SetQuiescent(mutable_new);
-        new_parent->InitTreeQuiescent(new MessageTree());
-
-        // There is no API to copy a single field. The closest operation we have
-        // is SwapFields.
-        // So, we copy the source into a disposable message and then swap the
-        // one field we care about from it.
-        // If the performance of this operation matters we can do a copy of the
-        // single field, but that would require huge switches for each
-        // type+cardinality to call the right read/write field functions.
-        std::unique_ptr<Message> tmp(parent_msg->New(nullptr));
-        tmp->MergeFrom(*parent_msg);
-        tmp->GetReflection()->SwapFields(tmp.get(), mutable_new,
-                                         {this->parent_field_descriptor});
-        return new_parent;
-      });
-  if (new_parent == nullptr) {
-    return nullptr;
-  }
-
-  PyObject* result =
-      cmessage::GetFieldValue(new_parent, this->parent_field_descriptor);
-  Py_DECREF(new_parent);
-  return result;
-}
-
-void ContainerBase::RemoveFromParentCache() {
-  CMessage* parent = this->parent;
-  if (parent) {
-    if (CMessage::CompositeFieldsMap* fields =
-            parent->composite_fields.TryGet()) {
-      fields->EraseIfEqual(this->parent_field_descriptor, this->AsPyObject());
-    }
-    Py_CLEAR(this->parent);
-  }
-}
-
 void CMessage::AttachQuiescentChild(const FieldDescriptor* field_descriptor,
                                     CMessage* child, const WriteAccess& lock) {
   Message* parent_msg = this->TargetMessage(lock);
@@ -3324,22 +3338,14 @@ void CMessage::AttachQuiescentChild(const FieldDescriptor* field_descriptor,
   // other thread can reach it: its Guarded fields can be written without a
   // token before binding them to this message's tree guard.
   Py_INCREF(this);
-  child->parent = this;
+  child->parent.SetQuiescent(this);
   child->parent_field_descriptor = field_descriptor;
   child->has_mutable_map_ancestor.SetQuiescent(
       this->has_mutable_map_ancestor.Get(lock));
   child->InitTreeQuiescent(this->GetTree());
   // A standalone child owned the only reference to its tree.
   old_tree->Unref();
-  cmessage::SetSubmessage(this, child, lock);
-}
-
-bool CMessage::AttachQuiescentChild(const FieldDescriptor* field_descriptor,
-                                    CMessage* child) {
-  return this->WithWrite(false, [&](const WriteAccess& w) {
-    AttachQuiescentChild(field_descriptor, child, w);
-    return true;
-  });
+  cmessage::Impl::SetSubmessage(this, child, lock);
 }
 
 CMessage* CMessage::BuildSubMessageFromPointer(
@@ -3350,8 +3356,7 @@ CMessage* CMessage::BuildSubMessageFromPointer(
   // internally synchronized child_submessages cache and refcounts), never the
   // guarded message tree, so this is safe under read access.
   CMessage* self = const_cast<CMessage*>(this);
-  if (PyObject* value =
-          self->child_submessages.Get()->Get(sub_message, nullptr)) {
+  if (PyObject* value = self->child_submessages.Get(sub_message)) {
     return reinterpret_cast<CMessage*>(value);
   }
 
@@ -3365,7 +3370,7 @@ CMessage* CMessage::BuildSubMessageFromPointer(
       this->has_mutable_map_ancestor.Get(access);
 
   // cmsg is newly created and not yet published to other threads (until
-  // SetSubmessage() below), so its fields can be initialized quiescently.
+  // Impl::SetSubmessage() below), so its fields can be initialized quiescently.
   // sub_message is an element of a repeated or map field of this message. It is
   // only mutated if state is MESSAGE_MUTABLE, in which case the caller obtained
   // it from a mutable (promoted) container (go/pdlazy-cast).
@@ -3373,7 +3378,7 @@ CMessage* CMessage::BuildSubMessageFromPointer(
       const_cast<Message*>(  // NOLINT(google3-runtime-proto-const-cast)
           sub_message));
   Py_INCREF(self);
-  cmsg->parent = self;
+  cmsg->parent.SetQuiescent(self);
   cmsg->parent_field_descriptor = field_descriptor;
   cmsg->state.SetQuiescent(this_state == MESSAGE_FROZEN ? MESSAGE_FROZEN
                                                         : state);
@@ -3382,45 +3387,36 @@ CMessage* CMessage::BuildSubMessageFromPointer(
                                                 field_descriptor->is_map());
   }
   cmsg->InitTreeQuiescent(this->GetTree());
-  cmessage::SetSubmessage(self, cmsg, access);
+  cmessage::Impl::SetSubmessage(self, cmsg, access);
   return cmsg;
 }
 
-CMessage* CMessage::BuildSubMessageFromPointer(
-    const FieldDescriptor* field_descriptor, const Message* sub_message,
-    CMessageClass* message_class, MessageMutabilityState state) {
-  return this->WithRead(nullptr, [&](const ReadAccess& r) {
-    return BuildSubMessageFromPointer(field_descriptor, sub_message,
-                                      message_class, state, r);
-  });
-}
-
 bool CMessage::MaybeReleaseSubMessage(Message* sub_message,
-                                      const WriteAccess& lock,
-                                      bool swap_to_new) {
-  CMessage::SubMessagesMap* sub_messages = this->child_submessages.TryGet();
-  if (sub_messages == nullptr) {
-    return false;
-  }
-  PyObject* value = sub_messages->Get(sub_message, nullptr);
+                                      const WriteAccess& lock, bool swap_to_new,
+                                      const WriteReadSource* src) {
+  PyObject* value = this->child_submessages.Get(sub_message);
   if (value == nullptr) return false;
+  cmessage::Impl::DCheckChildWrapper(this, sub_message, value,
+                                     /*is_submessage_map=*/true, lock);
   CMessage* released = reinterpret_cast<CMessage*>(value);
 
   // The target message will now own its content. `released` is still bound
   // to this tree's guard, so its fields are written with `lock`.
-  Py_CLEAR(released->parent);
+  CMessage* old_parent = released->parent.Get(lock);
+  released->parent.Set(nullptr, lock);
+  Py_XDECREF(old_parent);
   released->parent_field_descriptor = nullptr;
   released->state.Set(MESSAGE_MUTABLE, lock);
   released->has_mutable_map_ancestor.Set(false, lock);
   // Delete it from the cache.
-  sub_messages->Erase(sub_message, released->AsPyObject());
+  this->child_submessages.Erase(sub_message, released->AsPyObject(), lock);
   if (swap_to_new) {
     Message* new_msg = sub_message->New();
     sub_message->GetReflection()->Swap(sub_message, new_msg);
     sub_message = new_msg;
   }
   released->message.Set(sub_message, lock);
-  WithSplitTree(this->GetTree(), lock, /*src=*/nullptr,
+  WithSplitTree(this->GetTree(), lock, src,
                 [&](MessageTree* new_tree, const WriteAccess& new_w) {
                   // `released` is now a root, so it owns new_tree's initial
                   // reference.
@@ -3432,12 +3428,13 @@ bool CMessage::MaybeReleaseSubMessage(Message* sub_message,
 }
 
 void CMessage::DetachSubMessage(Message* sub_message, const WriteAccess& lock) {
-  MaybeReleaseSubMessage(sub_message, lock, /*swap_to_new=*/true);
+  MaybeReleaseSubMessage(sub_message, lock, /*swap_to_new=*/true,
+                         /*src=*/nullptr);
 }
 
-void CMessage::DetachSubMessage(Message* sub_message) {
-  this->WithWrite(
-      [&](const WriteAccess& w) { DetachSubMessage(sub_message, w); });
+void CMessage::DetachSubMessage(Message* sub_message, const WriteAccess& lock,
+                                const WriteReadSource& src) {
+  MaybeReleaseSubMessage(sub_message, lock, /*swap_to_new=*/true, &src);
 }
 
 static CMessageClass _CMessage_Type = {{{
@@ -3520,29 +3517,36 @@ const Message* PyMessage_GetMessagePointer(PyObject* msg) {
       nullptr, [&](const ReadAccess& r) { return cmsg->TargetMessage(r); });
 }
 
-Message* PyMessage_GetMutableMessagePointer(PyObject* msg) {
+Message* cmessage::Impl::GetMutableMessagePointer(PyObject* msg) {
   if (!PyObject_TypeCheck(msg, CMessage_Type)) {
     PyErr_SetString(PyExc_TypeError, "Not a Message instance");
     return nullptr;
   }
   CMessage* cmsg = reinterpret_cast<CMessage*>(msg);
-  CMessage::CompositeFieldsMap* fields = cmsg->composite_fields.TryGet();
-  CMessage::SubMessagesMap* sub_messages = cmsg->child_submessages.TryGet();
+  auto check_no_children = [&](const ReadAccess& access) -> bool {
 
+    if (!cmsg->composite_fields.IsEmpty(access) ||
+        !cmsg->child_submessages.IsEmpty(access)) {
+      // There is currently no way of accurately syncing arbitrary changes to
+      // the underlying C++ message back to the CMessage (e.g. removed repeated
+      // composite containers). We only allow direct mutation of the underlying
+      // C++ message if there is no child data in the CMessage.
+      PyErr_SetString(PyExc_ValueError,
+                      "Cannot reliably get a mutable pointer "
+                      "to a message with extra references");
+      return false;
+    }
+    return true;
+  };
+  // Check for child wrappers under the write lock *before* AssureWritable()
+  // promotes an unpromoted message, avoiding both double-locking and TOCTOU.
+  return cmsg->WithWriteIf(
+      nullptr, check_no_children,
+      [&](const WriteAccess& w) { return cmsg->TargetMessage(w); });
+}
 
-  if ((fields != nullptr && !fields->IsEmpty()) ||
-      (sub_messages != nullptr && !sub_messages->IsEmpty())) {
-    // There is currently no way of accurately syncing arbitrary changes to
-    // the underlying C++ message back to the CMessage (e.g. removed repeated
-    // composite containers). We only allow direct mutation of the underlying
-    // C++ message if there is no child data in the CMessage.
-    PyErr_SetString(PyExc_ValueError,
-                    "Cannot reliably get a mutable pointer "
-                    "to a message with extra references");
-    return nullptr;
-  }
-  return cmsg->WithWrite(
-      nullptr, [&](const WriteAccess& w) { return cmsg->TargetMessage(w); });
+Message* PyMessage_GetMutableMessagePointer(PyObject* msg) {
+  return cmessage::Impl::GetMutableMessagePointer(msg);
 }
 
 // Returns a new reference to the MessageClass to use for message creation.
@@ -3603,7 +3607,7 @@ PyObject* cmessage::Impl::NewMessageOwnedExternally(
   // self is newly created and not yet published to other threads.
   self->message.SetQuiescent(message);
   Py_INCREF(Py_None);
-  self->parent = reinterpret_cast<CMessage*>(Py_None);
+  self->parent.SetQuiescent(reinterpret_cast<CMessage*>(Py_None));
   self->InitTreeQuiescent(new MessageTree());
   return self->AsPyObject();
 }

@@ -17,6 +17,7 @@
 #include <limits>
 #include <list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -30,7 +31,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/arena_test_util.h"
 #include "google/protobuf/io/coded_stream.h"
@@ -452,7 +452,7 @@ TEST_F(RepeatedPtrFieldTest, NaturalGrowthOnArenasGrowsTheTail) {
   std::vector<Field*> fields;
   static constexpr int kNumFields = 100;
   static constexpr int kNumElems = 100;
-  absl::optional<int> common_capacity;
+  std::optional<int> common_capacity;
   size_t total_pointers_seen = 0;
 
   for (int i = 0; i < kNumFields; ++i) {
@@ -521,7 +521,7 @@ TEST_F(RepeatedPtrFieldTest,
   static constexpr int kNumFields = 100;
   static constexpr int kNumElems = 1000;
   size_t dummy_alloc = 0;
-  absl::optional<int> common_capacity;
+  std::optional<int> common_capacity;
   for (int i = 0; i < kNumFields; ++i) {
     fields.push_back(Arena::Create<Field>(&arena));
     auto& field = *fields.back();

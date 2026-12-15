@@ -294,6 +294,13 @@ class DescriptorTest(unittest.TestCase):
         self.my_service.GetOptions(), descriptor_pb2.ServiceOptions()
     )
 
+  def testReinitFrozenMessageRaises(self):
+    options = unittest_pb2.TestAllTypes.DESCRIPTOR.GetOptions()
+    before = options.SerializeToString()
+    with self.assertRaises(message.FrozenInstanceError):
+      options.__init__(deprecated=True)
+    self.assertEqual(before, options.SerializeToString())
+
   def testModifyFrozenMessage(self):
     immutability_error = message.FrozenInstanceError
     message_options = self.my_message.GetOptions()
@@ -572,6 +579,8 @@ class DescriptorTest(unittest.TestCase):
       frozen.child.CopyFrom(frozen)
     with self.assertRaises(message.FrozenInstanceError):
       frozen.child.MergeFrom(frozen)
+    with self.assertRaises(message.FrozenInstanceError):
+      frozen.MergeFrom(frozen.child)
     with self.assertRaises(message.FrozenInstanceError):
       frozen.child_map['a'].child_map.MergeFrom(frozen.child_map)
 

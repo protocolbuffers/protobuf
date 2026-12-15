@@ -8,6 +8,8 @@
 #ifndef GOOGLE_UPB_UPB_MESSAGE_MERGE_H__
 #define GOOGLE_UPB_UPB_MESSAGE_MERGE_H__
 
+#include <stdint.h>
+
 #include "upb/base/error_handler.h"
 #include "upb/mem/arena.h"
 #include "upb/message/message.h"
@@ -45,6 +47,20 @@ enum {
   kUpb_MergeOption_Alias = 1,
 };
 
+// Encodes a maximum submessage nesting depth in the upper 16 bits of `options`,
+// using the same depth counting as `upb_EncodeOptions_MaxDepth()` (the root
+// message is at depth 0, map entries do not add an extra wrapper level, and
+// serialized unknown fields are copied opaquely). A depth of 0 (including when
+// omitted) uses the default limit (100).
+UPB_NODISCARD UPB_INLINE uint32_t upb_MergeOptions_MaxDepth(uint16_t depth) {
+  return (uint32_t)depth << 16;
+}
+
+UPB_NODISCARD UPB_INLINE uint16_t
+upb_MergeOptions_GetMaxDepth(uint32_t options) {
+  return options >> 16;
+}
+
 // LINT.IfChange
 typedef enum {
   kUpb_MergeStatus_Ok = kUpb_ErrorCode_Ok,
@@ -70,6 +86,9 @@ typedef enum {
 // If the messages are defined by different (but compatible) minitables,
 // encode and then decode, or use `upb_Message_Convert()` to first convert the
 // source message to the destination minitable if applicable.
+//
+// `options` is a bitmask of `kUpb_MergeOption_*` flags optionally combined
+// with `upb_MergeOptions_MaxDepth()`.
 //
 // Self-merge is not supported and will return `kUpb_MergeStatus_SelfMerge`.
 // This check guards against self-merging at any of the following levels:

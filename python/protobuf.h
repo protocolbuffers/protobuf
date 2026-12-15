@@ -19,7 +19,11 @@
 #include "python/descriptor.h"
 #include "python/free_threading/weak_map.h"
 #include "upb/mem/arena.h"
+#include "upb/port/atomic.h"
 #include "upb/reflection/def.h"
+
+// Must be last.
+#include "upb/port/def.inc"
 
 #define PYUPB_PROTOBUF_PUBLIC_PACKAGE "google.protobuf"
 #define PYUPB_PROTOBUF_INTERNAL_PACKAGE "google.protobuf.internal"
@@ -74,7 +78,7 @@ typedef struct {
   PyObject* listfields_item_key;
 
   // From protobuf.c
-  bool allow_oversize_protos;
+  UPB_ATOMIC(int32_t) allow_oversize_protos;
   PyObject* wkt_bases;
   PyTypeObject* arena_type;
 
@@ -87,21 +91,15 @@ typedef struct {
   PyObject* unknown_field_type;
 } PyUpb_ModuleState;
 
-// Returns the global state object from the current interpreter. The current
-// interpreter is looked up from thread-local state.
-PyUpb_ModuleState* PyUpb_ModuleState_Get(void);
+// Returns the module state for `module` (which must be this extension module).
 PyUpb_ModuleState* PyUpb_ModuleState_GetFromModule(PyObject* module);
-
-// Returns NULL if module state is not yet available (during startup).
-// Any use of the module state during startup needs to be passed explicitly.
-PyUpb_ModuleState* PyUpb_ModuleState_MaybeGet(void);
 
 // Returns:
 //   from google.protobuf.internal.well_known_types import WKTBASES
 //
 // This has to be imported lazily rather than at module load time, because
 // otherwise it would cause a circular import.
-PyObject* PyUpb_GetWktBases(PyUpb_ModuleState* state);
+PyObject* PyUpb_GetWktBases(PyObject* module);
 
 // -----------------------------------------------------------------------------
 // Arena
@@ -109,6 +107,8 @@ PyObject* PyUpb_GetWktBases(PyUpb_ModuleState* state);
 
 PyObject* PyUpb_Arena_New(PyObject* pool);
 PyObject* PyUpb_Arena_GetPool(PyObject* arena);
+// Returns the module state for the arena's pool (cheap, always valid).
+PyUpb_ModuleState* PyUpb_Arena_GetModuleState(PyObject* arena);
 upb_Arena* PyUpb_Arena_Get(PyObject* arena);
 
 bool PyUpb_Arena_CacheAdd(PyObject* arena, const void* key, PyObject** py_obj);
@@ -186,14 +186,15 @@ const char* PyUpb_VerifyStrData(PyObject* obj);
 bool PyUpb_IndexToRange(PyObject* index, Py_ssize_t size, Py_ssize_t* i,
                         Py_ssize_t* count, Py_ssize_t* step);
 
-// Sets a Python FrozenInstanceError with the default error message
-// ("Message is immutable.") and returns NULL.
-PyObject* PyUpb_SetFrozenError(void);
 // Sets a Python FrozenInstanceError with the given custom message and returns
 // NULL.
-PyObject* PyUpb_SetFrozenErrorWithMsg(const char* msg);
+PyObject* PyUpb_SetFrozenErrorWithMsg(PyUpb_ModuleState* state,
+                                      const char* msg);
 // If `is_frozen` is true, sets a Python FrozenInstanceError with the given
 // message and returns false. Otherwise, returns true.
-bool PyUpb_CheckFrozen(bool is_frozen, const char* error_msg);
+bool PyUpb_CheckFrozen(PyUpb_ModuleState* state, bool is_frozen,
+                       const char* error_msg);
+
+#include "upb/port/undef.inc"
 
 #endif  // PYUPB_PROTOBUF_H__

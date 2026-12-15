@@ -115,6 +115,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #ifndef UINTPTR_MAX
 Error, UINTPTR_MAX is undefined
 #endif
@@ -439,7 +443,8 @@ Error, UINTPTR_MAX is undefined
   } while (0)
 #endif
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 8192
 #else
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 32768
@@ -929,6 +934,7 @@ Error, UINTPTR_MAX is undefined
 #ifndef UPB_MESSAGE_ACCESSORS_H_
 #define UPB_MESSAGE_ACCESSORS_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifndef UPB_BASE_STRING_VIEW_H_
@@ -1899,7 +1905,7 @@ UPB_INLINE void UPB_PRIVATE(_upb_Arena_Harvest)(struct upb_Arena* a, void* ptr,
 size_t UPB_PRIVATE(_upb_Arena_NextBlockSize)(struct upb_Arena* a, size_t span,
                                              bool* one_off);
 
-// Updates the arena's growth state based on the block size actually allocated.
+// Updates the arena's growth state based on the block size.
 void UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(struct upb_Arena* a, size_t span,
                                                size_t block_size, bool one_off);
 
@@ -2033,8 +2039,16 @@ UPB_NODISCARD bool upb_Arena_RefArena(upb_Arena* from, const upb_Arena* to);
 bool upb_Arena_HasRef(const upb_Arena* from, const upb_Arena* to);
 #endif
 
+// Returns the total bytes allocated across `a` and all arenas fused with it.
+// If `fused_count` is non-NULL, stores the number of fused arenas (excluding
+// any marked via `upb_Arena_ExcludeFromFusedCount`).
 // This operation is safe to use concurrently from multiple threads.
 uintptr_t upb_Arena_SpaceAllocated(const upb_Arena* a, size_t* fused_count);
+// Marks `a` to be excluded from the `fused_count` reported by
+// `upb_Arena_SpaceAllocated` (its allocated space is still included).
+// Once excluded, an arena cannot be re-included.
+// This operation is safe to use concurrently from multiple threads.
+void upb_Arena_ExcludeFromFusedCount(const upb_Arena* a);
 // This operation is safe to use concurrently from multiple threads.
 uint32_t upb_Arena_DebugRefCount(const upb_Arena* a);
 
@@ -6291,6 +6305,18 @@ upb_Message_GetString(const struct upb_Message* msg,
   return upb_Message_GetField(msg, f, def).str_val;
 }
 
+UPB_API_INLINE const char* upb_Message_GetStringData(
+    const struct upb_Message* msg, const upb_MiniTableField* f) {
+  return upb_Message_GetString(msg, f, upb_StringView_FromDataAndSize(NULL, 0))
+      .data;
+}
+
+UPB_API_INLINE size_t upb_Message_GetStringSize(const struct upb_Message* msg,
+                                                const upb_MiniTableField* f) {
+  return upb_Message_GetString(msg, f, upb_StringView_FromDataAndSize(NULL, 0))
+      .size;
+}
+
 UPB_API_INLINE uint32_t upb_Message_GetUInt32(const struct upb_Message* msg,
                                               const upb_MiniTableField* f,
                                               uint32_t default_val) {
@@ -7135,6 +7161,22 @@ UPB_NODISCARD UPB_API_INLINE upb_Message* upb_Message_GetOrCreateMutableMessage(
 UPB_API_INLINE upb_StringView
 upb_Message_GetString(const upb_Message* msg, const upb_MiniTableField* field,
                       upb_StringView default_val);
+
+// Scalar-returning variants of upb_Message_GetString (for both string and bytes
+// fields, including extensions) for FFI bindings where returning upb_StringView
+// by value is unsupported or allocates (e.g. Kotlin/Native, Wasm/JS, Dart FFI;
+// similar to accessors_split64.h).
+// Returns NULL / 0 when the field is unset; callers with non-empty defaults
+// should check presence first (via upb_Message_HasBaseField for
+// explicit-presence base fields, or upb_Message_HasExtension for extensions).
+// An explicitly set empty value has size 0 and may return a NULL or non-NULL
+// data pointer. Callers must ensure msg is not concurrently mutated between
+// upb_Message_GetStringSize and upb_Message_GetStringData.
+UPB_API_INLINE const char* upb_Message_GetStringData(
+    const upb_Message* msg, const upb_MiniTableField* field);
+
+UPB_API_INLINE size_t upb_Message_GetStringSize(
+    const upb_Message* msg, const upb_MiniTableField* field);
 
 UPB_API_INLINE uint32_t upb_Message_GetUInt32(const upb_Message* msg,
                                               const upb_MiniTableField* f,
@@ -18256,6 +18298,9 @@ struct upb_EpsCopyInputStream {
   bool error;                // To distinguish between EOF and error.
 #ifndef NDEBUG
   int guaranteed_bytes;
+  // End of the region validated by SizeFitsWithoutSwap() to lie within
+  // e->limit_ptr without a buffer flip. Cleared whenever limit_ptr changes.
+  const char* checked_end;
 #endif
   // Allocate double the size of what's required; this permits a fixed-size copy
   // from the input buffer, regardless of how many bytes actually remain in the
@@ -18266,6 +18311,10 @@ struct upb_EpsCopyInputStream {
 UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
     struct upb_EpsCopyInputStream* e, int n);
 UPB_INLINE int UPB_PRIVATE(upb_EpsCopyInputStream_GetBoundsCheckedBytes)(
+    const struct upb_EpsCopyInputStream* e);
+UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(
+    struct upb_EpsCopyInputStream* e, const char* end);
+UPB_INLINE const char* UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(
     const struct upb_EpsCopyInputStream* e);
 
 UPB_INLINE bool upb_EpsCopyInputStream_IsError(
@@ -18294,6 +18343,7 @@ UPB_INLINE void upb_EpsCopyInputStream_InitWithErrorHandler(
   e->error = false;
   UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
       e, kUpb_EpsCopyInputStream_SlopBytes);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
 }
 
 UPB_INLINE void upb_EpsCopyInputStream_Init(struct upb_EpsCopyInputStream* e,
@@ -18351,6 +18401,22 @@ UPB_INLINE int UPB_PRIVATE(upb_EpsCopyInputStream_GetBoundsCheckedBytes)(
   return e ? e->guaranteed_bytes : 0;
 #else
   return 0;
+#endif
+}
+
+UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(
+    struct upb_EpsCopyInputStream* e, const char* end) {
+#ifndef NDEBUG
+  e->checked_end = end;
+#endif
+}
+
+UPB_INLINE const char* UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(
+    const struct upb_EpsCopyInputStream* e) {
+#ifndef NDEBUG
+  return e->checked_end;
+#else
+  return NULL;
 #endif
 }
 
@@ -18456,6 +18522,7 @@ UPB_FORCEINLINE bool upb_EpsCopyInputStream_SizeFitsWithoutSwap(
   }
   UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
       e, UPB_PRIVATE(upb_EpsCopyInputStream_GuaranteedBytes)(size));
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, ptr + size);
   return true;
 }
 
@@ -18558,15 +18625,19 @@ UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(
 UPB_INLINE ptrdiff_t upb_EpsCopyInputStream_PushLimit(
     struct upb_EpsCopyInputStream* e, const char* ptr, size_t size) {
   UPB_ASSERT(size <= PTRDIFF_MAX);
-  ptrdiff_t limit = (ptrdiff_t)size + (ptr - e->end);
-  ptrdiff_t delta = e->limit - limit;
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
+  ptrdiff_t overrun = ptr - e->end;
+  ptrdiff_t rem = e->limit - overrun;
+  if (UPB_UNLIKELY(rem < (ptrdiff_t)size)) {
+    UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(e);
+    return -1;
+  }
+  ptrdiff_t delta = rem - (ptrdiff_t)size;
+  ptrdiff_t limit = (ptrdiff_t)size + overrun;
   e->limit = limit;
   e->limit_ptr = e->end + UPB_MIN(0, limit);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
-  if (UPB_UNLIKELY(delta < 0)) {
-    UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(e);
-  }
   return delta;
 }
 
@@ -18579,31 +18650,58 @@ UPB_INLINE void upb_EpsCopyInputStream_PopLimit(
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
   e->limit += saved_delta;
   e->limit_ptr = e->end + UPB_MIN(0, e->limit);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
 }
 
 typedef const char* upb_EpsCopyInputStream_ParseDelimitedFunc(
     struct upb_EpsCopyInputStream* e, const char* ptr, int size, void* ctx);
 
-UPB_FORCEINLINE bool upb_EpsCopyInputStream_TryParseDelimitedFast(
+// Like upb_EpsCopyInputStream_TryParseDelimitedFast(), but requires that the
+// caller has already validated via upb_EpsCopyInputStream_SizeFitsWithoutSwap()
+// that [*ptr, *ptr + size) fits within e->limit_ptr without a buffer flip.
+UPB_FORCEINLINE void UPB_PRIVATE(upb_EpsCopyInputStream_ParseDelimitedFast)(
     struct upb_EpsCopyInputStream* e, const char** ptr, size_t size,
     upb_EpsCopyInputStream_ParseDelimitedFunc* func, void* ctx) {
   UPB_ASSERT(size <= PTRDIFF_MAX);
-  if ((ptrdiff_t)size > e->limit_ptr - *ptr) {
-    return false;
-  }
+  UPB_ASSERT((ptrdiff_t)size <= e->limit_ptr - *ptr);
+#ifndef NDEBUG
+  UPB_ASSERT(e->checked_end != NULL);
+  UPB_ASSERT(*ptr + size <= e->checked_end);
+  UPB_ASSERT(e->checked_end <= e->limit_ptr);
+#endif
 
-  // Fast case: Sub-message is <128 bytes and fits in the current buffer.
-  // This means we can preserve limit/limit_ptr verbatim.
+  // Fast case: Sub-message fits in the current buffer, so no buffer flip can
+  // happen inside it and we can preserve limit/limit_ptr verbatim.
   const char* saved_limit_ptr = e->limit_ptr;
   ptrdiff_t saved_limit = e->limit;
+  const char* saved_checked_end =
+      UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(e);
   e->limit_ptr = *ptr + size;
   e->limit = e->limit_ptr - e->end;
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
   UPB_ASSERT(e->limit_ptr == e->end + UPB_MIN(0, e->limit));
   *ptr = func(e, *ptr, size, ctx);
   e->limit_ptr = saved_limit_ptr;
   e->limit = saved_limit;
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, saved_checked_end);
   UPB_ASSERT(e->limit_ptr == e->end + UPB_MIN(0, e->limit));
+}
+
+UPB_FORCEINLINE bool upb_EpsCopyInputStream_TryParseDelimitedFast(
+    struct upb_EpsCopyInputStream* e, const char** ptr, size_t size,
+    upb_EpsCopyInputStream_ParseDelimitedFunc* func, void* ctx) {
+  UPB_ASSERT(size <= PTRDIFF_MAX);
+  if (UPB_UNLIKELY((ptrdiff_t)size > e->limit_ptr - *ptr)) {
+    return false;
+  }
+
+  const char* saved_checked_end =
+      UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(e);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, *ptr + size);
+  UPB_PRIVATE(upb_EpsCopyInputStream_ParseDelimitedFast)(e, ptr, size, func,
+                                                         ctx);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, saved_checked_end);
   return true;
 }
 
@@ -19555,6 +19653,8 @@ UPB_NODISCARD upb_Map* UPB_PRIVATE(_upb_Map_DeepCloneWithStatus)(
 #ifndef GOOGLE_UPB_UPB_MESSAGE_MERGE_H__
 #define GOOGLE_UPB_UPB_MESSAGE_MERGE_H__
 
+#include <stdint.h>
+
 
 // Must be last.
 
@@ -19587,6 +19687,20 @@ enum {
   kUpb_MergeOption_Alias = 1,
 };
 
+// Encodes a maximum submessage nesting depth in the upper 16 bits of `options`,
+// using the same depth counting as `upb_EncodeOptions_MaxDepth()` (the root
+// message is at depth 0, map entries do not add an extra wrapper level, and
+// serialized unknown fields are copied opaquely). A depth of 0 (including when
+// omitted) uses the default limit (100).
+UPB_NODISCARD UPB_INLINE uint32_t upb_MergeOptions_MaxDepth(uint16_t depth) {
+  return (uint32_t)depth << 16;
+}
+
+UPB_NODISCARD UPB_INLINE uint16_t
+upb_MergeOptions_GetMaxDepth(uint32_t options) {
+  return options >> 16;
+}
+
 // LINT.IfChange
 typedef enum {
   kUpb_MergeStatus_Ok = kUpb_ErrorCode_Ok,
@@ -19612,6 +19726,9 @@ typedef enum {
 // If the messages are defined by different (but compatible) minitables,
 // encode and then decode, or use `upb_Message_Convert()` to first convert the
 // source message to the destination minitable if applicable.
+//
+// `options` is a bitmask of `kUpb_MergeOption_*` flags optionally combined
+// with `upb_MergeOptions_MaxDepth()`.
 //
 // Self-merge is not supported and will return `kUpb_MergeStatus_SelfMerge`.
 // This check guards against self-merging at any of the following levels:

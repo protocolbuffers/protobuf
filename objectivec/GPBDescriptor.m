@@ -344,12 +344,12 @@ GPB_INLINE void CheckRuntimeSupported(const int32_t *runtimeSupport) {
       if (fileDescription_->prefix) {
         result = [[GPBFileDescriptor alloc] initWithPackage:package
                                                  objcPrefix:@(fileDescription_->prefix)];
-
       } else {
         result = [[GPBFileDescriptor alloc] initWithPackage:package];
       }
-      objc_setAssociatedObject(result, &kFileDescriptorCacheKey, result,
+      objc_setAssociatedObject(self, &kFileDescriptorCacheKey, result,
                                OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [result release];
     }
     return result;
   }

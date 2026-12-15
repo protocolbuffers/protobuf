@@ -670,6 +670,7 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
    * @param value Object representing the field's value. Must be of the exact type which would be
    *     returned by {@link Message#getField(Descriptors.FieldDescriptor)} for this field.
    */
+  @SuppressWarnings("PatternMatchingInstanceof") // Java 8 compatibility.
   static void writeElementNoTag(
       final CodedOutputStream output, final WireFormat.FieldType type, final Object value)
       throws IOException {
@@ -702,7 +703,11 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
         output.writeGroupNoTag((MessageLite) value);
         break;
       case MESSAGE:
-        output.writeMessageNoTag((MessageLite) value);
+        if (value instanceof InternalLazyField) {
+          output.writeBytesNoTag(((InternalLazyField) value).toByteString());
+        } else {
+          output.writeMessageNoTag((MessageLite) value);
+        }
         break;
       case STRING:
         if (value instanceof ByteString) {
@@ -780,11 +785,7 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
         }
       }
     } else {
-      if (value instanceof InternalLazyField) {
-        writeElement(output, type, number, ((InternalLazyField) value).getValue());
-      } else {
-        writeElement(output, type, number, value);
-      }
+      writeElement(output, type, number, value);
     }
   }
 
