@@ -792,6 +792,26 @@ TEST_F(RustGeneratorTest, PublicImportDiamondReexportsEachDepOnce) {
       << rs;
 }
 
+TEST_F(RustGeneratorTest, EmitsEnumAsBracedStruct) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto2";
+    package foo;
+    enum FOO {
+      FOO_UNSPECIFIED = 0;
+    })schema");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--rust_out=$tmpdir "
+      "--rust_opt=experimental-codegen=enabled,kernel=cpp "
+      "foo.proto");
+  ExpectNoErrors();
+
+  std::string rs = FileContents("foo.c.pb.rs");
+  EXPECT_THAT(rs, HasSubstr("pub struct FOO {"));
+  EXPECT_THAT(rs, HasSubstr("inner: i32,"));
+  EXPECT_THAT(rs, Not(HasSubstr("pub struct FOO(i32)")));
+}
+
 }  // namespace
 }  // namespace rust
 }  // namespace compiler
