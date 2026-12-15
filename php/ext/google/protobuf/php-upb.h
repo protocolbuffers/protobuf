@@ -18857,15 +18857,18 @@ UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(
 UPB_INLINE ptrdiff_t upb_EpsCopyInputStream_PushLimit(
     struct upb_EpsCopyInputStream* e, const char* ptr, size_t size) {
   UPB_ASSERT(size <= PTRDIFF_MAX);
-  ptrdiff_t limit = (ptrdiff_t)size + (ptr - e->end);
-  ptrdiff_t delta = e->limit - limit;
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
+  ptrdiff_t overrun = ptr - e->end;
+  ptrdiff_t rem = e->limit - overrun;
+  if (UPB_UNLIKELY(rem < (ptrdiff_t)size)) {
+    UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(e);
+    return -1;
+  }
+  ptrdiff_t delta = rem - (ptrdiff_t)size;
+  ptrdiff_t limit = (ptrdiff_t)size + overrun;
   e->limit = limit;
   e->limit_ptr = e->end + UPB_MIN(0, limit);
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
-  if (UPB_UNLIKELY(delta < 0)) {
-    UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(e);
-  }
   return delta;
 }
 
