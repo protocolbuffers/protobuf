@@ -9,6 +9,7 @@
 
 #include <cassert>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -5149,6 +5150,104 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForAny() {
           [type.googleapis.com/google.protobuf.Empty] {}
         }
       )");
+
+  // https://protobuf.dev/programming-guides/json/#any-special-cases:
+  // Well-known types with special JSON representations packed into an Any
+  // must emit their "value" field even when the packed payload is empty
+  // (default-valued).
+  auto test_default_wkt = [&](const std::string& test_name,
+                              const std::string& wkt_type_url,
+                              Validator value_validator) {
+    MessageType message;
+    ABSL_CHECK(TextFormat::ParseFromString(
+        absl::Substitute(R"(optional_any: { type_url: "$0" })", wkt_type_url),
+        &message));
+    RunValidJsonTestWithProtobufInput(
+        test_name, REQUIRED, message,
+        [wkt_type_url, value_validator = std::move(value_validator)](
+            const Json::Value& root) {
+          if (!root.isObject() || root.size() != 1 ||
+              !root.isMember("optionalAny")) {
+            return false;
+          }
+          const Json::Value& any_val = root["optionalAny"];
+          if (!any_val.isObject() || any_val.size() != 2 ||
+              !any_val.isMember("@type") || !any_val.isMember("value")) {
+            return false;
+          }
+          return any_val["@type"].isString() &&
+                 any_val["@type"].asString() == wkt_type_url &&
+                 value_validator(any_val["value"]);
+        });
+  };
+  test_default_wkt(
+      "AnyDefaultBoolValueWrapper",
+      "type.googleapis.com/google.protobuf.BoolValue",
+      [](const Json::Value& v) { return v.isBool() && !v.asBool(); });
+  test_default_wkt("AnyDefaultInt32ValueWrapper",
+                   "type.googleapis.com/google.protobuf.Int32Value",
+                   [](const Json::Value& v) {
+                     return v.type() == Json::intValue && v.asInt64() == 0;
+                   });
+  test_default_wkt("AnyDefaultUInt32ValueWrapper",
+                   "type.googleapis.com/google.protobuf.UInt32Value",
+                   [](const Json::Value& v) {
+                     return v.type() == Json::intValue && v.asInt64() == 0;
+                   });
+  test_default_wkt(
+      "AnyDefaultInt64ValueWrapper",
+      "type.googleapis.com/google.protobuf.Int64Value",
+      [](const Json::Value& v) { return v.isString() && v.asString() == "0"; });
+  test_default_wkt(
+      "AnyDefaultUInt64ValueWrapper",
+      "type.googleapis.com/google.protobuf.UInt64Value",
+      [](const Json::Value& v) { return v.isString() && v.asString() == "0"; });
+  test_default_wkt("AnyDefaultFloatValueWrapper",
+                   "type.googleapis.com/google.protobuf.FloatValue",
+                   [](const Json::Value& v) {
+                     return v.isDouble() && v.asDouble() == 0.0 &&
+                            !std::signbit(v.asDouble());
+                   });
+  test_default_wkt("AnyDefaultDoubleValueWrapper",
+                   "type.googleapis.com/google.protobuf.DoubleValue",
+                   [](const Json::Value& v) {
+                     return v.isDouble() && v.asDouble() == 0.0 &&
+                            !std::signbit(v.asDouble());
+                   });
+  test_default_wkt("AnyDefaultStringValueWrapper",
+                   "type.googleapis.com/google.protobuf.StringValue",
+                   [](const Json::Value& v) {
+                     return v.isString() && v.asString().empty();
+                   });
+  test_default_wkt("AnyDefaultBytesValueWrapper",
+                   "type.googleapis.com/google.protobuf.BytesValue",
+                   [](const Json::Value& v) {
+                     return v.isString() && v.asString().empty();
+                   });
+  test_default_wkt("AnyDefaultDuration",
+                   "type.googleapis.com/google.protobuf.Duration",
+                   [](const Json::Value& v) {
+                     return v.isString() && v.asString() == "0s";
+                   });
+  test_default_wkt(
+      "AnyDefaultTimestamp", "type.googleapis.com/google.protobuf.Timestamp",
+      [](const Json::Value& v) {
+        return v.isString() && v.asString() == "1970-01-01T00:00:00Z";
+      });
+  test_default_wkt("AnyDefaultFieldMask",
+                   "type.googleapis.com/google.protobuf.FieldMask",
+                   [](const Json::Value& v) {
+                     return v.isString() && v.asString().empty();
+                   });
+  test_default_wkt(
+      "AnyDefaultStruct", "type.googleapis.com/google.protobuf.Struct",
+      [](const Json::Value& v) { return v.isObject() && v.empty(); });
+  test_default_wkt(
+      "AnyDefaultListValue", "type.googleapis.com/google.protobuf.ListValue",
+      [](const Json::Value& v) { return v.isArray() && v.empty(); });
+  test_default_wkt(
+      "AnyDefaultNestedAny", "type.googleapis.com/google.protobuf.Any",
+      [](const Json::Value& v) { return v.isObject() && v.empty(); });
 }
 
 template <typename MessageType>

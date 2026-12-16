@@ -49,3 +49,4 @@ Recommended.*.JsonInput.FloatFieldNanSignedPositive                             
 Recommended.*.JsonInput.FloatFieldNegativeInfinityLeadingWhitespace                                                # Should have failed to parse, but didn't.
 Recommended.*.JsonInput.FloatFieldNegativeInfinityShort                                                            # Should have failed to parse, but didn't.
 Recommended.*.JsonInput.FloatFieldNegativeInfinityShortAllCapital                                                  # Should have failed to parse, but didn't.
+Required.*.ProtobufInput.AnyDefaultNestedAny.JsonOutput                                                            # Expected JSON payload but got type 6
