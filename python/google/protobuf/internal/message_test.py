@@ -4899,5 +4899,75 @@ class AncestorCopyAndMergeTest(unittest.TestCase):
     self.assertEqual(msg.child.child_map['b'].direct_leaf.value, 70)
 
 
+@testing_refleaks.TestCase
+class LoneSurrogateErrorFormattingTest(unittest.TestCase):
+
+  class _BadRepr:
+
+    def __init__(self, text='\ud800'):
+      self._text = text
+
+    def __repr__(self):
+      return self._text
+
+  class _BadInt(int):
+
+    def __str__(self):
+      return '\ud800'
+
+  def testInitAttributesUnknownKwarg(self):
+    with self.assertRaises(ValueError) as cm:
+      unittest_pb2.TestAllTypes(**{'\ud800': 1})
+    if api_implementation.Type() == 'cpp':
+      self.assertIn('\ud800', str(cm.exception))
+
+  def testInitAttributesNonIterableMessageMapKwarg(self):
+    cls = test_proto2_pb2.OneofTreeTestMessage
+    if api_implementation.Type() != 'cpp':
+      return
+    setattr(cls, '\ud800', cls.child_map)
+    try:
+      with self.assertRaises(TypeError) as cm:
+        cls(**{'\ud800': 1})
+      self.assertIn('\ud800', str(cm.exception))
+    finally:
+      delattr(cls, '\ud800')
+
+  def testFormatTypeErrorBadRepr(self):
+    msg = unittest_pb2.TestAllTypes()
+    with self.assertRaises(TypeError) as cm:
+      msg.optional_int32 = self._BadRepr()
+    if api_implementation.Type() == 'cpp':
+      self.assertIn('\ud800', str(cm.exception))
+    with self.assertRaises(TypeError) as cm:
+      msg.optional_int32 = self._BadRepr('\ud800' * 150)
+    if api_implementation.Type() == 'cpp':
+      self.assertTrue(
+          str(cm.exception).startswith('\ud800' * 100 + ' has type')
+      )
+
+  def testOutOfRangeErrorBadStr(self):
+    msg = unittest_pb2.TestAllTypes()
+    with self.assertRaises(ValueError) as cm:
+      msg.optional_int32 = self._BadInt(1 << 40)
+    if api_implementation.Type() == 'cpp':
+      self.assertIn('\ud800', str(cm.exception))
+
+  def testRepeatedEnumAppendUnknownValueBadStr(self):
+    msg = unittest_pb2.TestAllTypes()
+    with self.assertRaises(ValueError) as cm:
+      msg.repeated_nested_enum.append(self._BadInt(999999))
+    if api_implementation.Type() == 'cpp':
+      self.assertIn('\ud800', str(cm.exception))
+
+  def testRepeatedEnumAssignUnknownValueBadStr(self):
+    msg = unittest_pb2.TestAllTypes()
+    msg.repeated_nested_enum.append(unittest_pb2.TestAllTypes.FOO)
+    with self.assertRaises(ValueError) as cm:
+      msg.repeated_nested_enum[0] = self._BadInt(999999)
+    if api_implementation.Type() == 'cpp':
+      self.assertIn('\ud800', str(cm.exception))
+
+
 if __name__ == '__main__':
   unittest.main()
