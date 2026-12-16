@@ -13,6 +13,7 @@ using NUnit.Framework;
 using System;
 using System.Buffers;
 using System.IO;
+using System.Linq;
 
 namespace Google.Protobuf
 {
@@ -533,6 +534,31 @@ namespace Google.Protobuf
             // Tag of the packed field repeated_int32 (31), a length of 2^32 + 1, then one element.
             // Packed fields read their length through ParseContext.ReadLength.
             byte[] data = { 0xfa, 0x01, 0x81, 0x80, 0x80, 0x80, 0x10, 0x05 };
+            MessageParsingHelpers.AssertReadingMessageThrows<TestAllTypes, InvalidProtocolBufferException>(
+                TestAllTypes.Parser, data);
+        }
+
+        // Lengths of 2^31 and 2^32 - 1: they fit in 32 bits but not in a non-negative int.
+        private static readonly byte[][] LengthsAboveIntMax =
+        {
+            new byte[] { 0x80, 0x80, 0x80, 0x80, 0x08 },
+            new byte[] { 0xff, 0xff, 0xff, 0xff, 0x0f },
+        };
+
+        [Test]
+        [TestCaseSource(nameof(LengthsAboveIntMax))]
+        public void ReadLength_AboveIntMaxRejected(byte[] length)
+        {
+            AssertRejectedFromArrayAndStream(length, input => input.ReadLength());
+        }
+
+        [Test]
+        [TestCaseSource(nameof(LengthsAboveIntMax))]
+        public void ParseFrom_PackedLengthAboveIntMaxRejected(byte[] length)
+        {
+            // Tag of the packed field repeated_int32 (31), the length, and no content. A length that
+            // reads as negative must not be taken for an empty field.
+            byte[] data = new byte[] { 0xfa, 0x01 }.Concat(length).ToArray();
             MessageParsingHelpers.AssertReadingMessageThrows<TestAllTypes, InvalidProtocolBufferException>(
                 TestAllTypes.Parser, data);
         }

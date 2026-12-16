@@ -39,12 +39,20 @@ namespace Google.Protobuf
         /// </summary>
         /// <remarks>
         /// A length is not a field value: a varint that does not fit in 32 bits is rejected
-        /// rather than truncated.
+        /// rather than truncated. A length above <see cref="int.MaxValue"/> fits in 32 bits but
+        /// would read as a negative <c>int</c>, so it is rejected here too and callers never see
+        /// a negative length.
         /// </remarks>
+        /// <exception cref="InvalidProtocolBufferException">the length is not between 0 and <see cref="int.MaxValue"/></exception>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int ParseLength(ref ReadOnlySpan<byte> buffer, ref ParserInternalState state)
         {
-            return (int)ParseVarint32Exact(ref buffer, ref state);
+            uint length = ParseVarint32Exact(ref buffer, ref state);
+            if (length > int.MaxValue)
+            {
+                throw InvalidProtocolBufferException.NegativeSize();
+            }
+            return (int)length;
         }
 
         /// <summary>
