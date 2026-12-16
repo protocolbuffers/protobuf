@@ -77,9 +77,14 @@ void upb_DecodeFast_Message(upb_Decoder* d, const char** ptr, upb_Message* msg,
     return;
   }
 
-  if (--d->depth < 0) {
-    _upb_FastDecoder_ErrorJmp(d, kUpb_DecodeStatus_MaxDepthExceeded);
+  if (UPB_UNLIKELY(d->depth <= 0)) {
+    // This isn't yet an error: if the submessage length or payload is
+    // malformed/truncated, the MiniTable decoder reports Malformed rather
+    // than MaxDepthExceeded. Fall back rather than duplicating size checks.
+    UPB_DECODEFAST_EXIT(kUpb_DecodeFastNext_FallbackToMiniTable, ret);
+    return;
   }
+  --d->depth;
 
   upb_DecodeFast_Unpacked(d, ptr, msg, data, hasbits, ret, type, card, tagsize,
                           &upb_DecodeFast_SingleMessage, &ctx, data2);

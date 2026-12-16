@@ -219,8 +219,7 @@ void upb_DecodeFast_ClosedEnum(upb_Decoder* d, const char** ptr,
                                           kUpb_DecodeFast_ClosedEnum, 1, ret)) {
       return;
     }
-    bool next_tag_matches;
-    do {
+    for (;;) {
       upb_DecodeFast_AssumeArrayIsSeparate(d, &arr);
       uint64_t val;
       p = upb_WireReader_ReadVarint(p, &val, &d->input);
@@ -232,16 +231,23 @@ void upb_DecodeFast_ClosedEnum(upb_Decoder* d, const char** ptr,
         _upb_Decoder_Trace(d, 'F');
         uint32_t val32 = val;
         UPB_MEMCPY_INLINE(arr.dst, &val32, 4);
+        arr.dst = UPB_PTR_AT(arr.dst, 4, char);
       } else {
         _upb_FastDecoder_AddEnumValueToUnknown(d, msg, data2, tagsize, val);
-        arr.dst = UPB_PTR_AT(arr.dst, -4, char);
       }
-      next_tag_matches =
-          upb_DecodeFast_TryMatchTag(d, p, arr.expected_tag, ret, tagsize);
-    } while (upb_DecodeFast_NextRepeated(d, &p, &arr, next_tag_matches,
-                                         kUpb_DecodeFast_ClosedEnum, tagsize));
+      *ptr = p;
+      if (!upb_DecodeFast_TryMatchTag(d, p, arr.expected_tag, ret, tagsize)) {
+        break;
+      }
+      if (UPB_UNLIKELY(arr.dst == arr.end)) {
+        upb_DecodeFast_GrowResult grown = upb_DecodeFast_GrowArray(
+            d, arr.arr, arr.dst, kUpb_DecodeFast_ClosedEnum);
+        arr.dst = grown.dst;
+        arr.end = grown.end;
+      }
+      p += upb_DecodeFast_TagSizeBytes(tagsize);
+    }
     upb_DecodeFastField_SetArraySize(&arr, kUpb_DecodeFast_ClosedEnum);
-    *ptr = p;
   } else {
     // Scalar or Oneof
     if (UPB_UNLIKELY(!upb_DecodeFast_CheckTag(&p, kUpb_DecodeFast_ClosedEnum,
