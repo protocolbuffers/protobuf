@@ -79,6 +79,11 @@ std::string HandleExtremeFloatingPoint(std::string val, bool add_float_suffix) {
     return "INFINITY";
   } else if (val == "-inf") {
     return "-INFINITY";
+  } else if (val == "-0") {
+    // SimpleDtoa/SimpleFtoa format -0.0 as "-0", which in C/Objective-C is an
+    // integer expression that evaluates to +0.0. Emit a floating-point literal
+    // so the negative sign bit is preserved.
+    return add_float_suffix ? "-0.0f" : "-0.0";
   } else {
     // float strings with ., e or E need to have f appended
     if (add_float_suffix &&
@@ -294,8 +299,14 @@ std::string DefaultValue(const FieldDescriptor* field) {
             "@\"", EscapeTrigraphs(absl::CEscape(default_string)), "\"");
       }
     }
-    case FieldDescriptor::CPPTYPE_ENUM:
-      return EnumValueName(field->default_value_enum());
+    case FieldDescriptor::CPPTYPE_ENUM: {
+      // Always emit the canonical base enumerator for this numeric value: an
+      // alias skipped due to an ObjC camelCase collision may share its
+      // EnumValueName() with a different numeric value.
+      const EnumValueDescriptor* default_enum = field->default_value_enum();
+      return EnumValueName(
+          default_enum->type()->FindValueByNumber(default_enum->number()));
+    }
     case FieldDescriptor::CPPTYPE_MESSAGE:
       return "nil";
   }

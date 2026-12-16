@@ -148,6 +148,16 @@ class EncodeDecodeTest < Test::Unit::TestCase
     assert_match '"repeatedEnum":[0,1,2,3]', json
   end
 
+  def test_encode_json_large_message
+    # Exceeds the 1024-byte initial buffer in encode_json, exercising the
+    # buffer-resize retry path (including Status#clear in FFI).
+    long_string = "a" * 2048
+    msg = A::B::C::TestMessage.new(optional_string: long_string)
+    json = A::B::C::TestMessage.encode_json(msg)
+    assert_equal %Q({"optionalString":"#{long_string}"}), json
+    assert_equal long_string, A::B::C::TestMessage.decode_json(json).optional_string
+  end
+
   def test_encode_wrong_msg
     assert_raises ::ArgumentError do
       m = A::B::C::TestMessage.new(

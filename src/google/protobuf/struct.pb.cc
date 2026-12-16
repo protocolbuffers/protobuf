@@ -844,7 +844,7 @@ void Struct::CopyFrom(const Struct& from) {
 void Struct::InternalSwap(Struct* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
-  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.fields_.InternalSwap(&other->_impl_.fields_);
 }
 
@@ -1226,7 +1226,7 @@ void Value::InternalSwap(Value* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_.kind_, other->_impl_.kind_);
-  swap(_impl_._oneof_case_[0], other->_impl_._oneof_case_[0]);
+  swap(_impl_._oneof_case_[0], (*other)._impl_._oneof_case_[0]);
 }
 
 ::google::protobuf::Metadata Value::GetMetadata() const {
@@ -1419,7 +1419,7 @@ void ListValue::CopyFrom(const ListValue& from) {
 void ListValue::InternalSwap(ListValue* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
-  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.values_.InternalSwap(&other->_impl_.values_);
 }
 

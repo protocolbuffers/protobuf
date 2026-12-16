@@ -1053,4 +1053,209 @@ public class CodedOutputStreamTest {
       assertThat(buffer.position()).isEqualTo(1);
     }
   }
+
+  @Test
+  public void testWriteStringNoTag_asciiAndNonAsciiBoundaries() throws Exception {
+    int[] boundaryLengths = {0, 1, 2, 7, 8, 9, 16, 32, 42, 43, 64, 127, 128};
+    for (int len : boundaryLengths) {
+      String ascii = fullString('a', len);
+      assertStringRoundTrip(ascii);
+      if (len > 0) {
+        // Non-ASCII at start, middle, and end (2-byte, 3-byte, supplementary, and unpaired).
+        assertStringRoundTrip('\u00e9' + ascii.substring(1));
+        assertStringRoundTrip(
+            ascii.substring(0, len / 2) + '\u4e2d' + ascii.substring(len / 2 + 1));
+        assertStringRoundTrip(ascii.substring(0, len - 1) + '\u00e9');
+      }
+    }
+    assertStringRoundTrip("\u0000\u007f");
+    assertStringRoundTrip("\u0080");
+    assertStringRoundTrip("\uD83D\uDE00abc\uD83D\uDE00");
+    assertStringRoundTrip(newString('a', Character.MIN_HIGH_SURROGATE, 'b'));
+    assertStringRoundTrip(fullString('a', 15) + Character.MIN_HIGH_SURROGATE);
+    assertStringRoundTrip(fullString('a', 14) + "\uD83D\uDE00");
+    assertStringRoundTrip(fullString('a', 42) + '\u0080');
+  }
+
+  @Test
+  public void testWriteStringNoTag_nullThrows() throws Exception {
+    Coder coder = outputType.newCoder(16);
+    CodedOutputStream stream = coder.stream();
+    assertThrows(NullPointerException.class, () -> stream.writeStringNoTag(null));
+  }
+
+  @Test
+  public void testWriteStringNoTag_outputStreamDoesNotFlushWhenEncodedStringFitsRemaining()
+      throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.STREAM_MINIMUM_BUFFER_SIZE);
+
+    // Remaining space is 40 bytes. The 16-byte wire string ("123456789012345") fits without
+    // flushing, whereas reserving 3x worst-case length (46 wire bytes) would flush eagerly.
+    int preFlushWriteCalls =
+        writeStringAfterPadding(/* bufferSize= */ 64, /* padBytes= */ 24, "123456789012345");
+    if (Utf8.ENCODES_VIA_INTERMEDIATE_ARRAY) {
+      assertThat(preFlushWriteCalls).isEqualTo(0);
+    }
+  }
+
+  @Test
+  public void testWriteStringNoTag_outputStreamFitsNonAsciiWhenEncodedFitsRemaining()
+      throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.STREAM_MINIMUM_BUFFER_SIZE);
+
+    // Remaining space is 8 bytes; "abcd\u00e9" is 6 UTF-8 bytes (7 wire bytes), whereas 3x
+    // worst-case estimation would reserve 16 wire bytes and flush eagerly.
+    int preFlushWriteCalls =
+        writeStringAfterPadding(
+            CodedOutputStream.DEFAULT_BUFFER_SIZE,
+            CodedOutputStream.DEFAULT_BUFFER_SIZE - 8,
+            "abcd\u00e9");
+    if (Utf8.ENCODES_VIA_INTERMEDIATE_ARRAY) {
+      assertThat(preFlushWriteCalls).isEqualTo(0);
+    }
+  }
+
+  @Test
+  public void testWriteStringNoTag_outputStreamFlushesBeforeVarintOnLowSpace() throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.STREAM_MINIMUM_BUFFER_SIZE);
+
+    // 4 bytes remaining (< MAX_VARINT32_SIZE): length varint write triggers one flush before write.
+    int preFlushWriteCalls =
+        writeStringAfterPadding(
+            CodedOutputStream.DEFAULT_BUFFER_SIZE,
+            CodedOutputStream.DEFAULT_BUFFER_SIZE - 4,
+            "ab\u4e2d");
+    assertThat(preFlushWriteCalls).isEqualTo(1);
+  }
+
+  @Test
+  public void testWriteStringNoTag_outputStreamFlushesWhenPayloadExceedsRemainingAfterVarint()
+      throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.STREAM_MINIMUM_BUFFER_SIZE);
+
+    // 7 bytes remaining (>= MAX_VARINT32_SIZE): varint fits (leaving 6), 7 UTF-8 bytes flush once.
+    int preFlushSevenRemaining =
+        writeStringAfterPadding(
+            CodedOutputStream.DEFAULT_BUFFER_SIZE,
+            CodedOutputStream.DEFAULT_BUFFER_SIZE - 7,
+            "abcd\u00e9f");
+    assertThat(preFlushSevenRemaining).isEqualTo(1);
+
+    // 5 bytes remaining (== MAX_VARINT32_SIZE): varint fits (leaving 4), 5 UTF-8 bytes flush once.
+    int preFlushFiveRemaining =
+        writeStringAfterPadding(
+            CodedOutputStream.DEFAULT_BUFFER_SIZE,
+            CodedOutputStream.DEFAULT_BUFFER_SIZE - 5,
+            "abcde");
+    assertThat(preFlushFiveRemaining).isEqualTo(1);
+  }
+
+  @Test
+  public void testWriteStringNoTag_outputStreamSequenceOnMinimumBufferSize() throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.STREAM_MINIMUM_BUFFER_SIZE);
+
+    String[] values =
+        new String[] {
+          "",
+          "a",
+          "hello",
+          "ab\u00e9",
+          fullString('n', 24),
+          fullString('p', 42),
+          fullString('q', 43),
+          fullString('r', 127),
+          fullString('s', 128),
+          fullString('\u0981', 15),
+          "",
+        };
+    assertOutputStreamSequenceRoundTrip(/* bufferSize= */ 0, values);
+  }
+
+  @Test
+  public void testWriteStringNoTag_outputStreamLargeStringsExceedDefaultBuffer() throws Exception {
+    assume().that(outputType).isEqualTo(OutputType.STREAM_MINIMUM_BUFFER_SIZE);
+
+    String[] values =
+        new String[] {
+          fullString('b', 42),
+          fullString('c', 43),
+          fullString('d', 42) + "\u00e9",
+          fullString('f', 1500),
+          fullString('h', 8500),
+          fullString('\u4e2d', 3000),
+          fullString('g', 3000) + "\uD800",
+        };
+    assertOutputStreamSequenceRoundTrip(CodedOutputStream.DEFAULT_BUFFER_SIZE, values);
+  }
+
+  private static final class RecordingByteArrayOutputStream extends ByteArrayOutputStream {
+    int writeCalls;
+
+    @Override
+    public synchronized void write(int b) {
+      writeCalls++;
+      super.write(b);
+    }
+
+    @Override
+    public synchronized void write(byte[] b, int off, int len) {
+      writeCalls++;
+      super.write(b, off, len);
+    }
+  }
+
+  private int writeStringAfterPadding(int bufferSize, int padBytes, String value)
+      throws Exception {
+    RecordingByteArrayOutputStream raw = new RecordingByteArrayOutputStream();
+    CodedOutputStream out = CodedOutputStream.newInstance(raw, bufferSize);
+    byte[] pad = new byte[padBytes];
+    out.writeRawBytes(pad);
+    out.writeStringNoTag(value);
+    int preFlushWriteCalls = raw.writeCalls;
+    out.flush();
+    assertThat(raw.writeCalls).isGreaterThan(0);
+    assertThat(out.getTotalBytesWritten())
+        .isEqualTo(pad.length + CodedOutputStream.computeStringSizeNoTag(value));
+    CodedInputStream in = CodedInputStream.newInstance(raw.toByteArray());
+    in.skipRawBytes(pad.length);
+    assertThat(in.readStringRequireUtf8())
+        .isEqualTo(new String(value.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8));
+    assertThat(in.isAtEnd()).isTrue();
+    return preFlushWriteCalls;
+  }
+
+  private void assertOutputStreamSequenceRoundTrip(int bufferSize, String[] values)
+      throws Exception {
+    ByteArrayOutputStream raw = new ByteArrayOutputStream();
+    CodedOutputStream out = CodedOutputStream.newInstance(raw, bufferSize);
+    int expectedTotal = 0;
+    for (String s : values) {
+      out.writeStringNoTag(s);
+      expectedTotal += CodedOutputStream.computeStringSizeNoTag(s);
+      assertThat(out.getTotalBytesWritten()).isEqualTo(expectedTotal);
+    }
+    out.flush();
+    assertThat(out.getTotalBytesWritten()).isEqualTo(expectedTotal);
+    CodedInputStream in = CodedInputStream.newInstance(raw.toByteArray());
+    for (String s : values) {
+      assertThat(in.readStringRequireUtf8())
+          .isEqualTo(new String(s.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8));
+    }
+    assertThat(in.isAtEnd()).isTrue();
+  }
+
+  private void assertStringRoundTrip(String s) throws Exception {
+    byte[] expectedUtf8 = s.getBytes(StandardCharsets.UTF_8);
+    int computedSize = CodedOutputStream.computeStringSizeNoTag(s);
+    int expectedSize =
+        CodedOutputStream.computeUInt32SizeNoTag(expectedUtf8.length) + expectedUtf8.length;
+    assertThat(computedSize).isEqualTo(expectedSize);
+    Coder coder = outputType.newCoder(computedSize + 8);
+    coder.stream().writeStringNoTag(s);
+    coder.stream().flush();
+    byte[] actual = coder.toByteArray();
+    CodedInputStream input = CodedInputStream.newInstance(actual);
+    assertThat(input.readString()).isEqualTo(new String(expectedUtf8, StandardCharsets.UTF_8));
+    assertThat(input.isAtEnd()).isTrue();
+  }
 }

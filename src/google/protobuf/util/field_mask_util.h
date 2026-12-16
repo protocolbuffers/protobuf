@@ -166,15 +166,12 @@ class PROTOBUF_EXPORT FieldMaskUtil {
   //   1. Every character after "_" will be converted to uppercase.
   //   2. All "_"s are removed.
   // The conversion will fail if:
-  //   1. The field name contains uppercase letters.
-  //   2. Any character after a "_" is not a lowercase letter.
-  // If the conversion succeeds, it's guaranteed that the resulted
+  //   1. The input contains characters outside [a-z0-9._*].
+  //   2. Any character after a "_" is not a lowercase letter, or the input ends
+  //      with "_".
+  // If the conversion succeeds, it's guaranteed that the resulting
   // camelCase name will yield the original snake_case name when
   // converted using CamelCaseToSnakeCase().
-  //
-  // Note that the input can contain characters not allowed in C identifiers.
-  // For example, "foo_bar,baz_quz" will be converted to "fooBar,bazQuz"
-  // successfully.
   static bool SnakeCaseToCamelCase(absl::string_view input,
                                    std::string* output);
   // Converts a field name from camelCase to snake_case:
@@ -182,13 +179,13 @@ class PROTOBUF_EXPORT FieldMaskUtil {
   //      preceding "_".
   // The conversion will fail if:
   //   1. The field name contains "_"s.
-  // If the conversion succeeds, it's guaranteed that the resulted
-  // snake_case name will yield the original camelCase name when
+  // If the input contains only [a-zA-Z0-9.*], it's guaranteed that the
+  // resulting snake_case name will yield the original camelCase name when
   // converted using SnakeCaseToCamelCase().
   //
-  // Note that the input can contain characters not allowed in C identifiers.
-  // For example, "fooBar,bazQuz" will be converted to "foo_bar,baz_quz"
-  // successfully.
+  // Note that unlike SnakeCaseToCamelCase(), this function accepts characters
+  // outside [a-zA-Z0-9.*] (for example, "fooBar,bazQuz" will be converted to
+  // "foo_bar,baz_quz" successfully).
   static bool CamelCaseToSnakeCase(absl::string_view input,
                                    std::string* output);
 };
@@ -196,7 +193,9 @@ class PROTOBUF_EXPORT FieldMaskUtil {
 class PROTOBUF_EXPORT FieldMaskUtil::MergeOptions {
  public:
   MergeOptions()
-      : replace_message_fields_(false), replace_repeated_fields_(false) {}
+      : replace_message_fields_(false),
+        replace_repeated_fields_(false),
+        materialize_even_if_unset_on_source_(true) {}
   // When merging message fields, the default behavior is to merge the
   // content of two message fields together. If you instead want to use
   // the field from the source message to replace the corresponding field
@@ -215,10 +214,25 @@ class PROTOBUF_EXPORT FieldMaskUtil::MergeOptions {
     replace_repeated_fields_ = value;
   }
   bool replace_repeated_fields() const { return replace_repeated_fields_; }
+  // When merging sub-paths of a singular message field (e.g., "a.b"), if the
+  // parent message field ("a") is unset in both source and destination, setting
+  // this flag to true materializes an empty parent submessage in destination
+  // and continues recursing through the mask. Note that when this flag is true,
+  // the resulting destination message may be as deep as the field mask even if
+  // source is shallow, which can be a risk when handling untrusted field masks.
+  // Setting this flag to false skips recursing into singular parent message
+  // fields that are unset in both source and destination. Defaults to true.
+  void set_materialize_even_if_unset_on_source(bool value) {
+    materialize_even_if_unset_on_source_ = value;
+  }
+  bool materialize_even_if_unset_on_source() const {
+    return materialize_even_if_unset_on_source_;
+  }
 
  private:
   bool replace_message_fields_;
   bool replace_repeated_fields_;
+  bool materialize_even_if_unset_on_source_;
 };
 
 class PROTOBUF_EXPORT FieldMaskUtil::TrimOptions {

@@ -12,6 +12,8 @@
 
 #include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>
+#include "absl/strings/escaping.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/substitute.h"
 #include "google/protobuf/compiler/command_line_interface_tester.h"
 #include "google/protobuf/cpp_features.pb.h"
@@ -564,6 +566,68 @@ TEST_F(CppGeneratorTest, GenericServicesGeneratedWithLegacyOption) {
 
   ExpectWarningSubstring("Generic services");
   ExpectFileContentContainsSubstring("foo.pb.cc", "TestService_Stub");
+}
+
+TEST_F(CppGeneratorTest, InlineAnnotationsKeepSameMetadata) {
+  CreateTempFile("foo.proto",
+                 R"schema(
+    syntax = "proto2";
+    message Foo {
+      optional int32 bar = 1;
+    })schema");
+
+  // proto_h moves the annotated code from foo.pb.h to foo.proto.h, so this
+  // covers both headers, with and without annotations.
+  const std::string options =
+      "proto_h,annotate_headers,annotation_pragma_name=pragma,"
+      "annotation_guard_name=guard";
+  CreateTempDir("separate");
+  RunProtoc(absl::StrCat("protocol_compiler --proto_path=$tmpdir --cpp_out=",
+                         options, ":$tmpdir/separate foo.proto"));
+  ExpectNoErrors();
+  // Seed the separate annotation files to detect if inline mode writes them.
+  CreateTempFile("inline/foo.pb.h.meta", "placeholder");
+  CreateTempFile("inline/foo.proto.h.meta", "placeholder");
+  RunProtoc(absl::StrCat(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=", options,
+      ",experimental_inline_annotations:$tmpdir/inline foo.proto"));
+  ExpectNoErrors();
+
+  for (const char* header : {"foo.pb.h", "foo.proto.h"}) {
+    SCOPED_TRACE(header);
+    const std::string info_path = absl::StrCat(header, ".meta");
+    // The header is unchanged apart from a trailing comment that embeds the
+    // annotations, which are no longer written to a separate file.
+    EXPECT_EQ(FileContents(absl::StrCat("inline/", header)),
+              absl::StrCat(FileContents(absl::StrCat("separate/", header)),
+                           "// ", info_path, " ",
+                           absl::Base64Escape(FileContents(
+                               absl::StrCat("separate/", info_path))),
+                           "\n"));
+    ExpectFileContent(absl::StrCat("inline/", info_path), "placeholder");
+  }
+}
+
+TEST_F(CppGeneratorTest, InlineAnnotationsIgnoredWithoutAnnotateHeaders) {
+  CreateTempFile("foo.proto",
+                 R"schema(
+    syntax = "proto2";
+    message Foo {
+      optional int32 bar = 1;
+    })schema");
+
+  CreateTempDir("default");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir/default "
+      "foo.proto");
+  ExpectNoErrors();
+  CreateTempDir("inline");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--cpp_out=experimental_inline_annotations:$tmpdir/inline foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_EQ(FileContents("inline/foo.pb.h"), FileContents("default/foo.pb.h"));
 }
 
 

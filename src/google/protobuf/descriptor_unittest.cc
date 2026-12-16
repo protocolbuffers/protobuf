@@ -6062,15 +6062,19 @@ TEST(CustomOptions, SelfReferentialOptions) {
   const EnumValueDescriptor* first =
       enm->FindValueByName("SELF_REF_UNSPECIFIED");
   ASSERT_NE(first, nullptr);
+  EXPECT_TRUE(
+      first->options().HasExtension(proto2_unittest::self_enum_val_option));
   EXPECT_EQ(
       first->options().GetExtension(proto2_unittest::self_enum_val_option),
       proto2_unittest::SELF_REF_UNSPECIFIED);
 
   const EnumValueDescriptor* second = enm->FindValueByName("SELF_REF_SECOND");
   ASSERT_NE(second, nullptr);
+  EXPECT_TRUE(
+      second->options().HasExtension(proto2_unittest::self_enum_val_option));
   EXPECT_EQ(
       second->options().GetExtension(proto2_unittest::self_enum_val_option),
-      proto2_unittest::SELF_REF_UNSPECIFIED);
+      proto2_unittest::SELF_REF_SECOND);
 
   // Service and method options.
   const ServiceDescriptor* service = file->FindServiceByName("SelfRefService");
@@ -6724,6 +6728,17 @@ TEST_F(ValidationErrorTest, ReservedNameRedundant) {
       "foo.proto: foo: NAME: Field name \"foo\" is reserved multiple times.\n");
 }
 
+TEST_F(ValidationErrorTest, ReservedNameEmbeddedNull) {
+  BuildFileWithErrors(
+      R"pb(
+        name: "foo.proto"
+        package: "foo"
+        message_type { name: "Foo" reserved_name: "embedded\000null" }
+      )pb",
+      "foo.proto: foo.Foo: NAME: Reserved name cannot have embedded null "
+      "characters.\n");
+}
+
 TEST_F(ValidationErrorTest, ReservedFieldsDebugString) {
   const FileDescriptor* file = BuildFile(
       R"pb(
@@ -6959,6 +6974,21 @@ TEST_F(ValidationErrorTest, EnumReservedNameRedundant) {
       )pb",
 
       "foo.proto: foo: NAME: Enum value \"foo\" is reserved multiple times.\n");
+}
+
+TEST_F(ValidationErrorTest, EnumReservedNameEmbeddedNull) {
+  BuildFileWithErrors(
+      R"pb(
+        name: "foo.proto"
+        package: "foo"
+        enum_type {
+          name: "Foo"
+          value { name: "FOO" number: 0 }
+          reserved_name: "embedded\000null"
+        }
+      )pb",
+      "foo.proto: foo.Foo: NAME: Reserved name cannot have embedded null "
+      "characters.\n");
 }
 
 TEST_F(ValidationErrorTest, EnumReservedFieldsDebugString) {

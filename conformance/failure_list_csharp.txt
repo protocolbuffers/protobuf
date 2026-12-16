@@ -41,3 +41,10 @@ Required.*.ProtobufInput.BadTag_OverlongVarint                                  
 Required.*.JsonInput.AnyEmpty.*
 Required.*.JsonInput.TimestampWithMaxPositiveOffset.*                                                                # Failed to parse input or produce output.
 Required.*.JsonInput.TimestampWithMaxNegativeOffset.*                                                                # Failed to parse input or produce output.
+Recommended.*.ProtobufInput.ListValueRejectInfNumberValue.JsonOutput                                               # Should have failed to serialize, but didn't.
+Recommended.*.ProtobufInput.ListValueRejectNanNumberValue.JsonOutput                                               # Should have failed to serialize, but didn't.
+Recommended.*.ProtobufInput.ListValueRejectNegInfNumberValue.JsonOutput                                            # Should have failed to serialize, but didn't.
+Recommended.*.ProtobufInput.StructRejectInfNumberValue.JsonOutput                                                  # Should have failed to serialize, but didn't.
+Recommended.*.ProtobufInput.StructRejectNanNumberValue.JsonOutput                                                  # Should have failed to serialize, but didn't.
+Recommended.*.ProtobufInput.StructRejectNegInfNumberValue.JsonOutput                                               # Should have failed to serialize, but didn't.
+Recommended.*.ProtobufInput.ValueRejectNegInfNumberValue.JsonOutput                                                # Should have failed to serialize, but didn't.

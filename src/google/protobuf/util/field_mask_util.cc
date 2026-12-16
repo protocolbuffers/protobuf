@@ -18,6 +18,7 @@
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
 #include "absl/log/die_if_null.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
@@ -50,13 +51,13 @@ bool FieldMaskUtil::SnakeCaseToCamelCase(absl::string_view input,
   output->clear();
   bool after_underscore = false;
   for (char input_char : input) {
-    if (input_char >= 'A' && input_char <= 'Z') {
-      // The field name must not contain uppercase letters.
+    if (!(absl::ascii_islower(input_char) || absl::ascii_isdigit(input_char) ||
+          input_char == '_' || input_char == '.' || input_char == '*')) {
       return false;
     }
     if (after_underscore) {
-      if (input_char >= 'a' && input_char <= 'z') {
-        output->push_back(input_char + 'A' - 'a');
+      if (absl::ascii_islower(input_char)) {
+        output->push_back(absl::ascii_toupper(input_char));
         after_underscore = false;
       } else {
         // The character after a "_" must be a lowercase letter.
@@ -99,6 +100,7 @@ bool FieldMaskUtil::ToJsonString(const FieldMask& mask, std::string* out) {
     absl::string_view path = mask.paths(i);
     std::string camelcase_path;
     if (!SnakeCaseToCamelCase(path, &camelcase_path)) {
+      out->clear();
       return false;
     }
     if (i > 0) {
@@ -482,6 +484,13 @@ void FieldMaskTree::MergeMessage(const Node* node, const Message& source,
                         << descriptor->full_name()
                         << " is not a singular message field and cannot "
                         << "have sub-fields.";
+        continue;
+      }
+      if (!options.materialize_even_if_unset_on_source() &&
+          !source_reflection->HasField(source, field) &&
+          !destination_reflection->HasField(*destination, field)) {
+        // If the message field is not present in both source and destination,
+        // skip recursing so we don't create unnecessary empty messages.
         continue;
       }
       MergeMessage(child, source_reflection->GetMessage(source, field), options,

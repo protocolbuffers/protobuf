@@ -8859,13 +8859,18 @@ typedef struct upb_ArenaInternal {
   // == NULL at end of list.
   UPB_ATOMIC(struct upb_ArenaInternal*) next;
 
-  // - If the low bit is set, is a pointer to the tail of the list (populated
-  //   for roots, set to self for roots with no fused arenas). This is best
-  //   effort, and it may not always reflect the true tail, but it will always
-  //   be a valid node in the list. This is useful for finding the list tail
-  //   without having to walk the entire list.
-  // - If the low bit is not set, is a pointer to the previous node in the list,
-  //   such that a->previous_or_tail->next == a.
+  // The low two bits are tagged:
+  // - Bit 0 (kUpb_Arena_TailTag):
+  //   - 1: pointer to the tail of the list (populated for roots, set to self
+  //     for roots with no fused arenas). This is best effort, and it may not
+  //     always reflect the true tail, but it will always be a valid node in the
+  //     list. This is useful for finding the list tail without having to walk
+  //     the entire list.
+  //   - 0: pointer to the previous node in the list, such that
+  //     a->previous_or_tail->next == a.
+  // - Bit 1 (kUpb_Arena_ExcludeFromFusedCountTag):
+  //   - 1: this arena is excluded from `fused_count` in
+  //     upb_Arena_SpaceAllocated. Once set, it is never cleared.
   UPB_ATOMIC(uintptr_t) previous_or_tail;
 
   // We use a different UPB_XSAN_MEMBER than the one in upb_Arena because the
@@ -8876,6 +8881,10 @@ typedef struct upb_ArenaInternal {
   // the upb_Arena.ptr member in those functions.
   UPB_XSAN_MEMBER
 } upb_ArenaInternal;
+
+UPB_STATIC_ASSERT(
+    UPB_ALIGN_OF(upb_ArenaInternal) >= 4,
+    "upb_ArenaInternal must be at least 4-byte aligned for tag bits");
 
 // All public + private state for an arena.
 typedef struct {
@@ -8930,35 +8939,45 @@ static uintptr_t _upb_Arena_TaggedFromPointer(upb_ArenaInternal* ai) {
   return parent_or_count;
 }
 
+static const uintptr_t kUpb_Arena_TailTag = 0x1;
+static const uintptr_t kUpb_Arena_ExcludeFromFusedCountTag = 0x2;
+static const uintptr_t kUpb_Arena_PreviousOrTailTagMask = 0x3;
+
 static bool _upb_Arena_IsTaggedTail(uintptr_t previous_or_tail) {
-  return (previous_or_tail & 1) == 1;
+  return (previous_or_tail & kUpb_Arena_TailTag) == kUpb_Arena_TailTag;
 }
 
 static bool _upb_Arena_IsTaggedPrevious(uintptr_t previous_or_tail) {
-  return (previous_or_tail & 1) == 0;
+  return (previous_or_tail & kUpb_Arena_TailTag) == 0;
+}
+
+static bool _upb_Arena_IsExcludedFromFusedCount(uintptr_t previous_or_tail) {
+  return (previous_or_tail & kUpb_Arena_ExcludeFromFusedCountTag) != 0;
 }
 
 static upb_ArenaInternal* _upb_Arena_TailFromTagged(
     uintptr_t previous_or_tail) {
   UPB_ASSERT(_upb_Arena_IsTaggedTail(previous_or_tail));
-  return (upb_ArenaInternal*)(previous_or_tail ^ 1);
+  return (upb_ArenaInternal*)(previous_or_tail &
+                              ~kUpb_Arena_PreviousOrTailTagMask);
 }
 
 static uintptr_t _upb_Arena_TaggedFromTail(upb_ArenaInternal* tail) {
-  uintptr_t previous_or_tail = (uintptr_t)tail | 1;
-  UPB_ASSERT(_upb_Arena_IsTaggedTail(previous_or_tail));
-  return previous_or_tail;
+  uintptr_t tail_ptr = (uintptr_t)tail;
+  UPB_ASSERT((tail_ptr & kUpb_Arena_PreviousOrTailTagMask) == 0);
+  return tail_ptr | kUpb_Arena_TailTag;
 }
 
 static upb_ArenaInternal* _upb_Arena_PreviousFromTagged(
     uintptr_t previous_or_tail) {
   UPB_ASSERT(_upb_Arena_IsTaggedPrevious(previous_or_tail));
-  return (upb_ArenaInternal*)previous_or_tail;
+  return (upb_ArenaInternal*)(previous_or_tail &
+                              ~kUpb_Arena_PreviousOrTailTagMask);
 }
 
 static uintptr_t _upb_Arena_TaggedFromPrevious(upb_ArenaInternal* ai) {
   uintptr_t previous = (uintptr_t)ai;
-  UPB_ASSERT(_upb_Arena_IsTaggedPrevious(previous));
+  UPB_ASSERT((previous & kUpb_Arena_PreviousOrTailTagMask) == 0);
   return previous;
 }
 
@@ -9069,7 +9088,9 @@ uintptr_t upb_Arena_SpaceAllocated(const upb_Arena* arena,
     memsize += allocated;
     previous_or_tail =
         upb_Atomic_Load(&previous->previous_or_tail, memory_order_acquire);
-    local_fused_count++;
+    if (!_upb_Arena_IsExcludedFromFusedCount(previous_or_tail)) {
+      local_fused_count++;
+    }
   }
   while (ai != NULL) {
     UPB_PRIVATE(upb_Xsan_AccessReadOnly)(UPB_XSAN(ai));
@@ -9080,12 +9101,34 @@ uintptr_t upb_Arena_SpaceAllocated(const upb_Arena* arena,
     uintptr_t allocated =
         upb_Atomic_Load(&ai->space_allocated, memory_order_relaxed);
     memsize += allocated;
+    if (fused_count && !_upb_Arena_IsExcludedFromFusedCount(upb_Atomic_Load(
+                           &ai->previous_or_tail, memory_order_relaxed))) {
+      local_fused_count++;
+    }
     ai = upb_Atomic_Load(&ai->next, memory_order_acquire);
-    local_fused_count++;
   }
 
   if (fused_count) *fused_count = local_fused_count;
   return memsize;
+}
+
+void upb_Arena_ExcludeFromFusedCount(const upb_Arena* a) {
+  upb_ArenaInternal* ai = upb_Arena_Internal(a);
+  UPB_PRIVATE(upb_Xsan_AccessReadOnly)(UPB_XSAN(ai));
+  uintptr_t previous_or_tail =
+      upb_Atomic_Load(&ai->previous_or_tail, memory_order_relaxed);
+  while (!_upb_Arena_IsExcludedFromFusedCount(previous_or_tail)) {
+    uintptr_t desired = previous_or_tail | kUpb_Arena_ExcludeFromFusedCountTag;
+    // Relaxed order is safe: we neither dereference the pointer in
+    // previous_or_tail nor publish other state, and because the CAS is an
+    // atomic RMW it remains in the release sequence of any preceding release
+    // write (_upb_Arena_UpdateParentTail / _upb_Arena_LinkBackward).
+    if (upb_Atomic_CompareExchangeWeak(&ai->previous_or_tail, &previous_or_tail,
+                                       desired, memory_order_relaxed,
+                                       memory_order_relaxed)) {
+      break;
+    }
+  }
 }
 
 uint32_t upb_Arena_DebugRefCount(const upb_Arena* a) {
@@ -9146,12 +9189,13 @@ static void* _upb_Arena_AllocBlockInternal(upb_alloc* alloc, size_t* size) {
 
 void* UPB_PRIVATE(_upb_Arena_AllocBlock)(upb_Arena* a, size_t* size) {
   upb_ArenaInternal* ai = upb_Arena_Internal(a);
+  upb_alloc* alloc = _upb_ArenaInternal_BlockAlloc(ai);
+  if (UPB_UNLIKELY(!alloc)) return NULL;
 #if UPB_HWASAN
   if (UPB_UNLIKELY(*size > SIZE_MAX - (UPB_MALLOC_ALIGN - 1))) return NULL;
   *size = UPB_ALIGN_UP(*size, UPB_MALLOC_ALIGN);
 #endif
-  void* ret =
-      _upb_Arena_AllocBlockInternal(_upb_ArenaInternal_BlockAlloc(ai), size);
+  void* ret = _upb_Arena_AllocBlockInternal(alloc, size);
 #if UPB_HWASAN
   if (ret) *size = UPB_ALIGN_DOWN(*size, UPB_MALLOC_ALIGN);
 #endif
@@ -9616,23 +9660,36 @@ void _upb_Arena_UpdateParentTail(upb_ArenaInternal* parent,
   UPB_PRIVATE(upb_Xsan_AccessReadOnly)(UPB_XSAN(new_parent_tail));
 
   // If another thread fused with parent, such that it is no longer a root,
-  // don't overwrite their previous pointer with our tail. Relaxed order is fine
-  // here as we only inspect the tag bit.
+  // don't overwrite their previous pointer with our tail. Preserve the exclude
+  // tag bit if set, retrying if the CAS fails while parent still has the same
+  // tail (e.g. a racing upb_Arena_ExcludeFromFusedCount() setting the exclude
+  // bit or a spurious weak-CAS failure). If another fuse already updated the
+  // tail or transitioned parent to a non-root, stop rather than overwriting it.
+  // Relaxed order is fine here as we never dereference the pointer loaded from
+  // parent->previous_or_tail.
   uintptr_t parent_previous_or_tail =
       upb_Atomic_Load(&parent->previous_or_tail, memory_order_relaxed);
-  if (_upb_Arena_IsTaggedTail(parent_previous_or_tail)) {
-    upb_Atomic_CompareExchangeStrong(
-        &parent->previous_or_tail, &parent_previous_or_tail,
-        _upb_Arena_TaggedFromTail(new_parent_tail), memory_order_release,
-        memory_order_relaxed);
-  }
+  if (!_upb_Arena_IsTaggedTail(parent_previous_or_tail)) return;
+  upb_ArenaInternal* old_tail =
+      _upb_Arena_TailFromTagged(parent_previous_or_tail);
+  do {
+    uintptr_t desired =
+        _upb_Arena_TaggedFromTail(new_parent_tail) |
+        (parent_previous_or_tail & kUpb_Arena_ExcludeFromFusedCountTag);
+    if (upb_Atomic_CompareExchangeWeak(
+            &parent->previous_or_tail, &parent_previous_or_tail, desired,
+            memory_order_release, memory_order_relaxed)) {
+      break;
+    }
+  } while (_upb_Arena_IsTaggedTail(parent_previous_or_tail) &&
+           _upb_Arena_TailFromTagged(parent_previous_or_tail) == old_tail);
 }
 
 static void _upb_Arena_LinkBackward(upb_ArenaInternal* child,
                                     upb_ArenaInternal* old_parent_tail) {
   // Link child to parent going backwards, for SpaceAllocated.  This transitions
   // child->previous_or_tail from tail (tagged) to previous (untagged), after
-  // which its value is immutable.
+  // which its pointer bits are immutable.
   //
   // - We are guaranteed that no other threads are also attempting to perform
   //   this transition (tail -> previous), because we just updated
@@ -9646,9 +9703,19 @@ static void _upb_Arena_LinkBackward(upb_ArenaInternal* child,
   //   even in the presence of racing fuses that are adding more nodes to the
   //   list, because _upb_Arena_LinkForward() guarantees that:
   //       old_parent_tail->next == child.
-  upb_Atomic_Store(&child->previous_or_tail,
-                   _upb_Arena_TaggedFromPrevious(old_parent_tail),
-                   memory_order_release);
+  //
+  // - A concurrent upb_Arena_ExcludeFromFusedCount() may set the exclude bit
+  //   (or it may already be set), so use CAS to preserve it.
+  uintptr_t child_previous_or_tail =
+      upb_Atomic_Load(&child->previous_or_tail, memory_order_relaxed);
+  uintptr_t desired;
+  do {
+    UPB_ASSERT(_upb_Arena_IsTaggedTail(child_previous_or_tail));
+    desired = _upb_Arena_TaggedFromPrevious(old_parent_tail) |
+              (child_previous_or_tail & kUpb_Arena_ExcludeFromFusedCountTag);
+  } while (!upb_Atomic_CompareExchangeWeak(
+      &child->previous_or_tail, &child_previous_or_tail, desired,
+      memory_order_release, memory_order_relaxed));
 }
 
 static void _upb_Arena_DoFuseArenaLists(upb_ArenaInternal* const parent,
@@ -12330,12 +12397,14 @@ static bool upb_Array_Merge(upb_MergeCtx* ctx, upb_Array** dst_arr_ptr,
   } else {
     size_t src_size = upb_Array_Size(src_arr);
     size_t dst_size = upb_Array_Size(dst_arr);
-    if (!upb_Array_Resize(dst_arr, dst_size + src_size, ctx->arena)) {
+    // Reserve up front and advance size after each element clone succeeds.
+    if (!upb_Array_Reserve(dst_arr, dst_size + src_size, ctx->arena)) {
       upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
     }
     for (size_t i = 0; i < src_size; ++i) {
       upb_MessageValue val = upb_Array_Get(src_arr, i);
       upb_Merge_CloneOrAliasMessageValue(ctx, &val, type, sub_mt);
+      UPB_PRIVATE(_upb_Array_SetSize)(dst_arr, dst_size + i + 1);
       upb_Array_Set(dst_arr, dst_size + i, val);
     }
   }
@@ -12349,56 +12418,48 @@ static void upb_Message_MergeExtension(upb_MergeCtx* ctx, upb_Message* dst,
                                        const upb_MiniTableExtension* ext_def,
                                        upb_MessageValue msg_ext_val) {
   const upb_MiniTableField* ext_field = &ext_def->UPB_PRIVATE(field);
-
-  if (!upb_MiniTableField_IsScalar(ext_field)) {
-    UPB_ASSERT(upb_MiniTableField_IsArray(ext_field));
+  upb_CType type = upb_MiniTableField_CType(ext_field);
+  if (upb_MiniTableField_IsArray(ext_field)) {
     const upb_Array* src_arr = (const upb_Array*)msg_ext_val.array_val;
     if (src_arr == NULL || upb_Array_Size(src_arr) == 0) return;
+  } else {
+    UPB_ASSERT(upb_MiniTableField_IsScalar(ext_field));
+    if (type == kUpb_CType_Message && msg_ext_val.msg_val == NULL) return;
   }
 
-  upb_CType type = upb_MiniTableField_CType(ext_field);
   const upb_MiniTable* sub_mt = upb_MiniTableExtension_GetSubMessage(ext_def);
   upb_AuxField* dst_ext =
       (upb_AuxField*)UPB_PRIVATE(_upb_Message_Getext)(dst, ext_def);
 
-  if (dst_ext) {
-    // We might need to merge instead of just copying/aliasing.
-    if (upb_MiniTableField_IsArray(ext_field)) {
-      upb_Array* dst_arr = upb_Extension_GetMutableArray(dst_ext);
-      if (upb_Array_Merge(ctx, &dst_arr, msg_ext_val.array_val, ext_field,
-                          sub_mt)) {
-        upb_Extension_SetArray(dst_ext, dst_arr);
-      }
+  // Clone or merge the value before attaching a new extension entry.
+  upb_MessageValue val = msg_ext_val;
+  if (upb_MiniTableField_IsArray(ext_field)) {
+    upb_Array* dst_arr =
+        dst_ext ? upb_Extension_GetMutableArray(dst_ext) : NULL;
+    if (!upb_Array_Merge(ctx, &dst_arr, msg_ext_val.array_val, ext_field,
+                         sub_mt)) {
       return;
-    } else if (type == kUpb_CType_Message) {
-      upb_Message* dst_sub =
-          (upb_Message*)upb_Extension_GetValue(dst_ext).msg_val;
+    }
+    val.array_val = dst_arr;
+  } else {
+    if (type == kUpb_CType_Message && dst_ext) {
+      upb_Message* dst_sub = upb_Extension_GetMutableMessage(dst_ext);
       if (dst_sub) {
-        if (msg_ext_val.msg_val != NULL) {
-          upb_Message_MergeSubMessage(ctx, dst_sub, msg_ext_val.msg_val,
-                                      sub_mt);
-        }
+        upb_Message_MergeSubMessage(ctx, dst_sub, msg_ext_val.msg_val, sub_mt);
         return;
       }
     }
-  }
-
-  // Simple copy/alias.
-  dst_ext =
-      UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(dst, ext_def, ctx->arena);
-  if (!dst_ext) {
-    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
-  }
-
-  if (upb_MiniTableField_IsArray(ext_field)) {
-    upb_Extension_SetArray(
-        dst_ext,
-        upb_Merge_CloneOrAliasArray(ctx, msg_ext_val.array_val, type, sub_mt));
-  } else {
-    upb_MessageValue val = msg_ext_val;
     upb_Merge_CloneOrAliasMessageValue(ctx, &val, type, sub_mt);
-    upb_Extension_SetValue(dst_ext, val);
   }
+
+  if (!dst_ext) {
+    dst_ext = UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(dst, ext_def,
+                                                             ctx->arena);
+    if (!dst_ext) {
+      upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+    }
+  }
+  upb_Extension_SetValue(dst_ext, val);
 }
 
 // Copies a non-canonical aux field (an unknown field in parsed form) from the
@@ -20396,24 +20457,36 @@ enum {
 static void upb_Decoder_AddKnownMessageSetItem(
     upb_Decoder* d, upb_Message* msg, const upb_MiniTableExtension* item_mt,
     const char* data, uint32_t size) {
-  upb_AuxField* ext =
-      UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(msg, item_mt, &d->arena);
-  if (UPB_UNLIKELY(!ext)) {
-    upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
-  }
-  upb_Message* submsg = upb_Extension_GetMutableMessage(ext);
-  submsg = _upb_Decoder_NewSubMessage2(
-      d, upb_MiniTableExtension_GetSubMessage(item_mt),
-      &item_mt->UPB_PRIVATE(field), &submsg);
-  upb_Extension_SetMessage(ext, submsg);
   // upb_Decode_LimitDepth() takes uint32_t, d->depth - 1 can not be negative.
   if (d->depth <= 1) {
     upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_MaxDepthExceeded);
   }
-  upb_DecodeStatus status = upb_Decode(
-      data, size, submsg, upb_MiniTableExtension_GetSubMessage(item_mt),
-      d->extreg, upb_Decode_LimitDepth(d->options, d->depth - 1), &d->arena);
-  if (status != kUpb_DecodeStatus_Ok) {
+  const upb_MiniTable* sub_mt = upb_MiniTableExtension_GetSubMessage(item_mt);
+  UPB_ASSERT(sub_mt);
+  upb_AuxField* ext =
+      (upb_AuxField*)UPB_PRIVATE(_upb_Message_Getext)(msg, item_mt);
+  upb_Message* submsg = ext ? upb_Extension_GetMutableMessage(ext) : NULL;
+  if (!submsg) {
+    // Allocate the submessage before attaching a new extension entry.
+    submsg = _upb_Message_New(sub_mt, &d->arena);
+    if (UPB_UNLIKELY(!submsg)) {
+      upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
+    }
+    if (!ext) {
+      ext = UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(msg, item_mt,
+                                                           &d->arena);
+      if (UPB_UNLIKELY(!ext)) {
+        upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
+      }
+    }
+    upb_Extension_SetMessage(ext, submsg);
+  }
+  upb_DecodeStatus status =
+      upb_Decode(data, size, submsg, sub_mt, d->extreg,
+                 upb_Decode_LimitDepth(d->options, d->depth - 1), &d->arena);
+  if (status == kUpb_DecodeStatus_MissingRequired) {
+    d->missing_required = true;
+  } else if (status != kUpb_DecodeStatus_Ok) {
     upb_ErrorHandler_ThrowError(d->err, status);
   }
 }
@@ -22257,6 +22330,7 @@ const char* UPB_PRIVATE(upb_EpsCopyInputStream_IsDoneFallback)(
     e->input_delta = (uintptr_t)old_end - (uintptr_t)new_start;
     UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
         e, kUpb_EpsCopyInputStream_SlopBytes);
+    UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
     return new_start;
   } else {
     UPB_ASSERT(overrun > e->limit);

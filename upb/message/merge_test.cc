@@ -16,6 +16,7 @@
 #include "google/protobuf/test_messages_proto2.upb_minitable.h"
 #include "google/protobuf/test_messages_proto3.upb.h"
 #include "google/protobuf/test_messages_proto3.upb_minitable.h"
+#include "upb/base/descriptor_constants.h"
 #include "upb/base/string_view.h"
 #include "upb/base/upcast.h"
 #include "upb/mem/arena.h"
@@ -27,6 +28,7 @@
 #include "upb/message/test.upb.h"
 #include "upb/message/test.upb_minitable.h"
 #include "upb/message/unknown_fields.h"
+#include "upb/mini_table/extension.h"
 #include "upb/mini_table/extension_registry.h"
 #include "upb/mini_table/field.h"
 #include "upb/mini_table/message.h"
@@ -1487,6 +1489,168 @@ TEST(GeneratedCode, MergeMessageMaxDepthExceeded) {
             kUpb_MergeStatus_MaxDepthExceeded);
 
   upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, MergeMessageMaxDepthRepeatedAndExtension) {
+  upb_Arena* arena = upb_Arena_New();
+  const upb_MiniTable* mt = &upb_0test__TestFreeze_msg_init;
+  const int options = static_cast<int>(upb_MergeOptions_MaxDepth(4));
+
+  // Repeated submessage field: elements cloned before hitting max depth stay
+  // intact and the array size does not include the failed element.
+  {
+    upb_test_TestFreeze* dst = upb_test_TestFreeze_new(arena);
+    upb_test_TestFreeze* existing =
+        upb_test_TestFreeze_add_array_msg(dst, arena);
+    ASSERT_NE(existing, nullptr);
+    upb_test_TestFreeze_set_str(existing,
+                                upb_StringView_FromString("existing"));
+
+    upb_test_TestFreeze* src = upb_test_TestFreeze_new(arena);
+    upb_test_TestFreeze* shallow =
+        upb_test_TestFreeze_add_array_msg(src, arena);
+    ASSERT_NE(shallow, nullptr);
+    upb_test_TestFreeze_set_str(shallow, upb_StringView_FromString("shallow"));
+    upb_test_TestFreeze* deep = upb_test_TestFreeze_add_array_msg(src, arena);
+    ASSERT_NE(deep, nullptr);
+    upb_test_TestFreeze_set_msg(deep, MakeFreezeChain(arena, 4));
+
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(dst), UPB_UPCAST(src), mt,
+                                    options, arena),
+              kUpb_MergeStatus_MaxDepthExceeded);
+
+    size_t len = 0;
+    const upb_test_TestFreeze* const* arr =
+        upb_test_TestFreeze_array_msg(dst, &len);
+    ASSERT_EQ(len, 2u);
+    ASSERT_NE(arr[0], nullptr);
+    EXPECT_TRUE(upb_StringView_IsEqual(upb_test_TestFreeze_str(arr[0]),
+                                       upb_StringView_FromString("existing")));
+    ASSERT_NE(arr[1], nullptr);
+    EXPECT_TRUE(upb_StringView_IsEqual(upb_test_TestFreeze_str(arr[1]),
+                                       upb_StringView_FromString("shallow")));
+  }
+
+  // Canonical extension submessage: hitting max depth leaves the extension
+  // absent on `dst`.
+  {
+    upb_test_TestFreeze* dst = upb_test_TestFreeze_new(arena);
+    upb_test_TestFreeze* src = upb_test_TestFreeze_new(arena);
+    upb_test_set_nest(src, MakeFreezeChain(arena, 4), arena);
+
+    EXPECT_EQ(upb_Message_MergeFrom(UPB_UPCAST(dst), UPB_UPCAST(src), mt,
+                                    options, arena),
+              kUpb_MergeStatus_MaxDepthExceeded);
+
+    EXPECT_FALSE(upb_test_has_nest(dst));
+    EXPECT_EQ(upb_test_nest(dst), nullptr);
+  }
+
+  upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, MergeMessageOutOfMemoryRepeatedAndExtension) {
+  upb_Arena* src_arena = upb_Arena_New();
+  const upb_MiniTable* mt = &upb_0test__TestFreeze_msg_init;
+
+  // Repeated message field OOM.
+  {
+    upb_test_TestFreeze* src = upb_test_TestFreeze_new(src_arena);
+    for (int i = 0; i < 4; ++i) {
+      upb_test_TestFreeze* elem =
+          upb_test_TestFreeze_add_array_msg(src, src_arena);
+      ASSERT_NE(elem, nullptr);
+      upb_test_TestFreeze_set_str(elem, upb_StringView_FromString("src_elem"));
+    }
+
+    bool saw_oom = false;
+    bool saw_ok = false;
+    for (size_t buf_size = 0; buf_size <= 8192; buf_size += 16) {
+      char buf[8192];
+      upb_Arena* oom_arena = upb_Arena_Init(buf, buf_size, nullptr);
+      if (!oom_arena) continue;
+      upb_Arena* dst_arena = upb_Arena_New();
+      upb_test_TestFreeze* dst = upb_test_TestFreeze_new(dst_arena);
+      upb_test_TestFreeze* existing =
+          upb_test_TestFreeze_add_array_msg(dst, dst_arena);
+      ASSERT_NE(existing, nullptr);
+      upb_test_TestFreeze_set_str(existing,
+                                  upb_StringView_FromString("existing"));
+
+      upb_MergeStatus status = upb_Message_MergeFrom(
+          UPB_UPCAST(dst), UPB_UPCAST(src), mt, 0, oom_arena);
+      if (status == kUpb_MergeStatus_OutOfMemory) {
+        saw_oom = true;
+      } else {
+        EXPECT_EQ(status, kUpb_MergeStatus_Ok) << "buf_size=" << buf_size;
+        saw_ok = true;
+      }
+
+      size_t len = 0;
+      const upb_test_TestFreeze* const* arr =
+          upb_test_TestFreeze_array_msg(dst, &len);
+      ASSERT_GE(len, 1u) << "buf_size=" << buf_size;
+      for (size_t i = 0; i < len; ++i) {
+        EXPECT_NE(arr[i], nullptr) << "buf_size=" << buf_size << " i=" << i;
+      }
+
+      upb_Arena_Free(oom_arena);
+      upb_Arena_Free(dst_arena);
+      if (saw_ok) break;
+    }
+
+    EXPECT_TRUE(saw_oom);
+    EXPECT_TRUE(saw_ok);
+  }
+
+  // Repeated extension OOM.
+  {
+    upb_test_TestFreeze* src = upb_test_TestFreeze_new(src_arena);
+    upb_Array* src_arr = upb_Array_New(src_arena, kUpb_CType_Message);
+    ASSERT_NE(src_arr, nullptr);
+    for (int i = 0; i < 4; ++i) {
+      upb_MessageValue elem;
+      elem.msg_val = UPB_UPCAST(upb_test_Proto2EnumMessage_new(src_arena));
+      ASSERT_NE(elem.msg_val, nullptr);
+      ASSERT_TRUE(upb_Array_Append(src_arr, elem, src_arena));
+    }
+    ASSERT_TRUE(upb_Message_SetExtension(UPB_UPCAST(src), upb_test_rep_msg_ext,
+                                         &src_arr, src_arena));
+
+    bool saw_oom = false;
+    bool saw_ok = false;
+    for (size_t buf_size = 0; buf_size <= 8192; buf_size += 16) {
+      char buf[8192];
+      upb_Arena* oom_arena = upb_Arena_Init(buf, buf_size, nullptr);
+      if (!oom_arena) continue;
+      upb_Arena* dst_arena = upb_Arena_New();
+      upb_test_TestFreeze* dst = upb_test_TestFreeze_new(dst_arena);
+
+      upb_MergeStatus status = upb_Message_MergeFrom(
+          UPB_UPCAST(dst), UPB_UPCAST(src), mt, 0, oom_arena);
+      if (status == kUpb_MergeStatus_OutOfMemory) {
+        saw_oom = true;
+        const upb_MiniTableExtension* ext = nullptr;
+        upb_MessageValue ext_val;
+        uintptr_t ext_iter = kUpb_Message_ExtensionBegin;
+        EXPECT_FALSE(upb_Message_NextExtension(UPB_UPCAST(dst), &ext, &ext_val,
+                                               &ext_iter))
+            << "buf_size=" << buf_size;
+      } else {
+        EXPECT_EQ(status, kUpb_MergeStatus_Ok) << "buf_size=" << buf_size;
+        saw_ok = true;
+      }
+
+      upb_Arena_Free(oom_arena);
+      upb_Arena_Free(dst_arena);
+      if (saw_ok) break;
+    }
+
+    EXPECT_TRUE(saw_oom);
+    EXPECT_TRUE(saw_ok);
+  }
+
+  upb_Arena_Free(src_arena);
 }
 
 }  // namespace

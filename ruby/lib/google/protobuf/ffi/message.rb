@@ -290,23 +290,33 @@ module Google
 
           def self.encode_json(message, options = {})
             encoding_options = 0
-            unless options.is_a? Hash
-              if options.respond_to? :to_h
+            unless options.is_a?(Hash)
+              if options.respond_to?(:to_h)
                 options = options.to_h
-              else
+              end
+              unless options.is_a?(Hash)
                 #TODO can this error message be improve to include what was received?
-                raise ArgumentError.new "Expected hash arguments"
+                raise ArgumentError.new "Expected hash arguments."
               end
             end
 
-            if options[:preserve_proto_fieldnames]
+            if options.fetch(:preserve_proto_fieldnames, nil)
               encoding_options |= Google::Protobuf::FFI::Upb_JsonEncode_UseProtoNames
             end
-            if options[:emit_defaults]
+            if options.fetch(:emit_defaults, nil)
               encoding_options |= Google::Protobuf::FFI::Upb_JsonEncode_EmitDefaults
             end
-            if options[:format_enums_as_integers]
+            if options.fetch(:format_enums_as_integers, nil)
               encoding_options |= Google::Protobuf::FFI::Upb_JsonEncode_FormatEnumsAsIntegers
+            end
+            # nil selects upb's default depth limit (100); values above 65535
+            # are capped by json_encode_max_depth.
+            recursion_limit = options.fetch(:recursion_limit, nil)
+            unless recursion_limit.nil?
+              unless recursion_limit.is_a?(Integer) && recursion_limit > 0
+                raise ArgumentError.new "Expected positive integer for recursion_limit."
+              end
+              encoding_options |= Google::Protobuf::FFI.json_encode_max_depth(recursion_limit)
             end
 
             buffer_size = 1024

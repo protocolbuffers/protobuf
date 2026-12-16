@@ -8,6 +8,7 @@
 #import "GPBUtilities.h"
 
 #import <objc/runtime.h>
+#import <stdatomic.h>
 
 #import "GPBArray.h"
 #import "GPBArray_PackagePrivate.h"
@@ -498,8 +499,8 @@ id GPBGetObjectIvarWithFieldNoAutocreate(GPBMessage *self, GPBFieldDescriptor *f
     return nil;
   }
   uint8_t *storage = (uint8_t *)self->messageStorage_;
-  id *typePtr = (id *)&storage[field->description_->offset];
-  return *typePtr;
+  _Atomic(id) *typePtr = (_Atomic(id) *)(void *)&storage[field->description_->offset];
+  return atomic_load_explicit(typePtr, memory_order_acquire);
 }
 
 // Only exists for public api, no core code should use this.
@@ -825,7 +826,12 @@ void GPBSetUInt64IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *fiel
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
+// @@protoc_objc_autogen_end
 
+GPB_INLINE BOOL GPBFloatIsNonZero(float value) { return GPBConvertFloatToInt32(value) != 0; }
+GPB_INLINE BOOL GPBDoubleIsNonZero(double value) { return GPBConvertDoubleToInt64(value) != 0; }
+
+// @@protoc_objc_exemplar: GPBUtilities.m:ivar_float_accessors(Float)
 float GPBGetMessageFloatField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
@@ -871,12 +877,18 @@ void GPBSetFloatIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field
   uint8_t *storage = (uint8_t *)self->messageStorage_;
   float *typePtr = (float *)&storage[fieldDesc->offset];
   *typePtr = value;
-  // If the value is zero, then we only count the field as "set" if the field
-  // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (float)0) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  // If the value is positive zero, then we only count the field as "set" if the
+  // field shouldn't auto clear on zero. Negative zero (-0.0) has a non-zero
+  // sign bit and must be preserved on implicit-presence fields.
+  BOOL hasValue =
+      (GPBFloatIsNonZero(value) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
+// @@protoc_objc_exemplar_end
+
+// @@protoc_objc_autogen: GPBUtilities.m:ivar_float_accessors
+// This block of code is generated, do not edit it directly.
 
 double GPBGetMessageDoubleField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
@@ -923,9 +935,11 @@ void GPBSetDoubleIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *fiel
   uint8_t *storage = (uint8_t *)self->messageStorage_;
   double *typePtr = (double *)&storage[fieldDesc->offset];
   *typePtr = value;
-  // If the value is zero, then we only count the field as "set" if the field
-  // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (double)0) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  // If the value is positive zero, then we only count the field as "set" if the
+  // field shouldn't auto clear on zero. Negative zero (-0.0) has a non-zero
+  // sign bit and must be preserved on implicit-presence fields.
+  BOOL hasValue =
+      (GPBDoubleIsNonZero(value) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }

@@ -129,6 +129,14 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
   explicit EpsCopyInputStream(bool enable_aliasing)
       : aliasing_(enable_aliasing ? kOnPatch : kNoAliasing) {}
 
+  // Returns whether `size` is a valid length for a length-delimited field.
+  // Limits are relative to buffer ends, and the parse pointer can be up to
+  // `kSlopBytes` beyond a buffer end, so `PushLimit` would overflow on limits
+  // too close to INT_MAX.
+  static constexpr bool IsValidLengthDelimitedSize(size_t size) {
+    return size <= static_cast<size_t>(INT_MAX - kSlopBytes);
+  }
+
   void BackUp(const char* ptr) {
     ABSL_DCHECK(ptr <= buffer_end_ + kSlopBytes);
     int count;
@@ -178,7 +186,8 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
 
   // If return value is negative it's an error
   [[nodiscard]] LimitToken PushLimit(const char* ptr, int limit) {
-    ABSL_DCHECK(limit >= 0 && limit <= INT_MAX - kSlopBytes);
+    ABSL_DCHECK(limit >= 0 &&
+                IsValidLengthDelimitedSize(static_cast<size_t>(limit)));
     // This add is safe due to the invariant above, because
     // ptr - buffer_end_ <= kSlopBytes.
     limit += static_cast<int>(ptr - buffer_end_);
@@ -687,10 +696,6 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
         ptr, [str](const char* p, ptrdiff_t s) { str->append(p, s); });
   }
   friend class ImplicitWeakMessage;
-
-  // Needs access to kSlopBytes.
-  friend PROTOBUF_EXPORT std::pair<const char*, int32_t> ReadSizeFallback(
-      const char* p, uint32_t res);
 };
 
 using LazyEagerVerifyFnType = const char* (*)(const char* ptr,

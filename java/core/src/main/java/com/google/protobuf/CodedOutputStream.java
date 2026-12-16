@@ -2191,6 +2191,12 @@ public abstract class CodedOutputStream extends ByteOutput {
 
     @Override
     public void writeStringNoTag(String value) throws IOException {
+      if (Utf8.ENCODES_VIA_INTERMEDIATE_ARRAY) {
+        final byte[] encoded = value.getBytes(UTF_8);
+        writeUInt32NoTag(encoded.length);
+        writeLazy(encoded, 0, encoded.length);
+        return;
+      }
       // UTF-8 byte length of the string is at least its UTF-16 code unit length (value.length()),
       // and at most 3 times of it. We take advantage of this in both branches below.
       final int maxLength = value.length() * Utf8.MAX_BYTES_PER_CHAR;

@@ -45,6 +45,14 @@ std::unique_ptr<MessageLayoutHelper> CreateMessageLayoutHelper(
 
 FieldLayout FieldLayout::BuildOptimizedLayout(
     const google::protobuf::Descriptor* absl_nonnull descriptor, const Options& options) {
+  if (IsMapEntryMessage(descriptor)) {
+    // MapEntry uses a fixed C++ struct layout (key_, value_) and always assigns
+    // hasbits in declaration order (even under implicit presence).
+    ABSL_CHECK_EQ(descriptor->field_count(), 2);
+    return FieldLayout(/*has_bit_indices=*/{0, 1}, /*has_bit_count=*/2,
+                       {descriptor->map_key(), descriptor->map_value()});
+  }
+
   std::vector<const google::protobuf::FieldDescriptor* absl_nonnull> optimized_order;
   std::vector<int> has_bit_indices;
   int has_bit_count = 0;

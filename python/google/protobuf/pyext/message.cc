@@ -13,6 +13,7 @@
 #include <Python.h>
 #include <structmember.h>  // A Python header file.
 
+#include <atomic>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -70,8 +71,6 @@
 #include "google/protobuf/port_def.inc"
 // clang-format on
 
-#define PyString_AsString(ob) \
-  (PyUnicode_Check(ob) ? PyUnicode_AsUTF8(ob) : PyBytes_AsString(ob))
 #define PyString_AsStringAndSize(ob, charpp, sizep)              \
   (PyUnicode_Check(ob)                                           \
        ? ((*(charpp) = const_cast<char*>(                        \
@@ -398,9 +397,9 @@ static PyObject* GetAttr(CMessageClass* self, PyObject* name) {
 // protobufs in chunks.  If you have protos this big you should break them up if
 // it is at all convenient to do so.
 #ifdef PROTOBUF_PYTHON_ALLOW_OVERSIZE_PROTOS
-static bool allow_oversize_protos = true;
+static std::atomic<bool> allow_oversize_protos{true};
 #else
-static bool allow_oversize_protos = false;
+static std::atomic<bool> allow_oversize_protos{false};
 #endif
 
 static PyTypeObject _CMessageClass_Type = {
@@ -549,25 +548,14 @@ static bool HasAncestor(const CMessage* self, const CMessage* ancestor,
 // Format an error message for unexpected types.
 // Always return with an exception set.
 void FormatTypeError(PyObject* arg, const char* expected_types) {
-  // This function is often called with an exception set.
-  // Clear it to call PyObject_Repr() in good conditions.
-  PyErr_Clear();
-  PyObject* repr = PyObject_Repr(arg);
-  if (repr) {
-    PyErr_Format(
-        PyExc_TypeError, "%.100s has type %.100s, but expected one of: %s",
-        PyString_AsString(repr), Py_TYPE(arg)->tp_name, expected_types);
-    Py_DECREF(repr);
-  }
+  // PyErr_Format() clears the current exception before evaluating %R.
+  PyErr_Format(PyExc_TypeError,
+               "%.100R has type %.100s, but expected one of: %s", arg,
+               Py_TYPE(arg)->tp_name, expected_types);
 }
 
 void OutOfRangeError(PyObject* arg) {
-  PyObject* s = PyObject_Str(arg);
-  if (s) {
-    PyErr_Format(PyExc_ValueError, "Value out of range: %s",
-                 PyString_AsString(s));
-    Py_DECREF(s);
-  }
+  PyErr_Format(PyExc_ValueError, "Value out of range: %S", arg);
 }
 
 template <class RangeType, class ValueType>
@@ -1365,9 +1353,8 @@ int InitAttributes(CMessage* self, PyObject* args, PyObject* kwargs) {
         PyObject_GetAttr(reinterpret_cast<PyObject*>(Py_TYPE(self)), name));
     if (property == nullptr ||
         !PyObject_TypeCheck(property.get(), CFieldProperty_Type)) {
-      PyErr_Format(PyExc_ValueError, "Protocol message %s has no \"%s\" field.",
-                   std::string(self->GetDescriptor()->name()).c_str(),
-                   PyString_AsString(name));
+      PyErr_Format(PyExc_ValueError, "Protocol message %s has no \"%U\" field.",
+                   std::string(self->GetDescriptor()->name()).c_str(), name);
       return -1;
     }
     const FieldDescriptor* descriptor =
@@ -1384,8 +1371,7 @@ int InitAttributes(CMessage* self, PyObject* args, PyObject* kwargs) {
       if (value_descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
         ScopedPyObjectPtr iter(PyObject_GetIter(value));
         if (iter == nullptr) {
-          PyErr_Format(PyExc_TypeError, "Argument %s is not iterable",
-                       PyString_AsString(name));
+          PyErr_Format(PyExc_TypeError, "Argument %U is not iterable", name);
           return -1;
         }
         ScopedPyObjectPtr next;
@@ -2136,9 +2122,9 @@ static PyObject* InternalSerializeToString(CMessage* self, PyObject* args,
       if (encode_error.get() == nullptr) {
         return nullptr;
       }
-      PyErr_Format(
-          encode_error.get(), "Message %s is missing required fields: %s",
-          GetMessageName(self).c_str(), PyString_AsString(joined.get()));
+      PyErr_Format(encode_error.get(),
+                   "Message %s is missing required fields: %U",
+                   GetMessageName(self).c_str(), joined.get());
       return nullptr;
     }
 
@@ -2212,16 +2198,21 @@ class PythonFieldValuePrinter : public TextFormat::FastFieldValuePrinter {
     // (Though a valid question is: do we really want to make out output
     // dependent on the Python version?)
     ScopedPyObjectPtr py_value(PyFloat_FromDouble(val));
-    if (!py_value.get()) {
-      return;
+    if (py_value.get() != nullptr) {
+      ScopedPyObjectPtr py_str(PyObject_Str(py_value.get()));
+      if (py_str.get() != nullptr) {
+        const char* str = PyUnicode_AsUTF8(py_str.get());
+        if (str != nullptr) {
+          generator->PrintString(str);
+          return;
+        }
+      }
     }
-
-    ScopedPyObjectPtr py_str(PyObject_Str(py_value.get()));
-    if (!py_str.get()) {
-      return;
-    }
-
-    generator->PrintString(PyString_AsString(py_str.get()));
+    // str(float) is always ASCII, so this is only reachable on a Python-level
+    // failure such as MemoryError. Rather than silently dropping the value,
+    // clear the error and fall back to the C++ formatting.
+    PyErr_Clear();
+    TextFormat::FastFieldValuePrinter::PrintDouble(val, generator);
   }
   void PrintString(const std::string& val,
                    TextFormat::BaseTextGenerator* generator) const override {
@@ -2390,12 +2381,21 @@ PyObject* SetAllowOversizeProtos(PyObject* m, PyObject* arg) {
                     "Argument to SetAllowOversizeProtos must be boolean");
     return nullptr;
   }
-  allow_oversize_protos = PyObject_IsTrue(arg);
-  if (allow_oversize_protos) {
+  bool allow = PyObject_IsTrue(arg);
+  allow_oversize_protos.store(allow, std::memory_order_relaxed);
+  if (allow) {
     Py_RETURN_TRUE;
   } else {
     Py_RETURN_FALSE;
   }
+}
+
+// Internal test-only hook: must be called single-threaded during test setup
+// before spawning worker threads (same contract as
+// AccessGuard::SetEnabledInTsanForTesting).
+PyObject* InternalForceEnableAccessGuard(PyObject* m, PyObject* unused) {
+  AccessGuard::SetEnabledInTsanForTesting(true);
+  Py_RETURN_NONE;
 }
 
 static PyObject* MergeFromStringImpl(CMessage* self, PyObject* arg,
@@ -2428,7 +2428,7 @@ static PyObject* MergeFromStringImpl(CMessage* self, PyObject* arg,
     }
 
     PyMessageFactory* factory = GetFactoryForMessage(self);
-    int depth = allow_oversize_protos
+    int depth = allow_oversize_protos.load(std::memory_order_relaxed)
                     ? INT_MAX
                     : io::CodedInputStream::GetDefaultRecursionLimit();
     const char* ptr;

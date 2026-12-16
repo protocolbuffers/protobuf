@@ -180,7 +180,7 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
     p->Emit(
         {{"has_bits_offset",
           [&] {
-            if (has_hasbits_ || IsMapEntryMessage(descriptor_)) {
+            if (has_hasbits_) {
               p->Emit("PROTOBUF_FIELD_OFFSET($Msg$, _impl_._has_bits_),\n");
             } else {
               // Just put something safe here. _cached_size_ is fine.

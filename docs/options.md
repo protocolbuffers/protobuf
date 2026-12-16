@@ -625,6 +625,11 @@ about your project (name and website) so we can add an entry for you.
     *   Website: https://github.com/cybozu/protobuf
     *   Extensions: 1392-1393
 
+1.  Vexrs
+
+    *   Website: https://github.com/askgui/Vexrs
+    *   Extensions: 1394
+
 1.  Provet
 
     *   Website: https://github.com/novabyte/provet

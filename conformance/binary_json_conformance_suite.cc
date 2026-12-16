@@ -766,6 +766,57 @@ void BinaryAndJsonConformanceSuite::RunMessageSetTests() {
       // clang-format on
   );
 
+  // Multiple MessageSet items with the same type_id must merge into a single
+  // extension submessage rather than overwriting earlier fields (including
+  // when a later item carries an empty payload).
+  RunValidBinaryProtobufTest<TestAllTypesProto2>(
+      "ValidMessageSetEncoding.DuplicateItems", REQUIRED,
+      len(500,
+          absl::StrCat(
+              group(1, absl::StrCat(
+                           field(2, WireFormatLite::WIRETYPE_VARINT,
+                                 varint(4135312)),
+                           len(3, field(9, WireFormatLite::WIRETYPE_VARINT,
+                                        varint(99))))),
+              group(1, absl::StrCat(field(2, WireFormatLite::WIRETYPE_VARINT,
+                                          varint(4135312)),
+                                    len(3, len(10, "")))),
+              group(1, absl::StrCat(field(2, WireFormatLite::WIRETYPE_VARINT,
+                                          varint(4135312)),
+                                    len(3, ""))))),
+      // clang-format off
+      R"pb(message_set_correct: {
+             [protobuf_test_messages.proto2
+                  .TestAllTypesProto2.MessageSetCorrectExtension2]: {
+               i: 99
+               sub_msg: {}
+             }
+           })pb"
+      // clang-format on
+  );
+
+  // A length-delimited MessageSet extension followed by a MessageSet item for
+  // the same type_id must merge into a single extension submessage.
+  RunValidBinaryProtobufTest<TestAllTypesProto2>(
+      "ValidMessageSetEncoding.SubmessageEncoding.Merge", RECOMMENDED,
+      len(500,
+          absl::StrCat(
+              len(4135312,
+                  field(9, WireFormatLite::WIRETYPE_VARINT, varint(99))),
+              group(1, absl::StrCat(field(2, WireFormatLite::WIRETYPE_VARINT,
+                                          varint(4135312)),
+                                    len(3, len(10, "")))))),
+      // clang-format off
+      R"pb(message_set_correct: {
+             [protobuf_test_messages.proto2
+                  .TestAllTypesProto2.MessageSetCorrectExtension2]: {
+               i: 99
+               sub_msg: {}
+             }
+           })pb"
+      // clang-format on
+  );
+
   // [type_id, value, type_id (different)] -> first type_id and value honored.
   RunValidBinaryProtobufTest<TestAllTypesProto2>(
       absl::StrCat("ValidMessageSetEncoding.DuplicateDifferentTypeId"),
@@ -4550,6 +4601,19 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForStruct() {
       "StructDeepNesting200", RECOMMENDED,
       absl::StrCat(R"({"optionalStruct": {)", str_repeat(R"("n": {)", 200),
                    R"("value": 1)", std::string(200, '}'), "}}"));
+
+  // https://protobuf.dev/programming-guides/json/
+  // Struct numbers map to JSON numbers (RFC 8259), which cannot represent NaN
+  // or Infinity.
+  ExpectSerializeFailureForJson(
+      "StructRejectNanNumberValue", RECOMMENDED,
+      R"(optional_struct: { fields: { key: "k" value: { number_value: nan } } })");
+  ExpectSerializeFailureForJson(
+      "StructRejectInfNumberValue", RECOMMENDED,
+      R"(optional_struct: { fields: { key: "k" value: { number_value: inf } } })");
+  ExpectSerializeFailureForJson(
+      "StructRejectNegInfNumberValue", RECOMMENDED,
+      R"(optional_struct: { fields: { key: "k" value: { number_value: -inf } } })");
 }
 
 template <typename MessageType>
@@ -4640,6 +4704,17 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTestsForValue() {
                                 "optional_value: { number_value: nan}");
   ExpectSerializeFailureForJson("ValueRejectInfNumberValue", RECOMMENDED,
                                 "optional_value: { number_value: inf}");
+  ExpectSerializeFailureForJson("ValueRejectNegInfNumberValue", RECOMMENDED,
+                                "optional_value: { number_value: -inf}");
+  ExpectSerializeFailureForJson(
+      "ListValueRejectNanNumberValue", RECOMMENDED,
+      "repeated_list_value: { values: { number_value: nan } }");
+  ExpectSerializeFailureForJson(
+      "ListValueRejectInfNumberValue", RECOMMENDED,
+      "repeated_list_value: { values: { number_value: inf } }");
+  ExpectSerializeFailureForJson(
+      "ListValueRejectNegInfNumberValue", RECOMMENDED,
+      "repeated_list_value: { values: { number_value: -inf } }");
   RunValidJsonTest("ListValueDeepNesting25", RECOMMENDED,
                    absl::StrCat(R"({"optionalValue": )", std::string(25, '['),
                                 "1", std::string(25, ']'), "}"),

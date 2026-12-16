@@ -317,30 +317,45 @@ struct Proto2Descriptor {
     return body(*f->message_type());
   }
 
-  // Like WithFieldType, but using dynamic lookup by type URL.
-  template <typename F>
-  static absl::Status WithDynamicType(const Desc& desc,
-                                      const std::string& type_url, F body) {
+  static absl::StatusOr<const Desc*> FindDynamicType(
+      const Desc& desc, absl::string_view type_url) {
     size_t slash = type_url.rfind('/');
     if (slash == absl::string_view::npos || slash == 0) {
-      return absl::InvalidArgumentError(absl::StrCat(
-          "@type must contain at least one / and a nonempty host; got: ",
-          type_url));
+      return MakeInvalidTypeUrlError(type_url);
     }
-    absl::string_view type_name(type_url);
-    type_name = type_name.substr(slash + 1);
+    absl::string_view type_name = type_url.substr(slash + 1);
 
     const Descriptor* dyn_desc =
         desc.file()->pool()->FindMessageTypeByName(type_name);
     if (dyn_desc == nullptr) {
-      return absl::InvalidArgumentError(
-          absl::StrFormat("could not find @type '%s'", type_url));
+      return MakeUnknownTypeUrlError(type_url);
     }
 
+    return dyn_desc;
+  }
+
+  // Like WithFieldType, but using dynamic lookup by type URL.
+  template <typename F>
+  static absl::Status WithDynamicType(const Desc& desc,
+                                      absl::string_view type_url, F body) {
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(dyn_desc,
+                                      FindDynamicType(desc, type_url));
     return body(*dyn_desc);
   }
 
  private:
+  PROTOBUF_NOINLINE static absl::Status MakeInvalidTypeUrlError(
+      absl::string_view type_url) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "@type must contain at least one / and a nonempty host; got: ",
+        type_url));
+  }
+
+  PROTOBUF_NOINLINE static absl::Status MakeUnknownTypeUrlError(
+      absl::string_view type_url) {
+    return absl::InvalidArgumentError(
+        absl::StrFormat("could not find @type '%s'", type_url));
+  }
   // Returns the custom JSON name configured via `(pb.enumvalue.json).string`
   // on `ev`, or `std::nullopt` if unset. The returned view borrows from
   // `ev->options()` and remains valid for `ev`'s lifetime.
@@ -583,11 +598,16 @@ struct Proto3Type {
     return body(*m);
   }
 
+  static absl::StatusOr<const Desc*> FindDynamicType(
+      const Desc& desc, absl::string_view type_url) {
+    return desc.pool()->FindMessage(type_url);
+  }
+
   template <typename F>
   static absl::Status WithDynamicType(const Desc& desc,
-                                      const std::string& type_url, F body) {
+                                      absl::string_view type_url, F body) {
     PB_JSON_INTERNAL_DEFINE_OR_RETURN(dyn_desc,
-                                      desc.pool()->FindMessage(type_url));
+                                      FindDynamicType(desc, type_url));
     return body(*dyn_desc);
   }
 };

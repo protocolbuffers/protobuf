@@ -10,11 +10,21 @@
 #ifndef GOOGLE_PROTOBUF_ARENA_SEED_H__
 #define GOOGLE_PROTOBUF_ARENA_SEED_H__
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+
+#include "absl/log/absl_check.h"
+#include "google/protobuf/memory_align.h"
+
 // Must be included last:
 #include "google/protobuf/port_def.inc"
 
 namespace google {
 namespace protobuf {
+
+class Arena;
+
 namespace internal {
 
 struct ArenaSeedPolicy {
@@ -29,7 +39,43 @@ struct ArenaSeedPolicy {
 #else
   static constexpr bool kEnableArenaSeeding = false;
 #endif
+
+  // The size of an `Arena*` seed in an arena block, if seeding is enabled.
+  // Otherwise 0.
+  static constexpr size_t kArenaPtrSize =
+      kEnableArenaSeeding ? ArenaAlignDefault{}.Ceil(sizeof(Arena*)) : 0;
+
+  // Arena seeds will only be placed at addresses on this alignment or higher.
+  // If the alignment of the start address of a block is smaller than this, we
+  // won't seed the block initially.
+  static constexpr size_t kMinArenaSeedAlignmentValue = 256;
+  static constexpr MemoryAlign kMinArenaSeedAlignment =
+      MemoryAlign{kMinArenaSeedAlignmentValue};
 };
+
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+class EncodedArenaAlignment {
+ public:
+  static constexpr uint32_t kMaxAlignmentShift = 31;
+  static constexpr uintptr_t kMaxAlignment = uintptr_t{1} << kMaxAlignmentShift;
+
+  // Given an address, returns the largest power of 2 that divides it, capped
+  // at `kMaxAlignment`.
+  static constexpr uint32_t AddressAlignment(uintptr_t ptr) {
+    ptr |= kMaxAlignment;
+    return static_cast<uint32_t>(ptr & -ptr);
+  }
+};
+#else
+class EncodedArenaAlignment {
+ public:
+  static constexpr uint32_t AddressAlignment(uintptr_t ptr) {
+    ABSL_DCHECK(ptr && !ptr)
+        << "Should not be called when arena seeding is disabled.";
+    return 0;
+  }
+};
+#endif
 
 }  // namespace internal
 }  // namespace protobuf

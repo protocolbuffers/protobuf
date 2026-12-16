@@ -673,10 +673,6 @@
 #define PROTOBUF_DEBUG false
 #endif
 
-#ifdef PROTOBUF_NO_THREADLOCAL
-#error PROTOBUF_NO_THREADLOCAL was previously defined
-#endif
-
 // port_def.inc may be included in very large compilation targets, so we need to
 // minimize adding symbol and source file information here. For this reason we
 // implement our own simple `protobuf_assumption_failed()` function for

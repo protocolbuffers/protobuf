@@ -19,7 +19,6 @@
 #include "upb/message/message.h"
 #include "upb/mini_table/field.h"
 #include "upb/mini_table/internal/message.h"
-#include "upb/mini_table/internal/sub.h"
 #include "upb/mini_table/message.h"
 #include "upb/wire/decode.h"
 #include "upb/wire/decode_fast/cardinality.h"
@@ -57,10 +56,8 @@ bool upb_DecodeFast_GetMap(upb_Decoder* d, upb_Message* msg,
 
   const upb_MiniTable* sub_table = NULL;
   if (upb_DecodeFastData_ValIsMessage(data)) {
-    uint32_t submsg_ofs = upb_DecodeFastData_GetSubofs(data) * 8;
-    const upb_MiniTableSubInternal* sub = UPB_PTR_AT(
-        table->UPB_ONLYBITS(fields), submsg_ofs, upb_MiniTableSubInternal);
-    const upb_MiniTable* entry_table = sub->UPB_PRIVATE(submsg);
+    const upb_MiniTable* entry_table =
+        upb_DecodeFastData_GetSubTable(table, data);
     // Map entries are synthetic messages co-generated with the parent message
     // in the same compilation unit, so they are never tree-shaken independently
     // of the parent message, and are strictly validated to have exactly 2
@@ -278,18 +275,10 @@ bool upb_DecodeFast_ParseMapEntry(upb_Decoder* d, const char** ptr,
         }
         upb_DecodeFast_MessageContext ctx = {map_ctx->sub_table, false,
                                              sub_msg};
-        if (upb_EpsCopyInputStream_TryParseDelimitedFast(
-                EPS(d), &p, vlen, &upb_DecodeFast_MessageData, &ctx)) {
-          if (UPB_UNLIKELY(p == NULL)) {
-            return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
-          }
-        } else {
-          ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(EPS(d), p, vlen);
-          p = upb_DecodeFast_MessageData(EPS(d), p, vlen, &ctx);
-          if (UPB_UNLIKELY(p == NULL)) {
-            return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
-          }
-          upb_EpsCopyInputStream_PopLimit(EPS(d), p, delta);
+        UPB_PRIVATE(upb_EpsCopyInputStream_ParseDelimitedFast)(
+            EPS(d), &p, vlen, &upb_DecodeFast_MessageData, &ctx);
+        if (UPB_UNLIKELY(p == NULL)) {
+          return UPB_DECODEFAST_ERROR(d, kUpb_DecodeStatus_Malformed, next);
         }
         tabval = upb_value_ptr(sub_msg);
       } else {

@@ -7,6 +7,7 @@
 
 #include "google/protobuf/compiler/objectivec/field.h"
 
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -130,9 +131,11 @@ bool HasNonZeroDefaultValue(const FieldDescriptor* field) {
     case FieldDescriptor::CPPTYPE_UINT64:
       return field->default_value_uint64() != 0ULL;
     case FieldDescriptor::CPPTYPE_DOUBLE:
-      return field->default_value_double() != 0.0;
+      return field->default_value_double() != 0.0 ||
+             std::signbit(field->default_value_double());
     case FieldDescriptor::CPPTYPE_FLOAT:
-      return field->default_value_float() != 0.0f;
+      return field->default_value_float() != 0.0f ||
+             std::signbit(field->default_value_float());
     case FieldDescriptor::CPPTYPE_BOOL:
       return field->default_value_bool();
     case FieldDescriptor::CPPTYPE_STRING: {

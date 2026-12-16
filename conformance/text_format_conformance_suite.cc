@@ -523,6 +523,13 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
                      "optional_int32: 019");
   ExpectParseFailure("Int32FieldOctalWithDecimalPoint", REQUIRED,
                      "optional_int32: 01.5");
+  // Numeric literals cannot be immediately followed by an identifier.
+  ExpectParseFailure("Int32FieldFollowedByIdentifier", REQUIRED,
+                     "optional_int32: 5optional_int64: 6");
+  ExpectParseFailure("Int32FieldHexFollowedByIdentifier", REQUIRED,
+                     "optional_int32: 0x10optional_int64: 6");
+  ExpectParseFailure("Int32FieldOctalFollowedByIdentifier", REQUIRED,
+                     "optional_int32: 010optional_int64: 6");
 
   // Floating point fields
   for (const auto& suffix : std::vector<std::string>{"", "f", "F"}) {
@@ -624,6 +631,13 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
                      "optional_float: 1e+");
   ExpectParseFailure("DoubleFieldExponentSignNoDigits", REQUIRED,
                      "optional_double: 1e-");
+  // Numeric literals cannot be immediately followed by an identifier.
+  ExpectParseFailure("FloatFieldFollowedByIdentifier", REQUIRED,
+                     "optional_float: 1.5optional_int32: 1");
+  ExpectParseFailure("FloatFieldSuffixFollowedByIdentifier", REQUIRED,
+                     "optional_float: 1.5foptional_int32: 1");
+  ExpectParseFailure("FloatFieldExponentFollowedByIdentifier", REQUIRED,
+                     "optional_float: 1e2optional_int32: 1");
   // https://protobuf.dev/reference/protobuf/textformat-spec/#value says
   // overflows are mapped to infinity/-infinity.
   RunValidTextFormatTestWithExpected("FloatFieldOverflowInfinity", REQUIRED,
@@ -681,6 +695,19 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
     RunValidTextFormatTest(
         absl::StrCat("StringLiteralLongUnicodeEscapes", field_type),
         RECOMMENDED, absl::StrCat(field_name, ": '\\U00001234\\U00010437'"));
+    // Boundary Unicode scalar values adjacent to the surrogate range and at
+    // the upper Unicode limit (0x10ffff).
+    RunValidTextFormatTest(
+        absl::StrCat("StringLiteralShortUnicodeEscapeSurrogateBoundaries",
+                     field_type),
+        RECOMMENDED, absl::StrCat(field_name, ": '\\ud7ff\\ue000'"));
+    RunValidTextFormatTest(
+        absl::StrCat("StringLiteralLongUnicodeEscapeSurrogateBoundaries",
+                     field_type),
+        RECOMMENDED, absl::StrCat(field_name, ": '\\U0000d7ff\\U0000e000'"));
+    RunValidTextFormatTest(
+        absl::StrCat("StringLiteralLongUnicodeEscapeMaxScalar", field_type),
+        RECOMMENDED, absl::StrCat(field_name, ": '\\U0010ffff'"));
     // String literals don't include line feeds.
     ExpectParseFailure(absl::StrCat("StringLiteralIncludesLF", field_type),
                        REQUIRED,
@@ -959,6 +986,39 @@ void TextFormatConformanceTestSuiteImpl<MessageType>::RunAllTests() {
           value: { corecursive: {} }
         }
         )");
+
+  // https://protobuf.dev/reference/protobuf/textformat-spec/#fields
+  // https://protobuf.dev/reference/protobuf/textformat-spec/#oneof
+  // Non-repeated fields and oneofs may be specified at most once.
+  ExpectParseFailure("DuplicateSingularInt32", REQUIRED,
+                     "optional_int32: 1 optional_int32: 2");
+  ExpectParseFailure("DuplicateSingularString", REQUIRED,
+                     "optional_string: 'a' optional_string: 'b'");
+  ExpectParseFailure("DuplicateSingularBool", REQUIRED,
+                     "optional_bool: true optional_bool: false");
+  ExpectParseFailure("DuplicateSingularEnum", REQUIRED,
+                     "optional_nested_enum: BAR optional_nested_enum: BAZ");
+  ExpectParseFailure(
+      "DuplicateSingularMessage", REQUIRED,
+      "optional_nested_message { a: 1 } optional_nested_message { a: 2 }");
+  ExpectParseFailure(
+      "DuplicateSingularEmptyMessage", REQUIRED,
+      "optional_nested_message {} optional_nested_message { a: 1 }");
+  ExpectParseFailure("DuplicateOneofSameField", REQUIRED,
+                     "oneof_uint32: 1 oneof_uint32: 2");
+  ExpectParseFailure("DuplicateOneofDifferentFields", REQUIRED,
+                     "oneof_uint32: 1 oneof_string: 'a'");
+  ExpectParseFailure("DuplicateOneofMessageAndScalar", REQUIRED,
+                     "oneof_nested_message { a: 1 } oneof_uint32: 1");
+  ExpectParseFailure("DuplicateOneofDefaultValue", REQUIRED,
+                     "oneof_uint32: 0 oneof_string: 'a'");
+  ExpectParseFailure("DuplicateMapEntryKey", REQUIRED,
+                     "map_int32_int32 { key: 1 key: 2 value: 3 }");
+  ExpectParseFailure("DuplicateMapEntryValue", REQUIRED,
+                     "map_int32_int32 { key: 1 value: 2 value: 3 }");
+  ExpectParseFailure(
+      "DuplicateMapEntryMessageValue", REQUIRED,
+      "map_string_nested_message { key: 'a' value { a: 1 } value { a: 2 } }");
 }
 
 template <typename MessageType>

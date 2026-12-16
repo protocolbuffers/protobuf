@@ -1285,6 +1285,8 @@ static VALUE Message_encode(int argc, VALUE* argv, VALUE klass) {
  * presence, with their default values (default is to omit them). Fields that
  * have presence, such as message fields, oneof fields and +optional+ fields,
  * are emitted only when set. See #to_h.
+ * @option recursion_limit [Integer] maximum JSON nesting depth (default is
+ * 100, values above 65535 are capped).
  * @return [String]
  */
 static VALUE Message_encode_json(int argc, VALUE* argv, VALUE klass) {
@@ -1304,6 +1306,10 @@ static VALUE Message_encode_json(int argc, VALUE* argv, VALUE klass) {
       if (RTEST(rb_funcall(hash_args, rb_intern("respond_to?"), 1,
                            rb_str_new2("to_h")))) {
         hash_args = rb_funcall(hash_args, rb_intern("to_h"), 0);
+        // rb_hash_lookup2() below requires a real Hash.
+        if (TYPE(hash_args) != T_HASH) {
+          rb_raise(rb_eArgError, "Expected hash arguments.");
+        }
       } else {
         rb_raise(rb_eArgError, "Expected hash arguments.");
       }
@@ -1324,6 +1330,24 @@ static VALUE Message_encode_json(int argc, VALUE* argv, VALUE klass) {
                               ID2SYM(rb_intern("format_enums_as_integers")),
                               Qfalse))) {
       options |= upb_JsonEncode_FormatEnumsAsIntegers;
+    }
+
+    // nil selects upb's default depth limit (100). upb stores the limit as a
+    // uint16, so larger positive values are capped at UINT16_MAX.
+    VALUE recursion_limit =
+        rb_hash_lookup2(hash_args, ID2SYM(rb_intern("recursion_limit")), Qnil);
+    if (!NIL_P(recursion_limit)) {
+      if (!RB_INTEGER_TYPE_P(recursion_limit) ||
+          !RTEST(rb_funcall(recursion_limit, rb_intern("positive?"), 0))) {
+        rb_raise(rb_eArgError,
+                 "Expected positive integer for recursion_limit.");
+      }
+      uint16_t depth = UINT16_MAX;
+      if (FIXNUM_P(recursion_limit) &&
+          FIX2LONG(recursion_limit) < UINT16_MAX) {
+        depth = (uint16_t)FIX2LONG(recursion_limit);
+      }
+      options |= upb_JsonEncodeOptions_MaxDepth(depth);
     }
   }
 

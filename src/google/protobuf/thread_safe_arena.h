@@ -279,11 +279,7 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   using LifecycleId = uint64_t;
   alignas(kCacheAlignment) ABSL_CONST_INIT
       static std::atomic<LifecycleId> lifecycle_id_;
-#if defined(PROTOBUF_NO_THREADLOCAL)
-  // iOS does not support __thread keyword so we use a custom thread local
-  // storage class we implemented.
-  static ThreadCache& thread_cache();
-#elif defined(PROTOBUF_USE_DLLS) && defined(_WIN32)
+#if defined(PROTOBUF_USE_DLLS) && defined(_WIN32)
   // Thread local variables cannot be exposed through MSVC DLL interface but we
   // can wrap them in static functions.
   static ThreadCache& thread_cache();

@@ -121,11 +121,17 @@ namespace Google.Protobuf.Collections
                         // if littleEndian treat array as bytes and directly copy from buffer for improved performance
                         if(TryGetArrayAsSpanPinnedUnsafe(codec, out Span<byte> span, out GCHandle handle))
                         {
-                            span = span.Slice(count * codec.FixedSize);
-                            Debug.Assert(span.Length >= length);
-                            ParsingPrimitives.ReadPackedFieldLittleEndian(ref ctx.buffer, ref ctx.state, length, span);
-                            count += length / codec.FixedSize;
-                            handle.Free();
+                            try
+                            {
+                                span = span.Slice(count * codec.FixedSize);
+                                Debug.Assert(span.Length >= length);
+                                ParsingPrimitives.ReadPackedFieldLittleEndian(ref ctx.buffer, ref ctx.state, length, span);
+                                count += length / codec.FixedSize;
+                            }
+                            finally
+                            {
+                                handle.Free();
+                            }
                         }
                         else
                         {
@@ -259,10 +265,16 @@ namespace Google.Protobuf.Collections
                 // if littleEndian and elements has fixed size, treat array as bytes (and write it as bytes to buffer) for improved performance
                 if(TryGetArrayAsSpanPinnedUnsafe(codec, out Span<byte> span, out GCHandle handle))
                 {
-                    span = span.Slice(0, Count * codec.FixedSize);
+                    try
+                    {
+                        span = span.Slice(0, Count * codec.FixedSize);
 
-                    WritingPrimitives.WriteRawBytes(ref ctx.buffer, ref ctx.state, span);
-                    handle.Free();
+                        WritingPrimitives.WriteRawBytes(ref ctx.buffer, ref ctx.state, span);
+                    }
+                    finally
+                    {
+                        handle.Free();
+                    }
                 }
                 else
                 {
@@ -713,7 +725,8 @@ namespace Google.Protobuf.Collections
             //    NOTE: cannot use bool with this span because csharp marshal it as 4 bytes
             if (BitConverter.IsLittleEndian && (codec.FixedSize > 0 &&
             Marshal.SizeOf<T>()
-             == codec.FixedSize))
+             == codec.FixedSize) &&
+            (long)array.Length * codec.FixedSize <= int.MaxValue)
             {
                 handle = GCHandle.Alloc(array, GCHandleType.Pinned);
                 span = new Span<byte>(handle.AddrOfPinnedObject().ToPointer(), array.Length * codec.FixedSize);

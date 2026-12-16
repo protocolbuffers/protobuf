@@ -19,7 +19,11 @@
 #include "python/descriptor.h"
 #include "python/free_threading/weak_map.h"
 #include "upb/mem/arena.h"
+#include "upb/port/atomic.h"
 #include "upb/reflection/def.h"
+
+// Must be last.
+#include "upb/port/def.inc"
 
 #define PYUPB_PROTOBUF_PUBLIC_PACKAGE "google.protobuf"
 #define PYUPB_PROTOBUF_INTERNAL_PACKAGE "google.protobuf.internal"
@@ -74,7 +78,7 @@ typedef struct {
   PyObject* listfields_item_key;
 
   // From protobuf.c
-  bool allow_oversize_protos;
+  UPB_ATOMIC(int32_t) allow_oversize_protos;
   PyObject* wkt_bases;
   PyTypeObject* arena_type;
 
@@ -190,5 +194,7 @@ PyObject* PyUpb_SetFrozenErrorWithMsg(PyUpb_ModuleState* state,
 // message and returns false. Otherwise, returns true.
 bool PyUpb_CheckFrozen(PyUpb_ModuleState* state, bool is_frozen,
                        const char* error_msg);
+
+#include "upb/port/undef.inc"
 
 #endif  // PYUPB_PROTOBUF_H__

@@ -6137,6 +6137,10 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
       AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Reserved name too long.");
     }
+    if (absl::StrContains(proto.reserved_name(i), '\0')) {
+      AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "Reserved name cannot have embedded null characters.");
+    }
     result->reserved_names_[i] = alloc.AllocateStrings(proto.reserved_name(i));
   }
 
@@ -6943,6 +6947,10 @@ void internal::DescriptorBuilder::BuildEnum(const EnumDescriptorProto& proto,
     if (proto.reserved_name(i).size() > internal::NameLimits::kReservedName) {
       AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Reserved name too long.");
+    }
+    if (absl::StrContains(proto.reserved_name(i), '\0')) {
+      AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "Reserved name cannot have embedded null characters.");
     }
     result->reserved_names_[i] = alloc.AllocateStrings(proto.reserved_name(i));
   }

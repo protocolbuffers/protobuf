@@ -35,7 +35,7 @@ use Google\Protobuf\NullValue;
 class Message
 {
 
-    private const DEFAULT_JSON_RECURSION_LIMIT = 512;
+    private const DEFAULT_JSON_RECURSION_LIMIT = CodedInputStream::DEFAULT_RECURSION_LIMIT;
 
     /**
      * @ignore

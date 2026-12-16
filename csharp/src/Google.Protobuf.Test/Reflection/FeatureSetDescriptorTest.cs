@@ -8,7 +8,9 @@
 #endregion
 
 using Google.Protobuf.Reflection;
+using Google.Protobuf.TestProtos;
 using NUnit.Framework;
+using Pb;
 using System;
 using static Google.Protobuf.Reflection.FeatureSet.Types;
 
@@ -62,5 +64,186 @@ public class FeatureSetDescriptorTest
         FeatureSetDescriptor.GetEditionDefaults(maxSupportedEdition);
         Edition invalidEdition = (Edition) (maxSupportedEdition + 1);
         Assert.Throws<ArgumentOutOfRangeException>(() => FeatureSetDescriptor.GetEditionDefaults(invalidEdition));
+    }
+
+    [Test]
+    public void UnknownFields_DiscardedAndDoNotGrowCache()
+    {
+        var fileProto = new FileDescriptorProto
+        {
+            Name = "test.proto",
+            Edition = Edition._2023,
+            Syntax = "editions",
+            Options = new FileOptions
+            {
+                Features = new FeatureSet { FieldPresence = FieldPresence.Implicit }
+            }
+        };
+        var expected = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() })[0].Features;
+        int cacheCount = FeatureSetDescriptor.CacheCount;
+
+        for (int i = 0; i < 5; i++)
+        {
+            var dirtyFeatures = new FeatureSet { FieldPresence = FieldPresence.Implicit };
+            dirtyFeatures.MergeFrom(new TestAllTypes { OneofString = $"payload-{i}" }.ToByteArray());
+            fileProto.Options.Features = dirtyFeatures;
+
+            var file = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() })[0];
+            Assert.AreSame(expected, file.Features);
+            Assert.AreEqual(expected.Proto.ToByteString(), file.Features.Proto.ToByteString());
+        }
+
+        Assert.AreEqual(cacheCount, FeatureSetDescriptor.CacheCount);
+    }
+
+    [Test]
+    public void NonCSharpExtensions_DroppedFromCacheAndPreservedInToProto()
+    {
+        var registry = new ExtensionRegistry { UnittestFeaturesExtensions.Test };
+        var fileProto = new FileDescriptorProto
+        {
+            Name = "test.proto",
+            Edition = Edition._2023,
+            Syntax = "editions",
+            Options = new FileOptions { Features = new FeatureSet() }
+        };
+        var expected = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() }, registry)[0].Features;
+        int cacheCount = FeatureSetDescriptor.CacheCount;
+
+        for (int i = 0; i < 5; i++)
+        {
+            var value = (EnumFeature)(1 + i);
+            var ext = new TestFeatures { MultipleFeature = value };
+            ext.MergeFrom(new TestAllTypes { OneofString = $"ext-{i}" }.ToByteArray());
+            var features = new FeatureSet();
+            features.SetExtension(UnittestFeaturesExtensions.Test, ext);
+            fileProto.Options.Features = features;
+
+            var file = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() }, registry)[0];
+            Assert.AreSame(expected, file.Features);
+            Assert.IsFalse(file.Features.Proto.HasExtension(UnittestFeaturesExtensions.Test));
+            Assert.AreEqual(value, file.ToProto().Options.Features.GetExtension(UnittestFeaturesExtensions.Test).MultipleFeature);
+        }
+
+        Assert.AreEqual(cacheCount, FeatureSetDescriptor.CacheCount);
+    }
+
+    [Test]
+    public void CSharpFeatures_PreservedAndCleanedInCache()
+    {
+        var registry = new ExtensionRegistry { CSharpFeaturesExtensions.Csharp };
+        var clean = new FeatureSet();
+        clean.SetExtension(CSharpFeaturesExtensions.Csharp, new CSharpFeatures { NullableReferenceTypes = true });
+        var fileProto = new FileDescriptorProto
+        {
+            Name = "test.proto",
+            Edition = Edition._2026,
+            Syntax = "editions",
+            Options = new FileOptions { Features = clean }
+        };
+
+        var withRegistry = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() }, registry)[0];
+        int cacheCount = FeatureSetDescriptor.CacheCount;
+
+        var withoutRegistry = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() })[0];
+        Assert.AreSame(withRegistry.Features, withoutRegistry.Features);
+        Assert.IsTrue(withoutRegistry.Features.Proto.GetExtension(CSharpFeaturesExtensions.Csharp).NullableReferenceTypes);
+
+        for (int i = 0; i < 5; i++)
+        {
+            var dirtyCSharp = new CSharpFeatures { NullableReferenceTypes = true };
+            dirtyCSharp.MergeFrom(new TestAllTypes { OneofString = $"nested-{i}" }.ToByteArray());
+            var dirty = new FeatureSet();
+            dirty.SetExtension(CSharpFeaturesExtensions.Csharp, dirtyCSharp);
+            fileProto.Options.Features = dirty;
+
+            var file = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() }, registry)[0];
+            Assert.AreSame(withRegistry.Features, file.Features);
+            Assert.AreEqual(withRegistry.Features.Proto.ToByteString(), file.Features.Proto.ToByteString());
+        }
+
+        Assert.AreEqual(cacheCount, FeatureSetDescriptor.CacheCount);
+    }
+
+    [Test]
+    public void ChildDescriptorsWithNonCSharpFeatures_ReuseParentFeatures()
+    {
+        var registry = new ExtensionRegistry { UnittestFeaturesExtensions.Test };
+        var messageFeatures = new FeatureSet();
+        messageFeatures.SetExtension(UnittestFeaturesExtensions.Test, new TestFeatures { MultipleFeature = EnumFeature.Value3 });
+        var fieldFeatures = new FeatureSet();
+        fieldFeatures.SetExtension(UnittestFeaturesExtensions.Test, new TestFeatures { MultipleFeature = EnumFeature.Value4 });
+
+        var fileProto = new FileDescriptorProto
+        {
+            Name = "child_non_csharp_features.proto",
+            Package = "proto2_unittest",
+            Edition = Edition._2023,
+            Syntax = "editions",
+            MessageType =
+            {
+                new DescriptorProto
+                {
+                    Name = "TestMessage",
+                    Options = new MessageOptions { Features = messageFeatures },
+                    Field =
+                    {
+                        new FieldDescriptorProto
+                        {
+                            Name = "test_field",
+                            Number = 1,
+                            Type = FieldDescriptorProto.Types.Type.Int32,
+                            Label = FieldDescriptorProto.Types.Label.Optional,
+                            Options = new FieldOptions { Features = fieldFeatures }
+                        }
+                    }
+                }
+            }
+        };
+
+        int cacheCount = FeatureSetDescriptor.CacheCount;
+        var file = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() }, registry)[0];
+        var message = file.MessageTypes[0];
+        var field = message.Fields.InFieldNumberOrder()[0];
+
+        Assert.AreSame(file.Features, message.Features);
+        Assert.AreSame(message.Features, field.Features);
+        Assert.IsFalse(message.Features.Proto.HasExtension(UnittestFeaturesExtensions.Test));
+        Assert.AreEqual(cacheCount, FeatureSetDescriptor.CacheCount);
+    }
+
+    [Test]
+    public void UnrecognizedEnumValues_ClearedBeforeMergeAndDoNotGrowCache()
+    {
+        var fileProto = new FileDescriptorProto
+        {
+            Name = "test.proto",
+            Edition = Edition._2023,
+            Syntax = "editions",
+            Options = new FileOptions
+            {
+                Features = new FeatureSet { MessageEncoding = MessageEncoding.Delimited }
+            }
+        };
+        var expected = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() })[0].Features;
+        int cacheCount = FeatureSetDescriptor.CacheCount;
+
+        for (int i = 0; i < 5; i++)
+        {
+            fileProto.Options.Features = new FeatureSet
+            {
+                MessageEncoding = MessageEncoding.Delimited,
+                FieldPresence = (FieldPresence)(999 + i),
+                DefaultSymbolVisibility = (VisibilityFeature.Types.DefaultSymbolVisibility)(999 + i),
+            };
+
+            var file = FileDescriptor.BuildFromByteStrings(new[] { fileProto.ToByteString() })[0];
+            Assert.AreSame(expected, file.Features);
+            Assert.AreEqual(FieldPresence.Explicit, file.Features.FieldPresence);
+            Assert.AreEqual(MessageEncoding.Delimited, file.Features.MessageEncoding);
+            Assert.AreEqual((FieldPresence)(999 + i), file.ToProto().Options.Features.FieldPresence);
+        }
+
+        Assert.AreEqual(cacheCount, FeatureSetDescriptor.CacheCount);
     }
 }
