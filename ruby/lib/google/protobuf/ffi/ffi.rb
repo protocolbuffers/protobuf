@@ -213,6 +213,17 @@ module Google
       def self.decode_max_depth(i)
         i << 16
       end
+
+      # Mirrors upb_JsonEncodeOptions_MaxDepth() in upb/json/encode.h: upb
+      # stores the JSON encode depth limit as a uint16 in the upper 16 bits of
+      # the options word, so larger limits are capped at UINT16_MAX. A depth of
+      # 0 selects upb's default limit (kUpb_JsonEncode_DefaultDepthLimit).
+      # Returns a signed 32-bit two's-complement value so OR-ing into options
+      # fits the `:int` parameter of upb_JsonEncode (limits >= 32768 set bit 31).
+      def self.json_encode_max_depth(i)
+        options = [i, 0xffff].min << 16
+        options >= 0x8000_0000 ? options - 0x1_0000_0000 : options
+      end
     end
   end
 end
