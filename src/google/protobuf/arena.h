@@ -22,30 +22,21 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/attributes.h"
 #include "absl/base/macros.h"
 #include "absl/base/nullability.h"
-#include "google/protobuf/arena_alloc_result.h"
-#include "google/protobuf/arena_seed.h"
-#include "google/protobuf/class_data.h"
-#include "google/protobuf/internal_visibility.h"
-#include "google/protobuf/private_access.h"
-#if defined(_MSC_VER) && !defined(_LIBCPP_STD_VER) && !_HAS_EXCEPTIONS
-// Work around bugs in MSVC <typeinfo> header when _HAS_EXCEPTIONS=0.
-#include <exception>
-#include <typeinfo>
-namespace std {
-using type_info = ::type_info;
-}
-#endif
-
-#include "absl/base/attributes.h"
 #include "absl/base/optimization.h"
 #include "absl/hash/hash.h"
 #include "absl/log/absl_check.h"
 #include "absl/strings/str_format.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/arena_allocation_policy.h"
+#include "google/protobuf/arena_seed.h"
+#include "google/protobuf/class_data.h"
+#include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/memory_align.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/private_access.h"
 #include "google/protobuf/serial_arena.h"
 #include "google/protobuf/thread_safe_arena.h"
 

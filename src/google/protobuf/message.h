@@ -1940,8 +1940,7 @@ void Reflection::VerifyFieldType(const FieldDescriptor* field) const {
   }
 
   const auto error = [&] {
-    return absl::StrFormat("Invalid cast of %s to type %s.", field->full_name(),
-                           internal::RttiTypeName<T>().value_or("unknown"));
+    return absl::StrFormat("Invalid cast of %s.", field->full_name());
   };
 
   ABSL_DCHECK_EQ(field->is_repeated(), internal::IsRepeatedT<T>) << error();

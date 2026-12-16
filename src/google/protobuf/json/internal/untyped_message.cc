@@ -27,7 +27,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "google/protobuf/io/coded_stream.h"
-#include "google/protobuf/port.h"
 #include "google/protobuf/util/type_resolver.h"
 #include "google/protobuf/wire_format_lite.h"
 #include "utf8_validity.h"
@@ -570,16 +569,10 @@ absl::Status UntypedMessage::InsertField(const ResolverPool::Field& field,
   } else if (auto* extant = std::get_if<std::vector<value_type>>(&slot)) {
     extant->push_back(std::forward<T>(value));
   } else {
-    std::optional<absl::string_view> name =
-        google::protobuf::internal::RttiTypeName<value_type>();
-    if (!name.has_value()) {
-      name = "<unknown>";
-    }
-
     return absl::InvalidArgumentError(
         absl::StrFormat("inconsistent types for field number %d: tried to "
-                        "insert '%s', but index was %d",
-                        number, *name, slot.index()));
+                        "insert field kind %d, but index was %d",
+                        number, field.proto().kind(), slot.index()));
   }
 
   return absl::OkStatus();
