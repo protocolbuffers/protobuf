@@ -387,12 +387,23 @@ static CompareResult DescriptorMapping_Equal(PyContainer* self,
       if (value1 == nullptr) {
         return CompareResult::kError;
       }
-      PyObject* value2 = PyDict_GetItem(other, key.get());
-      if (value2 == nullptr) {
-        // Not found in the other dictionary
-        return CompareResult::kNotEqual;
+      ScopedPyObjectPtr value2;
+#if PY_VERSION_HEX >= 0x030D00A1
+      PyObject* raw_value2 = nullptr;
+      int found = PyDict_GetItemRef(other, key.get(), &raw_value2);
+      if (found < 0) return CompareResult::kError;
+      if (found == 0) return CompareResult::kNotEqual;
+      value2.reset(raw_value2);
+#else
+      PyObject* raw_value2 = PyDict_GetItemWithError(other, key.get());
+      if (raw_value2 == nullptr) {
+        return PyErr_Occurred() ? CompareResult::kError
+                                : CompareResult::kNotEqual;
       }
-      int cmp = PyObject_RichCompareBool(value1.get(), value2, Py_EQ);
+      Py_INCREF(raw_value2);
+      value2.reset(raw_value2);
+#endif
+      int cmp = PyObject_RichCompareBool(value1.get(), value2.get(), Py_EQ);
       if (cmp < 0) return CompareResult::kError;
       if (cmp == 0) return CompareResult::kNotEqual;
     }

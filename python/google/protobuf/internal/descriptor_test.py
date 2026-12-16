@@ -166,6 +166,27 @@ class DescriptorTest(unittest.TestCase):
     with self.assertRaises(RuntimeError):
       fields == BadEq()
 
+  def testBadKeyEqOnFieldsByName(self):
+    fields = self.my_message.fields_by_name
+    key_name = next(iter(fields))
+
+    class BadKey:
+
+      def __hash__(self):
+        return hash(key_name)
+
+      def __eq__(self, other):
+        raise RuntimeError('comparison error')
+
+    with self.assertRaises(RuntimeError):
+      _ = fields == {BadKey(): 1}
+    with self.assertRaises(RuntimeError):
+      _ = fields != {BadKey(): 1}
+    with self.assertRaises(RuntimeError):
+      _ = {BadKey(): 1} == fields
+    with self.assertRaises(RuntimeError):
+      _ = {BadKey(): 1} != fields
+
   def testReservedName(self):
     text = """
       name: "foo.proto"
