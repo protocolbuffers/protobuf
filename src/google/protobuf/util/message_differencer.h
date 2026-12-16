@@ -948,13 +948,9 @@ class PROTOBUF_EXPORT MessageDifferencer {
 
   absl::flat_hash_map<const FieldDescriptor*, RepeatedFieldComparison>
       repeated_field_comparisons_;
-  // Keeps track of MapKeyComparators that are created within
-  // MessageDifferencer. These MapKeyComparators should be deleted
-  // before MessageDifferencer is destroyed.
-  // When TreatAsMap or TreatAsMapWithMultipleFieldsAsKey is called, we don't
-  // store the supplied FieldDescriptors directly. Instead, a new
-  // MapKeyComparator is created for comparison purpose.
-  std::vector<MapKeyComparator*> owned_key_comparators_;
+  // Own only the comparators we create. The map also references comparators
+  // supplied by callers of TreatAsMapUsingKeyComparator().
+  std::vector<std::unique_ptr<MapKeyComparator>> owned_key_comparators_;
   absl::flat_hash_map<const FieldDescriptor*, const MapKeyComparator*>
       map_field_key_comparator_;
   MapEntryKeyComparator map_entry_key_comparator_;

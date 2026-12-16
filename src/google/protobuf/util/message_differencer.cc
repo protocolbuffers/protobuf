@@ -312,11 +312,7 @@ MessageDifferencer::MessageDifferencer()
       match_indices_for_smart_list_callback_(
           MatchIndicesPostProcessorForSmartList) {}
 
-MessageDifferencer::~MessageDifferencer() {
-  for (MapKeyComparator* comparator : owned_key_comparators_) {
-    delete comparator;
-  }
-}
+MessageDifferencer::~MessageDifferencer() = default;
 
 void MessageDifferencer::set_field_comparator(FieldComparator* comparator) {
   ABSL_CHECK(comparator) << "Field comparator can't be nullptr.";
@@ -413,10 +409,9 @@ void MessageDifferencer::TreatAsMap(const FieldDescriptor* field,
       << "Cannot treat the same field as both "
       << repeated_field_comparisons_[field]
       << " and MAP. Field name is: " << field->full_name();
-  MapKeyComparator* key_comparator =
-      new MultipleFieldsMapKeyComparator(this, key);
-  owned_key_comparators_.push_back(key_comparator);
-  map_field_key_comparator_[field] = key_comparator;
+  owned_key_comparators_.push_back(
+      std::make_unique<MultipleFieldsMapKeyComparator>(this, key));
+  map_field_key_comparator_[field] = owned_key_comparators_.back().get();
 }
 
 void MessageDifferencer::TreatAsMapWithMultipleFieldsAsKey(
@@ -460,10 +455,9 @@ void MessageDifferencer::TreatAsMapWithMultipleFieldPathsAsKey(
       << "Cannot treat the same field as both "
       << repeated_field_comparisons_[field]
       << " and MAP. Field name is: " << field->full_name();
-  MapKeyComparator* key_comparator =
-      new MultipleFieldsMapKeyComparator(this, key_field_paths);
-  owned_key_comparators_.push_back(key_comparator);
-  map_field_key_comparator_[field] = key_comparator;
+  owned_key_comparators_.push_back(
+      std::make_unique<MultipleFieldsMapKeyComparator>(this, key_field_paths));
+  map_field_key_comparator_[field] = owned_key_comparators_.back().get();
 }
 
 void MessageDifferencer::TreatAsMapUsingKeyComparator(
