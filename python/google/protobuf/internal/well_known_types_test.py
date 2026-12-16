@@ -1074,6 +1074,22 @@ class StructTest(unittest.TestCase):
     self.assertEqual(msg.repeated_struct[1], dict1)
     self.assertEqual(msg.repeated_struct[2], {'key1': 5.0})
 
+  def testStructConstructInvalidValueRaises(self):
+    with self.assertRaisesRegex(ValueError, 'Unexpected type'):
+      well_known_types_test_pb2.WKTMessage(optional_struct={'a': object()})
+    with self.assertRaisesRegex(ValueError, 'Unexpected type'):
+      well_known_types_test_pb2.WKTMessage(
+          optional_struct={'a': 1, 'b': object()}
+      )
+    with self.assertRaisesRegex(ValueError, 'Unexpected type'):
+      well_known_types_test_pb2.WKTMessage(
+          optional_struct={'fields': 1, 'other': object()}
+      )
+    with self.assertRaisesRegex(ValueError, 'Unexpected type'):
+      well_known_types_test_pb2.WKTMessage(repeated_struct=[{'a': object()}])
+    with self.assertRaises(TypeError):
+      well_known_types_test_pb2.WKTMessage(optional_struct={'fields': object()})
+
   def testRepeatedListValueConstruct(self):
     list0 = [6, 'seven', True, False]
     list1 = [None, {'key': 1.2}]

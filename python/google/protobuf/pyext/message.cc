@@ -1310,17 +1310,27 @@ int InitWKTOrMerge(const Descriptor* descriptor, PyObject* py_message,
   if (PyDict_Check(value) &&
       (descriptor->well_known_type() == Descriptor::WELLKNOWNTYPE_STRUCT)) {
     ScopedPyObjectPtr ok(PyObject_CallMethod(py_message, "update", "O", value));
-    if (ok.get() == nullptr && PyDict_Size(value) == 1) {
-      ScopedPyObjectPtr fields_str(PyUnicode_FromString("fields"));
-      if (PyDict_Contains(value, fields_str.get())) {
-        // Fallback to init as normal message field.
-        PyErr_Clear();
-        PyObject* tmp = Clear(cmessage, nullptr);
-        Py_DECREF(tmp);
-        if (InitAttributes(cmessage, nullptr, value) < 0) {
+    if (ok == nullptr) {
+      if (PyDict_Size(value) == 1) {
+        ScopedPyObjectPtr fields_str(PyUnicode_FromString("fields"));
+        if (fields_str == nullptr) {
           return -1;
         }
+        int has_fields = PyDict_Contains(value, fields_str.get());
+        if (has_fields < 0) {
+          return -1;
+        }
+        if (has_fields == 1) {
+          // Fallback to init as normal message field.
+          PyErr_Clear();
+          ScopedPyObjectPtr tmp(Clear(cmessage, nullptr));
+          if (tmp == nullptr) {
+            return -1;
+          }
+          return InitAttributes(cmessage, nullptr, value);
+        }
       }
+      return -1;
     }
     return 0;
   }
