@@ -21,8 +21,11 @@
 #import "GPBUnknownField_PackagePrivate.h"
 #import "GPBWireFormat.h"
 
+// Protobuf field numbers are 29-bit unsigned positive integers (1 .. 2^29 - 1).
+static const int32_t kMaxFieldNumber = 0x1FFFFFFF;
+
 #define CHECK_FIELD_NUMBER(number)                                                      \
-  if (number <= 0) {                                                                    \
+  if ((number) <= 0 || (number) > kMaxFieldNumber) {                                    \
     [NSException raise:NSInvalidArgumentException format:@"Not a valid field number."]; \
   }
 
