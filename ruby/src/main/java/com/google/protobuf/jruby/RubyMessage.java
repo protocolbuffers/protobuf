@@ -73,64 +73,98 @@ public class RubyMessage extends RubyObject {
       if (!(args[0] instanceof RubyHash)) {
         throw runtime.newArgumentError("expected Hash arguments.");
       }
-      RubyHash hash = args[0].convertToHash();
-      hash.visitAll(
-          context,
-          new RubyHash.Visitor() {
-            @Override
-            public void visit(IRubyObject key, IRubyObject value) {
-              if (!(key instanceof RubySymbol) && !(key instanceof RubyString)) {
-                throw Utils.createTypeError(
-                    context, "Expected string or symbols as hash keys in initialization map.");
-              }
-              final FieldDescriptor fieldDescriptor =
-                  findField(context, key, ignoreUnknownFieldsOnInit);
-
-              if (value == null || value.isNil()) return;
-
-              if (fieldDescriptor.isMapField()) {
-                if (!(value instanceof RubyHash))
-                  throw runtime.newArgumentError(
-                      "Expected Hash object as initializer value for map field '"
-                          + key.asJavaString()
-                          + "' (given "
-                          + value.getMetaClass()
-                          + ").");
-
-                final RubyMap map = newMapForField(context, fieldDescriptor);
-                map.mergeIntoSelf(context, value);
-                fields.put(fieldDescriptor, map);
-              } else if (fieldDescriptor.isRepeated()) {
-                if (!(value instanceof RubyArray))
-                  throw runtime.newArgumentError(
-                      "Expected array as initializer value for repeated field '"
-                          + key.asJavaString()
-                          + "' (given "
-                          + value.getMetaClass()
-                          + ").");
-                fields.put(fieldDescriptor, rubyToRepeatedField(context, fieldDescriptor, value));
-              } else {
-                OneofDescriptor oneof = fieldDescriptor.getContainingOneof();
-                if (oneof != null) {
-                  oneofCases.put(oneof, fieldDescriptor);
-                }
-
-                if (value instanceof RubyHash
-                    && fieldDescriptor.getType() == FieldDescriptor.Type.MESSAGE) {
-                  RubyDescriptor descriptor =
-                      (RubyDescriptor) getDescriptorForField(context, fieldDescriptor);
-                  RubyClass typeClass = (RubyClass) descriptor.msgclass(context);
-                  value = (IRubyObject) typeClass.newInstance(context, value, Block.NULL_BLOCK);
-                  fields.put(fieldDescriptor, value);
-                } else {
-                  indexSet(context, key, value);
-                }
-              }
-            }
-          },
-          null);
+      initializeFromHash(context, args[0].convertToHash(), 0);
     }
     return this;
+  }
+
+  /**
+   * Allocates and initializes a {@link RubyMessage} of {@code typeClass} from {@code hash}.
+   *
+   * @param depth Current submessage nesting depth (0 for the root {@code Message.new} call).
+   */
+  static RubyMessage newInstanceFromHash(
+      ThreadContext context, RubyClass typeClass, RubyHash hash, int depth) {
+    if (depth > DEFAULT_RECURSION_LIMIT) {
+      throw context.runtime.newArgumentError("Maximum recursion depth exceeded");
+    }
+    RubyMessage msg = (RubyMessage) typeClass.newInstance(context, Block.NULL_BLOCK);
+    msg.initializeFromHash(context, hash, depth);
+    return msg;
+  }
+
+  /**
+   * Populates this message's fields from {@code hash}.
+   *
+   * @param depth Current submessage nesting depth (0 for the root {@code Message.new} call).
+   */
+  void initializeFromHash(final ThreadContext context, RubyHash hash, final int depth) {
+    if (depth > DEFAULT_RECURSION_LIMIT) {
+      throw context.runtime.newArgumentError("Maximum recursion depth exceeded");
+    }
+    final Ruby runtime = context.runtime;
+    hash.visitAll(
+        context,
+        new RubyHash.Visitor() {
+          @Override
+          public void visit(IRubyObject key, IRubyObject value) {
+            if (!(key instanceof RubySymbol) && !(key instanceof RubyString)) {
+              throw Utils.createTypeError(
+                  context, "Expected string or symbols as hash keys in initialization map.");
+            }
+            final FieldDescriptor fieldDescriptor =
+                findField(context, key, ignoreUnknownFieldsOnInit);
+
+            if (fieldDescriptor == null || value == null || value.isNil()) {
+              return;
+            }
+
+            if (fieldDescriptor.isMapField()) {
+              if (!(value instanceof RubyHash))
+                throw runtime.newArgumentError(
+                    "Expected Hash object as initializer value for map field '"
+                        + key.asJavaString()
+                        + "' (given "
+                        + value.getMetaClass()
+                        + ").");
+
+              final RubyMap map = newMapForField(context, fieldDescriptor);
+              map.mergeIntoSelf(context, value, depth);
+              fields.put(fieldDescriptor, map);
+            } else if (fieldDescriptor.isRepeated()) {
+              if (!(value instanceof RubyArray))
+                throw runtime.newArgumentError(
+                    "Expected array as initializer value for repeated field '"
+                        + key.asJavaString()
+                        + "' (given "
+                        + value.getMetaClass()
+                        + ").");
+              fields.put(
+                  fieldDescriptor, rubyToRepeatedField(context, fieldDescriptor, value, depth));
+            } else {
+              OneofDescriptor oneof = fieldDescriptor.getContainingOneof();
+
+              if (value instanceof RubyHash
+                  && fieldDescriptor.getType() == FieldDescriptor.Type.MESSAGE) {
+                RubyDescriptor descriptor =
+                    (RubyDescriptor) getDescriptorForField(context, fieldDescriptor);
+                RubyClass typeClass = (RubyClass) descriptor.msgclass(context);
+                value = newInstanceFromHash(context, typeClass, value.convertToHash(), depth + 1);
+                if (oneof != null) {
+                  FieldDescriptor oneofCase = oneofCases.get(oneof);
+                  if (oneofCase != null && oneofCase != fieldDescriptor) {
+                    fields.remove(oneofCase);
+                  }
+                  oneofCases.put(oneof, fieldDescriptor);
+                }
+                fields.put(fieldDescriptor, value);
+              } else {
+                indexSet(context, key, value);
+              }
+            }
+          }
+        },
+        null);
   }
 
   /*
@@ -1201,7 +1235,7 @@ public class RubyMessage extends RubyObject {
               (RubyClass)
                   ((RubyDescriptor) getDescriptorForField(context, fieldDescriptor))
                       .msgclass(context);
-          msg = (RubyMessage) typeClass.newInstance(context, value);
+          msg = newInstanceFromHash(context, typeClass, value.convertToHash(), depth + 1);
         } else {
           msg = (RubyMessage) value;
         }
@@ -1509,8 +1543,13 @@ public class RubyMessage extends RubyObject {
     return context.runtime.newSymbol("UNKNOWN");
   }
 
+  /**
+   * Converts a Ruby array into a {@link RubyRepeatedField} for {@code fieldDescriptor}.
+   *
+   * @param depth Current submessage nesting depth of the enclosing message.
+   */
   private RubyRepeatedField rubyToRepeatedField(
-      ThreadContext context, FieldDescriptor fieldDescriptor, IRubyObject value) {
+      ThreadContext context, FieldDescriptor fieldDescriptor, IRubyObject value, int depth) {
     RubyArray arr = value.convertToArray();
     RubyRepeatedField repeatedField = repeatedFieldForFieldDescriptor(context, fieldDescriptor);
     IRubyObject[] values = new IRubyObject[arr.size()];
@@ -1531,8 +1570,9 @@ public class RubyMessage extends RubyObject {
       if (item.isNil()) {
         throw Utils.createTypeError(context, "nil message not allowed here.");
       }
-      if (item instanceof RubyHash && typeClass != null) {
-        values[i] = ((RubyClass) typeClass).newInstance(context, item, Block.NULL_BLOCK);
+      if (item instanceof RubyHash && fieldType == FieldDescriptor.Type.MESSAGE) {
+        values[i] =
+            newInstanceFromHash(context, (RubyClass) typeClass, item.convertToHash(), depth + 1);
       } else {
         if (fieldType == FieldDescriptor.Type.ENUM) {
           item = enumToSymbol(context, fieldDescriptor.getEnumType(), item);

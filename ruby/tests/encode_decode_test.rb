@@ -237,4 +237,57 @@ class EncodeDecodeTest < Test::Unit::TestCase
     end
   end
 
+  def test_message_init_from_hash_depth_limit_and_cycles
+    build_singular = lambda do |depth|
+      h = { optional_int32: 99 }
+      depth.times { h = { optional_msg: h } }
+      h
+    end
+    build_repeated = lambda do |depth|
+      h = { optional_int32: 99 }
+      depth.times { h = { repeated_msg: [h] } }
+      h
+    end
+    build_map = lambda do |depth|
+      h = { optional_int32: 99 }
+      depth.times { h = { map_string_msg: { "k" => h } } }
+      h
+    end
+
+    # Depth 100 submessage nesting succeeds across singular, repeated, and map fields:
+    msg_s = A::B::C::TestMessage.new(build_singular.call(100))
+    cur = msg_s
+    100.times { cur = cur.optional_msg }
+    assert_equal 99, cur.optional_int32
+
+    msg_r = A::B::C::TestMessage.new(build_repeated.call(100))
+    cur = msg_r
+    100.times { cur = cur.repeated_msg[0] }
+    assert_equal 99, cur.optional_int32
+
+    msg_m = A::B::C::TestMessage.new(build_map.call(100))
+    cur = msg_m
+    100.times { cur = cur.map_string_msg["k"] }
+    assert_equal 99, cur.optional_int32
+
+    # Depth 101 raises ArgumentError (never SystemStackError / StackOverflowError):
+    assert_raises(ArgumentError) { A::B::C::TestMessage.new(build_singular.call(101)) }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.new(build_repeated.call(101)) }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.new(build_map.call(101)) }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.new(build_singular.call(5000)) }
+
+    # Cyclic Ruby Hash / Array inputs raise ArgumentError deterministically:
+    cyclic_singular = {}
+    cyclic_singular[:optional_msg] = cyclic_singular
+    assert_raises(ArgumentError) { A::B::C::TestMessage.new(cyclic_singular) }
+
+    cyclic_repeated = {}
+    cyclic_repeated[:repeated_msg] = [cyclic_repeated]
+    assert_raises(ArgumentError) { A::B::C::TestMessage.new(cyclic_repeated) }
+
+    cyclic_map = {}
+    cyclic_map[:map_string_msg] = { "k" => cyclic_map }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.new(cyclic_map) }
+  end
+
 end
