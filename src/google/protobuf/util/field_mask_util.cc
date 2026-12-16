@@ -486,6 +486,13 @@ void FieldMaskTree::MergeMessage(const Node* node, const Message& source,
                         << "have sub-fields.";
         continue;
       }
+      if (!options.materialize_even_if_unset_on_source() &&
+          !source_reflection->HasField(source, field) &&
+          !destination_reflection->HasField(*destination, field)) {
+        // If the message field is not present in both source and destination,
+        // skip recursing so we don't create unnecessary empty messages.
+        continue;
+      }
       MergeMessage(child, source_reflection->GetMessage(source, field), options,
                    destination_reflection->MutableMessage(destination, field));
       continue;

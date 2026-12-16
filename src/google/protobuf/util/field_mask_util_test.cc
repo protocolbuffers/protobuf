@@ -1059,6 +1059,93 @@ TEST(FieldMaskUtilTest, TestCanonicalizeFieldMaskWithEmptyAndNonEmptyPaths) {
 
 
 
+TEST(FieldMaskUtilTest, MergeMessageMaterializeEvenIfUnsetOnSource) {
+  FieldMask mask;
+  FieldMaskUtil::FromString("payload.optional_int32", &mask);
+
+  // Default behavior (materialize_even_if_unset_on_source == true) creates an
+  // empty parent submessage even when unset in both source and destination.
+  {
+    NestedTestAllTypes src, dst;
+    FieldMaskUtil::MergeOptions options;
+    EXPECT_TRUE(options.materialize_even_if_unset_on_source());
+    FieldMaskUtil::MergeMessageTo(src, mask, options, &dst);
+    EXPECT_TRUE(dst.has_payload());
+    EXPECT_FALSE(dst.payload().has_optional_int32());
+  }
+
+  FieldMaskUtil::MergeOptions skip_unset_options;
+  skip_unset_options.set_materialize_even_if_unset_on_source(false);
+
+  // Unset parent in both source and destination is not materialized.
+  for (bool replace_message_fields : {false, true}) {
+    NestedTestAllTypes src, dst;
+    FieldMaskUtil::MergeOptions options = skip_unset_options;
+    options.set_replace_message_fields(replace_message_fields);
+    FieldMaskUtil::MergeMessageTo(src, mask, options, &dst);
+    EXPECT_FALSE(dst.has_payload());
+  }
+
+  // Present in source only (even when empty) still creates the parent.
+  {
+    NestedTestAllTypes src, dst;
+    src.mutable_payload();
+    FieldMaskUtil::MergeMessageTo(src, mask, skip_unset_options, &dst);
+    EXPECT_TRUE(dst.has_payload());
+    EXPECT_FALSE(dst.payload().has_optional_int32());
+  }
+
+  // Set outer parent still skips unset intermediate submessages.
+  {
+    NestedTestAllTypes src, dst;
+    dst.mutable_child();
+    FieldMask nested_mask;
+    FieldMaskUtil::FromString("child.payload.optional_int32", &nested_mask);
+    FieldMaskUtil::MergeMessageTo(src, nested_mask, skip_unset_options, &dst);
+    EXPECT_TRUE(dst.has_child());
+    EXPECT_FALSE(dst.child().has_payload());
+  }
+
+  // Present in destination only still clears the masked leaf while preserving
+  // unmasked siblings.
+  {
+    NestedTestAllTypes src, dst;
+    dst.mutable_payload()->set_optional_int32(1234);
+    dst.mutable_payload()->set_optional_int64(5678);
+    FieldMaskUtil::MergeMessageTo(src, mask, skip_unset_options, &dst);
+    EXPECT_TRUE(dst.has_payload());
+    EXPECT_FALSE(dst.payload().has_optional_int32());
+    EXPECT_EQ(dst.payload().optional_int64(), 5678);
+  }
+
+  // Unset oneof submessage path does not clobber another active oneof branch.
+  {
+    TestAllTypes src, dst;
+    dst.set_oneof_uint32(11);
+    FieldMask oneof_mask;
+    FieldMaskUtil::FromString("oneof_nested_message.bb", &oneof_mask);
+    FieldMaskUtil::MergeMessageTo(src, oneof_mask, skip_unset_options, &dst);
+    EXPECT_TRUE(dst.has_oneof_uint32());
+    EXPECT_EQ(dst.oneof_uint32(), 11);
+    EXPECT_FALSE(dst.has_oneof_nested_message());
+  }
+
+  // Deep dotted path on empty messages does not recurse or allocate parents.
+  {
+    constexpr int kDepth = 100000;
+    std::string deep_path = "child";
+    for (int i = 1; i < kDepth; ++i) {
+      deep_path += ".child";
+    }
+    deep_path += ".payload.optional_int32";
+    FieldMask deep_mask;
+    FieldMaskUtil::FromString(deep_path, &deep_mask);
+    NestedTestAllTypes src, dst;
+    FieldMaskUtil::MergeMessageTo(src, deep_mask, skip_unset_options, &dst);
+    EXPECT_FALSE(dst.has_child());
+  }
+}
+
 }  // namespace
 }  // namespace util
 }  // namespace protobuf
