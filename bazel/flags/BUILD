@@ -25,7 +25,7 @@ compat_bool_flag(
 
 compat_label_flag(
     name = "proto_compiler",
-    build_setting_default = "@bazel_tools//tools/proto:protoc",
+    build_setting_default = "//:protoc",
     executable = True,
     fragment_field = "proto_compiler",
 )

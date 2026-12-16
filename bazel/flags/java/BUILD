@@ -16,12 +16,12 @@ exports_files(
 
 compat_label_flag(
     name = "proto_toolchain_for_java",
-    build_setting_default = "@bazel_tools//tools/proto:java_toolchain",
+    build_setting_default = "//:java_toolchain",
     fragment_field = "proto_toolchain_for_java",
 )
 
 compat_label_flag(
     name = "proto_toolchain_for_javalite",
-    build_setting_default = "@bazel_tools//tools/proto:javalite_toolchain",
+    build_setting_default = "//:javalite_toolchain",
     fragment_field = "proto_toolchain_for_javalite",
 )
