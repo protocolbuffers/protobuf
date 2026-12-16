@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -1083,9 +1084,43 @@ PROTOBUF_NOINLINE absl::Status ParseFieldMask(JsonLexer& lex,
 }
 
 template <typename Traits>
-PROTOBUF_NOINLINE absl::Status ParseAny(JsonLexer& lex,
-                                        const Desc<Traits>& desc,
-                                        Msg<Traits>& msg) {
+class AnyReparseState {
+ public:
+  AnyReparseState(Field<Traits> value_field, const Desc<Traits>* dyn_desc,
+                  MaybeOwnedString storage, const ParseOptions& options,
+                  MessagePath* path, JsonLocation loc)
+      : value_field_(value_field),
+        dyn_desc_(dyn_desc),
+        any_text_storage_(std::move(storage)),
+        in_(any_text_storage_.AsView().data(),
+            any_text_storage_.AsView().size()),
+        any_lex_(&in_, options, path, loc) {}
+
+  AnyReparseState(const AnyReparseState&) = delete;
+  AnyReparseState& operator=(const AnyReparseState&) = delete;
+
+  Field<Traits> value_field() const { return value_field_; }
+  const Desc<Traits>& dyn_desc() const { return *dyn_desc_; }
+  JsonLexer& any_lex() { return any_lex_; }
+
+ private:
+  Field<Traits> value_field_;
+  const Desc<Traits>* dyn_desc_;
+  // Declaration order matters: `in_` borrows from `any_text_storage_` and
+  // `any_lex_` borrows `&in_`, so members must be initialized in this order and
+  // destroyed in reverse order.
+  MaybeOwnedString any_text_storage_;
+  io::ArrayInputStream in_;
+  JsonLexer any_lex_;
+};
+
+// Scans an Any JSON object for `@type` and prepares heap-allocated reparse
+// state out of line so Pass 1 temporaries and the reparse lexer do not live on
+// `ParseAny`'s recursive stack frame.
+template <typename Traits>
+PROTOBUF_NOINLINE absl::Status PrepareAnyReparse(
+    JsonLexer& lex, const Desc<Traits>& desc, Msg<Traits>& msg,
+    std::unique_ptr<AnyReparseState<Traits>>& state) {
   // Buffer an entire object. Because @type can occur anywhere, we're forced
   // to do this.
   PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.SkipToToken());
@@ -1094,10 +1129,12 @@ PROTOBUF_NOINLINE absl::Status ParseAny(JsonLexer& lex,
   // Search for @type, buffering the entire object along the way so we can
   // reparse it.
   std::optional<MaybeOwnedString> type_url;
-  PB_JSON_INTERNAL_RETURN_IF_ERROR(
-      lex.VisitObject([&](auto consume_key) -> absl::Status {
+  bool has_other_keys = false;
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.VisitObject(
+      [&lex, &type_url, &has_other_keys](auto consume_key) -> absl::Status {
         return consume_key(
-            [&](LocationWith<MaybeOwnedString>& key) -> absl::Status {
+            [&lex, &type_url, &has_other_keys](
+                LocationWith<MaybeOwnedString>& key) -> absl::Status {
               if (key.value == "@type") {
                 if (type_url.has_value()) {
                   return key.loc.Invalid("repeated @type in Any");
@@ -1109,46 +1146,59 @@ PROTOBUF_NOINLINE absl::Status ParseAny(JsonLexer& lex,
                 type_url = std::move(maybe_url)->value;
                 return absl::OkStatus();
               }
+              has_other_keys = true;
               return lex.SkipValue();
             });
       }));
 
-  // Build a new lexer over the skipped object.
-  MaybeOwnedString any_text_storage = mark.value.UpToUnread();
-  absl::string_view any_text = any_text_storage.AsView();
-  io::ArrayInputStream in(any_text.data(), any_text.size());
-  // Copying lex.options() is important; it inherits the recursion
-  // limit.
-  JsonLexer any_lex(&in, lex.options(), &lex.path(), mark.loc);
-
-  if (!type_url.has_value() &&
-      !lex.options().allow_legacy_nonconformant_behavior) {
-    return mark.loc.Invalid("missing @type in Any");
-  }
-
-  if (type_url.has_value()) {
-    Traits::SetString(Traits::MustHaveField(desc, 1), msg, type_url->AsView());
-    return Traits::NewDynamic(
-        Traits::MustHaveField(desc, 2), type_url->ToString(), msg,
-        [&](const Desc<Traits>& desc, Msg<Traits>& msg) {
-          auto pop = any_lex.path().Push([&desc](auto f) {
-            f("<any>", FieldDescriptor::TYPE_MESSAGE, Traits::TypeName(desc));
-          });
-          return ParseMessage<Traits>(any_lex, desc, msg,
-                                      /*any_reparse=*/true);
-        });
-  } else {
+  if (!type_url.has_value()) {
+    if (!lex.options().allow_legacy_nonconformant_behavior) {
+      return mark.loc.Invalid("missing @type in Any");
+    }
+    if (has_other_keys) {
+      return mark.loc.Invalid(
+          "in legacy mode, missing @type in Any is only allowed for an "
+          "empty object");
+    }
     // Empty {} is accepted in legacy mode.
-    ABSL_DCHECK(lex.options().allow_legacy_nonconformant_behavior);
-    PB_JSON_INTERNAL_RETURN_IF_ERROR(any_lex.VisitObject([&](auto consume_key) {
-      return consume_key([&](auto&) {
-        return mark.loc.Invalid(
-            "in legacy mode, missing @type in Any is only allowed for an "
-            "empty object");
-      });
-    }));
     return absl::OkStatus();
   }
+
+  Traits::SetString(Traits::MustHaveField(desc, 1), msg, type_url->AsView());
+  Field<Traits> value_field = Traits::MustHaveField(desc, 2);
+
+  PB_JSON_INTERNAL_DEFINE_OR_RETURN(
+      dyn_desc, Traits::FindDynamicType(desc, type_url->AsView()));
+
+  MaybeOwnedString any_text_storage = mark.value.UpToUnread();
+
+  // Copying lex.options() is important; it inherits the recursion limit.
+  state = std::make_unique<AnyReparseState<Traits>>(
+      value_field, dyn_desc, std::move(any_text_storage), lex.options(),
+      &lex.path(), mark.loc);
+  return absl::OkStatus();
+}
+
+template <typename Traits>
+PROTOBUF_NOINLINE absl::Status ParseAny(JsonLexer& lex,
+                                        const Desc<Traits>& desc,
+                                        Msg<Traits>& msg) {
+  std::unique_ptr<AnyReparseState<Traits>> state;
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(
+      PrepareAnyReparse<Traits>(lex, desc, msg, state));
+  if (state == nullptr) {
+    return absl::OkStatus();
+  }
+
+  return Traits::NewDynamic(
+      state->value_field(), state->dyn_desc(), msg,
+      [&state](const Desc<Traits>& dyn_desc, Msg<Traits>& dyn_msg) {
+        auto pop = state->any_lex().path().Push([&dyn_desc](auto f) {
+          f("<any>", FieldDescriptor::TYPE_MESSAGE, Traits::TypeName(dyn_desc));
+        });
+        return ParseMessage<Traits>(state->any_lex(), dyn_desc, dyn_msg,
+                                    /*any_reparse=*/true);
+      });
 }
 
 // These are mutually recursive with ParseValue.
