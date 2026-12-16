@@ -1380,6 +1380,9 @@ int InitAttributes(CMessage* self, PyObject* args, PyObject* kwargs) {
     }
     if (descriptor->is_map()) {
       ScopedPyObjectPtr map(GetFieldValue(self, descriptor));
+      if (map == nullptr) {
+        return -1;
+      }
       const FieldDescriptor* value_descriptor =
           descriptor->message_type()->map_value();
       if (value_descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
@@ -1417,6 +1420,10 @@ int InitAttributes(CMessage* self, PyObject* args, PyObject* kwargs) {
               return -1;
             }
           }
+        }
+        if (PyErr_Occurred()) {
+          // Check to see how PyIter_Next() exited.
+          return -1;
         }
       } else {
         ScopedPyObjectPtr ok(
