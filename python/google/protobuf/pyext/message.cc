@@ -551,24 +551,14 @@ static bool HasAncestor(const CMessage* self, const CMessage* ancestor,
 // Always return with an exception set.
 void FormatTypeError(PyObject* arg, const char* expected_types) {
   // This function is often called with an exception set.
-  // Clear it to call PyObject_Repr() in good conditions.
-  PyErr_Clear();
-  PyObject* repr = PyObject_Repr(arg);
-  if (repr) {
-    PyErr_Format(
-        PyExc_TypeError, "%.100s has type %.100s, but expected one of: %s",
-        PyString_AsString(repr), Py_TYPE(arg)->tp_name, expected_types);
-    Py_DECREF(repr);
-  }
+  // PyErr_Format() clears the current exception before evaluating %R.
+  PyErr_Format(PyExc_TypeError,
+               "%.100R has type %.100s, but expected one of: %s", arg,
+               Py_TYPE(arg)->tp_name, expected_types);
 }
 
 void OutOfRangeError(PyObject* arg) {
-  PyObject* s = PyObject_Str(arg);
-  if (s) {
-    PyErr_Format(PyExc_ValueError, "Value out of range: %s",
-                 PyString_AsString(s));
-    Py_DECREF(s);
-  }
+  PyErr_Format(PyExc_ValueError, "Value out of range: %S", arg);
 }
 
 template <class RangeType, class ValueType>
@@ -1366,9 +1356,8 @@ int InitAttributes(CMessage* self, PyObject* args, PyObject* kwargs) {
         PyObject_GetAttr(reinterpret_cast<PyObject*>(Py_TYPE(self)), name));
     if (property == nullptr ||
         !PyObject_TypeCheck(property.get(), CFieldProperty_Type)) {
-      PyErr_Format(PyExc_ValueError, "Protocol message %s has no \"%s\" field.",
-                   std::string(self->GetDescriptor()->name()).c_str(),
-                   PyString_AsString(name));
+      PyErr_Format(PyExc_ValueError, "Protocol message %s has no \"%U\" field.",
+                   std::string(self->GetDescriptor()->name()).c_str(), name);
       return -1;
     }
     const FieldDescriptor* descriptor =
