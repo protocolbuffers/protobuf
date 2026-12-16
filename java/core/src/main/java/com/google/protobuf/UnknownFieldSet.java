@@ -32,6 +32,14 @@ import java.util.TreeMap;
  * @author kenton@google.com Kenton Varda
  */
 public final class UnknownFieldSet implements MessageLite {
+  // Protobuf field numbers are 29-bit unsigned positive integers (1 .. 2^29 - 1).
+  private static final int MAX_FIELD_NUMBER = (1 << 29) - 1;
+
+  private static void checkFieldNumber(int number) {
+    if (number <= 0 || number > MAX_FIELD_NUMBER) {
+      throw new IllegalArgumentException(number + " is not a valid field number.");
+    }
+  }
 
   private final TreeMap<Integer, Field> fields;
 
@@ -370,12 +378,10 @@ public final class UnknownFieldSet implements MessageLite {
     /**
      * Clear fields from the set with a given field number.
      *
-     * @throws IllegalArgumentException if number is not positive
+     * @throws IllegalArgumentException if number is not a valid field number
      */
     public Builder clearField(int number) {
-      if (number <= 0) {
-        throw new IllegalArgumentException(number + " is not a valid field number.");
-      }
+      checkFieldNumber(number);
       if (fieldBuilders.containsKey(number)) {
         fieldBuilders.remove(number);
       }
@@ -399,12 +405,10 @@ public final class UnknownFieldSet implements MessageLite {
      * Add a field to the {@code UnknownFieldSet}. If a field with the same number already exists,
      * the two are merged.
      *
-     * @throws IllegalArgumentException if number is not positive
+     * @throws IllegalArgumentException if number is not a valid field number
      */
     public Builder mergeField(int number, final Field field) {
-      if (number <= 0) {
-        throw new IllegalArgumentException(number + " is not a valid field number.");
-      }
+      checkFieldNumber(number);
       if (hasField(number)) {
         getFieldBuilder(number).mergeFrom(field);
       } else {
@@ -420,12 +424,10 @@ public final class UnknownFieldSet implements MessageLite {
      * Convenience method for merging a new field containing a single varint value. This is used in
      * particular when an unknown enum value is encountered.
      *
-     * @throws IllegalArgumentException if number is not positive
+     * @throws IllegalArgumentException if number is not a valid field number
      */
     public Builder mergeVarintField(int number, int value) {
-      if (number <= 0) {
-        throw new IllegalArgumentException(number + " is not a valid field number.");
-      }
+      checkFieldNumber(number);
       getFieldBuilder(number).addVarint(value);
       return this;
     }
@@ -435,12 +437,10 @@ public final class UnknownFieldSet implements MessageLite {
      *
      * <p>For use by generated code only.
      *
-     * @throws IllegalArgumentException if number is not positive
+     * @throws IllegalArgumentException if number is not a valid field number
      */
     public Builder mergeLengthDelimitedField(int number, ByteString value) {
-      if (number <= 0) {
-        throw new IllegalArgumentException(number + " is not a valid field number.");
-      }
+      checkFieldNumber(number);
       getFieldBuilder(number).addLengthDelimited(value);
       return this;
     }
@@ -454,12 +454,10 @@ public final class UnknownFieldSet implements MessageLite {
      * Add a field to the {@code UnknownFieldSet}. If a field with the same number already exists,
      * it is removed.
      *
-     * @throws IllegalArgumentException if number is not positive
+     * @throws IllegalArgumentException if number is not a valid field number
      */
     public Builder addField(int number, Field field) {
-      if (number <= 0) {
-        throw new IllegalArgumentException(number + " is not a valid field number.");
-      }
+      checkFieldNumber(number);
       fieldBuilders.put(number, Field.newBuilder(field));
       return this;
     }
