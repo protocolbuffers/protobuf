@@ -3014,7 +3014,14 @@ PyObject* Contains(CMessage* self, PyObject* arg) {
       // For WKT ListValue, check if the key is in the items.
       ScopedPyObjectPtr items(PyObject_CallMethod(
           reinterpret_cast<PyObject*>(self), "items", nullptr));
-      return PyBool_FromLong(PySequence_Contains(items.get(), arg));
+      if (items == nullptr) {
+        return nullptr;
+      }
+      int ret = PySequence_Contains(items.get(), arg);
+      if (ret < 0) {
+        return nullptr;
+      }
+      return PyBool_FromLong(ret);
     }
     default:
       // For other messages, check with HasField.
