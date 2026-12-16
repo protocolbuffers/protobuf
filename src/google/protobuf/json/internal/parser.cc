@@ -441,9 +441,6 @@ PROTOBUF_NOINLINE absl::Status ParseEnum(JsonLexer& lex, Field<Traits> field,
 template <typename Traits>
 absl::Status ParseMessage(JsonLexer& lex, const Desc<Traits>& desc,
                           Msg<Traits>& msg, bool any_reparse);
-template <typename Traits>
-absl::Status ParseField(JsonLexer& lex, const Desc<Traits>& desc,
-                        absl::string_view name, Msg<Traits>& msg);
 
 PROTOBUF_NOINLINE absl::Status UnsupportedFieldType(
     JsonLexer& lex, FieldDescriptor::Type type,
@@ -1343,40 +1340,90 @@ absl::Status ParseListValue(JsonLexer& lex, const Desc<Traits>& desc,
   return ParseArray<Traits>(lex, entry_field, msg);
 }
 
-template <typename Traits>
-absl::Status ParseField(JsonLexer& lex, const Desc<Traits>& desc,
-                        absl::string_view name, Msg<Traits>& msg) {
-  std::optional<Field<Traits>> field;
-  if (absl::StartsWith(name, "[") && absl::EndsWith(name, "]")) {
-    absl::string_view extn_name = name.substr(1, name.size() - 2);
-    field = Traits::ExtensionByName(desc, extn_name);
+enum class FieldAction : uint8_t {
+  kParseSingular,
+  kParseArray,
+  kParseMap,
+  kDone,
+  kSkipValue,
+  kReparseWkt,
+};
 
-    if (field.has_value()) {
-      // The check for whether this is an invalid field occurs below, since it
-      // is combined for both extension and non-extension fields.
-      auto correct_type_name = Traits::TypeName(desc);
-      if (Traits::TypeName(Traits::ContainingType(*field)) !=
-          correct_type_name) {
-        return lex.Invalid(absl::StrFormat(
-            "'%s' is a known extension name, but is not an extension "
-            "of '%s' as expected",
-            extn_name, correct_type_name));
-      }
-    }
-  } else {
-    field = Traits::FieldByName(desc, name);
-  }
+template <typename Traits>
+struct PreparedField {
+  std::string name;
+  Field<Traits> field{};
+  FieldAction action = FieldAction::kDone;
+};
+
+// Out of line so key parsing, field lookup, and error formatting do not sit on
+// `ParseMessage`'s recursive stack frame.
+template <typename Traits, typename ConsumeKey>
+PROTOBUF_NOINLINE absl::Status PrepareMessageField(
+    JsonLexer& lex, const Desc<Traits>& desc, Msg<Traits>& msg,
+    bool any_reparse, GoodParam<ConsumeKey> consume_key,
+    PreparedField<Traits>& out) {
+  out.action = FieldAction::kDone;
+  std::optional<Field<Traits>> field;
+
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(
+      consume_key([&lex, &desc, any_reparse, &field,
+                   &out](LocationWith<MaybeOwnedString>& name) -> absl::Status {
+        absl::string_view key = name.value.AsView();
+        // If this is a well-known type, we expect its contents to be inside
+        // of a JSON field named "value".
+        if (any_reparse) {
+          if (key == "@type") {
+            out.action = FieldAction::kSkipValue;
+            return absl::OkStatus();
+          }
+          if (ClassifyMessage(Traits::TypeName(desc)) !=
+              MessageType::kNotWellKnown) {
+            if (key != "value") {
+              return lex.Invalid(
+                  "fields in a well-known-typed Any must be @type or value");
+            }
+            out.action = FieldAction::kReparseWkt;
+            return absl::OkStatus();
+          }
+        }
+
+        if (absl::StartsWith(key, "[") && absl::EndsWith(key, "]")) {
+          absl::string_view extn_name = key.substr(1, key.size() - 2);
+          field = Traits::ExtensionByName(desc, extn_name);
+
+          if (field.has_value()) {
+            // The check for whether this is an invalid field occurs below,
+            // since it is combined for both extension and non-extension fields.
+            auto correct_type_name = Traits::TypeName(desc);
+            if (Traits::TypeName(Traits::ContainingType(*field)) !=
+                correct_type_name) {
+              return lex.Invalid(absl::StrFormat(
+                  "'%s' is a known extension name, but is not an extension "
+                  "of '%s' as expected",
+                  extn_name, correct_type_name));
+            }
+          }
+        } else {
+          field = Traits::FieldByName(desc, key);
+        }
+
+        if (!field.has_value()) {
+          if (!lex.options().ignore_unknown_fields) {
+            return lex.Invalid(absl::StrFormat("no such field: '%s'", key));
+          }
+          out.action = FieldAction::kSkipValue;
+          return absl::OkStatus();
+        }
+        // Construct-and-move rather than `assign` so libc++ can inline SSO
+        // copies instead of calling `_LIBCPP_NOINLINE __assign_external`.
+        out.name = std::string(key);
+        return absl::OkStatus();
+      }));
 
   if (!field.has_value()) {
-    if (!lex.options().ignore_unknown_fields) {
-      return lex.Invalid(absl::StrFormat("no such field: '%s'", name));
-    }
-    return lex.SkipValue();
+    return absl::OkStatus();
   }
-
-  auto pop = lex.path().Push([&name, field = *field](auto f) {
-    f(name, Traits::FieldType(field), Traits::FieldTypeName(field));
-  });
 
   // Any `null` values eagerly no-op, except for exactly the special cases of
   // google.protobuf.Value message and google.protobuf.NullValue enum.
@@ -1386,6 +1433,10 @@ absl::Status ParseField(JsonLexer& lex, const Desc<Traits>& desc,
   if (lex.Peek(JsonLexer::kNull)) {
     MessageType type = ClassifyMessage(Traits::FieldTypeName(*field));
     if (type != MessageType::kValue && type != MessageType::kNull) {
+      // Push so `Expect("null")` errors include this field in the path.
+      auto pop = lex.path().Push([&out, field = *field](auto f) {
+        f(out.name, Traits::FieldType(field), Traits::FieldTypeName(field));
+      });
       return lex.Expect("null");
     }
   }
@@ -1398,9 +1449,13 @@ absl::Status ParseField(JsonLexer& lex, const Desc<Traits>& desc,
   if (seen == SeenState::kOneofAlreadySeen ||
       (seen == SeenState::kFieldAlreadySeen &&
        !lex.options().allow_legacy_nonconformant_behavior)) {
+    // Push so the duplicate-key error includes this field in the path.
+    auto pop = lex.path().Push([&out, field = *field](auto f) {
+      f(out.name, Traits::FieldType(field), Traits::FieldTypeName(field));
+    });
     return lex.Invalid(absl::StrFormat(
         "'%s' has already been set (either directly or as part of a oneof)",
-        name));
+        out.name));
   }
 
   // Message and repeated fields are cleared on first sight (meaning, it will
@@ -1415,28 +1470,26 @@ absl::Status ParseField(JsonLexer& lex, const Desc<Traits>& desc,
     Traits::ClearField(*field, msg);
   }
 
+  out.field = *field;
   if (Traits::IsMap(*field)) {
-    return ParseMap<Traits>(lex, *field, msg);
+    out.action = FieldAction::kParseMap;
+  } else if (Traits::IsRepeated(*field) &&
+             !(lex.options().allow_legacy_nonconformant_behavior &&
+               !lex.Peek(JsonLexer::kArr))) {
+    out.action = FieldAction::kParseArray;
+  } else {
+    // Also handles the original ESF parser's legacy extension permitting a
+    // single element in place of an array for repeated fields.
+    out.action = FieldAction::kParseSingular;
   }
-
-  if (Traits::IsRepeated(*field)) {
-    if (lex.options().allow_legacy_nonconformant_behavior &&
-        !lex.Peek(JsonLexer::kArr)) {
-      // The original ESF parser permits a single element in place of an array
-      // thereof.
-      return ParseSingular<Traits>(lex, *field, msg);
-    }
-    return ParseArray<Traits>(lex, *field, msg);
-  }
-
-  return ParseSingular<Traits>(lex, *field, msg);
+  return absl::OkStatus();
 }
 
 template <typename Traits>
 absl::Status ParseMessage(JsonLexer& lex, const Desc<Traits>& desc,
                           Msg<Traits>& msg, bool any_reparse) {
-  MessageType type = ClassifyMessage(Traits::TypeName(desc));
   if (!any_reparse) {
+    MessageType type = ClassifyMessage(Traits::TypeName(desc));
     switch (type) {
       case MessageType::kAny:
         return ParseAny<Traits>(lex, desc, msg);
@@ -1472,31 +1525,43 @@ absl::Status ParseMessage(JsonLexer& lex, const Desc<Traits>& desc,
     }
   }
 
-  return lex.VisitObject([&](auto consume_key) -> absl::Status {
-    return consume_key(
-        [&](LocationWith<MaybeOwnedString>& name) -> absl::Status {
-          // If this is a well-known type, we expect its contents to be inside
-          // of a JSON field named "value".
-          if (any_reparse) {
-            if (name.value == "@type") {
-              PB_JSON_INTERNAL_RETURN_IF_ERROR(lex.SkipValue());
-              return absl::OkStatus();
-            }
-            if (type != MessageType::kNotWellKnown) {
-              if (name.value != "value") {
-                return lex.Invalid(
-                    "fields in a well-known-typed Any must be @type or value");
-              }
-              // Parse the upcoming value as the message itself. This is *not*
-              // an Any reparse because we do not expect to see @type in the
-              // upcoming value.
-              return ParseMessage<Traits>(lex, desc, msg,
-                                          /*any_reparse=*/false);
-            }
-          }
+  PreparedField<Traits> prepared;
+  return lex.VisitObject([&lex, &desc, &msg, any_reparse,
+                          &prepared](auto consume_key) -> absl::Status {
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(PrepareMessageField<Traits>(
+        lex, desc, msg, any_reparse, consume_key, prepared));
+    const FieldAction action = prepared.action;
+    if (ABSL_PREDICT_TRUE(action == FieldAction::kParseSingular ||
+                          action == FieldAction::kParseArray ||
+                          action == FieldAction::kParseMap)) {
+      auto pop = lex.path().Push([&prepared](auto f) {
+        f(prepared.name, Traits::FieldType(prepared.field),
+          Traits::FieldTypeName(prepared.field));
+      });
+      if (ABSL_PREDICT_TRUE(action == FieldAction::kParseSingular)) {
+        return ParseSingular<Traits>(lex, prepared.field, msg);
+      }
+      if (action == FieldAction::kParseArray) {
+        return ParseArray<Traits>(lex, prepared.field, msg);
+      }
+      return ParseMap<Traits>(lex, prepared.field, msg);
+    }
 
-          return ParseField<Traits>(lex, desc, name.value.ToString(), msg);
-        });
+    switch (action) {
+      case FieldAction::kDone:
+        return absl::OkStatus();
+      case FieldAction::kSkipValue:
+        return lex.SkipValue();
+      case FieldAction::kReparseWkt:
+        // Parse the upcoming value as the message itself. This is *not* an Any
+        // reparse because we do not expect to see @type in the upcoming value.
+        return ParseMessage<Traits>(lex, desc, msg, /*any_reparse=*/false);
+      case FieldAction::kParseSingular:
+      case FieldAction::kParseArray:
+      case FieldAction::kParseMap:
+        break;
+    }
+    internal::Unreachable();
   });
 }
 }  // namespace
