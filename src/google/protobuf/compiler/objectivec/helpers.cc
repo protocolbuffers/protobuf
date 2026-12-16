@@ -299,8 +299,14 @@ std::string DefaultValue(const FieldDescriptor* field) {
             "@\"", EscapeTrigraphs(absl::CEscape(default_string)), "\"");
       }
     }
-    case FieldDescriptor::CPPTYPE_ENUM:
-      return EnumValueName(field->default_value_enum());
+    case FieldDescriptor::CPPTYPE_ENUM: {
+      // Always emit the canonical base enumerator for this numeric value: an
+      // alias skipped due to an ObjC camelCase collision may share its
+      // EnumValueName() with a different numeric value.
+      const EnumValueDescriptor* default_enum = field->default_value_enum();
+      return EnumValueName(
+          default_enum->type()->FindValueByNumber(default_enum->number()));
+    }
     case FieldDescriptor::CPPTYPE_MESSAGE:
       return "nil";
   }
