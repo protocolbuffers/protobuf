@@ -1120,12 +1120,33 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
 - (void)copyFieldsInto:(GPBMessage *)message
                   zone:(NSZone *)zone
             descriptor:(GPBDescriptor *)descriptor {
-  // Copy all the storage...
-  memcpy(message->messageStorage_, messageStorage_, descriptor->storageSize_);
+  // Copy all the storage. Read pointer-sized words with relaxed atomic loads so
+  // concurrent read-only lazy autocreation (which writes object slots via
+  // atomic CAS) does not data-race with a non-atomic memcpy. Every object slot
+  // in |message| is cleared and re-populated below using acquire loads.
+  size_t storageSize = descriptor->storageSize_;
+  const _Atomic(uintptr_t) *srcWords = (const _Atomic(uintptr_t) *)(void *)messageStorage_;
+  uint8_t *dstStorage = (uint8_t *)message->messageStorage_;
+  size_t wordCount = storageSize / sizeof(uintptr_t);
+  for (size_t i = 0; i < wordCount; ++i) {
+    uintptr_t word = atomic_load_explicit(&srcWords[i], memory_order_relaxed);
+    memcpy(dstStorage + i * sizeof(uintptr_t), &word, sizeof(word));
+  }
+  size_t copiedBytes = wordCount * sizeof(uintptr_t);
+  if (copiedBytes < storageSize) {
+    memcpy(dstStorage + copiedBytes, (const uint8_t *)messageStorage_ + copiedBytes,
+           storageSize - copiedBytes);
+  }
 
   // Loop over the fields doing fixup...
   for (GPBFieldDescriptor *field in descriptor->fields_) {
     if (GPBFieldIsMapOrArray(field)) {
+      // Clear any pointer copied from messageStorage_ so SetRetainedObject...
+      // won't release a pointer we never retained, and to avoid a TOCTOU leak
+      // if a concurrent reader lazily autocreated the container after the copy
+      // loop above.
+      id *dstTypePtr = (id *)(void *)&dstStorage[field->description_->offset];
+      *dstTypePtr = NULL;
       id value = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
       if (value) {
         // We need to copy the array/map, but the catch is for message fields,
@@ -1184,37 +1205,30 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
             }
           }
         }
-        // We retain here because the memcpy picked up the pointer value and
-        // the next call to SetRetainedObject... will release the current value.
-        [value retain];
         GPBSetRetainedObjectIvarWithFieldPrivate(message, field, newValue);
       }
     } else if (GPBFieldDataTypeIsMessage(field)) {
-      // For object types, if we have a value, copy it.  If we don't,
-      // zero it to remove the pointer to something that was autocreated
-      // (and the ptr just got memcpyed).
+      // Clear any pointer copied from messageStorage_ (whether set or
+      // autocreated). If the field is set, deep-copy it.
+      id *dstTypePtr = (id *)(void *)&dstStorage[field->description_->offset];
+      *dstTypePtr = NULL;
       if (GPBGetHasIvarField(self, field)) {
         GPBMessage *value = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         GPBMessage *newValue = [value copyWithZone:zone];
-        // We retain here because the memcpy picked up the pointer value and
-        // the next call to SetRetainedObject... will release the current value.
-        [value retain];
         GPBSetRetainedObjectIvarWithFieldPrivate(message, field, newValue);
-      } else {
-        uint8_t *storage = (uint8_t *)message->messageStorage_;
-        id *typePtr = (id *)&storage[field->description_->offset];
-        *typePtr = NULL;
       }
-    } else if (GPBFieldDataTypeIsObject(field) && GPBGetHasIvarField(self, field)) {
-      // A set string/data value (message picked off above), copy it.
-      id value = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-      id newValue = [value copyWithZone:zone];
-      // We retain here because the memcpy picked up the pointer value and
-      // the next call to SetRetainedObject... will release the current value.
-      [value retain];
-      GPBSetRetainedObjectIvarWithFieldPrivate(message, field, newValue);
+    } else if (GPBFieldDataTypeIsObject(field)) {
+      // Clear any pointer copied from messageStorage_; if set, copy the
+      // string/data value.
+      id *dstTypePtr = (id *)(void *)&dstStorage[field->description_->offset];
+      *dstTypePtr = NULL;
+      if (GPBGetHasIvarField(self, field)) {
+        id value = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        id newValue = [value copyWithZone:zone];
+        GPBSetRetainedObjectIvarWithFieldPrivate(message, field, newValue);
+      }
     } else {
-      // memcpy took care of the rest of the primitive fields if they were set.
+      // The storage copy above took care of the rest of the primitive fields if they were set.
     }
   }  // for (field in descriptor->fields_)
 }
