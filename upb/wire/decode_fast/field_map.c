@@ -19,7 +19,6 @@
 #include "upb/message/message.h"
 #include "upb/mini_table/field.h"
 #include "upb/mini_table/internal/message.h"
-#include "upb/mini_table/internal/sub.h"
 #include "upb/mini_table/message.h"
 #include "upb/wire/decode.h"
 #include "upb/wire/decode_fast/cardinality.h"
@@ -57,10 +56,8 @@ bool upb_DecodeFast_GetMap(upb_Decoder* d, upb_Message* msg,
 
   const upb_MiniTable* sub_table = NULL;
   if (upb_DecodeFastData_ValIsMessage(data)) {
-    uint32_t submsg_ofs = upb_DecodeFastData_GetSubofs(data) * 8;
-    const upb_MiniTableSubInternal* sub = UPB_PTR_AT(
-        table->UPB_ONLYBITS(fields), submsg_ofs, upb_MiniTableSubInternal);
-    const upb_MiniTable* entry_table = sub->UPB_PRIVATE(submsg);
+    const upb_MiniTable* entry_table =
+        upb_DecodeFastData_GetSubTable(table, data);
     // Map entries are synthetic messages co-generated with the parent message
     // in the same compilation unit, so they are never tree-shaken independently
     // of the parent message, and are strictly validated to have exactly 2

@@ -169,6 +169,7 @@ cc_library(
         "//upb/wire:__subpackages__",
     ],
     deps = [
+        "//upb/mini_table:internal",
         "//upb/port",
     ],
 )
