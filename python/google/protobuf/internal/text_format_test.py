@@ -3284,6 +3284,69 @@ class TokenizerTest(parameterized.TestCase):
     tokenizer = text_format.Tokenizer(text.splitlines(), skip_comments=False)
     tokenizer.ConsumeString()
 
+  @parameterized.parameters('"', "'")
+  def testUnclosedStringWithEmbeddedNewlineNoBacktracking(self, quote):
+    # Consecutive escape pairs followed by an embedded newline previously
+    # triggered exponential backtracking in Tokenizer._TOKEN.
+    escaped_pair = '\\a'
+    escaped_quote = '\\' + quote
+    cases = [
+        quote + escaped_pair * 100,
+        quote + escaped_quote * 100,
+        quote + escaped_pair * 100 + '\\',
+    ]
+    for unclosed in cases:
+      chunk = unclosed + '\nafter'
+      tokenizer = text_format.Tokenizer([chunk])
+      self.assertEqual(tokenizer.token, unclosed)
+      with self.assertRaises(text_format.ParseError):
+        tokenizer.ConsumeString()
+      tokenizer.NextToken()
+      self.assertEqual(tokenizer.token, 'after')
+
+      field_chunk = 'optional_string: ' + chunk
+      with self.assertRaises(text_format.ParseError):
+        text_format.ParseLines([field_chunk], unittest_pb2.TestAllTypes())
+      with self.assertRaises(text_format.ParseError):
+        text_format.MergeLines([field_chunk], unittest_pb2.TestAllTypes())
+
+  def testTokenizerConsumesUnclosedStringUpToEmbeddedNewline(self):
+    # Ensures direct Tokenizer iteration stays linear instead of falling back
+    # to single-character tokens and re-scanning on each quote.
+    unclosed = '"' + '\\"' * 5000
+    tokenizer = text_format.Tokenizer([unclosed + '\nafter'])
+    self.assertEqual(tokenizer.token, unclosed)
+    with self.assertRaises(text_format.ParseError):
+      tokenizer.ConsumeString()
+    tokenizer.NextToken()
+    self.assertEqual(tokenizer.token, 'after')
+    tokenizer.NextToken()
+    self.assertTrue(tokenizer.AtEnd())
+
+  def testConsecutiveEscapesInValidQuotedStrings(self):
+    cases = [
+        (r'"\\\\"', '\\\\'),
+        (r'"\"\\"', '"\\'),
+        (r"'\'\\'", "'\\"),
+    ]
+    for literal, expected in cases:
+      tokenizer = text_format.Tokenizer([literal])
+      self.assertEqual(tokenizer.ConsumeString(), expected)
+      self.assertTrue(tokenizer.AtEnd())
+
+  def testUnclosedStringWithTrailingNewlineOrBackslash(self):
+    for chunk, expected_token in [
+        ('"unclosed\n', '"unclosed'),
+        ('"unclosed\\\n', '"unclosed\\'),
+        ('"unclosed\\', '"unclosed\\'),
+    ]:
+      tokenizer = text_format.Tokenizer([chunk])
+      self.assertEqual(tokenizer.token, expected_token)
+      with self.assertRaises(text_format.ParseError):
+        tokenizer.ConsumeString()
+      tokenizer.NextToken()
+      self.assertTrue(tokenizer.AtEnd())
+
   def testGroupName(self):
     grp = unittest_pb2.TestGroupExtension()
     grp.Extensions[
