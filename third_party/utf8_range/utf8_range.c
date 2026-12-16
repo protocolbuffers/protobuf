@@ -29,12 +29,22 @@
 #define FORCE_INLINE_ATTR inline
 #endif
 
+/* 64-byte AVX-512 path; needs AVX512BW and AVX512VL (Skylake-SP and later,
+   Zen 4 and later). */
+#if defined(__AVX512BW__) && defined(__AVX512VL__)
+#define UTF8_RANGE_AVX512 1
+#else
+#define UTF8_RANGE_AVX512 0
+#endif
+
+#if !UTF8_RANGE_AVX512
 static FORCE_INLINE_ATTR uint64_t utf8_range_UnalignedLoad64(
     const void* p) {
   uint64_t t;
   memcpy(&t, p, sizeof t);
   return t;
 }
+#endif  // !UTF8_RANGE_AVX512
 
 static FORCE_INLINE_ATTR int utf8_range_AsciiIsAscii(unsigned char c) {
   return c < 128;
@@ -157,6 +167,7 @@ static inline int utf8_range_CodepointSkipBackwards(int32_t codepoint_word) {
 /* Skipping over ASCII as much as possible, per 8 bytes. It is intentional
    as most strings to check for validity consist only of 1 byte codepoints.
  */
+#if !UTF8_RANGE_AVX512
 static inline const char* utf8_range_SkipAscii(const char* data,
                                                const char* end) {
   while (8 <= end - data &&
@@ -168,8 +179,11 @@ static inline const char* utf8_range_SkipAscii(const char* data,
   }
   return data;
 }
+#endif  // !UTF8_RANGE_AVX512
 
-#if defined(__SSE4_1__)
+#if UTF8_RANGE_AVX512
+#include "utf8_range_avx512.inc"
+#elif defined(__SSE4_1__)
 #include "utf8_range_sse.inc"
 #elif defined(__ARM_NEON) && defined(__ARM_64BIT_STATE)
 #include "utf8_range_neon.inc"
@@ -181,6 +195,12 @@ static FORCE_INLINE_ATTR size_t utf8_range_Validate(
   // Save buffer start address for later use
   const char* const data_original = data;
   const char* const end = data + len;
+#if UTF8_RANGE_AVX512
+  /* The AVX-512 path skips ASCII 64 bytes at a time itself and handles any
+     length, including short inputs, with masked loads. */
+  return utf8_range_ValidateUTF8Simd(data_original, data, end,
+                                     return_position);
+#else
   data = utf8_range_SkipAscii(data, end);
   /* SIMD algorithm always outperforms the naive version for any data of
      length >=16.
@@ -196,6 +216,7 @@ static FORCE_INLINE_ATTR size_t utf8_range_Validate(
   return (return_position ? (data - data_original) : 0) +
          utf8_range_ValidateUTF8Naive(data, end, return_position);
 #endif
+#endif  // UTF8_RANGE_AVX512
 }
 
 bool utf8_range_IsValid(const char* data, size_t len) {
