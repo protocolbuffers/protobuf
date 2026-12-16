@@ -1252,7 +1252,10 @@ std::string UnCamelCaseFieldName(absl::string_view name,
   if (field->is_repeated() && absl::EndsWith(worker, "Array")) {
     worker = absl::StripSuffix(worker, "Array");
   }
-  if (internal::cpp::IsGroupLike(*field)) {
+  // Match -[GPBFieldDescriptor textFormatName], which branches on
+  // dataType == GPBDataTypeGroup (set whenever field->type() == TYPE_GROUP,
+  // including non-group-like Editions DELIMITED fields).
+  if (field->type() == FieldDescriptor::TYPE_GROUP) {
     if (!worker.empty()) {
       if (absl::ascii_islower(worker[0])) {
         std::string copy(worker);
