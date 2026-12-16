@@ -868,6 +868,87 @@ class PhpImplementationTest extends TestBase
         }
     }
 
+    /**
+     * @dataProvider provideDefaultJsonDecodeRecursionLimit
+     */
+    public function testDefaultJsonDecodeRecursionLimit(
+        string $class,
+        string|array $okInput,
+        string|array $tooDeepInput,
+        bool $useArray = false
+    ) {
+        new Int32Value();
+        $run = function (string|array $input) use ($class, $useArray) {
+            $msg = new $class();
+            if ($useArray) {
+                $mergeMethod = new \ReflectionMethod(Message::class, 'mergeFromJsonArray');
+                $mergeMethod->invoke($msg, $input, false);
+            } else {
+                $msg->mergeFromJsonString($input);
+            }
+        };
+
+        $run($okInput);
+        $threw = false;
+        try {
+            $run($tooDeepInput);
+        } catch (GPBDecodeException $e) {
+            $threw = true;
+            $this->assertSame('Error occurred during parsing: Max nesting exceeded', $e->getMessage());
+        }
+        $this->assertTrue($threw, 'Expected default JSON recursion limit failure');
+    }
+
+    public static function provideDefaultJsonDecodeRecursionLimit(): array
+    {
+        $wrap = function (int $count, string $leaf, string $prefix, string $suffix): string {
+            return str_repeat($prefix, $count) . $leaf . str_repeat($suffix, $count);
+        };
+        $makeNestedArray = function (int $wraps): array {
+            $arr = ['optionalInt32' => 1];
+            for ($i = 0; $i < $wraps; $i++) {
+                $arr = ['recursive' => $arr];
+            }
+            return $arr;
+        };
+
+        $anyLeaf = '{"@type":"type.googleapis.com/google.protobuf.Int32Value","value":5}';
+        $anyWrap = '{"@type":"type.googleapis.com/google.protobuf.Any","value":';
+        return [
+            'message' => [
+                TestMessage::class,
+                $wrap(99, '{"optionalInt32":1}', '{"recursive":', '}'),
+                $wrap(100, '{"optionalInt32":1}', '{"recursive":', '}'),
+            ],
+            'any' => [
+                Any::class,
+                $wrap(99, $anyLeaf, $anyWrap, '}'),
+                $wrap(100, $anyLeaf, $anyWrap, '}'),
+            ],
+            'struct' => [
+                Struct::class,
+                $wrap(99, '{"b":1}', '{"a":', '}'),
+                $wrap(100, '{"b":1}', '{"a":', '}'),
+            ],
+            'list_value' => [
+                ListValue::class,
+                $wrap(100, '1', '[', ']'),
+                $wrap(101, '1', '[', ']'),
+            ],
+            'value' => [
+                Value::class,
+                $wrap(99, '{"b":1}', '{"a":', '}'),
+                $wrap(100, '{"b":1}', '{"a":', '}'),
+            ],
+            'mergeFromJsonArray' => [
+                TestMessage::class,
+                $makeNestedArray(99),
+                $makeNestedArray(100),
+                true,
+            ],
+        ];
+    }
+
     public function testSerializeToStringCycleAndMapRecursionLimit()
     {
         $cycle = new TestMessage();
