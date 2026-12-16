@@ -31,17 +31,20 @@ namespace Google.Protobuf
 
         private const int StackallocThreshold = 256;
 
+        private const int MaxVarint32Bytes = 5;
+        private const int LastVarint32ByteShift = 7 * (MaxVarint32Bytes - 1);
+
         /// <summary>
         /// Reads a length for length-delimited data.
         /// </summary>
         /// <remarks>
-        /// This is internally just reading a varint, but this method exists
-        /// to make the calling code clearer.
+        /// A length is not a field value: a varint that does not fit in 32 bits is rejected
+        /// rather than truncated.
         /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int ParseLength(ref ReadOnlySpan<byte> buffer, ref ParserInternalState state)
         {
-            return (int)ParseRawVarint32(ref buffer, ref state);
+            return (int)ParseVarint32Exact(ref buffer, ref state);
         }
 
         /// <summary>
@@ -81,7 +84,7 @@ namespace Google.Protobuf
                     {
                         // Nope, rewind and go the potentially slow route.
                         state.bufferPos -= 2;
-                        state.lastTag = ParsingPrimitives.ParseRawVarint32(ref buffer, ref state);
+                        state.lastTag = ParseVarint32Exact(ref buffer, ref state);
                     }
                 }
             }
@@ -93,7 +96,7 @@ namespace Google.Protobuf
                     return 0;
                 }
 
-                state.lastTag = ParsingPrimitives.ParseRawVarint32(ref buffer, ref state);
+                state.lastTag = ParseVarint32Exact(ref buffer, ref state);
             }
             if (WireFormat.GetTagFieldNumber(state.lastTag) == 0)
             {
@@ -186,6 +189,63 @@ namespace Google.Protobuf
             while (shift < 64);
 
             throw InvalidProtocolBufferException.MalformedVarint();
+        }
+
+        /// <summary>
+        /// Parses a varint that must fit in 32 bits, which is the case for a tag and for a length.
+        /// A 32-bit field value may legally be encoded in up to ten bytes, so
+        /// <see cref="ParseRawVarint32"/> discards the upper bits of a longer varint. Doing the same
+        /// for a tag or a length would accept an encoding of a different number, so an encoding
+        /// longer than five bytes, or with a bit set above bit 31, is rejected here.
+        /// </summary>
+        /// <exception cref="InvalidProtocolBufferException">the varint does not fit in 32 bits</exception>
+        public static uint ParseVarint32Exact(ref ReadOnlySpan<byte> buffer, ref ParserInternalState state)
+        {
+            if (state.bufferPos + MaxVarint32Bytes > state.bufferSize)
+            {
+                return ParseVarint32ExactSlowPath(ref buffer, ref state);
+            }
+
+            uint result = 0;
+            for (int shift = 0; shift < LastVarint32ByteShift; shift += 7)
+            {
+                uint b = buffer[state.bufferPos++];
+                result |= (b & 0x7f) << shift;
+                if (b < 128)
+                {
+                    return result;
+                }
+            }
+            return result | LastVarint32Byte(buffer[state.bufferPos++]) << LastVarint32ByteShift;
+        }
+
+        private static uint ParseVarint32ExactSlowPath(ref ReadOnlySpan<byte> buffer, ref ParserInternalState state)
+        {
+            uint result = 0;
+            for (int shift = 0; shift < LastVarint32ByteShift; shift += 7)
+            {
+                uint b = ReadRawByte(ref buffer, ref state);
+                result |= (b & 0x7f) << shift;
+                if (b < 128)
+                {
+                    return result;
+                }
+            }
+            return result | LastVarint32Byte(ReadRawByte(ref buffer, ref state)) << LastVarint32ByteShift;
+        }
+
+        /// <summary>
+        /// Validates the fifth byte of a varint that must fit in 32 bits. Only its low four bits
+        /// fall inside the value, and it must be the last byte.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint LastVarint32Byte(byte b)
+        {
+            if (b > 0x0f)
+            {
+                throw InvalidProtocolBufferException.MalformedVarint();
+            }
+            return b;
         }
 
         /// <summary>
