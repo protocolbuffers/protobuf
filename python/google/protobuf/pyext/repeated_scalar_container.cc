@@ -715,11 +715,7 @@ static int AssignItem(PyObject* pself, Py_ssize_t index_zd, PyObject* arg) {
             reflection->SetRepeatedEnum(message, field_descriptor, index,
                                         enum_value);
           } else {
-            ScopedPyObjectPtr s(PyObject_Str(arg));
-            if (s != nullptr) {
-              PyErr_Format(PyExc_ValueError, "Unknown enum value: %s",
-                           PyString_AsString(s.get()));
-            }
+            PyErr_Format(PyExc_ValueError, "Unknown enum value: %S", arg);
             return -1;
           }
         }
@@ -960,11 +956,7 @@ PyObject* Append(RepeatedScalarContainer* self, PyObject* item) {
           if (enum_value != nullptr) {
             reflection->AddEnum(message, field_descriptor, enum_value);
           } else {
-            ScopedPyObjectPtr s(PyObject_Str(item));
-            if (s != nullptr) {
-              PyErr_Format(PyExc_ValueError, "Unknown enum value: %s",
-                           PyString_AsString(s.get()));
-            }
+            PyErr_Format(PyExc_ValueError, "Unknown enum value: %S", item);
             return nullptr;
           }
         }
