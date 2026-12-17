@@ -2526,6 +2526,24 @@ const FieldDescriptor* DescriptorPool::FindExtensionByPrintableName(
 void DescriptorPool::FindAllExtensions(
     const Descriptor* extendee,
     std::vector<const FieldDescriptor*>* out) const {
+  if (extendee->extension_range_count() == 0) return;
+
+  bool found = false;
+  {
+    ReaderMutexLockMaybe lock(mutex());
+    if (fallback_database_ == nullptr ||
+        tables_->extensions_loaded_from_db_.contains(extendee)) {
+      tables_->FindAllExtensions(extendee, out);
+      found = true;
+    }
+  }
+  if (found) {
+    if (underlay_ != nullptr) {
+      underlay_->FindAllExtensions(extendee, out);
+    }
+    return;
+  }
+
   DeferredValidation deferred_validation(this);
   std::vector<const FieldDescriptor*> extensions;
   {
