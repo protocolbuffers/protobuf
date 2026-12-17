@@ -7,6 +7,7 @@
 
 #import <Foundation/Foundation.h>
 #import <XCTest/XCTest.h>
+#import <objc/runtime.h>
 
 #import "GPBArray.h"
 #import "GPBArray_PackagePrivate.h"
@@ -2974,6 +2975,227 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
   [array removeAll];
   XCTAssertEqual(array.count, 0U);
   [array release];
+}
+
+@end
+
+#pragma mark - Array Growth Tests
+
+// Helper to observe synchronous deallocation of an object under MRC.
+@interface GPBArrayTestDeallocWatcher : NSObject {
+  BOOL *_deallocated;
+}
+- (instancetype)initWithFlag:(BOOL *)deallocated;
+@end
+
+@implementation GPBArrayTestDeallocWatcher
+
+- (instancetype)initWithFlag:(BOOL *)deallocated {
+  self = [super init];
+  if (self) {
+    _deallocated = deallocated;
+  }
+  return self;
+}
+
+- (void)dealloc {
+  *_deallocated = YES;
+  [super dealloc];
+}
+
+@end
+
+@interface GPBArrayGrowthTests : XCTestCase
+@end
+
+@implementation GPBArrayGrowthTests
+
+- (void)testGeometricGrowthAndShrinkHysteresis {
+  // Growing from 0 to 10,000 elements should use O(log N) reallocations (11 doublings from 16
+  // to 16384), not O(N) linear chunk reallocations (625).
+  {
+    GPBInt32Array *intArray = [[GPBInt32Array alloc] init];
+    NSUInteger resizeCount = 0;
+    NSUInteger prevCapacity = intArray->_capacity;
+    for (int32_t i = 0; i < 10000; ++i) {
+      [intArray addValue:i];
+      if (intArray->_capacity != prevCapacity) {
+        ++resizeCount;
+        prevCapacity = intArray->_capacity;
+      }
+    }
+    XCTAssertEqual(intArray.count, (NSUInteger)10000);
+    XCTAssertEqual([intArray valueAtIndex:0], 0);
+    XCTAssertEqual([intArray valueAtIndex:9999], 9999);
+    XCTAssertEqual(resizeCount, (NSUInteger)11);
+    XCTAssertEqual(intArray->_capacity, (NSUInteger)16384);
+    [intArray release];
+  }
+
+  // Hysteresis around a power-of-two boundary: grow to 513 (capacity 1024) and repeatedly
+  // remove/add at the boundary without triggering resize thrashing, then shrink at <= cap/4.
+  {
+    GPBInt32Array *intArray = [[GPBInt32Array alloc] init];
+    for (int32_t i = 0; i < 513; ++i) {
+      [intArray addValue:i];
+    }
+    XCTAssertEqual(intArray->_capacity, (NSUInteger)1024);
+    for (int i = 0; i < 100; ++i) {
+      [intArray removeValueAtIndex:512];
+      XCTAssertEqual(intArray->_capacity, (NSUInteger)1024);
+      [intArray addValue:512];
+      XCTAssertEqual(intArray->_capacity, (NSUInteger)1024);
+    }
+
+    // Removing down to <= capacity / 4 (256) shrinks capacity by half to 512.
+    while (intArray.count > 257) {
+      [intArray removeValueAtIndex:(intArray.count - 1)];
+    }
+    XCTAssertEqual(intArray->_capacity, (NSUInteger)1024);
+    [intArray removeValueAtIndex:(intArray.count - 1)];  // count == 256
+    XCTAssertEqual(intArray->_capacity, (NSUInteger)512);
+
+    // removeAll shrinks back down to minimum capacity (16).
+    [intArray removeAll];
+    XCTAssertEqual(intArray.count, (NSUInteger)0);
+    XCTAssertEqual(intArray->_capacity, (NSUInteger)16);
+    [intArray release];
+  }
+
+  // GPBEnumArray also grows geometrically and shrinks with the same hysteresis.
+  {
+    GPBEnumArray *enumArray =
+        [[GPBEnumArray alloc] initWithValidationFunction:TestingEnum_IsValidValue];
+    NSUInteger resizeCount = 0;
+    NSUInteger prevCapacity = enumArray->_capacity;
+    for (int32_t i = 0; i < 10000; ++i) {
+      [enumArray addRawValue:i];
+      if (enumArray->_capacity != prevCapacity) {
+        ++resizeCount;
+        prevCapacity = enumArray->_capacity;
+      }
+    }
+    XCTAssertEqual(enumArray.count, (NSUInteger)10000);
+    XCTAssertEqual([enumArray rawValueAtIndex:9999], 9999);
+    XCTAssertEqual(resizeCount, (NSUInteger)11);
+    XCTAssertEqual(enumArray->_capacity, (NSUInteger)16384);
+    [enumArray release];
+  }
+
+  {
+    GPBEnumArray *enumArray =
+        [[GPBEnumArray alloc] initWithValidationFunction:TestingEnum_IsValidValue];
+    for (int32_t i = 0; i < 513; ++i) {
+      [enumArray addRawValue:i];
+    }
+    XCTAssertEqual(enumArray->_capacity, (NSUInteger)1024);
+    for (int i = 0; i < 100; ++i) {
+      [enumArray removeValueAtIndex:512];
+      XCTAssertEqual(enumArray->_capacity, (NSUInteger)1024);
+      [enumArray addRawValue:512];
+      XCTAssertEqual(enumArray->_capacity, (NSUInteger)1024);
+    }
+    while (enumArray.count > 257) {
+      [enumArray removeValueAtIndex:(enumArray.count - 1)];
+    }
+    XCTAssertEqual(enumArray->_capacity, (NSUInteger)1024);
+    [enumArray removeValueAtIndex:(enumArray.count - 1)];  // count == 256
+    XCTAssertEqual(enumArray->_capacity, (NSUInteger)512);
+    [enumArray removeAll];
+    XCTAssertEqual(enumArray.count, (NSUInteger)0);
+    XCTAssertEqual(enumArray->_capacity, (NSUInteger)16);
+    [enumArray release];
+  }
+}
+
+- (void)testAllocationOverflowThrowsWithoutLeaking {
+  static const char kWatcherKey = 0;
+  const int32_t val = 71;
+  const NSUInteger overflowingCount = (SIZE_MAX / sizeof(int32_t)) + 1;
+
+  {
+    BOOL deallocated = NO;
+    GPBInt32Array *allocated = [GPBInt32Array alloc];
+    GPBArrayTestDeallocWatcher *watcher =
+        [[GPBArrayTestDeallocWatcher alloc] initWithFlag:&deallocated];
+    objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [watcher release];
+    XCTAssertThrowsSpecificNamed([allocated initWithValues:&val count:overflowingCount],
+                                 NSException, NSMallocException);
+    XCTAssertTrue(deallocated);
+  }
+
+  {
+    BOOL deallocated = NO;
+    GPBInt32Array *allocated = [GPBInt32Array alloc];
+    GPBArrayTestDeallocWatcher *watcher =
+        [[GPBArrayTestDeallocWatcher alloc] initWithFlag:&deallocated];
+    objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [watcher release];
+    XCTAssertThrowsSpecificNamed([allocated initWithCapacity:overflowingCount], NSException,
+                                 NSMallocException);
+    XCTAssertTrue(deallocated);
+  }
+
+  {
+    BOOL deallocated = NO;
+    GPBEnumArray *allocated = [GPBEnumArray alloc];
+    GPBArrayTestDeallocWatcher *watcher =
+        [[GPBArrayTestDeallocWatcher alloc] initWithFlag:&deallocated];
+    objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [watcher release];
+    XCTAssertThrowsSpecificNamed([allocated initWithValidationFunction:TestingEnum_IsValidValue
+                                                             rawValues:&val
+                                                                 count:overflowingCount],
+                                 NSException, NSMallocException);
+    XCTAssertTrue(deallocated);
+  }
+
+  {
+    BOOL deallocated = NO;
+    GPBEnumArray *allocated = [GPBEnumArray alloc];
+    GPBArrayTestDeallocWatcher *watcher =
+        [[GPBArrayTestDeallocWatcher alloc] initWithFlag:&deallocated];
+    objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [watcher release];
+    XCTAssertThrowsSpecificNamed([allocated initWithValidationFunction:TestingEnum_IsValidValue
+                                                              capacity:overflowingCount],
+                                 NSException, NSMallocException);
+    XCTAssertTrue(deallocated);
+  }
+
+  GPBInt32Array *intArray = [[GPBInt32Array alloc] initWithValues:&val count:1];
+  XCTAssertThrowsSpecificNamed([intArray addValues:&val count:overflowingCount], NSException,
+                               NSMallocException);
+  XCTAssertThrowsSpecificNamed([intArray addValues:&val count:NSUIntegerMax], NSException,
+                               NSMallocException);
+  XCTAssertEqual(intArray.count, (NSUInteger)1);
+  XCTAssertEqual([intArray valueAtIndex:0], val);
+  [intArray release];
+
+  // GPBBoolArray has 1-byte elements, so count addition overflow (count > NSUIntegerMax - _count)
+  // must be caught even when element-size multiplication alone does not overflow.
+  const BOOL boolVal = YES;
+  GPBBoolArray *boolArray = [[GPBBoolArray alloc] initWithValues:&boolVal count:1];
+  XCTAssertThrowsSpecificNamed([boolArray addValues:&boolVal count:NSUIntegerMax], NSException,
+                               NSMallocException);
+  XCTAssertEqual(boolArray.count, (NSUInteger)1);
+  XCTAssertEqual([boolArray valueAtIndex:0], YES);
+  [boolArray release];
+
+  GPBEnumArray *enumArray =
+      [[GPBEnumArray alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                             rawValues:&val
+                                                 count:1];
+  XCTAssertThrowsSpecificNamed([enumArray addRawValues:&val count:overflowingCount], NSException,
+                               NSMallocException);
+  XCTAssertThrowsSpecificNamed([enumArray addValues:&val count:overflowingCount], NSException,
+                               NSMallocException);
+  XCTAssertThrowsSpecificNamed([enumArray addValues:&val count:NSUIntegerMax], NSException,
+                               NSMallocException);
+  XCTAssertEqual(enumArray.count, (NSUInteger)1);
+  XCTAssertEqual([enumArray valueAtIndex:0], val);
+  [enumArray release];
 }
 
 @end
