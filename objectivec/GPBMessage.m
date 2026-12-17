@@ -846,7 +846,7 @@ static void ExtensionMergeFromInputStream(GPBExtensionDescriptor *extension, BOO
 #if defined(DEBUG) && DEBUG && !defined(NS_BLOCK_ASSERTIONS)
     NSCAssert(GPBExtensionIsRepeated(description), @"How was it packed if it isn't repeated?");
 #endif
-    int32_t length = GPBCodedInputStreamReadInt32(state);
+    size_t length = [input readLengthDelimitedSize];
     size_t limit = GPBCodedInputStreamPushLimit(state, length);
     while (GPBCodedInputStreamBytesUntilLimit(state) > 0) {
       DecodeSingleValueFromInputStream(extension, message, input, extensionRegistry,
@@ -2256,7 +2256,7 @@ static void MergeRepeatedPackedFieldFromCodedInputStream(GPBMessage *self,
   GPBDataType fieldDataType = GPBGetFieldDataType(field);
   GPBCodedInputStreamState *state = &input->state_;
   id genericArray = GetOrCreateArrayIvarWithField(self, field);
-  int32_t length = GPBCodedInputStreamReadInt32(state);
+  size_t length = [input readLengthDelimitedSize];
   size_t limit = GPBCodedInputStreamPushLimit(state, length);
   while (GPBCodedInputStreamBytesUntilLimit(state) > 0) {
     switch (fieldDataType) {
