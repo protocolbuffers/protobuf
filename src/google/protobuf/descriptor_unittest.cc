@@ -11594,6 +11594,10 @@ class FeaturesTest : public FeaturesBaseTest {
       const FieldDescriptor* field) {
     return field->CalculateCppRepeatedType();
   }
+
+  bool HasOutOfLineProtoFeatures(const FileDescriptor* file) {
+    return file->HasOutOfLineProtoFeaturesForTesting();
+  }
 };
 
 template <typename T>
@@ -13072,6 +13076,174 @@ TEST_F(FeaturesTest, MapFieldFeaturesOverride) {
   validate(map_field);
   validate(key);
   validate(value);
+}
+
+TEST_F(FeaturesTest, OutOfLineProtoFeaturesRoundTripAcrossDescriptorTypes) {
+  BuildDescriptorMessagesInTestPool();
+  BuildFileInTestPool(pb::TestFeatures::descriptor()->file());
+  const FileDescriptor* file =
+      ParseAndBuildFile("out_of_line_proto_features.proto", R"schema(
+    edition = "2023";
+    package out_of_line_proto_features;
+
+    import "google/protobuf/unittest_features.proto";
+
+    option features.(pb.test).file_feature = VALUE2;
+
+    message Holder {
+      option features.(pb.test).message_feature = VALUE3;
+
+      string str_override = 1 [features.(pb.test).field_feature = VALUE4];
+      string str_inherited = 2;
+
+      oneof choice {
+        option features.(pb.test).oneof_feature = VALUE5;
+        int32 oneof_int = 3;
+      }
+
+      extensions 100 to 199
+          [features.(pb.test).extension_range_feature = VALUE6];
+
+      enum Kind {
+        option features.(pb.test).enum_feature = VALUE7;
+        KIND_ZERO = 0 [features.(pb.test).enum_entry_feature = VALUE8];
+      }
+    }
+
+    service Echo {
+      option features.(pb.test).service_feature = VALUE9;
+      rpc Call(Holder) returns (Holder) {
+        option features.(pb.test).method_feature = VALUE10;
+      }
+    }
+  )schema");
+  ASSERT_THAT(file, NotNull());
+  EXPECT_TRUE(HasOutOfLineProtoFeatures(file));
+
+  FileDescriptorProto copied;
+  file->CopyTo(&copied);
+  EXPECT_THAT(copied.options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { file_feature: VALUE2 }
+                               })pb"));
+  const DescriptorProto& msg = copied.message_type(0);
+  EXPECT_THAT(msg.options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { message_feature: VALUE3 }
+                               })pb"));
+  EXPECT_THAT(msg.field(0).options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { field_feature: VALUE4 }
+                               })pb"));
+  EXPECT_FALSE(msg.field(1).options().has_features());
+  EXPECT_THAT(msg.oneof_decl(0).options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { oneof_feature: VALUE5 }
+                               })pb"));
+  EXPECT_THAT(msg.extension_range(0).options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { extension_range_feature: VALUE6 }
+                               })pb"));
+  EXPECT_THAT(msg.enum_type(0).options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { enum_feature: VALUE7 }
+                               })pb"));
+  EXPECT_THAT(msg.enum_type(0).value(0).options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { enum_entry_feature: VALUE8 }
+                               })pb"));
+  EXPECT_THAT(copied.service(0).options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { service_feature: VALUE9 }
+                               })pb"));
+  EXPECT_THAT(copied.service(0).method(0).options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { method_feature: VALUE10 }
+                               })pb"));
+
+  // Editions file with only file-level features leaves the per-file table null.
+  const FileDescriptor* file_only =
+      ParseAndBuildFile("file_only_features.proto", R"schema(
+    edition = "2023";
+    import "google/protobuf/unittest_features.proto";
+    option features.(pb.test).file_feature = VALUE2;
+    message Plain {
+      string x = 1;
+    }
+  )schema");
+  ASSERT_THAT(file_only, NotNull());
+  EXPECT_FALSE(HasOutOfLineProtoFeatures(file_only));
+  FileDescriptorProto copied_file_only;
+  file_only->CopyTo(&copied_file_only);
+  EXPECT_THAT(copied_file_only.options(),
+              EqualsProto(R"pb(features {
+                                 [pb.test] { file_feature: VALUE2 }
+                               })pb"));
+  EXPECT_FALSE(copied_file_only.message_type(0).options().has_features());
+  EXPECT_FALSE(
+      copied_file_only.message_type(0).field(0).options().has_features());
+}
+
+TEST_F(FeaturesTest,
+       FilesWithoutElementFeaturesDoNotAllocateProtoFeaturesTable) {
+  BuildDescriptorMessagesInTestPool();
+  BuildFileInTestPool(pb::TestFeatures::descriptor()->file());
+
+  const FileDescriptor* proto2_file = ParseAndBuildFile("plain_p2.proto",
+                                                        R"schema(
+    syntax = "proto2";
+    message PlainProto2 {
+      optional string x = 1;
+      extensions 100 to 199;
+    }
+  )schema");
+  ASSERT_THAT(proto2_file, NotNull());
+  EXPECT_FALSE(HasOutOfLineProtoFeatures(proto2_file));
+
+  const FileDescriptor* proto3_file = ParseAndBuildFile("plain_p3.proto",
+                                                        R"schema(
+    syntax = "proto3";
+    message PlainProto3 {
+      string x = 1;
+    }
+  )schema");
+  ASSERT_THAT(proto3_file, NotNull());
+  EXPECT_FALSE(HasOutOfLineProtoFeatures(proto3_file));
+
+  const FileDescriptor* editions_plain =
+      ParseAndBuildFile("editions_plain.proto", R"schema(
+    edition = "2023";
+    message PlainEditions {
+      string x = 1;
+      extensions 100 to 199;
+    }
+  )schema");
+  ASSERT_THAT(editions_plain, NotNull());
+  EXPECT_FALSE(HasOutOfLineProtoFeatures(editions_plain));
+
+  const FileDescriptor* editions_file_only =
+      ParseAndBuildFile("editions_file_only.proto", R"schema(
+    edition = "2023";
+    import "google/protobuf/unittest_features.proto";
+    option features.(pb.test).file_feature = VALUE2;
+    message FileOnlyEditions {
+      string x = 1;
+    }
+  )schema");
+  ASSERT_THAT(editions_file_only, NotNull());
+  EXPECT_FALSE(HasOutOfLineProtoFeatures(editions_file_only));
+
+  const FileDescriptor* editions_ext_range =
+      ParseAndBuildFile("editions_ext_range.proto", R"schema(
+    edition = "2023";
+    import "google/protobuf/unittest_features.proto";
+    message ExtRangeEditions {
+      extensions 100 to 199
+          [features.(pb.test).extension_range_feature = VALUE6];
+    }
+  )schema");
+  ASSERT_THAT(editions_ext_range, NotNull());
+  EXPECT_TRUE(HasOutOfLineProtoFeatures(editions_ext_range));
 }
 
 TEST_F(FeaturesTest, MapFieldFeaturesStringValidation) {

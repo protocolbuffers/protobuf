@@ -1014,6 +1014,7 @@ cc_library(
         "@abseil-cpp//absl/container:fixed_array",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/container:layout",
         "@abseil-cpp//absl/functional:any_invocable",
         "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/functional:overload",

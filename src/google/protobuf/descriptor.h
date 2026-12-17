@@ -633,7 +633,6 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
 
    private:
     const Descriptor* containing_type_;
-    const FeatureSet* proto_features_;
     const FeatureSet* merged_features_;
 
     // Get the merged features that apply to this extension range.  These are
@@ -641,6 +640,7 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
     // definition. Allowed features are defined by Features in descriptor.proto,
     // along with any backend-specific extensions to it.
     const FeatureSet& features() const { return *merged_features_; }
+    const FeatureSet& proto_features() const;
     friend class internal::InternalFeatureHelper;
 
     // Walks up the descriptor tree to generate the source location path
@@ -784,6 +784,7 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
   // definition.  Allowed features are defined by Features in descriptor.proto,
   // along with any backend-specific extensions to it.
   const FeatureSet& features() const { return *merged_features_; }
+  const FeatureSet& proto_features() const;
   friend class internal::InternalFeatureHelper;
 
   // Fill the json_name field of FieldDescriptorProto.
@@ -845,7 +846,6 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
   int reserved_range_count_;
   int reserved_name_count_;
 
-  const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
 
   // IMPORTANT:  If you add a new field, make sure to search for all instances
@@ -865,8 +865,8 @@ class PROTOBUF_EXPORT Descriptor : private internal::SymbolBase {
   friend class SymbolChecker;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(Descriptor, 112);
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(Descriptor::ExtensionRange, 40);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(Descriptor, 104);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(Descriptor::ExtensionRange, 32);
 
 // Describes a single field of a message.  To get the descriptor for a given
 // field, first get the Descriptor for the message in which it is defined,
@@ -1244,6 +1244,7 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
   // Allowed features are defined by Features in descriptor.proto, along with
   // any backend-specific extensions to it.
   const FeatureSet& features() const { return *merged_features_; }
+  const FeatureSet& proto_features() const;
   friend class internal::InternalFeatureHelper;
 
   // Fill the json_name field of FieldDescriptorProto.
@@ -1333,7 +1334,6 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
     mutable const EnumDescriptor* enum_type;
   } type_descriptor_;
 
-  const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
 
   // IMPORTANT:  If you add a new field, make sure to search for all instances
@@ -1371,7 +1371,7 @@ class PROTOBUF_EXPORT FieldDescriptor : private internal::SymbolBase,
   friend class OneofDescriptor;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(FieldDescriptor, 72);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(FieldDescriptor, 64);
 
 // Describes a oneof defined in a message type.
 class PROTOBUF_EXPORT OneofDescriptor : private internal::SymbolBase {
@@ -1447,6 +1447,7 @@ class PROTOBUF_EXPORT OneofDescriptor : private internal::SymbolBase {
   // Allowed features are defined by Features in descriptor.proto, along with
   // any backend-specific extensions to it.
   const FeatureSet& features() const { return *merged_features_; }
+  const FeatureSet& proto_features() const;
   friend class internal::InternalFeatureHelper;
 
   // See Descriptor::DebugString().
@@ -1464,7 +1465,6 @@ class PROTOBUF_EXPORT OneofDescriptor : private internal::SymbolBase {
   internal::OffsetProtoPtr<const OneofOptions> options_;
   internal::NonnullOffsetPtr<const FieldDescriptor> fields_;
 
-  const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
 
   // IMPORTANT:  If you add a new field, make sure to search for all instances
@@ -1479,7 +1479,7 @@ class PROTOBUF_EXPORT OneofDescriptor : private internal::SymbolBase {
   friend class Reflection;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(OneofDescriptor, 40);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(OneofDescriptor, 32);
 
 // Describes an enum type defined in a .proto file.  To get the EnumDescriptor
 // for a generated enum type, call TypeName_descriptor().  Use DescriptorPool
@@ -1632,6 +1632,7 @@ class PROTOBUF_EXPORT EnumDescriptor : private internal::SymbolBase {
   // Allowed features are defined by Features in descriptor.proto, along with
   // any backend-specific extensions to it.
   const FeatureSet& features() const { return *merged_features_; }
+  const FeatureSet& proto_features() const;
   friend class internal::InternalFeatureHelper;
 
   // Returns the enum validation data used by `internal::ValidateEnum`.
@@ -1688,7 +1689,6 @@ class PROTOBUF_EXPORT EnumDescriptor : private internal::SymbolBase {
   int reserved_range_count_;
   int reserved_name_count_;
 
-  const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
 
   // IMPORTANT:  If you add a new field, make sure to search for all instances
@@ -1708,7 +1708,7 @@ class PROTOBUF_EXPORT EnumDescriptor : private internal::SymbolBase {
   friend internal::DescriptorPoolExtensionFinder;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(EnumDescriptor, 64);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(EnumDescriptor, 56);
 
 // Describes an individual enum constant of a particular type.  To get the
 // EnumValueDescriptor for a given enum value, first get the EnumDescriptor
@@ -1789,6 +1789,7 @@ class PROTOBUF_EXPORT EnumValueDescriptor : private internal::SymbolBaseN<0>,
   // Allowed features are defined by Features in descriptor.proto, along with
   // any backend-specific extensions to it.
   const FeatureSet& features() const { return *merged_features_; }
+  const FeatureSet& proto_features() const;
   friend class internal::InternalFeatureHelper;
 
   // See Descriptor::DebugString().
@@ -1808,7 +1809,6 @@ class PROTOBUF_EXPORT EnumValueDescriptor : private internal::SymbolBaseN<0>,
   // Type can be from a different allocation when creating enums via
   // `FindEnumValueByNumberCreatingIfUnknown`.
   const EnumDescriptor* type_;
-  const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
   // IMPORTANT:  If you add a new field, make sure to search for all instances
   // of Allocate<EnumValueDescriptor>() and AllocateArray<EnumValueDescriptor>()
@@ -1823,7 +1823,7 @@ class PROTOBUF_EXPORT EnumValueDescriptor : private internal::SymbolBaseN<0>,
   friend class Reflection;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(EnumValueDescriptor, 40);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(EnumValueDescriptor, 32);
 
 // Describes an RPC service. Use DescriptorPool to construct your own
 // descriptors.
@@ -1902,6 +1902,7 @@ class PROTOBUF_EXPORT ServiceDescriptor : private internal::SymbolBase {
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const FeatureSet& features() const {
     return *merged_features_;
   }
+  PROTOBUF_FUTURE_ADD_EARLY_NODISCARD const FeatureSet& proto_features() const;
   friend class internal::InternalFeatureHelper;
 
   // See Descriptor::DebugString().
@@ -1918,7 +1919,6 @@ class PROTOBUF_EXPORT ServiceDescriptor : private internal::SymbolBase {
   internal::NonnullOffsetPtr<MethodDescriptor> methods_;
   int method_count_;
 
-  const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
 
   // IMPORTANT:  If you add a new field, make sure to search for all instances
@@ -1932,7 +1932,7 @@ class PROTOBUF_EXPORT ServiceDescriptor : private internal::SymbolBase {
   friend class MethodDescriptor;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(ServiceDescriptor, 40);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(ServiceDescriptor, 32);
 
 // Describes an individual service method.  To obtain a MethodDescriptor given
 // a service, first get its ServiceDescriptor, then call
@@ -2012,6 +2012,7 @@ class PROTOBUF_EXPORT MethodDescriptor : private internal::SymbolBase {
   // Allowed features are defined by Features in descriptor.proto, along with
   // any backend-specific extensions to it.
   const FeatureSet& features() const { return *merged_features_; }
+  const FeatureSet& proto_features() const;
   friend class internal::InternalFeatureHelper;
 
   // See Descriptor::DebugString().
@@ -2032,7 +2033,6 @@ class PROTOBUF_EXPORT MethodDescriptor : private internal::SymbolBase {
   mutable internal::LazyDescriptor input_type_;
   mutable internal::LazyDescriptor output_type_;
 
-  const FeatureSet* proto_features_;
   const FeatureSet* merged_features_;
   // IMPORTANT:  If you add a new field, make sure to search for all instances
   // of Allocate<MethodDescriptor>() and AllocateArray<MethodDescriptor>() in
@@ -2044,7 +2044,7 @@ class PROTOBUF_EXPORT MethodDescriptor : private internal::SymbolBase {
   friend class ServiceDescriptor;
 };
 
-PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(MethodDescriptor, 64);
+PROTOBUF_INTERNAL_CHECK_CLASS_SIZE(MethodDescriptor, 56);
 
 // Describes a whole .proto file.  To get the FileDescriptor for a compiled-in
 // file, get the descriptor for something defined in that file and call
@@ -2237,7 +2237,10 @@ class PROTOBUF_EXPORT FileDescriptor : private internal::SymbolBase {
   // Allowed features are defined by FeatureSet in descriptor.proto, along with
   // any backend-specific extensions to it.
   const FeatureSet& features() const { return *merged_features_; }
+  const FeatureSet& proto_features() const { return *proto_features_; }
+  bool HasOutOfLineProtoFeaturesForTesting() const;
   friend class internal::InternalFeatureHelper;
+  friend class descriptor_unittest::FeaturesTest;
 
   bool is_placeholder_;
   // Indicates the FileDescriptor is completed building. Used to verify
