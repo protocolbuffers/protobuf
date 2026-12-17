@@ -23,11 +23,20 @@
 
 #if defined(__GNUC__)
 #define FORCE_INLINE_ATTR __attribute__((always_inline)) inline
+#define UTF8_RANGE_NOINLINE_ATTR __attribute__((noinline))
 #elif defined(_MSC_VER)
 #define FORCE_INLINE_ATTR __forceinline
+#define UTF8_RANGE_NOINLINE_ATTR __declspec(noinline)
 #else
 #define FORCE_INLINE_ATTR inline
+#define UTF8_RANGE_NOINLINE_ATTR
 #endif
+
+static FORCE_INLINE_ATTR uint32_t utf8_range_UnalignedLoad32(const void* p) {
+  uint32_t t;
+  memcpy(&t, p, sizeof t);
+  return t;
+}
 
 static FORCE_INLINE_ATTR uint64_t utf8_range_UnalignedLoad64(
     const void* p) {
@@ -198,10 +207,60 @@ static FORCE_INLINE_ATTR size_t utf8_range_Validate(
 #endif
 }
 
-bool utf8_range_IsValid(const char* data, size_t len) {
+static UTF8_RANGE_NOINLINE_ATTR bool utf8_range_IsValidSlow(const char* data,
+                                                            size_t len) {
   return utf8_range_Validate(data, len, /*return_position=*/0) != 0;
 }
 
-size_t utf8_range_ValidPrefix(const char* data, size_t len) {
+static UTF8_RANGE_NOINLINE_ATTR size_t
+utf8_range_ValidPrefixSlow(const char* data, size_t len) {
   return utf8_range_Validate(data, len, /*return_position=*/1);
+}
+
+/* Short-string ASCII fast path (0..31B): returns true iff len < 32 and all
+ * bytes are ASCII. The full validator stays in noinline helpers because
+ * inlining it next to this check lengthened its 8-byte ASCII loop on x86-64.
+ */
+static FORCE_INLINE_ATTR bool utf8_range_IsShortAscii(const char* data,
+                                                      size_t len) {
+  if (len == 0) {
+    return true;
+  }
+  if (len < 32) {
+    if (len >= 16) {
+      uint64_t a = utf8_range_UnalignedLoad64(data);
+      uint64_t b = utf8_range_UnalignedLoad64(data + 8);
+      uint64_t c = utf8_range_UnalignedLoad64(data + (len - 16));
+      uint64_t d = utf8_range_UnalignedLoad64(data + (len - 8));
+      return (((a | b) | (c | d)) & 0x8080808080808080ULL) == 0;
+    }
+    if (len >= 8) {
+      uint64_t a = utf8_range_UnalignedLoad64(data);
+      uint64_t b = utf8_range_UnalignedLoad64(data + (len - 8));
+      return ((a | b) & 0x8080808080808080ULL) == 0;
+    }
+    if (len >= 4) {
+      uint32_t a = utf8_range_UnalignedLoad32(data);
+      uint32_t b = utf8_range_UnalignedLoad32(data + (len - 4));
+      return ((a | b) & 0x80808080U) == 0;
+    }
+    unsigned char c = (unsigned char)data[0] | (unsigned char)data[len - 1] |
+                      (unsigned char)data[len >> 1];
+    return utf8_range_AsciiIsAscii(c);
+  }
+  return false;
+}
+
+bool utf8_range_IsValid(const char* data, size_t len) {
+  if (utf8_range_IsShortAscii(data, len)) {
+    return true;
+  }
+  return utf8_range_IsValidSlow(data, len);
+}
+
+size_t utf8_range_ValidPrefix(const char* data, size_t len) {
+  if (utf8_range_IsShortAscii(data, len)) {
+    return len;
+  }
+  return utf8_range_ValidPrefixSlow(data, len);
 }
