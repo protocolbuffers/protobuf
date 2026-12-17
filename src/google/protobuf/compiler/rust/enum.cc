@@ -182,6 +182,7 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
   ctx.Emit(
       {
           {"name", name},
+          {"full_name", desc.full_name()},
           Sub("definition_name", name).AnnotatedAs(&desc),
           {"variants",
            [&] {
@@ -419,6 +420,7 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
       // SAFETY: this is an enum type
       unsafe impl $pbi$::Enum for $name$ {
         const NAME: &'static str = "$name$";
+        const FULL_NAME: &'static str = "$full_name$";
 
         fn is_known(value: i32) -> bool {
           matches!(value, $known_values_pattern$)
