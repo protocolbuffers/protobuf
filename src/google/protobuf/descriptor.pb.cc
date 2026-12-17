@@ -6776,6 +6776,8 @@ PROTOBUF_NOINLINE bool FileDescriptorSet::IsInitializedImpl(
 
 void FileDescriptorSet::InternalSwap(FileDescriptorSet* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -7409,7 +7411,7 @@ PROTOBUF_NOINLINE bool FileDescriptorProto::IsInitializedImpl(
 void FileDescriptorProto::InternalSwap(FileDescriptorProto* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.dependency_.InternalSwap(&other->_impl_.dependency_);
@@ -7675,6 +7677,8 @@ PROTOBUF_NOINLINE bool DescriptorProto_ExtensionRange::IsInitializedImpl(
 
 void DescriptorProto_ExtensionRange::InternalSwap(DescriptorProto_ExtensionRange* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::google::protobuf::internal::memswap<PROTOBUF_FIELD_OFFSET(DescriptorProto_ExtensionRange, _impl_.end_) +
@@ -7867,6 +7871,8 @@ void DescriptorProto_ReservedRange::CopyFrom(const DescriptorProto_ReservedRange
 
 void DescriptorProto_ReservedRange::InternalSwap(DescriptorProto_ReservedRange* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::google::protobuf::internal::memswap<PROTOBUF_FIELD_OFFSET(DescriptorProto_ReservedRange, _impl_.end_) +
@@ -8435,7 +8441,7 @@ PROTOBUF_NOINLINE bool DescriptorProto::IsInitializedImpl(
 void DescriptorProto::InternalSwap(DescriptorProto* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.field_.InternalSwap(&other->_impl_.field_);
@@ -8704,7 +8710,7 @@ void ExtensionRangeOptions_Declaration::CopyFrom(const ExtensionRangeOptions_Dec
 void ExtensionRangeOptions_Declaration::InternalSwap(ExtensionRangeOptions_Declaration* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.full_name_, &other->_impl_.full_name_, arena);
@@ -9032,6 +9038,8 @@ PROTOBUF_NOINLINE bool ExtensionRangeOptions::IsInitializedImpl(
 
 void ExtensionRangeOptions::InternalSwap(ExtensionRangeOptions* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -9436,7 +9444,7 @@ PROTOBUF_NOINLINE bool FieldDescriptorProto::IsInitializedImpl(
 void FieldDescriptorProto::InternalSwap(FieldDescriptorProto* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
@@ -9672,7 +9680,7 @@ PROTOBUF_NOINLINE bool OneofDescriptorProto::IsInitializedImpl(
 void OneofDescriptorProto::InternalSwap(OneofDescriptorProto* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
@@ -9862,6 +9870,8 @@ void EnumDescriptorProto_EnumReservedRange::CopyFrom(const EnumDescriptorProto_E
 
 void EnumDescriptorProto_EnumReservedRange::InternalSwap(EnumDescriptorProto_EnumReservedRange* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::google::protobuf::internal::memswap<PROTOBUF_FIELD_OFFSET(EnumDescriptorProto_EnumReservedRange, _impl_.end_) +
@@ -10230,7 +10240,7 @@ PROTOBUF_NOINLINE bool EnumDescriptorProto::IsInitializedImpl(
 void EnumDescriptorProto::InternalSwap(EnumDescriptorProto* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.value_.InternalSwap(&other->_impl_.value_);
@@ -10487,7 +10497,7 @@ PROTOBUF_NOINLINE bool EnumValueDescriptorProto::IsInitializedImpl(
 void EnumValueDescriptorProto::InternalSwap(EnumValueDescriptorProto* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
@@ -10759,7 +10769,7 @@ PROTOBUF_NOINLINE bool ServiceDescriptorProto::IsInitializedImpl(
 void ServiceDescriptorProto::InternalSwap(ServiceDescriptorProto* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.method_.InternalSwap(&other->_impl_.method_);
@@ -11065,7 +11075,7 @@ PROTOBUF_NOINLINE bool MethodDescriptorProto::IsInitializedImpl(
 void MethodDescriptorProto::InternalSwap(MethodDescriptorProto* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
@@ -11656,7 +11666,7 @@ PROTOBUF_NOINLINE bool FileOptions::IsInitializedImpl(
 void FileOptions::InternalSwap(FileOptions* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -12005,6 +12015,8 @@ PROTOBUF_NOINLINE bool MessageOptions::IsInitializedImpl(
 
 void MessageOptions::InternalSwap(MessageOptions* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -12209,7 +12221,7 @@ void FieldOptions_EditionDefault::CopyFrom(const FieldOptions_EditionDefault& fr
 void FieldOptions_EditionDefault::InternalSwap(FieldOptions_EditionDefault* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.value_, &other->_impl_.value_, arena);
@@ -12475,7 +12487,7 @@ void FieldOptions_FeatureSupport::CopyFrom(const FieldOptions_FeatureSupport& fr
 void FieldOptions_FeatureSupport::InternalSwap(FieldOptions_FeatureSupport* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.deprecation_warning_, &other->_impl_.deprecation_warning_, arena);
@@ -12976,6 +12988,8 @@ PROTOBUF_NOINLINE bool FieldOptions::IsInitializedImpl(
 
 void FieldOptions::InternalSwap(FieldOptions* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -13247,6 +13261,8 @@ PROTOBUF_NOINLINE bool OneofOptions::IsInitializedImpl(
 
 void OneofOptions::InternalSwap(OneofOptions* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -13561,6 +13577,8 @@ PROTOBUF_NOINLINE bool EnumOptions::IsInitializedImpl(
 
 void EnumOptions::InternalSwap(EnumOptions* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -13902,6 +13920,8 @@ PROTOBUF_NOINLINE bool EnumValueOptions::IsInitializedImpl(
 
 void EnumValueOptions::InternalSwap(EnumValueOptions* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -14191,6 +14211,8 @@ PROTOBUF_NOINLINE bool ServiceOptions::IsInitializedImpl(
 
 void ServiceOptions::InternalSwap(ServiceOptions* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -14504,6 +14526,8 @@ PROTOBUF_NOINLINE bool MethodOptions::IsInitializedImpl(
 
 void MethodOptions::InternalSwap(MethodOptions* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -14712,7 +14736,7 @@ PROTOBUF_NOINLINE bool UninterpretedOption_NamePart::IsInitializedImpl(
 void UninterpretedOption_NamePart::InternalSwap(UninterpretedOption_NamePart* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_part_, &other->_impl_.name_part_, arena);
@@ -15040,7 +15064,7 @@ PROTOBUF_NOINLINE bool UninterpretedOption::IsInitializedImpl(
 void UninterpretedOption::InternalSwap(UninterpretedOption* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.name_.InternalSwap(&other->_impl_.name_);
@@ -15450,6 +15474,8 @@ PROTOBUF_NOINLINE bool FeatureSet::IsInitializedImpl(
 
 void FeatureSet::InternalSwap(FeatureSet* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -15719,6 +15745,8 @@ PROTOBUF_NOINLINE bool FeatureSetDefaults_FeatureSetEditionDefault::IsInitialize
 
 void FeatureSetDefaults_FeatureSetEditionDefault::InternalSwap(FeatureSetDefaults_FeatureSetEditionDefault* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::google::protobuf::internal::memswap<PROTOBUF_FIELD_OFFSET(FeatureSetDefaults_FeatureSetEditionDefault, _impl_.edition_) +
@@ -15975,6 +16003,8 @@ PROTOBUF_NOINLINE bool FeatureSetDefaults::IsInitializedImpl(
 
 void FeatureSetDefaults::InternalSwap(FeatureSetDefaults* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.defaults_.InternalSwap(&other->_impl_.defaults_);
@@ -16295,7 +16325,7 @@ void SourceCodeInfo_Location::CopyFrom(const SourceCodeInfo_Location& from) {
 void SourceCodeInfo_Location::InternalSwap(SourceCodeInfo_Location* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.path_.InternalSwap(&other->_impl_.path_);
@@ -16516,6 +16546,8 @@ PROTOBUF_NOINLINE bool SourceCodeInfo::IsInitializedImpl(
 
 void SourceCodeInfo::InternalSwap(SourceCodeInfo* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _impl_._extensions_.InternalSwap(&other->_impl_._extensions_);
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
@@ -16798,7 +16830,7 @@ void GeneratedCodeInfo_Annotation::CopyFrom(const GeneratedCodeInfo_Annotation& 
 void GeneratedCodeInfo_Annotation::InternalSwap(GeneratedCodeInfo_Annotation* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.path_.InternalSwap(&other->_impl_.path_);
@@ -16999,6 +17031,8 @@ void GeneratedCodeInfo::CopyFrom(const GeneratedCodeInfo& from) {
 
 void GeneratedCodeInfo::InternalSwap(GeneratedCodeInfo* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.annotation_.InternalSwap(&other->_impl_.annotation_);

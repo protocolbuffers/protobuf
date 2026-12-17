@@ -52,6 +52,7 @@
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/private_access.h"
 #include "google/protobuf/repeated_field.h"
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/test_util.h"
@@ -938,6 +939,18 @@ TEST_F(ArenaTest, UnsafeArenaSwap) {
   message1->UnsafeArenaSwap(message2);
   TestUtil::ExpectAllFieldsSet(*message2);
 }
+
+#if GTEST_HAS_DEATH_TEST
+TEST_F(ArenaTest, InternalSwapScalarOnlyMessageChecksArenaMatch) {
+  Arena arena1;
+  Arena arena2;
+  auto* message1 = Arena::Create<proto2_unittest::ForeignMessage>(&arena1);
+  auto* message2 = Arena::Create<proto2_unittest::ForeignMessage>(&arena2);
+  EXPECT_DEATH(
+      internal::PrivateAccess::InternalSwapForTesting(*message1, *message2),
+      HasSubstr("other->GetArena()"));
+}
+#endif  // GTEST_HAS_DEATH_TEST
 
 TEST_F(ArenaTest, SwapBetweenArenasUsingReflection) {
   Arena arena1;

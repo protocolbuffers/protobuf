@@ -87,6 +87,13 @@ struct PrivateAccess {
   template <typename T>
   using ImplTForTesting = typename T::Impl_;
 
+  // Calls the private generated `InternalSwap` directly, bypassing the arena
+  // checks in `Swap` and `UnsafeArenaSwap`.
+  template <typename T>
+  static void InternalSwapForTesting(T& lhs, T& rhs) {
+    lhs.InternalSwap(&rhs);
+  }
+
   // Returns the reflection payload of a `MapFieldBase`, or null if it does not
   // exist yet.
   template <typename MapFieldT>
