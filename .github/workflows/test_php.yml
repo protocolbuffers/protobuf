@@ -32,13 +32,13 @@ jobs:
           - name: 8.3 Optimized
             version: "8.3.1"
             version-short: "8.3"
-            command: composer test; composer test_c
+            command: composer test; composer test_c; composer test_pie
           # Debug builds use a later 8.3 patch release because PHP 8.3.1 crashes
           # during startup when run under valgrind.
           - name: 8.3 Debug
-            version: 8.3.36-dbg
+            version: "8.3.36-dbg"
             version-short: "8.3"
-            command: composer test; composer test_c
+            command: composer test; composer test_c; composer test_pie
           - name: 8.3 Memory Leak
             version: 8.3.36-dbg
             version-short: "8.3"
@@ -53,7 +53,7 @@ jobs:
           - name: 8.5 Optimized
             version: "8.5.2"
             version-short: "8.5"
-            command: composer test; composer test_c
+            command: composer test; composer test_c; composer test_pie
 
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} Linux ${{ matrix.name}}
     runs-on: ubuntu-22-4core
