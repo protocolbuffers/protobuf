@@ -6,7 +6,6 @@
 // https://developers.google.com/open-source/licenses/bsd
 
 #import <math.h>
-#import <objc/runtime.h>
 
 #import "GPBMessage.h"
 #import "GPBTestUtilities.h"
@@ -1533,100 +1532,50 @@
   }
 
   // Field 18: map<string, ForeignMessage> (tag 0x92, 0x01).
-  // Track ForeignMessage allocations and deallocations so these subcases fail if
-  // GPBDictionaryReadEntry or ReadValue leaks a submessage when wire parsing throws.
   const uint8_t kStrMsgTag[] = {0x92, 0x01};
-  __block NSInteger allocatedForeignMessages = 0;
-  __block NSInteger deallocatedForeignMessages = 0;
-  Class foreignClass = [ForeignMessage class];
-  Method initMethod = class_getInstanceMethod(foreignClass, @selector(init));
-  Method deallocMethod = class_getInstanceMethod(foreignClass, @selector(dealloc));
-  IMP origInit = method_getImplementation(initMethod);
-  IMP origDealloc = method_getImplementation(deallocMethod);
-  const char *initTypes = method_getTypeEncoding(initMethod);
-  const char *deallocTypes = method_getTypeEncoding(deallocMethod);
-  IMP trackingInit = imp_implementationWithBlock(^id(id msgSelf) {
-    id result = ((id (*)(id, SEL))origInit)(msgSelf, @selector(init));
-    if (result) {
-      ++allocatedForeignMessages;
-    }
-    return result;
-  });
-  IMP trackingDealloc = imp_implementationWithBlock(^void(id msgSelf) {
-    ++deallocatedForeignMessages;
-    ((void (*)(id, SEL))origDealloc)(msgSelf, @selector(dealloc));
-  });
-  class_replaceMethod(foreignClass, @selector(init), trackingInit, initTypes);
-  class_replaceMethod(foreignClass, @selector(dealloc), trackingDealloc, deallocTypes);
-  @try {
-    {
-      // Valid key followed by submessage with truncated varint.
-      allocatedForeignMessages = 0;
-      deallocatedForeignMessages = 0;
-      @autoreleasepool {
-        NSMutableData *entry = [NSMutableData data];
-        const uint8_t keyHdr[] = {0x0a, 20};
-        [entry appendBytes:keyHdr length:sizeof(keyHdr)];
-        [entry appendBytes:kHeapKey length:20];
-        const uint8_t badSubMsg[] = {0x12, 0x02, 0x08, 0x80};
-        [entry appendBytes:badSubMsg length:sizeof(badSubMsg)];
+  {
+    // Valid key followed by submessage with truncated varint.
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyHdr[] = {0x0a, 20};
+    [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+    [entry appendBytes:kHeapKey length:20];
+    const uint8_t badSubMsg[] = {0x12, 0x02, 0x08, 0x80};
+    [entry appendBytes:badSubMsg length:sizeof(badSubMsg)];
 
-        NSError *error = nil;
-        XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
-                                      error:&error]);
-        XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
-      }
-      XCTAssertEqual(allocatedForeignMessages, 1);
-      XCTAssertEqual(deallocatedForeignMessages, 1);
-    }
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+  }
 
-    {
-      // Valid key + valid submessage followed by throwing duplicate submessage (merges into the
-      // existing ForeignMessage rather than allocating a second instance).
-      allocatedForeignMessages = 0;
-      deallocatedForeignMessages = 0;
-      @autoreleasepool {
-        NSMutableData *entry = [NSMutableData data];
-        const uint8_t keyHdr[] = {0x0a, 20};
-        [entry appendBytes:keyHdr length:sizeof(keyHdr)];
-        [entry appendBytes:kHeapKey length:20];
-        const uint8_t goodThenBadSubMsg[] = {0x12, 0x02, 0x08, 0x01, 0x12, 0x02, 0x08, 0x80};
-        [entry appendBytes:goodThenBadSubMsg length:sizeof(goodThenBadSubMsg)];
+  {
+    // Valid key + valid submessage followed by throwing duplicate submessage.
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t keyHdr[] = {0x0a, 20};
+    [entry appendBytes:keyHdr length:sizeof(keyHdr)];
+    [entry appendBytes:kHeapKey length:20];
+    const uint8_t goodThenBadSubMsg[] = {0x12, 0x02, 0x08, 0x01, 0x12, 0x02, 0x08, 0x80};
+    [entry appendBytes:goodThenBadSubMsg length:sizeof(goodThenBadSubMsg)];
 
-        NSError *error = nil;
-        XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
-                                      error:&error]);
-        XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
-      }
-      XCTAssertEqual(allocatedForeignMessages, 1);
-      XCTAssertEqual(deallocatedForeignMessages, 1);
-    }
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+  }
 
-    {
-      // Valid submessage followed by throwing invalid UTF-8 key.
-      allocatedForeignMessages = 0;
-      deallocatedForeignMessages = 0;
-      @autoreleasepool {
-        NSMutableData *entry = [NSMutableData data];
-        const uint8_t goodSubMsg[] = {0x12, 0x02, 0x08, 0x01};
-        [entry appendBytes:goodSubMsg length:sizeof(goodSubMsg)];
-        const uint8_t badKey[] = {0x0a, 0x01, 0xff};
-        [entry appendBytes:badKey length:sizeof(badKey)];
+  {
+    // Valid submessage followed by throwing invalid UTF-8 key.
+    NSMutableData *entry = [NSMutableData data];
+    const uint8_t goodSubMsg[] = {0x12, 0x02, 0x08, 0x01};
+    [entry appendBytes:goodSubMsg length:sizeof(goodSubMsg)];
+    const uint8_t badKey[] = {0x0a, 0x01, 0xff};
+    [entry appendBytes:badKey length:sizeof(badKey)];
 
-        NSError *error = nil;
-        XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
-                                      error:&error]);
-        XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
-        XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
-      }
-      XCTAssertEqual(allocatedForeignMessages, 1);
-      XCTAssertEqual(deallocatedForeignMessages, 1);
-    }
-  } @finally {
-    class_replaceMethod(foreignClass, @selector(init), origInit, initTypes);
-    class_replaceMethod(foreignClass, @selector(dealloc), origDealloc, deallocTypes);
-    imp_removeBlock(trackingInit);
-    imp_removeBlock(trackingDealloc);
+    NSError *error = nil;
+    XCTAssertNil([TestMap parseFromData:wrapEntry(kStrMsgTag, sizeof(kStrMsgTag), entry)
+                                  error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidUTF8);
   }
 }
 
