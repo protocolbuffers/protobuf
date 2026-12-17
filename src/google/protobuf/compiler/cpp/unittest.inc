@@ -90,8 +90,6 @@ class MockErrorCollector : public MultiFileErrorCollector {
   }
 };
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
-
 // Test that generated code has proper descriptors:
 // Parse a descriptor directly (using google::protobuf::compiler::Importer) and
 // compare it to the one that was produced by generated code.
@@ -134,8 +132,6 @@ TEST(GENERATED_DESCRIPTOR_TEST_NAME, EnormousDescriptor) {
   EXPECT_TRUE(generated_descriptor != nullptr);
 }
 #endif
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 
 // ===================================================================
 
@@ -377,7 +373,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, StringCharStarLength) {
 }
 
 
-#if !defined(PROTOBUF_TEST_NO_DESCRIPTORS) || defined(NDEBUG)
 TEST(GENERATED_MESSAGE_TEST_NAME, CopyFrom) {
   UNITTEST::TestAllTypes message1, message2;
 
@@ -402,7 +397,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, CopyAssignmentOperator) {
   message2.operator=(message2);
   TestUtil::ExpectAllFieldsSet(message2);
 }
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS || NDEBUG
 
 
 TEST(GENERATED_MESSAGE_TEST_NAME, SwapWithEmpty) {
@@ -548,7 +542,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, CopyConstructor) {
   }
 }
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
 TEST(GENERATED_MESSAGE_TEST_NAME, CopyConstructorWithArenas) {
   Arena arena;
   UNITTEST::TestAllTypes* message1 =
@@ -601,8 +594,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, DynamicMessageCopyFrom) {
 
   TestUtil::ExpectAllFieldsSet(message2);
 }
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 
 TEST(GENERATED_MESSAGE_TEST_NAME, NonEmptyMergeFrom) {
   // Test merging with a non-empty message. Code is a modified form
@@ -811,8 +802,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, CamelCaseFieldNames) {
   EXPECT_EQ(15, message.repeatedmessagefield(0).c());
 }
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
-
 TEST(GENERATED_MESSAGE_TEST_NAME, TestOptimizedForSize) {
   // We rely on the tests in reflection_ops_unittest and wire_format_unittest
   // to really test that reflection-based methods work.  Here we are mostly
@@ -920,8 +909,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, TestOneofSpaceUsed) {
   EXPECT_LE(empty_message_size + sizeof(UNITTEST::TestOneof2::NestedMessage),
             message1->SpaceUsedLong());
 }
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 
 TEST(GENERATED_MESSAGE_TEST_NAME, FieldConstantValues) {
   EXPECT_EQ(UNITTEST::TestAllTypes_NestedMessage::kBbFieldNumber, 1);
@@ -1050,8 +1037,6 @@ TEST(GENERATED_ENUM_TEST_NAME, MinAndMax) {
   }
 }
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
-
 TEST(GENERATED_ENUM_TEST_NAME, Name) {
   // "Names" in the presence of dup values map to the first alias.
   EXPECT_EQ("FOO1", UNITTEST::TestEnumWithDupValue_Name(UNITTEST::FOO1));
@@ -1100,11 +1085,7 @@ TEST(GENERATED_ENUM_TEST_NAME, IsProtoEnumTypeTrait) {
   EXPECT_FALSE(is_proto_enum<NonProtoEnum>::value);
 }
 
-#endif  // PROTOBUF_TEST_NO_DESCRIPTORS
-
 // ===================================================================
-
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
 
 
 // ===================================================================
@@ -1843,7 +1824,6 @@ TEST(HELPERS_TEST_NAME, TestSCCAnalysis) {
 }  // namespace protobuf
 }  // namespace google
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
 // We use a separate namespace to test the ADL hooks.
 // Doing the calls from the protobuf namespace might hide lexical scope lookups.
 namespace other_ns {
@@ -1862,7 +1842,6 @@ TEST(GENERATED_ENUM_TEST_NAME, GetEnumDescriptorViaADL) {
 }
 }  // namespace
 }  // namespace other_ns
-#endif  // PROTOBUF_TEST_NO_DESCRIPTORS
 
 namespace no_generic_services_test {
   // Verify that no class called "TestService" was defined in
@@ -1900,27 +1879,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, NoGenericServices) {
   EXPECT_EQ("TestService", file->service(0)->name());
   ASSERT_EQ(1, file->service(0)->method_count());
   EXPECT_EQ("Foo", file->service(0)->method(0)->name());
-}
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
-
-// ===================================================================
-
-// This test must run last.  It verifies that descriptors were or were not
-// initialized depending on whether PROTOBUF_TEST_NO_DESCRIPTORS was defined.
-// When this is defined, we skip all tests which are expected to trigger
-// descriptor initialization.  This verifies that everything else still works
-// if descriptors are not initialized.
-TEST(DESCRIPTOR_INIT_TEST_NAME, Initialized) {
-#ifdef PROTOBUF_TEST_NO_DESCRIPTORS
-  bool should_have_descriptors = false;
-#else
-  bool should_have_descriptors = true;
-#endif
-
-  EXPECT_EQ(should_have_descriptors,
-            DescriptorPool::generated_pool()->InternalIsFileLoaded(
-                UNITTEST_PROTO_PATH));
 }
 
 }  // namespace cpp_unittest

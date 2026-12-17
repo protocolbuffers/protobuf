@@ -1,0 +1,66 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+// Dedicated proto file used exclusively by
+// DescriptorInitializationTest.NonReflectionOpsDoNotLoadDescriptors so
+// descriptors remain unloaded without interference from other tests bundled in
+// the same binary or translation unit.
+
+edition = "2026";
+
+package protobuf_unloaded_descriptor_test;
+
+enum TopLevelEnum {
+  TOP_LEVEL_ENUM_UNSPECIFIED = 0;
+  TOP_LEVEL_ENUM_FOO = 1;
+  TOP_LEVEL_ENUM_BAR = 2;
+}
+
+message TestMessage {
+  enum NestedEnum {
+    NESTED_ENUM_UNSPECIFIED = 0;
+    NESTED_ENUM_ALPHA = 1;
+    NESTED_ENUM_BETA = 2;
+  }
+
+  message NestedMessage {
+    int32 value = 1;
+    string label = 2;
+  }
+
+  int32 optional_int32 = 1;
+  int32 default_int32 = 2 [default = 42];
+  int64 optional_int64 = 3;
+  bool optional_bool = 4;
+  double optional_double = 5;
+  string optional_string = 6;
+  string default_string = 7 [default = "hello"];
+  bytes optional_bytes = 8;
+  TopLevelEnum top_level_enum = 9;
+  NestedEnum nested_enum = 10;
+  NestedMessage nested_message = 11;
+
+  repeated int32 repeated_int32 = 12;
+  repeated string repeated_string = 13;
+  repeated NestedMessage repeated_nested_message = 14;
+
+  oneof choice {
+    int32 oneof_int32 = 15;
+    string oneof_string = 16;
+    NestedMessage oneof_message = 17;
+  }
+
+  map<int32, string> map_int32_string = 18;
+  map<string, NestedMessage> map_string_message = 19;
+
+  extensions 100 to 199;
+
+  extend TestMessage {
+    int32 int32_ext = 100;
+    NestedMessage message_ext = 101;
+  }
+}
