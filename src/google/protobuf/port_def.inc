@@ -269,28 +269,6 @@
 #define PROTOBUF_IGNORE_DEPRECATION_STOP
 #endif
 
-#ifdef PROTOBUF_RTTI
-#error PROTOBUF_RTTI was previously defined
-#endif
-#if defined(GOOGLE_PROTOBUF_NO_RTTI) && GOOGLE_PROTOBUF_NO_RTTI
-// A user-provided definition GOOGLE_PROTOBUF_NO_RTTI=1 disables RTTI.
-#define PROTOBUF_RTTI 0
-#elif defined(__cpp_rtti)
-// https://en.cppreference.com/w/cpp/feature_test
-#define PROTOBUF_RTTI 1
-#elif ABSL_HAVE_FEATURE(cxx_rtti)
-// https://clang.llvm.org/docs/LanguageExtensions.html#c-rtti
-#define PROTOBUF_RTTI 1
-#elif defined(__GXX_RTTI)
-// https://gcc.gnu.org/onlinedocs/cpp/Common-Predefined-Macros.html
-#define PROTOBUF_RTTI 1
-#elif defined(_CPPRTTI)
-// https://docs.microsoft.com/en-us/cpp/build/reference/gr-enable-run-time-type-information
-#define PROTOBUF_RTTI 1
-#else
-#define PROTOBUF_RTTI 0
-#endif
-
 // Returns the offset of the given field within the given aggregate type.
 // This is equivalent to the ANSI C offsetof() macro.  However, according
 // to the C++ standard, offsetof() only works on POD types, and GCC

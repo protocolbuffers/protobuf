@@ -22,7 +22,6 @@
 #include <optional>
 #include <string>
 #include <type_traits>
-#include <typeinfo>
 
 #if defined(__ARM_FEATURE_CRC32)
 #include <arm_acle.h>
@@ -30,6 +29,7 @@
 
 
 #include "absl/base/attributes.h"
+#include "absl/base/casts.h"
 #include "absl/base/config.h"
 #include "absl/base/dynamic_annotations.h"
 #include "absl/base/optimization.h"
@@ -217,39 +217,31 @@ struct ArenaInitialized {
   explicit ArenaInitialized() = default;
 };
 
-template <typename To, typename From>
-void AssertDownCast(From* from) {
-  static_assert(std::is_base_of_v<From, To>, "illegal DownCast");
-
-  // Check that this function is not used to downcast message types.
-  // For those we should use {Down,Dynamic}CastTo{Message,Generated}.
-  static_assert(!std::is_base_of_v<MessageLite, To>);
-
-#if PROTOBUF_RTTI
-  // RTTI: debug mode only!
-  assert(from == nullptr || dynamic_cast<To*>(from) != nullptr);
-#endif
-}
-
+// TODO: Replace callers with absl::down_cast directly once minimum Abseil
+// version is >= 20260107.1.
 template <typename To, typename From>
 inline To DownCast(From* f) {
-  AssertDownCast<std::remove_pointer_t<To>>(f);
+  static_assert(!std::is_base_of_v<MessageLite, std::remove_pointer_t<To>>,
+                "Use DownCastMessage for MessageLite types.");
+#if PROTOBUF_ABSL_MIN(20260107, 1)
+  return absl::down_cast<To>(f);
+#else
+  static_assert(std::is_base_of_v<From, std::remove_pointer_t<To>>,
+                "illegal DownCast");
   return static_cast<To>(f);
+#endif
 }
 
 template <typename ToRef, typename From>
 inline ToRef DownCast(From& f) {
-  AssertDownCast<std::remove_reference_t<ToRef>>(&f);
-  return static_cast<ToRef>(f);
-}
-
-// Looks up the name of `T` via RTTI, if RTTI is available.
-template <typename T>
-inline std::optional<absl::string_view> RttiTypeName() {
-#if PROTOBUF_RTTI
-  return typeid(T).name();
+  static_assert(!std::is_base_of_v<MessageLite, std::remove_reference_t<ToRef>>,
+                "Use DownCastMessage for MessageLite types.");
+#if PROTOBUF_ABSL_MIN(20260107, 1)
+  return absl::down_cast<ToRef>(f);
 #else
-  return std::nullopt;
+  static_assert(std::is_base_of_v<From, std::remove_reference_t<ToRef>>,
+                "illegal DownCast");
+  return static_cast<ToRef>(f);
 #endif
 }
 

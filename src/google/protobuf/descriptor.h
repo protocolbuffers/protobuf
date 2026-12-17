@@ -3425,11 +3425,10 @@ struct PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldRangeImpl {
   const T* descriptor;
 };
 
-// While building descriptors, we need to avoid using MergeFrom()/CopyFrom() to
-// be -fno-rtti friendly. Without RTTI, MergeFrom() and CopyFrom() will fallback
-// to the reflection based method, which requires the Descriptor. However, while
-// building the descriptors, this causes deadlock. We also must disable lazy
-// parsing because that uses reflection to verify consistency.
+// Parses `from` into `to` without invoking reflection (and with lazy parsing
+// disabled, since lazy parsing uses reflection to verify consistency). This is
+// needed while building descriptors, where triggering reflection or descriptor
+// initialization would deadlock.
 bool ParseNoReflection(absl::string_view from, google::protobuf::MessageLite& to);
 
 // The context for these functions under `cpp` is "for the C++ implementation".

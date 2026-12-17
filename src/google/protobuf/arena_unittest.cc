@@ -999,7 +999,6 @@ TEST_F(ArenaTest, ReleaseFromArenaMessageMakesCopy) {
   delete nested_string;
 }
 
-#if PROTOBUF_RTTI
 TEST_F(ArenaTest, ReleaseFromArenaMessageUsingReflectionMakesCopy) {
   TestAllTypes::NestedMessage* nested_msg = nullptr;
   // Note: no string: reflection API only supports releasing submessages.
@@ -1016,7 +1015,6 @@ TEST_F(ArenaTest, ReleaseFromArenaMessageUsingReflectionMakesCopy) {
   EXPECT_EQ(42, nested_msg->bb());
   delete nested_msg;
 }
-#endif  // PROTOBUF_RTTI
 
 TEST_F(ArenaTest, SetAllocatedAcrossArenas) {
   Arena arena1;
@@ -1619,7 +1617,6 @@ TEST_F(ArenaTest, RepeatedFieldOnArena) {
 }
 
 
-#if PROTOBUF_RTTI
 TEST_F(ArenaTest, MutableMessageReflection) {
   TestAllTypes* message = Arena::Create<TestAllTypes>(arena());
   const Reflection* r = message->GetReflection();
@@ -1643,7 +1640,6 @@ TEST_F(ArenaTest, MutableMessageReflection) {
   EXPECT_EQ(submessage_expected, submessage);
   EXPECT_EQ(arena(), submessage->GetArena());
 }
-#endif  // PROTOBUF_RTTI
 
 
 TEST_F(ArenaTest, ClearOneofMessageOnArena) {
@@ -1737,7 +1733,6 @@ TEST_F(ArenaTest, NoHeapAllocationsTest) {
   arena.Reset();
 }
 
-#if PROTOBUF_RTTI
 // Test construction on an arena via generic MessageLite interface. We should be
 // able to successfully deserialize on the arena without incurring heap
 // allocations, i.e., everything should still be arena-allocation-aware.
@@ -1767,7 +1762,6 @@ TEST_F(ArenaTest, MessageLiteOnArena) {
 
   arena.Reset();
 }
-#endif  // PROTOBUF_RTTI
 
 TEST_F(ArenaTest, SpaceAllocated_and_Used) {
   Arena arena_1;
