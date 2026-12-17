@@ -1433,10 +1433,11 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
     [stream flush];
   } @catch (NSException *exception) {
     // This really shouldn't happen. Normally, this could mean there was a bug in the library and it
-    // failed to match between computing the size and writing out the bytes. However, the more
-    // common cause is while one thread was writing out the data, some other thread had a reference
-    // to this message or a message used as a nested field, and that other thread mutated that
-    // message, causing the pre computed serializedSize to no longer match the final size after
+    // failed to match between computing the size and writing out the bytes, or a string field
+    // contained unencodable UTF-16 data (such as unpaired surrogates). However, the more common
+    // cause is while one thread was writing out the data, some other thread had a reference to this
+    // message or a message used as a nested field, and that other thread mutated that message,
+    // causing the pre computed serializedSize to no longer match the final size after
     // serialization. It is not safe to mutate a message while accessing it from another thread.
 #if defined(DEBUG) && DEBUG
     NSLog(@"%@: Internal exception while building message data: %@", [self class], exception);
@@ -1460,10 +1461,11 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
     [stream flush];
   } @catch (NSException *exception) {
     // This really shouldn't happen. Normally, this could mean there was a bug in the library and it
-    // failed to match between computing the size and writing out the bytes. However, the more
-    // common cause is while one thread was writing out the data, some other thread had a reference
-    // to this message or a message used as a nested field, and that other thread mutated that
-    // message, causing the pre computed serializedSize to no longer match the final size after
+    // failed to match between computing the size and writing out the bytes, or a string field
+    // contained unencodable UTF-16 data (such as unpaired surrogates). However, the more common
+    // cause is while one thread was writing out the data, some other thread had a reference to this
+    // message or a message used as a nested field, and that other thread mutated that message,
+    // causing the pre computed serializedSize to no longer match the final size after
     // serialization. It is not safe to mutate a message while accessing it from another thread.
 #if defined(DEBUG) && DEBUG
     NSLog(@"%@: Internal exception while building message delimitedData: %@", [self class],

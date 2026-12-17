@@ -1855,4 +1855,127 @@
   }
 }
 
+- (void)testUnpairedUTF16SurrogateStringsFailSerialization {
+  const unichar kLoneHigh[] = {0xD800};
+  NSString *bad = [NSString stringWithCharacters:kLoneHigh length:1];
+
+  // Proto2 singular string (with a preceding valid field): -data returns nil, stream writers raise
+  // WriteFailed, -delimitedData returns empty data.
+  {
+    Message2 *msg = [[Message2 alloc] init];
+    msg.optionalInt32 = 42;
+    msg.optionalString = bad;
+    XCTAssertNil([msg data]);
+    XCTAssertEqual([msg delimitedData].length, (NSUInteger)0);
+
+    NSMutableData *buf = [NSMutableData dataWithLength:64];
+    GPBCodedOutputStream *stream = [GPBCodedOutputStream streamWithData:buf];
+    XCTAssertThrowsSpecificNamed([msg writeToCodedOutputStream:stream], NSException,
+                                 GPBCodedOutputStreamException_WriteFailed);
+
+    NSMutableData *delimBuf = [NSMutableData dataWithLength:64];
+    GPBCodedOutputStream *delimStream = [GPBCodedOutputStream streamWithData:delimBuf];
+    XCTAssertThrowsSpecificNamed([msg writeDelimitedToCodedOutputStream:delimStream], NSException,
+                                 GPBCodedOutputStreamException_WriteFailed);
+
+    NSOutputStream *outStream = [NSOutputStream outputStreamToMemory];
+    [outStream open];
+    XCTAssertThrowsSpecificNamed([msg writeToOutputStream:outStream], NSException,
+                                 GPBCodedOutputStreamException_WriteFailed);
+    [outStream close];
+
+    NSOutputStream *delimOutStream = [NSOutputStream outputStreamToMemory];
+    [delimOutStream open];
+    XCTAssertThrowsSpecificNamed([msg writeDelimitedToOutputStream:delimOutStream], NSException,
+                                 GPBCodedOutputStreamException_WriteFailed);
+    [delimOutStream close];
+    [msg release];
+  }
+
+  // Proto3 implicit-presence singular, oneof, repeated, nested submessage, and map key/value.
+  {
+    Message3 *msg = [[Message3 alloc] init];
+    msg.optionalString = bad;
+    XCTAssertNil([msg data]);
+    [msg release];
+  }
+  {
+    Message3 *msg = [[Message3 alloc] init];
+    msg.oneofString = bad;
+    XCTAssertNil([msg data]);
+    [msg release];
+  }
+  {
+    Message3 *msg = [[Message3 alloc] init];
+    [msg.repeatedStringArray addObject:@"ok"];
+    [msg.repeatedStringArray addObject:bad];
+    XCTAssertNil([msg data]);
+    [msg release];
+  }
+  {
+    Message3 *outer = [[Message3 alloc] init];
+    outer.optionalMessage.optionalString = bad;
+    XCTAssertNil([outer data]);
+    [outer release];
+  }
+  {
+    Message3 *msg = [[Message3 alloc] init];
+    msg.mapStringString[bad] = @"valid";
+    XCTAssertNil([msg data]);
+    [msg release];
+  }
+  {
+    Message3 *msg = [[Message3 alloc] init];
+    msg.mapStringString[@"valid"] = bad;
+    XCTAssertNil([msg data]);
+    [msg release];
+  }
+  {
+    TestHugeFieldNumberMaps *msg = [[TestHugeFieldNumberMaps alloc] init];
+    [msg.mapInt32String setObject:bad forKey:1];
+    XCTAssertNil([msg data]);
+    [msg release];
+  }
+  {
+    TestHugeFieldNumberMaps *msg = [[TestHugeFieldNumberMaps alloc] init];
+    [msg.mapStringInt32 setInt32:7 forKey:bad];
+    XCTAssertNil([msg data]);
+    [msg release];
+  }
+  {
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+    GPBExtensionDescriptor *optStrExt = Objc_Protobuf_Tests_extension_OptionalStringExtension();
+    GPBExtensionDescriptor *repStrExt = Objc_Protobuf_Tests_extension_RepeatedStringExtension();
+#else
+    GPBExtensionDescriptor *optStrExt = [UnittestRoot optionalStringExtension];
+    GPBExtensionDescriptor *repStrExt = [UnittestRoot repeatedStringExtension];
+#endif
+    TestAllExtensions *msg = [[TestAllExtensions alloc] init];
+    [msg setExtension:optStrExt value:bad];
+    XCTAssertNil([msg data]);
+    [msg release];
+
+    TestAllExtensions *repMsg = [[TestAllExtensions alloc] init];
+    [repMsg addExtension:repStrExt value:@"ok"];
+    [repMsg addExtension:repStrExt value:bad];
+    XCTAssertNil([repMsg data]);
+    [repMsg release];
+  }
+
+  // Valid UTF-16 surrogate pair (U+1F600) still round-trips cleanly.
+  {
+    const unichar kValidPair[] = {0xD83D, 0xDE00};
+    NSString *emoji = [NSString stringWithCharacters:kValidPair length:2];
+    Message3 *msg = [[Message3 alloc] init];
+    msg.optionalString = emoji;
+    NSData *data = [msg data];
+    XCTAssertNotNil(data);
+    NSError *err = nil;
+    Message3 *parsed = [Message3 parseFromData:data error:&err];
+    XCTAssertNil(err);
+    XCTAssertEqualObjects(parsed.optionalString, emoji);
+    [msg release];
+  }
+}
+
 @end
