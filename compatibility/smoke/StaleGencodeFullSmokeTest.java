@@ -9,12 +9,13 @@ package smoke;
 
 import static com.google.common.truth.Truth.assertThat;
 
-import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMessage;
-
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.TextFormat;
 import com.google.protobuf.util.JsonFormat;
 import java.util.Map;
+import legacy_gencode_test.importing_stale.ImportingStaleGencodeTestProto.MessageImportingStale;
+import legacy_gencode_test.proto3.Proto3GencodeTestProto.ForeignEnum;
+import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMessage;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -68,5 +69,26 @@ public class StaleGencodeFullSmokeTest extends StaleGencodeSmokeTest {
     TestMessage.Builder roundTrip = TestMessage.newBuilder();
     TextFormat.getParser().merge(text, roundTrip);
     assertThat(roundTrip.build()).isEqualTo(msg);
+  }
+
+  @Test
+  public void testNewGencodeImportingStaleDescriptorsAndFormats() throws Exception {
+    MessageImportingStale.Builder b = MessageImportingStale.newBuilder();
+    b.getStaleMessageBuilder().setX("hello").getYBuilder().addZ(42);
+    b.setStaleEnum(ForeignEnum.FOREIGN_BAZ);
+    MessageImportingStale msg = b.build();
+
+    assertThat(MessageImportingStale.getDescriptor().getFields()).hasSize(2);
+    assertThat(msg.getAllFields()).hasSize(2);
+
+    String json = JsonFormat.printer().print(msg);
+    MessageImportingStale.Builder jsonRoundTrip = MessageImportingStale.newBuilder();
+    JsonFormat.parser().merge(json, jsonRoundTrip);
+    assertThat(jsonRoundTrip.build()).isEqualTo(msg);
+
+    String text = TextFormat.printer().printToString(msg);
+    MessageImportingStale.Builder textRoundTrip = MessageImportingStale.newBuilder();
+    TextFormat.getParser().merge(text, textRoundTrip);
+    assertThat(textRoundTrip.build()).isEqualTo(msg);
   }
 }

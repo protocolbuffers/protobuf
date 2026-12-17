@@ -1465,6 +1465,63 @@ TEST_F(JavaGeneratorTest, OneofCaseValueOfJavadocSummarySentence) {
       "     */"));
 }
 
+TEST_F(JavaGeneratorTest, DependencyDescriptorReferences) {
+  CreateTempFile("google/protobuf/java_features.proto",
+                 pb::JavaFeatures::descriptor()->file()->DebugString());
+  CreateTempFile("dep.proto", R"schema(
+    syntax = "proto3";
+    package dep;
+    option java_package = "com.example.dep";
+    option java_outer_classname = "DepProto";
+    message Dep {
+      int32 value = 1;
+    }
+  )schema");
+  CreateTempFile("foo.proto", R"schema(
+    edition = "2024";
+    package foo;
+    import "dep.proto";
+    import "google/protobuf/descriptor.proto";
+    import "google/protobuf/java_features.proto";
+    option java_package = "com.example.foo";
+    option java_outer_classname = "FooProto";
+    message Foo {
+      option features.(pb.java).nest_in_file_class = YES;
+      dep.Dep dep = 1;
+      google.protobuf.FileOptions file_options = 2;
+    }
+  )schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "foo.proto dep.proto google/protobuf/java_features.proto");
+  ExpectNoErrors();
+
+  EXPECT_TRUE(
+      FileContainsSubstring("com/example/foo/FooProto.java",
+                            "public static final class InternalDescriptors"));
+  // Normal dependencies use getDescriptor() so they compile against pre-4.37
+  // prebuilt dependency jars.
+  EXPECT_TRUE(
+      FileContainsSubstring("com/example/foo/FooProto.java",
+                            "com.example.dep.DepProto.getDescriptor(),"));
+  EXPECT_FALSE(
+      FileContainsSubstring("com/example/foo/FooProto.java",
+                            "DepProto.InternalDescriptors.descriptor"));
+  // descriptor.proto and java_features.proto are shipped with protobuf-java
+  // and use InternalDescriptors.descriptor to break the DescriptorProtos <->
+  // JavaFeaturesProto circular static initialization.
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/FooProto.java",
+      "com.google.protobuf.DescriptorProtos.InternalDescriptors.descriptor,"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/FooProto.java",
+      "com.google.protobuf.JavaFeaturesProto.InternalDescriptors.descriptor,"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/google/protobuf/JavaFeaturesProto.java",
+      "com.google.protobuf.DescriptorProtos.InternalDescriptors.descriptor,"));
+}
+
 TEST_F(JavaGeneratorTest, OneofBackingFieldVolatileOnlyWhenContainingString) {
   CreateTempFile("foo.proto", R"schema(
     edition = "2023";
