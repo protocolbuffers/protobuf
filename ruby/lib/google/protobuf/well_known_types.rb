@@ -80,6 +80,73 @@ module Google
 
     class UnexpectedStructType < Google::Protobuf::Error; end
 
+    # Converts Ruby Hash/Array trees into Struct/ListValue/Value messages. The
+    # recursion is bounded by Internal::DEFAULT_RECURSION_LIMIT levels of
+    # Struct/ListValue, so deep or cyclic input raises ArgumentError.
+    module StructBuilder
+      # Populates +target+ (a Value) from +value+. +depth+ is the number of
+      # Struct/ListValue levels that enclose +target+.
+      def self.populate_value(target, value, depth)
+        case value
+        when NilClass
+          target.null_value = :NULL_VALUE
+        when Numeric
+          target.number_value = value
+        when String
+          target.string_value = value
+        when TrueClass
+          target.bool_value = true
+        when FalseClass
+          target.bool_value = false
+        when Struct
+          target.struct_value = value
+        when Hash
+          target.struct_value = struct_from(value, depth + 1)
+        when ListValue
+          target.list_value = value
+        when Array
+          target.list_value = list_from(value, depth + 1)
+        else
+          raise UnexpectedStructType
+        end
+        target
+      end
+
+      # Returns a new Struct built from +hash+, where +depth+ is the nesting
+      # level of the returned Struct.
+      def self.struct_from(hash, depth)
+        check_depth(depth)
+        struct = Struct.new
+        hash.each do |key, val|
+          unless key.is_a?(String)
+            raise UnexpectedStructType, "Struct keys must be strings."
+          end
+          struct.fields[key] = populate_value(Google::Protobuf::Value.new, val, depth)
+        end
+        struct
+      end
+
+      # Returns a new ListValue built from +arr+, where +depth+ is the nesting
+      # level of the returned ListValue.
+      def self.list_from(arr, depth)
+        check_depth(depth)
+        list = ListValue.new
+        arr.each do |val|
+          list.values << populate_value(Google::Protobuf::Value.new, val, depth)
+        end
+        list
+      end
+
+      # Raises ArgumentError if +depth+ exceeds the default recursion limit.
+      def self.check_depth(depth)
+        if depth > Internal::DEFAULT_RECURSION_LIMIT
+          raise ArgumentError, "Maximum recursion depth exceeded"
+        end
+      end
+      private_class_method :check_depth
+    end
+    private_constant :StructBuilder
+
     Value.class_eval do
       def to_ruby(recursive = false)
         case self.kind
@@ -113,29 +180,7 @@ module Google
       end
 
       def from_ruby(value)
-        case value
-        when NilClass
-          self.null_value = :NULL_VALUE
-        when Numeric
-          self.number_value = value
-        when String
-          self.string_value = value
-        when TrueClass
-          self.bool_value = true
-        when FalseClass
-          self.bool_value = false
-        when Struct
-          self.struct_value = value
-        when Hash
-          self.struct_value = Struct.from_hash(value)
-        when ListValue
-          self.list_value = value
-        when Array
-          self.list_value = ListValue.from_a(value)
-        else
-          raise UnexpectedStructType
-        end
-
+        StructBuilder.populate_value(self, value, 0)
         self
       end
     end
@@ -162,9 +207,7 @@ module Google
       end
 
       def self.from_hash(hash)
-        ret = Struct.new
-        hash.each { |key, val| ret[key] = val }
-        ret
+        StructBuilder.struct_from(hash, 1)
       end
 
       def has_key?(key)
@@ -202,9 +245,7 @@ module Google
       end
 
       def self.from_a(arr)
-        ret = ListValue.new
-        arr.each { |val| ret << val }
-        ret
+        StructBuilder.list_from(arr, 1)
       end
     end
   end
