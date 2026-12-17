@@ -34,10 +34,7 @@ def _get_strip_include_prefix(ctx, proto_info):
     if proto_root == "." or proto_root == ctx.label.workspace_root:
         return ""
     strip_include_prefix = ""
-    if proto_root.startswith(ctx.bin_dir.path):
-        proto_root = proto_root[len(ctx.bin_dir.path) + 1:]
-    elif proto_root.startswith(ctx.genfiles_dir.path):
-        proto_root = proto_root[len(ctx.genfiles_dir.path) + 1:]
+    proto_root = proto_root.removeprefix(proto_info.direct_descriptor_set.root.path + "/")
 
     if proto_root.startswith(ctx.label.workspace_root):
         proto_root = proto_root[len(ctx.label.workspace_root):]

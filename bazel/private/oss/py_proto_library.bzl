@@ -101,8 +101,7 @@ def _py_proto_aspect_impl(target, ctx):
         )
 
         # Handles multiple repository and virtual import cases
-        if proto_root.startswith(ctx.bin_dir.path):
-            proto_root = proto_root[len(ctx.bin_dir.path) + 1:]
+        proto_root = proto_root.removeprefix(proto_info.direct_descriptor_set.root.path + "/")
 
         plugin_output = ctx.bin_dir.path + "/" + proto_root
 

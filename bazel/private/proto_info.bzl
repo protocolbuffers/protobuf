@@ -66,7 +66,8 @@ def _create_proto_info(*, srcs, deps, descriptor_set, source_code_info = None, o
         stripping is needed, the files should be symlinked into `_virtual_imports/target_name`
         directory. Only such paths are accepted.
       workspace_root: (str) Set to ctx.workspace_root if this is not the main repository.
-      bin_dir: (str) Set to ctx.bin_dir if _virtual_imports are used.
+      bin_dir: (str) Set to `descriptor_set.root.path` if _virtual_imports are used. The
+        _virtual_imports directory has to be in the same output directory as `descriptor_set`.
       allow_exports: (Target) The packages where this proto_library can be exported.
       extension_declarations: ([File]) List of files containing extension declarations
 
@@ -185,16 +186,18 @@ ProtoInfo, _ = provider(
             `import c/d.proto`
 
             In principle, the `proto_source_root` directory itself should always
-            be relative to the output directory (`ctx.bin_dir`).
+            be relative to the output directory.
 
             This is at the moment not true for `proto_libraries` using (additional and/or strip)
             import prefixes. `proto_source_root` is in this case prefixed with the output
-            directory. For example, the value is similar to
-            `bazel-out/k8-fastbuild/bin/a/_virtual_includes/b` for an input file in
-            `a/_virtual_includes/b/c.proto` that should be imported as `c.proto`.
+            directory of the `proto_library`, which is `direct_descriptor_set.root.path`. This
+            need not be the `ctx.bin_dir` of a rule or aspect that uses the value. For example,
+            the value is similar to `bazel-out/k8-fastbuild/bin/a/_virtual_includes/b` for an
+            input file in `a/_virtual_includes/b/c.proto` that should be imported as `c.proto`.
 
             When using the value please account for both cases in a general way.
-            That is assume the value is either prefixed with the output directory or not.
+            That is assume the value is either prefixed with `direct_descriptor_set.root.path`
+            or not.
             This will make it possible to fix `proto_library` in the future.
             """,
         "transitive_proto_path": """(depset(str) A set of `proto_source_root`s collected from the

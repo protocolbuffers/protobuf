@@ -99,15 +99,14 @@ def _output_directory(proto_info, root):
     Args:
       proto_info: (ProtoInfo) The ProtoInfo provider from the proto_library.
       root: (File|root) The root directory (e.g., `ctx.bin_dir` or `ctx.genfiles_dir`) under which
-        the generated files should be placed.
+        the generated files should be placed. It need not be the root of the `proto_library`.
 
     Returns:
       (str) The physical output directory path.
     """
-    proto_source_root = proto_info.proto_source_root
-    if proto_source_root.startswith(root.path):
-        #TODO: remove this branch when bin_dir is removed from proto_source_root
-        proto_source_root = proto_source_root.removeprefix(root.path).removeprefix("/")
+
+    #TODO: remove this when bin_dir is removed from proto_source_root
+    proto_source_root = proto_info.proto_source_root.removeprefix(proto_info.direct_descriptor_set.root.path + "/")
 
     if proto_source_root == "" or proto_source_root == ".":
         return root.path
