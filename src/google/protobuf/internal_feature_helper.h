@@ -79,7 +79,7 @@ class PROTOBUF_EXPORT InternalFeatureHelper {
       const DescriptorT& descriptor,
       const google::protobuf::internal::ExtensionIdentifier<
           FeatureSet, TypeTraitsT, field_type, is_packed>& extension) {
-    return descriptor.proto_features_->GetExtension(extension);
+    return descriptor.proto_features().GetExtension(extension);
   }
 
   // Provides a restricted view exclusively to code generators to query the
