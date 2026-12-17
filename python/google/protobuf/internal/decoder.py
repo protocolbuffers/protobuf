@@ -164,6 +164,29 @@ _DecodeVarint32 = _VarintDecoder((1 << 32) - 1, int)
 _DecodeSignedVarint32 = _SignedVarintDecoder(32, int)
 
 
+def _DecodeSize(buffer, pos):
+  """Decodes a length-delimited size varint (at most 5 bytes, <= 2^31 - 1)."""
+  # TODO: Replace magic bitmask/shift literals with named
+  # constants and add explanatory comments across the varint decoder functions.
+  b = buffer[pos]
+  if not (b & 0x80):
+    return (b, pos + 1)
+  result = b & 0x7F
+  pos += 1
+  shift = 7
+  while shift < 28:
+    b = buffer[pos]
+    pos += 1
+    result |= (b & 0x7F) << shift
+    if not (b & 0x80):
+      return (result, pos)
+    shift += 7
+  b = buffer[pos]
+  if b & ~0x07:
+    raise _DecodeError('Too many bytes when decoding varint.')
+  return (result | (b << 28), pos + 1)
+
+
 def ReadTag(buffer, pos):
   """Read a tag from the memoryview, and return a (tag_bytes, new_pos) tuple.
 
@@ -224,7 +247,7 @@ def _SimpleDecoder(wire_type, decode_value):
       clear_if_default=False,
   ):
     if is_packed:
-      local_DecodeVarint = _DecodeVarint
+      local_decode_size = _DecodeSize
 
       def DecodePackedField(
           buffer, pos, end, message, field_dict, current_depth=0
@@ -233,7 +256,7 @@ def _SimpleDecoder(wire_type, decode_value):
         value = field_dict.get(key)
         if value is None:
           value = field_dict.setdefault(key, new_default(message))
-        endpoint, pos = local_DecodeVarint(buffer, pos)
+        endpoint, pos = local_decode_size(buffer, pos)
         endpoint += pos
         if endpoint > end:
           raise _DecodeError('Truncated message.')
@@ -430,7 +453,7 @@ def EnumDecoder(
   """Returns a decoder for enum field."""
   enum_type = key.enum_type
   if is_packed:
-    local_DecodeVarint = _DecodeVarint
+    local_decode_size = _DecodeSize
 
     def DecodePackedField(
         buffer, pos, end, message, field_dict, current_depth=0
@@ -451,7 +474,7 @@ def EnumDecoder(
       value = field_dict.get(key)
       if value is None:
         value = field_dict.setdefault(key, new_default(message))
-      endpoint, pos = local_DecodeVarint(buffer, pos)
+      endpoint, pos = local_decode_size(buffer, pos)
       endpoint += pos
       if endpoint > end:
         raise _DecodeError('Truncated message.')
@@ -608,7 +631,7 @@ def StringDecoder(
 ):
   """Returns a decoder for a string field."""
 
-  local_DecodeVarint = _DecodeVarint
+  local_decode_size = _DecodeSize
 
   def _ConvertToUnicode(memview):
     """Convert byte to unicode."""
@@ -637,7 +660,7 @@ def StringDecoder(
       if value is None:
         value = field_dict.setdefault(key, new_default(message))
       while 1:
-        size, pos = local_DecodeVarint(buffer, pos)
+        size, pos = local_decode_size(buffer, pos)
         new_pos = pos + size
         if new_pos > end:
           raise _DecodeError('Truncated string.')
@@ -653,7 +676,7 @@ def StringDecoder(
 
     def DecodeField(buffer, pos, end, message, field_dict, current_depth=0):
       del current_depth  # unused
-      size, pos = local_DecodeVarint(buffer, pos)
+      size, pos = local_decode_size(buffer, pos)
       new_pos = pos + size
       if new_pos > end:
         raise _DecodeError('Truncated string.')
@@ -676,7 +699,7 @@ def BytesDecoder(
 ):
   """Returns a decoder for a bytes field."""
 
-  local_DecodeVarint = _DecodeVarint
+  local_decode_size = _DecodeSize
 
   assert not is_packed
   if is_repeated:
@@ -693,7 +716,7 @@ def BytesDecoder(
       if value is None:
         value = field_dict.setdefault(key, new_default(message))
       while 1:
-        size, pos = local_DecodeVarint(buffer, pos)
+        size, pos = local_decode_size(buffer, pos)
         new_pos = pos + size
         if new_pos > end:
           raise _DecodeError('Truncated string.')
@@ -709,7 +732,7 @@ def BytesDecoder(
 
     def DecodeField(buffer, pos, end, message, field_dict, current_depth=0):
       del current_depth  # unused
-      size, pos = local_DecodeVarint(buffer, pos)
+      size, pos = local_decode_size(buffer, pos)
       new_pos = pos + size
       if new_pos > end:
         raise _DecodeError('Truncated string.')
@@ -786,7 +809,7 @@ def GroupDecoder(field_number, is_repeated, is_packed, key, new_default):
 def MessageDecoder(field_number, is_repeated, is_packed, key, new_default):
   """Returns a decoder for a message field."""
 
-  local_DecodeVarint = _DecodeVarint
+  local_decode_size = _DecodeSize
 
   assert not is_packed
   if is_repeated:
@@ -803,7 +826,7 @@ def MessageDecoder(field_number, is_repeated, is_packed, key, new_default):
         value = field_dict.setdefault(key, new_default(message))
       while 1:
         # Read length.
-        size, pos = local_DecodeVarint(buffer, pos)
+        size, pos = local_decode_size(buffer, pos)
         new_pos = pos + size
         if new_pos > end:
           raise _DecodeError('Truncated message.')
@@ -835,7 +858,7 @@ def MessageDecoder(field_number, is_repeated, is_packed, key, new_default):
       if value is None:
         value = field_dict.setdefault(key, new_default(message))
       # Read length.
-      size, pos = local_DecodeVarint(buffer, pos)
+      size, pos = local_decode_size(buffer, pos)
       new_pos = pos + size
       if new_pos > end:
         raise _DecodeError('Truncated message.')
@@ -878,6 +901,7 @@ def MessageSetItemDecoder(descriptor):
 
   local_ReadTag = ReadTag
   local_DecodeVarint = _DecodeVarint
+  local_decode_size = _DecodeSize
 
   def DecodeItem(buffer, pos, end, message, field_dict, current_depth=0):
     """Decode serialized message set to its value and new position.
@@ -906,7 +930,7 @@ def MessageSetItemDecoder(descriptor):
         if type_id == -1:
           type_id = temp_type_id
       elif tag_bytes == message_tag_bytes:
-        size, start = local_DecodeVarint(buffer, pos)
+        size, start = local_decode_size(buffer, pos)
         if message_start == -1:
           message_start = start
           message_end = start + size
@@ -982,7 +1006,7 @@ def UnknownMessageSetItemDecoder():
         if type_id == -1:
           type_id = temp_type_id
       elif tag_bytes == message_tag_bytes:
-        size, start = _DecodeVarint(buffer, pos)
+        size, start = _DecodeSize(buffer, pos)
         if message_start == -1:
           message_start = start
           message_end = start + size
@@ -1019,7 +1043,7 @@ def MapDecoder(field_descriptor, new_default, is_message_map):
       field_descriptor.number, wire_format.WIRETYPE_LENGTH_DELIMITED
   )
   tag_len = len(tag_bytes)
-  local_DecodeVarint = _DecodeVarint
+  local_decode_size = _DecodeSize
   # Can't read _concrete_class yet; might not be initialized.
   message_type = field_descriptor.message_type
 
@@ -1030,7 +1054,7 @@ def MapDecoder(field_descriptor, new_default, is_message_map):
       value = field_dict.setdefault(key, new_default(message))
     while 1:
       # Read length.
-      size, pos = local_DecodeVarint(buffer, pos)
+      size, pos = local_decode_size(buffer, pos)
       new_pos = pos + size
       if new_pos > end:
         raise _DecodeError('Truncated message.')
@@ -1115,7 +1139,7 @@ def _DecodeUnknownField(
   elif wire_type == wire_format.WIRETYPE_FIXED32:
     data, pos = _DecodeFixed32(buffer, pos)
   elif wire_type == wire_format.WIRETYPE_LENGTH_DELIMITED:
-    size, pos = _DecodeVarint(buffer, pos)
+    size, pos = _DecodeSize(buffer, pos)
     data = buffer[pos : pos + size].tobytes()
     pos += size
   elif wire_type == wire_format.WIRETYPE_START_GROUP:
