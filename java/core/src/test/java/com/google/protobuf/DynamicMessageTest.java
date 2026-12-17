@@ -64,7 +64,7 @@ public class DynamicMessageTest {
     Message.Builder builder = DynamicMessage.newBuilder(TestAllTypes.getDescriptor());
     Message firstMessage = builder.build();
     // double build()
-    Message unused = builder.build();
+    var _ = builder.build();
     // clear() after build()
     builder.clear();
     // setters after build()

@@ -360,7 +360,7 @@ public final class MapForProto2LiteTest {
 
     try {
       builder.putStringToInt32Field(null, 1);
-      assertWithMessage("Expected NullPointerException").fail();;
+      assertWithMessage("Expected NullPointerException").fail();
     } catch (NullPointerException e) {
       // expected.
     }
