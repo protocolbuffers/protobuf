@@ -9,6 +9,8 @@ package smoke;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.google.protobuf.ByteString;
+import legacy_gencode_test.importing_stale.ImportingStaleGencodeTestProto.MessageImportingStale;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.ForeignEnum;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.ForeignMessage;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.NestedTestMessage;
@@ -17,8 +19,6 @@ import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMostTypesProto3;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMostTypesProto3.AliasedEnum;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMostTypesProto3.NestedEnum;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMostTypesProto3.NestedMessage;
-
-import com.google.protobuf.ByteString;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -248,5 +248,22 @@ public class StaleGencodeSmokeTest {
       b.setOneofDouble(1118.0);
       check(b);
     }
+  }
+
+  @Test
+  public void testNewGencodeImportingStale() throws Exception {
+    MessageImportingStale msg =
+        MessageImportingStale.newBuilder()
+            .setStaleMessage(
+                TestMessage.newBuilder()
+                    .setX("hello")
+                    .setY(NestedTestMessage.newBuilder().addZ(42)))
+            .setStaleEnum(ForeignEnum.FOREIGN_BAR)
+            .build();
+    MessageImportingStale roundTrip = MessageImportingStale.parseFrom(msg.toByteArray());
+    assertThat(roundTrip).isEqualTo(msg);
+    assertThat(roundTrip.getStaleMessage().getX()).isEqualTo("hello");
+    assertThat(roundTrip.getStaleMessage().getY().getZList()).containsExactly(42);
+    assertThat(roundTrip.getStaleEnum()).isEqualTo(ForeignEnum.FOREIGN_BAR);
   }
 }

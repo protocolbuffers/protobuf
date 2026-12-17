@@ -30,6 +30,22 @@ namespace google {
 namespace protobuf {
 namespace compiler {
 namespace java {
+namespace {
+
+bool UseInternalDescriptorsForDependency(const FileDescriptor* dep) {
+  // In OSS, imported proto jars may be prebuilt with older protoc versions
+  // that do not have InternalDescriptors, so normal dependencies must be
+  // referenced via <OuterClass>.getDescriptor().
+  //
+  // descriptor.proto and java_features.proto are always shipped with the
+  // protobuf-java runtime (which must be at least as new as the gencode
+  // version), and referencing InternalDescriptors.descriptor breaks the
+  // DescriptorProtos <-> JavaFeaturesProto circular static initialization.
+  return dep->name() == "google/protobuf/descriptor.proto" ||
+         dep->name() == "google/protobuf/java_features.proto";
+}
+
+}  // namespace
 
 SharedCodeGenerator::SharedCodeGenerator(const FileDescriptor* file,
                                          const Options& options)
@@ -171,7 +187,9 @@ void SharedCodeGenerator::GenerateDescriptors(io::Printer* printer) {
     const absl::string_view filename = file_->dependency(i)->name();
     std::string package = FileJavaPackage(file_->dependency(i), true, options_);
     std::string classname =
-        name_resolver_->GetDescriptorClassName(file_->dependency(i));
+        UseInternalDescriptorsForDependency(file_->dependency(i))
+            ? name_resolver_->GetDescriptorClassName(file_->dependency(i))
+            : name_resolver_->GetFileImmutableClassName(file_->dependency(i));
     std::string full_name;
     if (package.empty()) {
       full_name = classname;
@@ -192,8 +210,10 @@ void SharedCodeGenerator::GenerateDescriptors(io::Printer* printer) {
 
     for (int i = 0; i < dependencies.size(); i++) {
       const std::string& dependency = dependencies[i].second;
-      printer->Print("      $dependency$.descriptor,\n", "dependency",
-                     dependency);
+      printer->Print(UseInternalDescriptorsForDependency(file_->dependency(i))
+                         ? "      $dependency$.descriptor,\n"
+                         : "      $dependency$.getDescriptor(),\n",
+                     "dependency", dependency);
     }
   }
 
