@@ -10,11 +10,14 @@ Implementation of proto_library rule.
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@proto_bazel_features//:cc_shared_library_propagate_info.bzl", "CcSharedLibraryPropagateInfo")
 load("@proto_bazel_features//:features.bzl", "bazel_features")
 load("//bazel/common:proto_common.bzl", "proto_common")
 load("//bazel/common:proto_info.bzl", "ProtoInfo")
 load("//bazel/private:proto_compile.bzl", "proto_compile")
 load("//bazel/private:toolchain_helpers.bzl", "toolchains")
+
+_CC_SHARED_LIBRARY_PROPAGATE_INFO = CcSharedLibraryPropagateInfo() if CcSharedLibraryPropagateInfo else None
 
 # Keep violation message templates as module-level constants with `%%s` (escaped
 # for protoc) and `%s` (lazily formatted by `args.add(target_label, format = ...)`
@@ -199,7 +202,7 @@ def _proto_library_impl(ctx):
             data_runfiles = data_runfiles,
         ),
         OutputGroupInfo(_validation = ctx.attr._authenticity_validation[OutputGroupInfo]._validation),
-    ]
+    ] + ([_CC_SHARED_LIBRARY_PROPAGATE_INFO] if _CC_SHARED_LIBRARY_PROPAGATE_INFO else [])
 
 def _process_srcs(ctx, srcs, import_prefix, strip_import_prefix):
     """Returns proto_path and sources, optionally symlinking them to _virtual_imports.
@@ -390,6 +393,6 @@ for use with MessageSet.
     fragments = [
         "proto",
     ],
-    provides = [ProtoInfo],
+    provides = [ProtoInfo] + ([CcSharedLibraryPropagateInfo] if CcSharedLibraryPropagateInfo else []),
     toolchains = toolchains.use_toolchain(toolchains.PROTO_TOOLCHAIN),
 )
