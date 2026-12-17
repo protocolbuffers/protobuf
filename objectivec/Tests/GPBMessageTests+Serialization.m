@@ -1581,7 +1581,8 @@
     }
 
     {
-      // Valid key + valid submessage followed by throwing duplicate submessage.
+      // Valid key + valid submessage followed by throwing duplicate submessage (merges into the
+      // existing ForeignMessage rather than allocating a second instance).
       allocatedForeignMessages = 0;
       deallocatedForeignMessages = 0;
       @autoreleasepool {
@@ -1597,8 +1598,8 @@
                                       error:&error]);
         XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
       }
-      XCTAssertEqual(allocatedForeignMessages, 2);
-      XCTAssertEqual(deallocatedForeignMessages, 2);
+      XCTAssertEqual(allocatedForeignMessages, 1);
+      XCTAssertEqual(deallocatedForeignMessages, 1);
     }
 
     {
@@ -1626,6 +1627,163 @@
     class_replaceMethod(foreignClass, @selector(dealloc), origDealloc, deallocTypes);
     imp_removeBlock(trackingInit);
     imp_removeBlock(trackingDealloc);
+  }
+}
+
+- (void)testMap_DuplicateValueSubmessageInSingleEntryMerges {
+  // Helper that wraps a MapEntry payload under a TestMap map field number.
+  NSData * (^wrapMapEntry)(int32_t, NSData *) = ^NSData *(int32_t fieldNumber, NSData *entryData) {
+    NSOutputStream *rawOut = [NSOutputStream outputStreamToMemory];
+    GPBCodedOutputStream *stream = [[GPBCodedOutputStream alloc] initWithOutputStream:rawOut];
+    [stream writeBytes:fieldNumber value:entryData];
+    [stream flush];
+    [stream release];
+    return [rawOut propertyForKey:NSStreamDataWrittenToMemoryStreamKey];
+  };
+
+  NSData * (^buildEntry)(void (^)(GPBCodedOutputStream *)) =
+      ^NSData *(void (^writer)(GPBCodedOutputStream *)) {
+        NSOutputStream *rawOut = [NSOutputStream outputStreamToMemory];
+        GPBCodedOutputStream *stream = [[GPBCodedOutputStream alloc] initWithOutputStream:rawOut];
+        writer(stream);
+        [stream flush];
+        [stream release];
+        return [rawOut propertyForKey:NSStreamDataWrittenToMemoryStreamKey];
+      };
+
+  // 1. map<string, ForeignMessage> (field 18): duplicate value tags inside one MapEntry merge.
+  {
+    ForeignMessage *part1 = [ForeignMessage message];
+    part1.c = 10;
+    ForeignMessage *part2 = [ForeignMessage message];
+    part2.d = 20;
+    ForeignMessage *part3 = [ForeignMessage message];
+    part3.c = 30;
+    ForeignMessage *emptyPart = [ForeignMessage message];
+
+    NSData *entry = buildEntry(^(GPBCodedOutputStream *s) {
+      [s writeString:1 value:@"k"];
+      [s writeMessage:2 value:part1];
+      [s writeMessage:2 value:part2];
+      [s writeMessage:2 value:part3];
+      [s writeMessage:2 value:emptyPart];
+    });
+    NSError *error = nil;
+    TestMap *msg =
+        [TestMap parseFromData:wrapMapEntry(TestMap_FieldNumber_MapStringForeignMessage, entry)
+                         error:&error];
+    XCTAssertNotNil(msg);
+    XCTAssertNil(error);
+    ForeignMessage *val = msg.mapStringForeignMessage[@"k"];
+    XCTAssertNotNil(val);
+    XCTAssertTrue(val.hasC);
+    XCTAssertEqual(val.c, 30);
+    XCTAssertTrue(val.hasD);
+    XCTAssertEqual(val.d, 20);
+  }
+
+  // 2. map<int32, ForeignMessage> (field 17): interleaved (value1, key, value2) and missing key
+  //    (value1, value2) both merge inside a single MapEntry.
+  {
+    ForeignMessage *part1 = [ForeignMessage message];
+    part1.c = 11;
+    ForeignMessage *part2 = [ForeignMessage message];
+    part2.d = 22;
+
+    NSData *interleavedEntry = buildEntry(^(GPBCodedOutputStream *s) {
+      [s writeMessage:2 value:part1];
+      [s writeInt32:1 value:7];
+      [s writeMessage:2 value:part2];
+    });
+    NSData *missingKeyEntry = buildEntry(^(GPBCodedOutputStream *s) {
+      [s writeMessage:2 value:part1];
+      [s writeMessage:2 value:part2];
+    });
+    NSMutableData *wire = [NSMutableData data];
+    [wire appendData:wrapMapEntry(TestMap_FieldNumber_MapInt32ForeignMessage, interleavedEntry)];
+    [wire appendData:wrapMapEntry(TestMap_FieldNumber_MapInt32ForeignMessage, missingKeyEntry)];
+
+    NSError *error = nil;
+    TestMap *msg = [TestMap parseFromData:wire error:&error];
+    XCTAssertNotNil(msg);
+    XCTAssertNil(error);
+
+    ForeignMessage *val7 = [msg.mapInt32ForeignMessage objectForKey:7];
+    XCTAssertNotNil(val7);
+    XCTAssertEqual(val7.c, 11);
+    XCTAssertEqual(val7.d, 22);
+
+    ForeignMessage *val0 = [msg.mapInt32ForeignMessage objectForKey:0];
+    XCTAssertNotNil(val0);
+    XCTAssertEqual(val0.c, 11);
+    XCTAssertEqual(val0.d, 22);
+  }
+
+  // 3. map<int32, TestAllTypes> (field 19): repeated fields and nested submessages merge across
+  //    duplicate value tags inside a single MapEntry.
+  {
+    TestAllTypes *part1 = [TestAllTypes message];
+    [part1.repeatedInt32Array addValue:1];
+    part1.optionalNestedMessage.bb = 100;
+    part1.optionalForeignMessage.c = 7;
+    TestAllTypes *part2 = [TestAllTypes message];
+    [part2.repeatedInt32Array addValue:2];
+    part2.optionalInt32 = 42;
+    part2.optionalForeignMessage.d = 8;
+
+    NSData *entry = buildEntry(^(GPBCodedOutputStream *s) {
+      [s writeInt32:1 value:5];
+      [s writeMessage:2 value:part1];
+      [s writeMessage:2 value:part2];
+    });
+    NSError *error = nil;
+    TestMap *msg = [TestMap parseFromData:wrapMapEntry(TestMap_FieldNumber_MapInt32AllTypes, entry)
+                                    error:&error];
+    XCTAssertNotNil(msg);
+    XCTAssertNil(error);
+    TestAllTypes *val = [msg.mapInt32AllTypes objectForKey:5];
+    XCTAssertNotNil(val);
+    XCTAssertEqual(val.repeatedInt32Array.count, (NSUInteger)2);
+    XCTAssertEqual([val.repeatedInt32Array valueAtIndex:0], 1);
+    XCTAssertEqual([val.repeatedInt32Array valueAtIndex:1], 2);
+    XCTAssertTrue(val.hasOptionalNestedMessage);
+    XCTAssertEqual(val.optionalNestedMessage.bb, 100);
+    XCTAssertTrue(val.hasOptionalForeignMessage);
+    XCTAssertEqual(val.optionalForeignMessage.c, 7);
+    XCTAssertEqual(val.optionalForeignMessage.d, 8);
+    XCTAssertTrue(val.hasOptionalInt32);
+    XCTAssertEqual(val.optionalInt32, 42);
+  }
+
+  // 4. Separate MapEntry messages with the same key must still replace (last entry wins), NOT
+  //    merge.
+  {
+    ForeignMessage *first = [ForeignMessage message];
+    first.c = 10;
+    ForeignMessage *second = [ForeignMessage message];
+    second.d = 20;
+
+    NSData *entry1 = buildEntry(^(GPBCodedOutputStream *s) {
+      [s writeString:1 value:@"same"];
+      [s writeMessage:2 value:first];
+    });
+    NSData *entry2 = buildEntry(^(GPBCodedOutputStream *s) {
+      [s writeString:1 value:@"same"];
+      [s writeMessage:2 value:second];
+    });
+    NSMutableData *wire = [NSMutableData data];
+    [wire appendData:wrapMapEntry(TestMap_FieldNumber_MapStringForeignMessage, entry1)];
+    [wire appendData:wrapMapEntry(TestMap_FieldNumber_MapStringForeignMessage, entry2)];
+
+    NSError *error = nil;
+    TestMap *msg = [TestMap parseFromData:wire error:&error];
+    XCTAssertNotNil(msg);
+    XCTAssertNil(error);
+    ForeignMessage *val = msg.mapStringForeignMessage[@"same"];
+    XCTAssertNotNil(val);
+    XCTAssertFalse(val.hasC);
+    XCTAssertTrue(val.hasD);
+    XCTAssertEqual(val.d, 20);
   }
 }
 

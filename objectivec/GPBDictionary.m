@@ -270,8 +270,9 @@ static void ReadValue(GPBCodedInputStream *stream, GPBGenericValue *valueToFill,
       valueToFill->valueString = GPBCodedInputStreamReadRetainedString(&stream->state_);
       break;
     case GPBDataTypeMessage: {
-      [valueToFill->valueMessage release];
-      valueToFill->valueMessage = [[field.msgClass alloc] init];
+      if (valueToFill->valueMessage == nil) {
+        valueToFill->valueMessage = [[field.msgClass alloc] init];
+      }
       [stream readMessage:valueToFill->valueMessage extensionRegistry:registry];
       break;
     }
