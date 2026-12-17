@@ -1000,26 +1000,6 @@ std::pair<const void*, int> ObjectToParentNumber(ParentNumberQuery query,
                                                  const void* = nullptr) {
   return query.query;
 }
-struct ParentNumberHash {
-  using is_transparent = void;
-
-  template <typename T>
-  size_t operator()(const T& t) const {
-    return absl::HashOf(ObjectToParentNumber(t));
-  }
-};
-struct ParentNumberEq {
-  using is_transparent = void;
-
-  template <typename T, typename U>
-  bool operator()(const T& a, const U& b) const {
-    return ObjectToParentNumber(a) == ObjectToParentNumber(b);
-  }
-};
-
-using EnumValuesByNumberSet =
-    absl::flat_hash_set<const EnumValueDescriptor*, ParentNumberHash,
-                        ParentNumberEq>;
 
 template <typename T>
 std::pair<const void*, int> ObjectToParentNumber(
@@ -1276,6 +1256,43 @@ class FileDescriptorTables {
     return Symbol(v.Resolve(flat_buffer_.data()));
   }
 
+  class UnknownEnumValue {
+   public:
+    UnknownEnumValue(const EnumDescriptor* parent, int number) {
+      names_[0] =
+          absl::StrFormat("UNKNOWN_ENUM_VALUE_%s_%d", parent->name(), number);
+      names_[1] = absl::StrCat(parent->full_name(), ".", names_[0]);
+      desc_.all_names_ = names_;
+      desc_.number_ = number;
+      desc_.type_ = parent;
+      desc_.options_ = nullptr;
+    }
+
+    UnknownEnumValue(const UnknownEnumValue&) = delete;
+    UnknownEnumValue& operator=(const UnknownEnumValue&) = delete;
+
+    const EnumValueDescriptor* descriptor() const { return &desc_; }
+
+   private:
+    // `desc_.all_names_` is an OffsetPtr into `names_`, so both must share this
+    // allocation.
+    EnumValueDescriptor desc_;
+    std::string names_[2];
+  };
+
+  struct UnknownEnumValueProjection {
+    std::pair<const void*, int> operator()(
+        const std::unique_ptr<UnknownEnumValue>& v) const {
+      return {v->descriptor()->type(), v->descriptor()->number()};
+    }
+    std::pair<const void*, int> operator()(ParentNumberQuery q) const {
+      return q.query;
+    }
+  };
+  using UnknownEnumValuesByNumberSet =
+      ProjectedSet<std::unique_ptr<UnknownEnumValue>,
+                   UnknownEnumValueProjection>;
+
   absl::string_view flat_buffer_;
   SymbolsByParentSet symbols_by_parent_;
   mutable absl::once_flag fields_by_lowercase_name_once_;
@@ -1291,7 +1308,7 @@ class FileDescriptorTables {
   mutable std::atomic<const LocationsByPathMap*> locations_by_path_{};
   FieldsByNumberSet fields_by_number_;  // Not including extensions.
   EnumValuesByNumberSetOffsetPtr enum_values_by_number_;
-  mutable EnumValuesByNumberSet unknown_enum_values_by_number_
+  mutable UnknownEnumValuesByNumberSet unknown_enum_values_by_number_
       ABSL_GUARDED_BY(unknown_enum_values_mu_);
 
   // Mutex to protect the unknown-enum-value map due to dynamic
@@ -1987,6 +2004,7 @@ FileDescriptorTables::FindEnumValueByNumberCreatingIfUnknown(
     }
   }
 
+  ABSL_DCHECK_NE(this, &GetEmptyInstance());
   const ParentNumberQuery query{{parent, number}};
 
   // Second try, with reader lock held on unknown enum values: common case.
@@ -1994,7 +2012,7 @@ FileDescriptorTables::FindEnumValueByNumberCreatingIfUnknown(
     absl::ReaderMutexLock l(unknown_enum_values_mu_);
     auto it = unknown_enum_values_by_number_.find(query);
     if (it != unknown_enum_values_by_number_.end()) {
-      return *it;
+      return (*it)->descriptor();
     }
   }
   // If not found, try again with writer lock held, and create new descriptor if
@@ -2003,34 +2021,16 @@ FileDescriptorTables::FindEnumValueByNumberCreatingIfUnknown(
     absl::WriterMutexLock l(unknown_enum_values_mu_);
     auto it = unknown_enum_values_by_number_.find(query);
     if (it != unknown_enum_values_by_number_.end()) {
-      return *it;
+      return (*it)->descriptor();
     }
 
     // Create an EnumValueDescriptor dynamically. We don't insert it into the
     // EnumDescriptor (it's not a part of the enum as originally defined), but
-    // we do insert it into the table so that we can return the same pointer
-    // later.
-    std::string enum_value_name =
-        absl::StrFormat("UNKNOWN_ENUM_VALUE_%s_%d", parent->name(), number);
-    auto* pool = DescriptorPool::generated_pool();
-    auto* tables = const_cast<DescriptorPool::Tables*>(pool->tables_.get());
-    internal::FlatAllocator alloc;
-    alloc.PlanArray<EnumValueDescriptor>(1);
-    alloc.PlanArray<std::string>(2);
-
-    {
-      // Must lock the pool because we will do allocations in the shared arena.
-      absl::MutexLockMaybe l2(pool->mutex());
-      ABSL_CHECK(alloc.FinalizePlanning(tables));
-    }
-    EnumValueDescriptor* result = alloc.AllocateArray<EnumValueDescriptor>(1);
-    result->all_names_ = alloc.AllocateStrings(
-        enum_value_name,
-        absl::StrCat(parent->full_name(), ".", enum_value_name));
-    result->number_ = number;
-    result->type_ = parent;
-    result->options_ = nullptr;
-    unknown_enum_values_by_number_.insert(result);
+    // we do own it in this table so its lifetime matches the owning
+    // DescriptorPool and we can return the same pointer later.
+    auto entry = std::make_unique<UnknownEnumValue>(parent, number);
+    const EnumValueDescriptor* result = entry->descriptor();
+    unknown_enum_values_by_number_.insert(std::move(entry));
     return result;
   }
 }
@@ -4792,6 +4792,7 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
   if (placeholder_type == PLACEHOLDER_ENUM) {
     alloc.PlanArray<EnumDescriptor>(1);
     alloc.PlanArray<EnumValueDescriptor>(1);
+    alloc.PlanArray<FileDescriptorTables>(1);
     // names for the descriptor.
     alloc.PlanEntityNames(placeholder_full_name.size());
     alloc.PlanArray<std::string>(2);  // names for the value.
@@ -4820,6 +4821,10 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
   placeholder_file->package_ = placeholder_package;
 
   if (placeholder_type == PLACEHOLDER_ENUM) {
+    // Placeholder enums need their own tables to store unknown enum values.
+    FileDescriptorTables* tables = alloc.AllocateArray<FileDescriptorTables>(1);
+    tables->SetFlatBuffer(alloc.buffer());
+    placeholder_file->tables_ = tables;
     placeholder_file->enum_type_count_ = 1;
     placeholder_file->enum_types_ = alloc.AllocateArray<EnumDescriptor>(1);
 
