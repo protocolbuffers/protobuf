@@ -23,9 +23,13 @@ struct ClassData;
 class ExtensionSet;
 class ThreadSafeArena;
 
-// The struct PrivateAccess is used to provide access to private members of
-// message classes without making them public. This is useful for highly
-// optimized code paths that need to access internals.
+// Provides access to private members of Protobuf classes to connect internal
+// runtime components without making those members public.
+//
+// Keep this struct free of implementation logic: only add thin forwarding
+// trampolines (typically inline templates, or out-of-line declarations when
+// needed to avoid header dependencies), type aliases, or simple member
+// accessors. Put actual logic in private methods on the target class.
 struct PrivateAccess {
   template <typename T, int number>
   static constexpr bool IsLazyField() {

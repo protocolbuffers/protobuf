@@ -164,6 +164,18 @@
 //   namespace qualifiers stripped, and names automatically sanitized and
 //   disambiguated.
 //
+// Usage Guidelines:
+//   - Only use `PB_TEST` / `PB_TEST_CHOOSE_*` when it genuinely simplifies the
+//     test (e.g., replacing `TEST_P`, `TYPED_TEST`, or `for` loops over
+//     parameter values). Avoid adding `enum class` + `switch` scaffolding for a
+//     small fixed set of distinct operations, or custom wrapper structs /
+//     per-field lambda tables for heterogeneous fields; prefer flat sequential
+//     blocks, a concise local helper lambda, or separate small tests.
+//   - Omit explicit `{"name1", "name2", ...}` name lists when parenthesized
+//     inputs already carry self-describing names (e.g., `(kFoo, kBar)` or
+//     member accesses), as those are derived automatically from the values or
+//     source tokens.
+//
 // Restrictions:
 //   - Do NOT define `PB_TEST` or `PB_TEST_F` in header files.
 //   - `PB_TEST_CHOOSE_TYPE` and `PB_TEST_CHOOSE_CONSTEXPR` must be written

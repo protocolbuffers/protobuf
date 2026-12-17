@@ -316,12 +316,15 @@ constexpr bool EnableExperimentalMicroString() {
   return EnableStableExperiments();
 }
 
+// Correctness-testing-only; do not benchmark or optimize for this mode.
 constexpr bool ForceInlineStringInProtoc() { return EnableStableExperiments(); }
 
+// Correctness-testing-only; do not benchmark or optimize for this mode.
 constexpr bool ForceEagerlyVerifiedLazyInProtoc() {
   return EnableStableExperiments();
 }
 
+// Correctness-testing-only; do not benchmark or optimize for this mode.
 constexpr bool ForceSplitFieldsInProtoc() {
 #if defined(PROTOBUF_FORCE_SPLIT)
   return true;
