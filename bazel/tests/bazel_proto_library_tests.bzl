@@ -6,6 +6,7 @@
 # https://developers.google.com/open-source/licenses/bsd
 """Tests for `proto_library`."""
 
+load("@proto_bazel_features//:cc_shared_library_propagate_info.bzl", "CcSharedLibraryPropagateInfo")
 load("@proto_bazel_features//:features.bzl", "bazel_features")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
@@ -48,6 +49,7 @@ def bazel_proto_library_test_suite(name):
         _test_proto_library_with_mixed_sources,
         _test_strict_proto_deps_starlark_override_native,
         _test_strict_proto_deps_starlark_off_native_on,
+        _test_provides_cc_shared_library_propagate_info,
     ]
 
     # Flipping experimental flag in test requires Bazel 8
@@ -828,3 +830,68 @@ def _test_strict_proto_deps_starlark_off_native_on(name):
             "@@//bazel/flags:strict_proto_deps": "off",
         },
     )
+
+_PropagateAspectInfo = provider(fields = ["visited"])
+
+def _propagate_aspect_impl(target, ctx):
+    visited = [target.label.name]
+    for dep in getattr(ctx.rule.attr, "deps", []):
+        if _PropagateAspectInfo in dep:
+            visited.extend(dep[_PropagateAspectInfo].visited)
+    return [_PropagateAspectInfo(visited = visited)]
+
+_propagate_aspect = aspect(
+    implementation = _propagate_aspect_impl,
+    attr_aspects = ["deps"],
+    required_providers = [[CcSharedLibraryPropagateInfo]] if CcSharedLibraryPropagateInfo else [],
+)
+
+def _propagate_aspect_consumer_impl(ctx):
+    visited = ctx.attr.dep[_PropagateAspectInfo].visited if _PropagateAspectInfo in ctx.attr.dep else []
+    return [_PropagateAspectInfo(visited = visited)]
+
+_propagate_aspect_consumer = rule(
+    implementation = _propagate_aspect_consumer_impl,
+    attrs = {
+        "dep": attr.label(aspects = [_propagate_aspect]),
+    },
+)
+
+def _test_provides_cc_shared_library_propagate_info(name):
+    util.helper_target(
+        proto_library,
+        name = name + "_foo",
+        srcs = ["foo.proto"],
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_alias",
+        deps = [name + "_foo"],
+    )
+    util.helper_target(
+        _propagate_aspect_consumer,
+        name = name + "_consumer",
+        dep = name + "_alias",
+    )
+
+    analysis_test(
+        name = name,
+        target = [
+            name + "_foo",
+            name + "_alias",
+            name + "_consumer",
+        ],
+        impl = _test_provides_cc_shared_library_propagate_info_impl,
+    )
+
+def _test_provides_cc_shared_library_propagate_info_impl(env, targets):
+    if getattr(bazel_features.cc, "builtin_cc_shared_library", False):
+        env.expect.that_bool(CcSharedLibraryPropagateInfo == None).equals(True)
+    else:
+        env.expect.that_bool(CcSharedLibraryPropagateInfo != None).equals(True)
+        for target in targets[:2]:
+            env.expect.that_bool(CcSharedLibraryPropagateInfo in target).equals(True)
+        env.expect.that_collection(targets[2][_PropagateAspectInfo].visited).contains_exactly([
+            targets[1].label.name,
+            targets[0].label.name,
+        ])
