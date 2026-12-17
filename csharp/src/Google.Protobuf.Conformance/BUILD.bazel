@@ -47,16 +47,23 @@ filegroup(
 
 genrule(
     name = "package_conformance_test",
+    testonly = True,
     srcs = [
         "Program.cs",
         "Google.Protobuf.Conformance.csproj",
         "//conformance:conformance_csharp_proto",
         "//csharp:srcs",
+        "//csharp/protos/unittest_deep_dependencies:cached_csharp_gen",
+        "//csharp/protos/unittest_deep_dependencies:notcached_csharp_gen",
     ],
     outs = CONFORMANCE_DEPS + ["Google.Protobuf.Conformance.dll"],
     cmd = """
         SRCDIR=$$(dirname $(location :Program.cs))
         cp $(location //conformance:conformance_csharp_proto) $$SRCDIR
+        TEST_PROTOS=$$SRCDIR/../Google.Protobuf.Test.TestProtos
+        mkdir -p $$TEST_PROTOS/UnittestDeepDependenciesCached $$TEST_PROTOS/UnittestDeepDependenciesNotCached
+        cp $(locations //csharp/protos/unittest_deep_dependencies:cached_csharp_gen) $$TEST_PROTOS/UnittestDeepDependenciesCached/
+        cp $(locations //csharp/protos/unittest_deep_dependencies:notcached_csharp_gen) $$TEST_PROTOS/UnittestDeepDependenciesNotCached/
         DOTNET_CLI_HOME=/tmp ./$(location :build_conformance_test)
         cp -r $$SRCDIR/bin/Release/net8.0/* $(RULEDIR)
     """,
@@ -66,6 +73,7 @@ genrule(
 
 filegroup(
     name = "conformance_dll",
+    testonly = True,
     srcs = ["Google.Protobuf.Conformance.dll"],
     data = [":package_conformance_test"],
     visibility = ["//conformance:__subpackages__"],
@@ -73,6 +81,7 @@ filegroup(
 
 filegroup(
     name = "conformance_runfiles",
+    testonly = True,
     srcs = CONFORMANCE_DEPS,
     data = [":package_conformance_test"],
     visibility = ["//conformance:__subpackages__"],
