@@ -91,8 +91,24 @@ def IsDefaultScalarValue(value):
   return not value
 
 
+# Varint wire-format encoding constants (base-128 little-endian: 7 payload bits
+# per byte with the MSB set as a continuation bit).
+_VARINT_CONTINUATION_BIT = 0x80
+_VARINT_PAYLOAD_MASK = 0x7F
+_VARINT_BITS_PER_BYTE = 7
+# A standard protobuf varint carries at most 64 bits (up to 10 bytes, since
+# 9 * 7 = 63 < 64 <= 10 * 7 = 70).
+_MAX_VARINT_BITS = 64
+
+# Length-delimited size prefixes are capped at 5 bytes and 31 bits
+# (<= 2^31 - 1): the first 4 bytes supply 28 bits (4 * 7), leaving 3 payload
+# bits (0x07) in the 5th byte with no continuation bit.
+_SIZE_VARINT_FINAL_SHIFT = 4 * _VARINT_BITS_PER_BYTE
+_SIZE_VARINT_FINAL_BYTE_MASK = 0x07
+
+
 def _VarintDecoder(mask, result_type):
-  """Return an encoder for a basic varint value (does not include tag).
+  """Return a decoder for a basic varint value (does not include tag).
 
   Decoded values will be bitwise-anded with the given mask before being
   returned, e.g. to limit them to 32 bits.  The returned decoder does not
@@ -104,9 +120,9 @@ def _VarintDecoder(mask, result_type):
   def DecodeVarint(buffer, pos: int = None):
     result = 0
     shift = 0
-    while 1:
+    while True:
       if pos is None:
-        # Read from BytesIO
+        # Read from BytesIO.
         try:
           b = buffer.read(1)[0]
         except IndexError as e:
@@ -118,13 +134,14 @@ def _VarintDecoder(mask, result_type):
       else:
         b = buffer[pos]
         pos += 1
-      result |= (b & 0x7F) << shift
-      if not (b & 0x80):
+      # Accumulate the 7 payload bits at the current little-endian bit offset.
+      result |= (b & _VARINT_PAYLOAD_MASK) << shift
+      if not (b & _VARINT_CONTINUATION_BIT):
         result &= mask
         result = result_type(result)
         return result if pos is None else (result, pos)
-      shift += 7
-      if shift >= 64:
+      shift += _VARINT_BITS_PER_BYTE
+      if shift >= _MAX_VARINT_BITS:
         raise _DecodeError('Too many bytes when decoding varint.')
 
   return DecodeVarint
@@ -139,17 +156,19 @@ def _SignedVarintDecoder(bits, result_type):
   def DecodeVarint(buffer, pos):
     result = 0
     shift = 0
-    while 1:
+    while True:
       b = buffer[pos]
-      result |= (b & 0x7F) << shift
+      # Accumulate the 7 payload bits at the current little-endian bit offset.
+      result |= (b & _VARINT_PAYLOAD_MASK) << shift
       pos += 1
-      if not (b & 0x80):
+      if not (b & _VARINT_CONTINUATION_BIT):
         result &= mask
+        # Sign-extend from `bits` width via two's complement.
         result = (result ^ signbit) - signbit
         result = result_type(result)
         return (result, pos)
-      shift += 7
-      if shift >= 64:
+      shift += _VARINT_BITS_PER_BYTE
+      if shift >= _MAX_VARINT_BITS:
         raise _DecodeError('Too many bytes when decoding varint.')
 
   return DecodeVarint
@@ -166,25 +185,28 @@ _DecodeSignedVarint32 = _SignedVarintDecoder(32, int)
 
 def _DecodeSize(buffer, pos):
   """Decodes a length-delimited size varint (at most 5 bytes, <= 2^31 - 1)."""
-  # TODO: Replace magic bitmask/shift literals with named
-  # constants and add explanatory comments across the varint decoder functions.
+  # Fast path for 1-byte lengths (0..127, continuation bit clear).
   b = buffer[pos]
-  if not (b & 0x80):
+  if not (b & _VARINT_CONTINUATION_BIT):
     return (b, pos + 1)
-  result = b & 0x7F
+  # Multi-byte path: accumulate bytes 1..4 (up to 28 bits), returning as soon
+  # as the continuation bit clears.
+  result = b & _VARINT_PAYLOAD_MASK
   pos += 1
-  shift = 7
-  while shift < 28:
+  shift = _VARINT_BITS_PER_BYTE
+  while shift < _SIZE_VARINT_FINAL_SHIFT:
     b = buffer[pos]
     pos += 1
-    result |= (b & 0x7F) << shift
-    if not (b & 0x80):
+    result |= (b & _VARINT_PAYLOAD_MASK) << shift
+    if not (b & _VARINT_CONTINUATION_BIT):
       return (result, pos)
-    shift += 7
+    shift += _VARINT_BITS_PER_BYTE
+  # 5th byte: must terminate with no continuation bit and fit within the 3
+  # remaining bits (<= 2^31 - 1).
   b = buffer[pos]
-  if b & ~0x07:
+  if b & ~_SIZE_VARINT_FINAL_BYTE_MASK:
     raise _DecodeError('Too many bytes when decoding varint.')
-  return (result | (b << 28), pos + 1)
+  return (result | (b << _SIZE_VARINT_FINAL_SHIFT), pos + 1)
 
 
 def ReadTag(buffer, pos):
@@ -205,7 +227,7 @@ def ReadTag(buffer, pos):
     Tuple[bytes, int] of the tag data and new position.
   """
   start = pos
-  while buffer[pos] & 0x80:
+  while buffer[pos] & _VARINT_CONTINUATION_BIT:
     pos += 1
   pos += 1
 
