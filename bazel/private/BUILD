@@ -53,6 +53,7 @@ bzl_library(
         "//bazel/common:proto_info_bzl",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//rules:common_settings",
+        "@proto_bazel_features//:cc_shared_library_propagate_info",
         "@proto_bazel_features//:features",
     ],
 )

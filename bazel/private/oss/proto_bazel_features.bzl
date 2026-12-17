@@ -9,6 +9,7 @@
 
 _PROTO_BAZEL_FEATURES = """bazel_features = struct(
   cc = struct(
+    builtin_cc_shared_library = {builtin_cc_shared_library},
     protobuf_on_allowlist = {protobuf_on_allowlist},
   ),
   proto = struct(
@@ -43,15 +44,45 @@ def _proto_bazel_features_impl(rctx):
     cc_proto_aspect = "cc_proto_aspect" if major_version_int < 8 else "None"
     has_proto_fragment = major_version_int < 9
 
-    rctx.file("BUILD.bazel", """
+    # Whether rules_cc's cc_shared_library forwards to Bazel's builtin implementation (Bazel 8),
+    # rather than using rules_cc's own Starlark implementation (Bazel 9+).
+    builtin_cc_shared_library = major_version_int < 9
+
+    rctx.file(
+        "BUILD.bazel",
+        """
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 bzl_library(
     name = "features",
     srcs = ["features.bzl"],
     visibility = ["//visibility:public"],
 )
-exports_files(["features.bzl"])
-""")
+bzl_library(
+    name = "cc_shared_library_propagate_info",
+    srcs = ["cc_shared_library_propagate_info.bzl"],
+    visibility = ["//visibility:public"],
+    deps = {cc_shared_library_propagate_info_deps},
+)
+exports_files(["features.bzl", "cc_shared_library_propagate_info.bzl"])
+""".format(
+            cc_shared_library_propagate_info_deps = repr(
+                [] if builtin_cc_shared_library else ["@rules_cc//cc/common:cc_shared_library_propagate_info"],
+            ),
+        ),
+    )
+
+    # Polyfill CcSharedLibraryPropagateInfo on Bazel 8 because WORKSPACE builds
+    # still pin rules_cc 0.1.5 (which predates this provider) while Bazel 8's
+    # builtin cc_shared_library still matches ProtoInfo. Remove this polyfill
+    # once WORKSPACE (and/or Bazel 8) support is dropped and load directly from
+    # @rules_cc//cc/common:cc_shared_library_propagate_info.bzl.
+    rctx.file(
+        "cc_shared_library_propagate_info.bzl",
+        "CcSharedLibraryPropagateInfo = None\n" if builtin_cc_shared_library else (
+            'load("@rules_cc//cc/common:cc_shared_library_propagate_info.bzl", _CcSharedLibraryPropagateInfo = "CcSharedLibraryPropagateInfo")\n' +
+            "CcSharedLibraryPropagateInfo = _CcSharedLibraryPropagateInfo\n"
+        ),
+    )
     rctx.file("features.bzl", _PROTO_BAZEL_FEATURES.format(
         starlark_proto_info = repr(starlark_proto_info),
         PackageSpecificationInfo = "PackageSpecificationInfo" if PackageSpecificationInfo else "None",
@@ -61,6 +92,7 @@ exports_files(["features.bzl"])
         analysis_tests_can_transition_on_experimental_incompatible_flags =
             "True" if major_version_int > 8 or (major_version_int == 8 and minor_version_int >= 2) else "False",
         has_proto_fragment = repr(has_proto_fragment),
+        builtin_cc_shared_library = repr(builtin_cc_shared_library),
     ))
 
 proto_bazel_features = repository_rule(
