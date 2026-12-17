@@ -47,8 +47,6 @@ jobs:
             --action_env=PATH --test_env=PATH --test_env=BAZEL=true
             $BAZEL_FLAGS
             -- //...
-            -//:generated_protos_proto
-            -//:generated_protos_py
             -//build_defs:cc_proto_blacklist_test
             -//csharp:conformance_performance_test
             -//csharp/compatibility_tests/...
