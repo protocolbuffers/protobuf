@@ -1465,6 +1465,45 @@ TEST_F(JavaGeneratorTest, OneofCaseValueOfJavadocSummarySentence) {
       "     */"));
 }
 
+TEST_F(JavaGeneratorTest, OneofBackingFieldVolatileOnlyWhenContainingString) {
+  CreateTempFile("foo.proto", R"schema(
+    edition = "2023";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    message Foo {
+      enum Kind {
+        KIND_UNSPECIFIED = 0;
+      }
+      message Nested {
+        int32 value = 1;
+      }
+      oneof with_string {
+        int32 num = 1;
+        string text = 2;
+      }
+      oneof without_string {
+        int32 count = 3;
+        bytes data = 4;
+        Nested nested = 5;
+        Kind kind = 6;
+      }
+    }
+  )schema");
+
+  RunProtoc("protocol_compiler --java_out=$tmpdir -I$tmpdir $tmpdir/foo.proto");
+  ExpectNoErrors();
+
+  // String oneof getters lazily cache ByteString <-> String conversions in the
+  // message's oneof field, so only oneofs with a string field are volatile.
+  EXPECT_TRUE(
+      FileContainsSubstring("com/example/foo/Foo.java",
+                            "private volatile java.lang.Object withString_;"));
+  EXPECT_FALSE(FileContainsSubstring(
+      "com/example/foo/Foo.java",
+      "private volatile java.lang.Object withoutString_;"));
+}
+
 }  // namespace
 }  // namespace java
 }  // namespace compiler
