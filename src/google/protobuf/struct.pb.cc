@@ -843,6 +843,8 @@ void Struct::CopyFrom(const Struct& from) {
 
 void Struct::InternalSwap(Struct* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.fields_.InternalSwap(&other->_impl_.fields_);
@@ -1224,6 +1226,8 @@ void Value::CopyFrom(const Value& from) {
 
 void Value::InternalSwap(Value* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_.kind_, other->_impl_.kind_);
   swap(_impl_._oneof_case_[0], (*other)._impl_._oneof_case_[0]);
@@ -1418,6 +1422,8 @@ void ListValue::CopyFrom(const ListValue& from) {
 
 void ListValue::InternalSwap(ListValue* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.values_.InternalSwap(&other->_impl_.values_);
