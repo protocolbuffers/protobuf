@@ -195,7 +195,7 @@ class PROTOBUF_EXPORT FieldMaskUtil::MergeOptions {
   MergeOptions()
       : replace_message_fields_(false),
         replace_repeated_fields_(false),
-        materialize_even_if_unset_on_source_(true) {}
+        materialize_even_if_unset_on_source_(false) {}
   // When merging message fields, the default behavior is to merge the
   // content of two message fields together. If you instead want to use
   // the field from the source message to replace the corresponding field
@@ -221,7 +221,7 @@ class PROTOBUF_EXPORT FieldMaskUtil::MergeOptions {
   // the resulting destination message may be as deep as the field mask even if
   // source is shallow, which can be a risk when handling untrusted field masks.
   // Setting this flag to false skips recursing into singular parent message
-  // fields that are unset in both source and destination. Defaults to true.
+  // fields that are unset in both source and destination. Defaults to false.
   void set_materialize_even_if_unset_on_source(bool value) {
     materialize_even_if_unset_on_source_ = value;
   }

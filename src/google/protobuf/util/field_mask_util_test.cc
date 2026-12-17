@@ -1063,24 +1063,24 @@ TEST(FieldMaskUtilTest, MergeMessageMaterializeEvenIfUnsetOnSource) {
   FieldMask mask;
   FieldMaskUtil::FromString("payload.optional_int32", &mask);
 
-  // Default behavior (materialize_even_if_unset_on_source == true) creates an
-  // empty parent submessage even when unset in both source and destination.
+  // Opting into materialize_even_if_unset_on_source == true creates an empty
+  // parent submessage even when unset in both source and destination.
   {
     NestedTestAllTypes src, dst;
     FieldMaskUtil::MergeOptions options;
-    EXPECT_TRUE(options.materialize_even_if_unset_on_source());
+    EXPECT_FALSE(options.materialize_even_if_unset_on_source());
+    options.set_materialize_even_if_unset_on_source(true);
     FieldMaskUtil::MergeMessageTo(src, mask, options, &dst);
     EXPECT_TRUE(dst.has_payload());
     EXPECT_FALSE(dst.payload().has_optional_int32());
   }
 
-  FieldMaskUtil::MergeOptions skip_unset_options;
-  skip_unset_options.set_materialize_even_if_unset_on_source(false);
+  FieldMaskUtil::MergeOptions default_options;
 
-  // Unset parent in both source and destination is not materialized.
+  // Unset parent in both source and destination is not materialized by default.
   for (bool replace_message_fields : {false, true}) {
     NestedTestAllTypes src, dst;
-    FieldMaskUtil::MergeOptions options = skip_unset_options;
+    FieldMaskUtil::MergeOptions options = default_options;
     options.set_replace_message_fields(replace_message_fields);
     FieldMaskUtil::MergeMessageTo(src, mask, options, &dst);
     EXPECT_FALSE(dst.has_payload());
@@ -1090,7 +1090,7 @@ TEST(FieldMaskUtilTest, MergeMessageMaterializeEvenIfUnsetOnSource) {
   {
     NestedTestAllTypes src, dst;
     src.mutable_payload();
-    FieldMaskUtil::MergeMessageTo(src, mask, skip_unset_options, &dst);
+    FieldMaskUtil::MergeMessageTo(src, mask, default_options, &dst);
     EXPECT_TRUE(dst.has_payload());
     EXPECT_FALSE(dst.payload().has_optional_int32());
   }
@@ -1101,7 +1101,7 @@ TEST(FieldMaskUtilTest, MergeMessageMaterializeEvenIfUnsetOnSource) {
     dst.mutable_child();
     FieldMask nested_mask;
     FieldMaskUtil::FromString("child.payload.optional_int32", &nested_mask);
-    FieldMaskUtil::MergeMessageTo(src, nested_mask, skip_unset_options, &dst);
+    FieldMaskUtil::MergeMessageTo(src, nested_mask, default_options, &dst);
     EXPECT_TRUE(dst.has_child());
     EXPECT_FALSE(dst.child().has_payload());
   }
@@ -1112,7 +1112,7 @@ TEST(FieldMaskUtilTest, MergeMessageMaterializeEvenIfUnsetOnSource) {
     NestedTestAllTypes src, dst;
     dst.mutable_payload()->set_optional_int32(1234);
     dst.mutable_payload()->set_optional_int64(5678);
-    FieldMaskUtil::MergeMessageTo(src, mask, skip_unset_options, &dst);
+    FieldMaskUtil::MergeMessageTo(src, mask, default_options, &dst);
     EXPECT_TRUE(dst.has_payload());
     EXPECT_FALSE(dst.payload().has_optional_int32());
     EXPECT_EQ(dst.payload().optional_int64(), 5678);
@@ -1124,7 +1124,7 @@ TEST(FieldMaskUtilTest, MergeMessageMaterializeEvenIfUnsetOnSource) {
     dst.set_oneof_uint32(11);
     FieldMask oneof_mask;
     FieldMaskUtil::FromString("oneof_nested_message.bb", &oneof_mask);
-    FieldMaskUtil::MergeMessageTo(src, oneof_mask, skip_unset_options, &dst);
+    FieldMaskUtil::MergeMessageTo(src, oneof_mask, default_options, &dst);
     EXPECT_TRUE(dst.has_oneof_uint32());
     EXPECT_EQ(dst.oneof_uint32(), 11);
     EXPECT_FALSE(dst.has_oneof_nested_message());
@@ -1141,7 +1141,7 @@ TEST(FieldMaskUtilTest, MergeMessageMaterializeEvenIfUnsetOnSource) {
     FieldMask deep_mask;
     FieldMaskUtil::FromString(deep_path, &deep_mask);
     NestedTestAllTypes src, dst;
-    FieldMaskUtil::MergeMessageTo(src, deep_mask, skip_unset_options, &dst);
+    FieldMaskUtil::MergeMessageTo(src, deep_mask, default_options, &dst);
     EXPECT_FALSE(dst.has_child());
   }
 }
