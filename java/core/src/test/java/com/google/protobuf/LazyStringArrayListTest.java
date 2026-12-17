@@ -10,6 +10,7 @@ package com.google.protobuf;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertThrows;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,6 +18,8 @@ import java.util.ConcurrentModificationException;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -253,6 +256,71 @@ public class LazyStringArrayListTest {
     } catch (UnsupportedOperationException e) {
       // expected
     }
+  }
+
+  @Test
+  public void immutableList_cachesConversionsWithVolatileSemantics() {
+    LazyStringArrayList list = new LazyStringArrayList();
+    list.add(BYTE_STRING_A);
+    list.add(STRING_B);
+    list.makeImmutable();
+
+    // Conversion is cached and visible through the raw/underlying views, as before.
+    String a = list.get(0);
+    assertThat(a).isEqualTo(STRING_A);
+    assertThat(list.get(0)).isSameInstanceAs(a);
+    assertThat(list.getRaw(0)).isSameInstanceAs(a);
+    assertThat(list.getUnderlyingElements().get(0)).isSameInstanceAs(a);
+
+    ByteString b = list.getByteString(1);
+    assertThat(b).isEqualTo(BYTE_STRING_B);
+    assertThat(list.getByteString(1)).isSameInstanceAs(b);
+    assertThat(list.getRaw(1)).isSameInstanceAs(b);
+
+    // The underlying view of an immutable list is still unmodifiable.
+    List<?> underlying = list.getUnderlyingElements();
+    assertThrows(UnsupportedOperationException.class, () -> underlying.add(null));
+
+    // A mutable copy observes the converted representations.
+    LazyStringArrayList copy = list.mutableCopyWithCapacity(2);
+    assertThat(copy.get(0)).isSameInstanceAs(a);
+    assertThat(copy.getByteString(1)).isSameInstanceAs(b);
+  }
+
+  @Test
+  public void immutableList_concurrentReadsObserveConsistentConversions() throws Exception {
+    LazyStringArrayList list = new LazyStringArrayList();
+    list.add(ByteString.copyFromUtf8("hello"));
+    list.add("world");
+    list.makeImmutable();
+
+    int threadCount = 8;
+    CountDownLatch start = new CountDownLatch(1);
+    AtomicReference<Throwable> failure = new AtomicReference<>();
+    Thread[] threads = new Thread[threadCount];
+    for (int i = 0; i < threadCount; i++) {
+      threads[i] =
+          new Thread(
+              () -> {
+                try {
+                  start.await();
+                  for (int iteration = 0; iteration < 1000; iteration++) {
+                    assertThat(list.get(0)).isEqualTo("hello");
+                    assertThat(list.getByteString(1).toStringUtf8()).isEqualTo("world");
+                    assertThat(list.get(1)).isEqualTo("world");
+                    assertThat(list.getByteString(0).toStringUtf8()).isEqualTo("hello");
+                  }
+                } catch (Throwable t) {
+                  failure.compareAndSet(null, t);
+                }
+              });
+      threads[i].start();
+    }
+    start.countDown();
+    for (Thread thread : threads) {
+      thread.join();
+    }
+    assertThat(failure.get()).isNull();
   }
 
   @Test
