@@ -460,28 +460,28 @@ TEST(FieldMaskUtilTest, TestSubtract) {
       "repeated_foreign_message.d,repeated_nested_message.bb,repeated_uint32",
       &mask2);
 
-  FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out));
   EXPECT_EQ(
       "optional_foreign_message.d,optional_uint64,repeated_foreign_message.c",
       FieldMaskUtil::ToString(out));
 
   // mask1 is empty.
   FieldMaskUtil::FromString("", &mask1);
-  FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out));
   EXPECT_EQ("", FieldMaskUtil::ToString(out));
 
   // mask1 is "optional_nested_message" and mask2 is
   // "optional_nested_message.nonexist_field".
   FieldMaskUtil::FromString("optional_nested_message", &mask1);
   FieldMaskUtil::FromString("optional_nested_message.nonexist_field", &mask2);
-  FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out));
   EXPECT_EQ("optional_nested_message", FieldMaskUtil::ToString(out));
 
   // Recursive message with a multi-level invalid path does not expand or
   // modify the wildcard leaf.
   FieldMaskUtil::FromString("child", &mask1);
   FieldMaskUtil::FromString("child.child.child.nonexist_field", &mask2);
-  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out));
   EXPECT_EQ("child", FieldMaskUtil::ToString(out));
 
   // Multi-level invalid path whose intermediate segment is a non-message field
@@ -489,14 +489,14 @@ TEST(FieldMaskUtilTest, TestSubtract) {
   FieldMaskUtil::FromString("child", &mask1);
   FieldMaskUtil::FromString("child.payload.optional_int32.nonexist_field",
                             &mask2);
-  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out));
   EXPECT_EQ("child", FieldMaskUtil::ToString(out));
 
   // Recursive message with a multi-level valid path expands each wildcard
   // level and removes only the target sub-path.
   FieldMaskUtil::FromString("child", &mask1);
   FieldMaskUtil::FromString("child.child.payload", &mask2);
-  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out));
   EXPECT_EQ(
       "child.child.child,child.child.eager_child,child.child.lazy_child,"
       "child.child.repeated_child,child.eager_child,child.lazy_child,"
@@ -507,7 +507,7 @@ TEST(FieldMaskUtilTest, TestSubtract) {
   // corresponding message descriptor and removes only the target leaf.
   FieldMaskUtil::FromString("child", &mask1);
   FieldMaskUtil::FromString("child.payload.optional_foreign_message.c", &mask2);
-  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out));
   EXPECT_FALSE(FieldMaskUtil::IsPathInFieldMask(
       "child.payload.optional_foreign_message.c", out));
   EXPECT_TRUE(FieldMaskUtil::IsPathInFieldMask(
@@ -521,22 +521,145 @@ TEST(FieldMaskUtilTest, TestSubtract) {
   FieldMaskUtil::FromString("child", &mask1);
   FieldMaskUtil::FromString(
       "child.payload.optional_foreign_message.nonexist_field", &mask2);
-  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out));
   EXPECT_EQ("child", FieldMaskUtil::ToString(out));
 
   // mask1 is "optional_nested_message" and mask2 is
   // "optional_nested_message".
   FieldMaskUtil::FromString("optional_nested_message", &mask1);
   FieldMaskUtil::FromString("optional_nested_message", &mask2);
-  FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out));
   EXPECT_EQ("", FieldMaskUtil::ToString(out));
 
   // Regression test for b/72727550
   FieldMaskUtil::FromString("optional_foreign_message.c", &mask1);
   FieldMaskUtil::FromString("optional_foreign_message,optional_nested_message",
                             &mask2);
-  FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out));
   EXPECT_EQ("", FieldMaskUtil::ToString(out));
+}
+
+std::string MakeRepeatedChildPath(int depth) {
+  std::string path = "child";
+  for (int i = 1; i < depth; ++i) {
+    path += ".child";
+  }
+  return path;
+}
+
+TEST(FieldMaskUtilTest, SubtractExpansionDepthLimit) {
+  using ::testing::Contains;
+
+  const int field_count = NestedTestAllTypes::descriptor()->field_count();
+  const std::string depth_99 = MakeRepeatedChildPath(99);
+  const std::string depth_100 = MakeRepeatedChildPath(100);
+  const std::string depth_101 = MakeRepeatedChildPath(101);
+
+  FieldMask root_mask, mask2, out;
+  FieldMaskUtil::FromString("child", &root_mask);
+
+  // Depth 100 expands the wildcard leaf normally (99 expansion levels).
+  FieldMaskUtil::FromString(depth_100, &mask2);
+  EXPECT_TRUE(
+      FieldMaskUtil::Subtract<NestedTestAllTypes>(root_mask, mask2, &out));
+  EXPECT_EQ(99 * (field_count - 1), out.paths_size());
+  EXPECT_FALSE(FieldMaskUtil::IsPathInFieldMask(depth_100, out));
+  EXPECT_TRUE(FieldMaskUtil::IsPathInFieldMask(depth_99 + ".payload", out));
+
+  // Depth 101 refuses to expand the wildcard leaf atomically (no partial
+  // expansion) and returns false.
+  FieldMaskUtil::FromString(depth_101, &mask2);
+  EXPECT_FALSE(
+      FieldMaskUtil::Subtract<NestedTestAllTypes>(root_mask, mask2, &out));
+  EXPECT_EQ("child", FieldMaskUtil::ToString(out));
+
+  // When an over-deep path appears alongside normal paths, Subtract continues
+  // processing the remaining paths best-effort while returning false.
+  mask2.Clear();
+  mask2.add_paths("child.payload");
+  mask2.add_paths(depth_101);
+  mask2.add_paths("child.eager_child");
+  EXPECT_FALSE(
+      FieldMaskUtil::Subtract<NestedTestAllTypes>(root_mask, mask2, &out));
+  EXPECT_EQ("child.child,child.lazy_child,child.repeated_child",
+            FieldMaskUtil::ToString(out));
+
+  // Chaining a depth-100 subtraction with a depth-101 subtraction cannot bypass
+  // the total-depth limit.
+  const std::string depth_100_payload = depth_99 + ".payload";
+  const std::string depth_101_payload = depth_100 + ".payload";
+  mask2.Clear();
+  mask2.add_paths(depth_100_payload);
+  mask2.add_paths(depth_101_payload);
+  EXPECT_FALSE(
+      FieldMaskUtil::Subtract<NestedTestAllTypes>(root_mask, mask2, &out));
+  EXPECT_EQ(99 * (field_count - 1), out.paths_size());
+  EXPECT_FALSE(FieldMaskUtil::IsPathInFieldMask(depth_100_payload, out));
+  EXPECT_THAT(out.paths(), Contains(depth_100));
+  EXPECT_TRUE(FieldMaskUtil::IsPathInFieldMask(depth_101_payload, out));
+
+  // Explicit paths deeper than 100 still support exact and ancestor removal,
+  // but do not expand when subtracting a deeper child.
+  FieldMask explicit_deep;
+  explicit_deep.add_paths(depth_101);
+  EXPECT_TRUE(FieldMaskUtil::Subtract<NestedTestAllTypes>(explicit_deep,
+                                                          explicit_deep, &out));
+  EXPECT_EQ("", FieldMaskUtil::ToString(out));
+
+  EXPECT_TRUE(FieldMaskUtil::Subtract<NestedTestAllTypes>(explicit_deep,
+                                                          root_mask, &out));
+  EXPECT_EQ("", FieldMaskUtil::ToString(out));
+
+  FieldMask deeper_child;
+  deeper_child.add_paths(depth_101 + ".payload");
+  EXPECT_FALSE(FieldMaskUtil::Subtract<NestedTestAllTypes>(explicit_deep,
+                                                           deeper_child, &out));
+  EXPECT_EQ(depth_101, FieldMaskUtil::ToString(out));
+
+  // Subtract is order-independent when a shallower path in mask2 covers an
+  // over-deep path.
+  mask2.Clear();
+  mask2.add_paths(depth_101);
+  mask2.add_paths("child");
+  EXPECT_TRUE(
+      FieldMaskUtil::Subtract<NestedTestAllTypes>(root_mask, mask2, &out));
+  EXPECT_EQ("", FieldMaskUtil::ToString(out));
+
+  mask2.Clear();
+  mask2.add_paths("child");
+  mask2.add_paths(depth_101);
+  EXPECT_TRUE(
+      FieldMaskUtil::Subtract<NestedTestAllTypes>(root_mask, mask2, &out));
+  EXPECT_EQ("", FieldMaskUtil::ToString(out));
+
+  mask2.Clear();
+  mask2.add_paths(depth_101);
+  mask2.add_paths("child.child");
+  EXPECT_TRUE(
+      FieldMaskUtil::Subtract<NestedTestAllTypes>(root_mask, mask2, &out));
+  EXPECT_EQ(
+      "child.eager_child,child.lazy_child,child.payload,"
+      "child.repeated_child",
+      FieldMaskUtil::ToString(out));
+
+  mask2.Clear();
+  mask2.add_paths("child.child");
+  mask2.add_paths(depth_101);
+  EXPECT_TRUE(
+      FieldMaskUtil::Subtract<NestedTestAllTypes>(root_mask, mask2, &out));
+  EXPECT_EQ(
+      "child.eager_child,child.lazy_child,child.payload,"
+      "child.repeated_child",
+      FieldMaskUtil::ToString(out));
+
+  // Malformed leading-dot paths in mask2 are ignored rather than stripped into
+  // valid field names during canonicalization.
+  mask2.Clear();
+  mask2.add_paths(".child");
+  mask2.add_paths("..child");
+  EXPECT_TRUE(
+      FieldMaskUtil::Subtract<NestedTestAllTypes>(root_mask, mask2, &out));
+  EXPECT_EQ("child", FieldMaskUtil::ToString(out));
 }
 
 TEST(FieldMaskUtilTest, TestIspathInFieldMask) {
