@@ -59,7 +59,9 @@
 #include "absl/synchronization/mutex.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/io_win32.h"
+#include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl.h"
+#include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/test_util2.h"
 
@@ -85,6 +87,19 @@ constexpr int kSockStream = SOCK_STREAM;
 namespace google {
 namespace protobuf {
 namespace io {
+
+struct StringOutputStreamTestPeer {
+  static size_t NextSize(size_t old_size, size_t capacity, size_t max_size) {
+    return StringOutputStream::NextSize(old_size, capacity, max_size);
+  }
+};
+
+struct CordOutputStreamTestPeer {
+  static absl::Cord ConsumePrefix(CordOutputStream& stream, size_t size) {
+    return stream.ConsumePrefix(size);
+  }
+};
+
 namespace {
 
 #ifdef _WIN32
@@ -2164,6 +2179,181 @@ TEST(ZeroSizeArray, Output) {
   int size;
   EXPECT_FALSE(output.Next(&data, &size));
 }
+
+TEST(StringOutputStreamTest, NextSizeBoundsGrowthAtMaxSize) {
+  constexpr size_t kIntMax =
+      static_cast<size_t>(std::numeric_limits<int>::max());
+  constexpr size_t kUint32Max =
+      static_cast<size_t>(std::numeric_limits<uint32_t>::max());
+  // Zero remaining capacity signals EOF by returning old_size unchanged.
+  EXPECT_EQ(
+      StringOutputStreamTestPeer::NextSize(kUint32Max, kUint32Max, kUint32Max),
+      kUint32Max);
+  // Limited remaining growth and doubling near UINT32_MAX clamp without wrap.
+  EXPECT_EQ(StringOutputStreamTestPeer::NextSize(kUint32Max - 10,
+                                                 kUint32Max - 10, kUint32Max),
+            kUint32Max);
+  EXPECT_EQ(StringOutputStreamTestPeer::NextSize(size_t{1} << 31,
+                                                 size_t{1} << 31, kUint32Max),
+            kUint32Max);
+  // Single Next() growth never exceeds INT_MAX even when spare capacity does.
+  EXPECT_EQ(
+      StringOutputStreamTestPeer::NextSize(0, kIntMax + 100, kIntMax + 100),
+      kIntMax);
+  // Small max_size below the minimum-size floor is respected.
+  EXPECT_EQ(StringOutputStreamTestPeer::NextSize(0, 0, 10), 10);
+  EXPECT_EQ(StringOutputStreamTestPeer::NextSize(10, 10, 10), 10);
+}
+
+class CordOutputStreamOverflowTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    if (sizeof(size_t) != 4) {
+      GTEST_SKIP() << "32-bit size_t overflow test";
+    }
+  }
+
+  // Builds a Cord of `total_bytes` logical length using ~1 MiB of RAM by
+  // aliasing a single static 1 MiB buffer via external Cord chunks.
+  static absl::Cord MakeLargeCord(size_t total_bytes) {
+    static const auto* const kChunk = new std::string(1 << 20, 'a');
+    const absl::string_view chunk(*kChunk);
+    absl::Cord cord;
+    while (total_bytes > 0) {
+      const size_t n = std::min(total_bytes, chunk.size());
+      cord.Append(absl::MakeCordFromExternal(chunk.substr(0, n), [] {}));
+      total_bytes -= n;
+    }
+    return cord;
+  }
+};
+
+TEST_F(CordOutputStreamOverflowTest, NextClampsToMaxSizeAndFailsWhenFull) {
+  constexpr size_t kMax = std::numeric_limits<size_t>::max();
+  CordOutputStream output(MakeLargeCord(kMax - 16));
+  void* data = nullptr;
+  int size = 0;
+  ASSERT_TRUE(output.Next(&data, &size));
+  ASSERT_EQ(size, 16);
+  memset(data, 'b', static_cast<size_t>(size));
+  EXPECT_EQ(output.ByteCount(), static_cast<int64_t>(kMax));
+  EXPECT_FALSE(output.Next(&data, &size));
+  EXPECT_EQ(output.Consume().size(), kMax);
+}
+
+TEST_F(CordOutputStreamOverflowTest, WriteCordRejectsOverflowWithoutWrapping) {
+  constexpr size_t kMax = std::numeric_limits<size_t>::max();
+  CordOutputStream output(MakeLargeCord(kMax - 16));
+  EXPECT_FALSE(output.WriteCord(absl::Cord(std::string(17, 'b'))));
+  EXPECT_EQ(output.ByteCount(), static_cast<int64_t>(kMax - 16));
+}
+
+TEST_F(CordOutputStreamOverflowTest, WriteCordSucceedsAtExactMaxSize) {
+  constexpr size_t kMax = std::numeric_limits<size_t>::max();
+  CordOutputStream output(MakeLargeCord(kMax - 16));
+  EXPECT_TRUE(output.WriteCord(absl::Cord(std::string(16, 'b'))));
+  EXPECT_EQ(output.ByteCount(), static_cast<int64_t>(kMax));
+  EXPECT_FALSE(output.WriteCord(absl::Cord("x")));
+}
+
+TEST_F(CordOutputStreamOverflowTest,
+       WriteCordWithPendingBufferRejectsOverflow) {
+  constexpr size_t kMax = std::numeric_limits<size_t>::max();
+  CordOutputStream output(MakeLargeCord(kMax - 16));
+  void* data = nullptr;
+  int size = 0;
+  ASSERT_TRUE(output.Next(&data, &size));
+  ASSERT_EQ(size, 16);
+  memset(data, 'b', 8);
+  output.BackUp(8);
+  EXPECT_FALSE(output.WriteCord(absl::Cord(std::string(9, 'c'))));
+  EXPECT_TRUE(output.WriteCord(absl::Cord(std::string(8, 'c'))));
+  EXPECT_EQ(output.ByteCount(), static_cast<int64_t>(kMax));
+}
+
+TEST_F(CordOutputStreamOverflowTest, DonatedBufferSucceedsAtExactMaxSize) {
+  constexpr size_t kMax = std::numeric_limits<size_t>::max();
+  absl::CordBuffer buffer = absl::CordBuffer::CreateWithDefaultLimit(16);
+  memset(buffer.data(), 'b', 16);
+  buffer.SetLength(16);
+  CordOutputStream output(MakeLargeCord(kMax - 16), std::move(buffer));
+  EXPECT_EQ(output.ByteCount(), static_cast<int64_t>(kMax));
+  void* data = nullptr;
+  int size = 0;
+  EXPECT_FALSE(output.Next(&data, &size));
+  EXPECT_EQ(output.Consume().size(), kMax);
+}
+
+TEST(CordOutputStreamConsumePrefixTest, ShortensPartiallyInitializedBuffer) {
+  absl::Cord head("head-");
+  absl::CordBuffer buffer = absl::CordBuffer::CreateWithDefaultLimit(15);
+  ASSERT_GE(buffer.capacity(), 15u);
+  memcpy(buffer.data(), "tail", 4);
+  // Leave bytes [4, capacity) uninitialized, matching eager donation.
+  buffer.SetLength(buffer.capacity());
+  CordOutputStream stream(std::move(head), std::move(buffer));
+  EXPECT_EQ(CordOutputStreamTestPeer::ConsumePrefix(stream, 9), "head-tail");
+  EXPECT_EQ(stream.ByteCount(), 0);
+}
+
+TEST(CordOutputStreamConsumePrefixTest,
+     DiscardsPartiallyInitializedBufferWhenCordCoversPrefix) {
+  absl::Cord cord("prefix-extra");
+  absl::CordBuffer buffer = absl::CordBuffer::CreateWithDefaultLimit(15);
+  // Leave the entire pending buffer uninitialized.
+  buffer.SetLength(buffer.capacity());
+  CordOutputStream stream(std::move(cord), std::move(buffer));
+  EXPECT_EQ(CordOutputStreamTestPeer::ConsumePrefix(stream, 6), "prefix");
+  EXPECT_EQ(stream.ByteCount(), 0);
+}
+
+TEST(ZeroCopyWriteCordTest,
+     CodedOutputStreamWriteCordDoesNotCallStreamAfterError) {
+  class RecordingOutputStream final : public ZeroCopyOutputStream {
+   public:
+    bool Next(void** data, int* size) override {
+      *data = scratch_;
+      *size = sizeof(scratch_);
+      return true;
+    }
+    void BackUp(int /*count*/) override {}
+    int64_t ByteCount() const override { return 0; }
+    bool WriteCord(const absl::Cord& /*cord*/) override {
+      write_cord_called_ = true;
+      return true;
+    }
+    bool write_cord_called() const { return write_cord_called_; }
+
+   private:
+    char scratch_[64];
+    bool write_cord_called_ = false;
+  };
+
+  RecordingOutputStream stream;
+  {
+    CodedOutputStream coded(&stream);
+    coded.WriteRaw("abc", 3);
+    EXPECT_FALSE(coded.Skip(-1));
+    coded.WriteCord(absl::Cord(std::string(2000, 'z')));
+    EXPECT_TRUE(coded.HadError());
+  }
+  EXPECT_FALSE(stream.write_cord_called());
+}
+
+#if GTEST_HAS_DEATH_TEST
+class CordOutputStreamOverflowDeathTest : public CordOutputStreamOverflowTest {
+};
+
+TEST_F(CordOutputStreamOverflowDeathTest, DonatedBufferExceedingMaxSizeDies) {
+  constexpr size_t kMax = std::numeric_limits<size_t>::max();
+  absl::CordBuffer buffer = absl::CordBuffer::CreateWithDefaultLimit(17);
+  memset(buffer.data(), 'b', 17);
+  buffer.SetLength(17);
+  absl::Cord cord = MakeLargeCord(kMax - 16);
+  EXPECT_DEATH(CordOutputStream(std::move(cord), std::move(buffer)),
+               "overflow size_t");
+}
+#endif  // GTEST_HAS_DEATH_TEST
 
 }  // namespace
 }  // namespace io
