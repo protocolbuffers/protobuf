@@ -357,6 +357,7 @@ namespace Google.Protobuf
         /// <summary>
         /// Parses a double value.
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double ParseDouble(ref ReadOnlySpan<byte> buffer, ref ParserInternalState state)
         {
             const int length = sizeof(double);
@@ -364,8 +365,7 @@ namespace Google.Protobuf
             {
                 return BitConverter.Int64BitsToDouble((long)ParseRawLittleEndian64(ref buffer, ref state));
             }
-            // ReadUnaligned uses processor architecture for endianness.
-            double result = Unsafe.ReadUnaligned<double>(ref MemoryMarshal.GetReference(buffer.Slice(state.bufferPos, length)));
+            double result = MemoryMarshal.Read<double>(buffer.Slice(state.bufferPos, length));
             state.bufferPos += length;
             return result;
         }
@@ -373,6 +373,7 @@ namespace Google.Protobuf
         /// <summary>
         /// Parses a float value.
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float ParseFloat(ref ReadOnlySpan<byte> buffer, ref ParserInternalState state)
         {
             const int length = sizeof(float);
@@ -380,17 +381,15 @@ namespace Google.Protobuf
             {
                 return ParseFloatSlow(ref buffer, ref state);
             }
-            // ReadUnaligned uses processor architecture for endianness.
-            float result = Unsafe.ReadUnaligned<float>(ref MemoryMarshal.GetReference(buffer.Slice(state.bufferPos, length)));
+            float result = MemoryMarshal.Read<float>(buffer.Slice(state.bufferPos, length));
             state.bufferPos += length;
             return result;
         }
 
-        private static unsafe float ParseFloatSlow(ref ReadOnlySpan<byte> buffer, ref ParserInternalState state)
+        private static float ParseFloatSlow(ref ReadOnlySpan<byte> buffer, ref ParserInternalState state)
         {
             const int length = sizeof(float);
-            byte* stackBuffer = stackalloc byte[length];
-            Span<byte> tempSpan = new Span<byte>(stackBuffer, length);
+            Span<byte> tempSpan = stackalloc byte[length];
             for (int i = 0; i < length; i++)
             {
                 tempSpan[i] = ReadRawByte(ref buffer, ref state);
@@ -401,7 +400,7 @@ namespace Google.Protobuf
             {
                 tempSpan.Reverse();
             }
-            return Unsafe.ReadUnaligned<float>(ref MemoryMarshal.GetReference(tempSpan));
+            return MemoryMarshal.Read<float>(tempSpan);
         }
 
         /// <summary>
