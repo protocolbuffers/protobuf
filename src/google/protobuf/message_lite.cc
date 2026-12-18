@@ -148,12 +148,13 @@ namespace {
 // provide a useful error message.
 void ByteSizeConsistencyError(size_t byte_size_before_serialization,
                               size_t byte_size_after_serialization,
-                              size_t bytes_produced_by_serialization,
+                              int64_t bytes_produced_by_serialization,
                               const MessageLite& message) {
   ABSL_CHECK_EQ(byte_size_before_serialization, byte_size_after_serialization)
       << message.GetTypeName()
       << " was modified concurrently during serialization.";
-  ABSL_CHECK_EQ(bytes_produced_by_serialization, byte_size_before_serialization)
+  ABSL_CHECK_EQ(bytes_produced_by_serialization,
+                static_cast<int64_t>(byte_size_before_serialization))
       << "Byte size calculation and serialization were inconsistent.  This "
          "may indicate a bug in protocol buffers or it may be caused by "
          "concurrent modification of "
@@ -489,14 +490,29 @@ bool MessageLite::ParsePartialFromString(const absl::Cord& data) {
 
 // ===================================================================
 
+namespace {
+
+// Returns true on 32-bit platforms where `size_t` is narrower than 64 bits and
+// `ByteSizeLong()` can wrap modulo 2^32.
+constexpr bool Is32BitPlatform() { return sizeof(size_t) < sizeof(uint64_t); }
+
+[[noreturn, maybe_unused]] PROTOBUF_NOINLINE void
+FailSerializeToArraySizeMismatch(const MessageLite& msg, int size) {
+  ABSL_LOG(FATAL) << msg.GetTypeName()
+                  << " serialization failed to match computed byte size: "
+                  << size;
+}
+
 inline uint8_t* SerializeToArrayImpl(const MessageLite& msg, uint8_t* target,
                                      int size) {
   constexpr bool debug = false;
-  if (debug) {
-    // Force serialization to a stream with a block size of 1, which forces
-    // all writes to the stream to cross buffers triggering all fallback paths
-    // in the unittests when serializing to string / array.
-    io::ArrayOutputStream stream(target, size, 1);
+  if constexpr (debug || Is32BitPlatform()) {
+    // On 32-bit platforms, ByteSizeLong() can wrap modulo 2^32 and
+    // underestimate the serialized length. Route through ArrayOutputStream so
+    // EpsCopyOutputStream enforces buffer bounds via its internal patch buffer
+    // instead of assuming `target` has enough space. When `debug` is true, use
+    // block size 1 to force all writes to cross buffer boundaries.
+    io::ArrayOutputStream stream(target, size, debug ? 1 : -1);
     uint8_t* ptr;
     io::EpsCopyOutputStream out(
         &stream, io::CodedOutputStream::IsDefaultSerializationDeterministic(),
@@ -504,7 +520,9 @@ inline uint8_t* SerializeToArrayImpl(const MessageLite& msg, uint8_t* target,
     ptr = msg._InternalSerialize(ptr, &out);
     // TODO: Remove this suppression.
     (void)out.Trim(ptr);
-    ABSL_DCHECK(!out.HadError() && stream.ByteCount() == size);
+    if (ABSL_PREDICT_FALSE(out.HadError() || stream.ByteCount() != size)) {
+      FailSerializeToArraySizeMismatch(msg, size);
+    }
     return target + size;
   } else {
     io::EpsCopyOutputStream out(
@@ -515,6 +533,8 @@ inline uint8_t* SerializeToArrayImpl(const MessageLite& msg, uint8_t* target,
     return res;
   }
 }
+
+}  // namespace
 
 uint8_t* MessageLite::SerializeWithCachedSizesToArray(uint8_t* target) const {
   // We only optimize this when using optimize_for = SPEED.  In other cases
@@ -545,9 +565,8 @@ bool MessageLite::SerializePartialToCodedStream(
   const int64_t final_byte_count = internal::ByteCount64(output);
 
   if (final_byte_count - original_byte_count != static_cast<int64_t>(size)) {
-    ByteSizeConsistencyError(
-        size, ByteSizeLong(),
-        static_cast<size_t>(final_byte_count - original_byte_count), *this);
+    ByteSizeConsistencyError(size, ByteSizeLong(),
+                             final_byte_count - original_byte_count, *this);
   }
 
   return true;
@@ -615,6 +634,12 @@ bool MessageLite::AppendPartialToString(std::string* output) const {
   if (byte_size > INT_MAX) {
     ABSL_LOG(ERROR) << GetTypeName()
                     << " exceeded maximum protobuf size of 2GB: " << byte_size;
+    return false;
+  }
+  if (ABSL_PREDICT_FALSE(byte_size > output->max_size() - old_size)) {
+    ABSL_LOG(ERROR) << GetTypeName()
+                    << " exceeded maximum string size during append: "
+                    << old_size << " + " << byte_size;
     return false;
   }
 
@@ -701,14 +726,18 @@ bool MessageLite::AppendPartialToString(absl::Cord* output) const {
   absl::Span<char> available = buffer.available();
   auto target = reinterpret_cast<uint8_t*>(available.data());
   if (available.size() >= size) {
-    // Use EpsCopyOutputStream with full available capacity, as serialization
-    // may in the future use the extra slop bytes if available.
-    io::EpsCopyOutputStream out(
-        target, static_cast<int>(available.size()),
-        io::CodedOutputStream::IsDefaultSerializationDeterministic());
-    auto res = _InternalSerialize(target, &out);
-    ABSL_DCHECK_EQ(static_cast<const void*>(res),
-                   static_cast<const void*>(target + size));
+    if constexpr (Is32BitPlatform()) {
+      SerializeToArrayImpl(*this, target, static_cast<int>(size));
+    } else {
+      // Use EpsCopyOutputStream with full available capacity, as serialization
+      // may in the future use the extra slop bytes if available.
+      io::EpsCopyOutputStream out(
+          target, static_cast<int>(available.size()),
+          io::CodedOutputStream::IsDefaultSerializationDeterministic());
+      auto res = _InternalSerialize(target, &out);
+      ABSL_DCHECK_EQ(static_cast<const void*>(res),
+                     static_cast<const void*>(target + size));
+    }
     buffer.IncreaseLengthBy(size);
     output->Append(std::move(buffer));
     ABSL_DCHECK_EQ(output->size(), total_size);
@@ -726,7 +755,10 @@ bool MessageLite::AppendPartialToString(absl::Cord* output) const {
   target = _InternalSerialize(target, &out);
   // TODO: Remove this suppression.
   (void)out.Trim(target);
-  if (out.HadError()) return false;
+  if (out.HadError()) {
+    *output = output_stream.ConsumePrefix(output_size);
+    return false;
+  }
   *output = output_stream.Consume();
   ABSL_DCHECK_EQ(output->size(), total_size);
   return true;

@@ -128,30 +128,37 @@ int64_t ArrayOutputStream::ByteCount() const { return position_; }
 
 StringOutputStream::StringOutputStream(std::string* target) : target_(target) {}
 
+size_t StringOutputStream::NextSize(size_t old_size, size_t capacity,
+                                    size_t max_size) {
+  if (old_size >= max_size) {
+    return old_size;
+  }
+  const size_t max_growth =
+      std::min(max_size - old_size,
+               static_cast<size_t>(std::numeric_limits<int>::max()));
+  // Grow the string: reuse spare capacity without reallocating, otherwise
+  // double the current size.
+  const size_t growth = old_size < capacity ? capacity - old_size : old_size;
+  const size_t new_size = old_size + std::min(growth, max_growth);
+  // Increase the size, also make sure that it is at least kMinimumSize.
+  return std::min(max_size, std::max(new_size, size_t{kMinimumSize}));
+}
+
 bool StringOutputStream::Next(void** data, int* size) {
   ABSL_CHECK(target_ != nullptr);
-  size_t old_size = target_->size();
-
-  // Grow the string.
-  size_t new_size;
-  if (old_size < target_->capacity()) {
-    // Resize the string to match its capacity, since we can get away
-    // without a memory allocation this way.
-    new_size = target_->capacity();
-  } else {
-    // Size has reached capacity, try to double it.
-    new_size = old_size * 2;
+  const size_t old_size = target_->size();
+  const size_t new_size =
+      NextSize(old_size, target_->capacity(), target_->max_size());
+  if (new_size == old_size) {
+    return false;
   }
-  // Avoid integer overflow in returned '*size'.
-  new_size = std::min(new_size, old_size + std::numeric_limits<int>::max());
-  // Increase the size, also make sure that it is at least kMinimumSize.
-  absl::strings_internal::STLStringResizeUninitialized(
-      target_,
-      std::max(new_size,
-               kMinimumSize + 0));  // "+ 0" works around GCC4 weirdness.
+  // Caller fills the exposed buffer after Next() returns, so uninitialized
+  // resize cannot be replaced with absl::StringResizeAndOverwrite().
+  // NOLINTNEXTLINE(abseil-no-internal-dependencies)
+  absl::strings_internal::STLStringResizeUninitialized(target_, new_size);
 
   *data = mutable_string_data(target_) + old_size;
-  *size = target_->size() - old_size;
+  *size = static_cast<int>(target_->size() - old_size);
   return true;
 }
 
@@ -592,7 +599,11 @@ CordOutputStream::CordOutputStream(absl::Cord cord, absl::CordBuffer buffer,
       size_hint_(size_hint),
       state_(buffer.length() < buffer.capacity() ? State::kPartial
                                                  : State::kFull),
-      buffer_(std::move(buffer)) {}
+      buffer_(std::move(buffer)) {
+  ABSL_CHECK_LE(buffer_.length(),
+                std::numeric_limits<size_t>::max() - cord_.size())
+      << "CordOutputStream initial cord and buffer size overflow size_t.";
+}
 
 bool CordOutputStream::Next(void** data, int* size) {
   // Use 128 bytes as a minimum buffer size if we don't have any application
@@ -605,8 +616,14 @@ bool CordOutputStream::Next(void** data, int* size) {
   // accepting strings which use a conservative 10% growth.
   static const size_t kMinBlockSize = 128;
 
-  size_t desired_size, max_size;
+  ABSL_DCHECK_LE(buffer_.length(),
+                 std::numeric_limits<size_t>::max() - cord_.size());
   const size_t cord_size = cord_.size() + buffer_.length();
+  const size_t max_remaining = std::numeric_limits<size_t>::max() - cord_size;
+  if (max_remaining == 0) {
+    return false;
+  }
+  size_t desired_size, max_size;
   if (size_hint_ > cord_size) {
     // Try to hit size_hint_ exactly so the caller doesn't receive a larger
     // buffer than indicated, requiring a non-zero call to BackUp() to undo
@@ -617,8 +634,8 @@ bool CordOutputStream::Next(void** data, int* size) {
     // We're past the size hint or don't have a size hint.  Try to allocate a
     // block as large as what we have so far, or at least kMinBlockSize bytes.
     // CordBuffer will truncate this to an appropriate size if it is too large.
-    desired_size = std::max(cord_size, kMinBlockSize);
-    max_size = std::numeric_limits<size_t>::max();
+    desired_size = std::min(std::max(cord_size, kMinBlockSize), max_remaining);
+    max_size = max_remaining;
   }
 
   switch (state_) {
@@ -684,6 +701,12 @@ int64_t CordOutputStream::ByteCount() const {
 }
 
 bool CordOutputStream::WriteCord(const absl::Cord& cord) {
+  ABSL_DCHECK_LE(buffer_.length(),
+                 std::numeric_limits<size_t>::max() - cord_.size());
+  const size_t used = cord_.size() + buffer_.length();
+  if (cord.size() > std::numeric_limits<size_t>::max() - used) {
+    return false;
+  }
   cord_.Append(std::move(buffer_));
   cord_.Append(cord);
   state_ = State::kSteal;  // Attempt to utilize existing capacity in `cord'
@@ -692,6 +715,21 @@ bool CordOutputStream::WriteCord(const absl::Cord& cord) {
 
 absl::Cord CordOutputStream::Consume() {
   cord_.Append(std::move(buffer_));
+  state_ = State::kEmpty;
+  return std::move(cord_);
+}
+
+absl::Cord CordOutputStream::ConsumePrefix(size_t size) {
+  ABSL_DCHECK_LE(buffer_.length(),
+                 std::numeric_limits<size_t>::max() - cord_.size());
+  ABSL_CHECK_LE(size, cord_.size() + buffer_.length());
+  if (cord_.size() >= size) {
+    buffer_ = {};
+    cord_.RemoveSuffix(cord_.size() - size);
+  } else {
+    buffer_.SetLength(size - cord_.size());
+    cord_.Append(std::move(buffer_));
+  }
   state_ = State::kEmpty;
   return std::move(cord_);
 }

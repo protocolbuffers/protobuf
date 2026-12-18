@@ -22,12 +22,15 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include "absl/log/absl_check.h"
+#include "absl/strings/cord.h"
+#include "absl/strings/cord_buffer.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/descriptor_lite.h"
 #include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/io/coded_stream.h"
+#include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/map_lite_unittest.pb.h"
 #include "google/protobuf/map_test_util.h"
@@ -1650,7 +1653,230 @@ TEST(LiteTest, PackedFixed64TwoToFourGiB) {
   EXPECT_EQ(msg.ByteSizeLong(), tag_size + kLengthPrefixSize + kPayloadBytes);
 }
 
+// Discards output without EOF while tracking the 64-bit byte count, so
+// multi-GiB serialization tests do not allocate output RAM and HadError() can
+// only come from protobuf's own overflow checks.
+class DiscardingOutputStream final : public io::ZeroCopyOutputStream {
+ public:
+  bool Next(void** data, int* size) override {
+    *data = scratch_;
+    *size = sizeof(scratch_);
+    byte_count_ += *size;
+    return true;
+  }
+  void BackUp(int count) override { byte_count_ -= count; }
+  int64_t ByteCount() const override { return byte_count_; }
+  bool WriteCord(const absl::Cord& cord) override {
+    byte_count_ += static_cast<int64_t>(cord.size());
+    return true;
+  }
 
+ private:
+  char scratch_[4096];
+  int64_t byte_count_ = 0;
+};
+
+
+
+TEST(LiteTest, SerializeEmptyMessageToNullArraySucceeds) {
+  proto2_unittest::TestAllTypesLite empty;
+  EXPECT_TRUE(empty.SerializeToArray(nullptr, 0));
+  EXPECT_EQ(empty.SerializeWithCachedSizesToArray(nullptr), nullptr);
+}
+
+constexpr bool Is32BitPlatform() { return sizeof(size_t) == 4; }
+
+// Builds a Cord of `total_bytes` logical length using ~1 MiB of RAM by
+// aliasing a single static 1 MiB buffer via external Cord chunks so 32-bit
+// targets can construct multi-GiB messages without OOMing.
+absl::Cord MakeLargeCord(uint64_t total_bytes) {
+  static const auto* const kChunk = new std::string(1 << 20, 'a');
+  const absl::string_view chunk(*kChunk);
+  absl::Cord cord;
+  while (total_bytes > 0) {
+    const size_t n =
+        static_cast<size_t>(std::min<uint64_t>(total_bytes, chunk.size()));
+    cord.Append(absl::MakeCordFromExternal(chunk.substr(0, n), [] {}));
+    total_bytes -= n;
+  }
+  return cord;
+}
+
+// Constructs a RepeatedFieldsGenerator whose wire size is 2^32 + wrapped_size
+// using three < 2 GiB shared-chunk optional_bytes_cord children (~1 MiB RAM)
+// plus a leading 52-byte child whose serialized bytes exceed small
+// `wrapped_size` values (including values above
+// EpsCopyOutputStream::kSlopBytes = 16). Uses `optional_bytes_cord` (bytes)
+// rather than `optional_cord` (string) so the fixture builds in OSS where
+// string Cord accessors are private.
+proto2_unittest::TestParsingMergeLite::RepeatedFieldsGenerator
+MakeFourGiBPlusMessage(size_t wrapped_size) {
+  constexpr uint64_t kFourGiB = uint64_t{1} << 32;
+  constexpr uint64_t kOnePointFiveGiB = uint64_t{3} << 29;
+  proto2_unittest::TestParsingMergeLite::RepeatedFieldsGenerator msg;
+  // Inner field 14 (1B tag + 1B len + 48B) = 50B; outer field 1 = 52B.
+  msg.add_field1()->set_optional_string(std::string(48, 'x'));
+  const absl::Cord cord = MakeLargeCord(kOnePointFiveGiB);
+  msg.add_field1()->set_optional_bytes_cord(cord);
+  msg.add_field1()->set_optional_bytes_cord(cord);
+  // Current size is ~3 GiB (no 32-bit wrap yet); pad a fourth child (~1 GiB,
+  // outer 1B tag + 5B len + inner 2B tag + 5B len = 13B framing) to hit
+  // 2^32 + wrapped_size exactly.
+  const uint64_t pad_bytes =
+      kFourGiB + wrapped_size - msg.ByteSizeLong() - (1 + 5 + 2 + 5);
+  msg.add_field1()->set_optional_bytes_cord(MakeLargeCord(pad_bytes));
+  return msg;
+}
+
+TEST(LiteTest, AppendToStringRejectsGrowthBeyondMaxSize) {
+  std::string out = "prefix";
+  const size_t max_size = out.max_size();
+  if (max_size > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    GTEST_SKIP() << "Requires std::string::max_size() <= INT_MAX";
+  }
+  proto2_unittest::TestAllTypesLite msg;
+  // Field 86 (optional_bytes_cord): 2-byte tag + 5-byte length + payload.
+  // Pick a message size <= INT_MAX and <= max_size that overflows max_size by
+  // 1 byte once added to `out`'s existing prefix.
+  const size_t target_size = max_size - out.size() + 1;
+  ASSERT_LE(target_size, static_cast<size_t>(std::numeric_limits<int>::max()));
+  msg.set_optional_bytes_cord(MakeLargeCord(target_size - (2 + 5)));
+  ASSERT_EQ(msg.ByteSizeLong(), target_size);
+  EXPECT_FALSE(msg.AppendToString(&out));
+  EXPECT_EQ(out, "prefix");
+}
+
+TEST(LiteTest, SerializeToCordStreamingFallbackRejectsWrapped32BitSize) {
+  if (!Is32BitPlatform()) {
+    GTEST_SKIP() << "32-bit size_t wraparound test";
+  }
+  constexpr size_t kStreamingWrappedSize =
+      absl::CordBuffer::MaximumPayload() + 1;
+  const proto2_unittest::TestParsingMergeLite::RepeatedFieldsGenerator msg =
+      MakeFourGiBPlusMessage(kStreamingWrappedSize);
+  ASSERT_EQ(msg.ByteSizeLong(), kStreamingWrappedSize);
+  absl::Cord out("stale");
+  EXPECT_FALSE(msg.SerializeToString(&out));
+  EXPECT_TRUE(out.empty());
+}
+
+TEST(LiteTest, AppendToCordStreamingFallbackRejectsWrapped32BitSize) {
+  if (!Is32BitPlatform()) {
+    GTEST_SKIP() << "32-bit size_t wraparound test";
+  }
+  constexpr size_t kStreamingWrappedSize =
+      absl::CordBuffer::MaximumPayload() + 1;
+  const proto2_unittest::TestParsingMergeLite::RepeatedFieldsGenerator msg =
+      MakeFourGiBPlusMessage(kStreamingWrappedSize);
+  ASSERT_EQ(msg.ByteSizeLong(), kStreamingWrappedSize);
+  absl::Cord out("prefix");
+  EXPECT_FALSE(msg.AppendToString(&out));
+  EXPECT_EQ(out, "prefix");
+}
+
+
+#if GTEST_HAS_DEATH_TEST
+
+class Wrapped32BitSizeDeathTest : public ::testing::TestWithParam<size_t> {
+ protected:
+  void SetUp() override {
+    if (!Is32BitPlatform()) {
+      GTEST_SKIP() << "32-bit size_t wraparound test";
+    }
+    msg_ = MakeFourGiBPlusMessage(GetParam());
+    ASSERT_EQ(msg_.ByteSizeLong(), GetParam());
+  }
+
+  proto2_unittest::TestParsingMergeLite::RepeatedFieldsGenerator msg_;
+};
+
+TEST_P(Wrapped32BitSizeDeathTest, SerializeToStringDies) {
+  std::string out = "stale";
+  EXPECT_DEATH((void)msg_.SerializeToString(&out),
+               "serialization failed to match computed byte size");
+}
+
+TEST_P(Wrapped32BitSizeDeathTest, AppendToStringDies) {
+  std::string out = "prefix";
+  EXPECT_DEATH((void)msg_.AppendToString(&out),
+               "serialization failed to match computed byte size");
+}
+
+TEST_P(Wrapped32BitSizeDeathTest, SerializeToArrayExactSizeDies) {
+  std::string buf(GetParam(), '\xAB');
+  EXPECT_DEATH(
+      (void)msg_.SerializeToArray(buf.data(), static_cast<int>(buf.size())),
+      "serialization failed to match computed byte size");
+}
+
+TEST_P(Wrapped32BitSizeDeathTest, SerializeToArrayLargerBufferDies) {
+  std::string buf(96, '\xAB');
+  EXPECT_DEATH(
+      (void)msg_.SerializeToArray(buf.data(), static_cast<int>(buf.size())),
+      "serialization failed to match computed byte size");
+}
+
+TEST_P(Wrapped32BitSizeDeathTest, SerializeToCordDies) {
+  absl::Cord out("stale");
+  EXPECT_DEATH((void)msg_.SerializeToString(&out),
+               "serialization failed to match computed byte size");
+}
+
+TEST_P(Wrapped32BitSizeDeathTest, AppendToCordFastPathDies) {
+  absl::CordBuffer pre = absl::CordBuffer::CreateWithDefaultLimit(64);
+  std::memcpy(pre.data(), "prefix", 6);
+  pre.SetLength(6);
+  absl::Cord out;
+  out.Append(std::move(pre));
+  EXPECT_DEATH((void)msg_.AppendToString(&out),
+               "serialization failed to match computed byte size");
+}
+
+TEST_P(Wrapped32BitSizeDeathTest, SerializeWithCachedSizesToArrayDies) {
+  std::string buf(GetParam() + 64, '\0');
+  EXPECT_DEATH((void)msg_.SerializeWithCachedSizesToArray(
+                   reinterpret_cast<uint8_t*>(buf.data())),
+               "serialization failed to match computed byte size");
+}
+
+TEST_P(Wrapped32BitSizeDeathTest,
+       SerializeToCodedStreamDiesWithConsistencyError) {
+  DiscardingOutputStream raw_stream;
+  const uint64_t expected_produced = (uint64_t{1} << 32) + GetParam();
+  EXPECT_DEATH(
+      {
+        io::CodedOutputStream coded_stream(&raw_stream);
+        (void)msg_.SerializeToCodedStream(&coded_stream);
+      },
+      absl::StrCat(expected_produced,
+                   ".*Byte size calculation and serialization were "
+                   "inconsistent"));
+}
+
+// Exercise empty (0), exact kSlopBytes (16), and first size above kSlopBytes
+// (17) wrapped sizes.
+INSTANTIATE_TEST_SUITE_P(
+    WrappedSizes, Wrapped32BitSizeDeathTest,
+    testing::Values(size_t{0},
+                    static_cast<size_t>(io::EpsCopyOutputStream::kSlopBytes),
+                    static_cast<size_t>(io::EpsCopyOutputStream::kSlopBytes +
+                                        1)),
+    [](const testing::TestParamInfo<size_t>& info) {
+      return absl::StrCat("Wrapped", info.param);
+    });
+
+TEST(LiteDeathTest, SerializeToArrayNullPtrWrappedZeroDies) {
+  if (!Is32BitPlatform()) {
+    GTEST_SKIP() << "32-bit size_t wraparound test";
+  }
+  const proto2_unittest::TestParsingMergeLite::RepeatedFieldsGenerator msg =
+      MakeFourGiBPlusMessage(0);
+  ASSERT_EQ(msg.ByteSizeLong(), 0);
+  EXPECT_DEATH((void)msg.SerializeToArray(nullptr, 0),
+               "serialization failed to match computed byte size");
+}
+
+#endif  // GTEST_HAS_DEATH_TEST
 
 }  // namespace
 }  // namespace protobuf

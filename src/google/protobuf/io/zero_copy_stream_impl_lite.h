@@ -38,6 +38,7 @@
 
 namespace google {
 namespace protobuf {
+class MessageLite;
 namespace io {
 
 // ===================================================================
@@ -140,7 +141,9 @@ class PROTOBUF_EXPORT StringOutputStream final : public ZeroCopyOutputStream {
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD int64_t ByteCount() const override;
 
  private:
+  friend struct StringOutputStreamTestPeer;
   static constexpr size_t kMinimumSize = 16;
+  static size_t NextSize(size_t old_size, size_t capacity, size_t max_size);
 
   std::string* target_;
 };
@@ -459,6 +462,7 @@ class PROTOBUF_EXPORT CordOutputStream final : public ZeroCopyOutputStream {
   // using eager buffer initialization in EpsCopyOutputStream.
   // The donated buffer can be empty, partially empty or full: the outputstream
   // will DTRT in all cases and preserve any pre-existing data.
+  // Requires `cord.size() + buffer.length() <= SIZE_MAX`.
   explicit CordOutputStream(absl::Cord cord, absl::CordBuffer buffer,
                             size_t size_hint = 0);
 
@@ -491,6 +495,15 @@ class PROTOBUF_EXPORT CordOutputStream final : public ZeroCopyOutputStream {
   absl::Cord Consume();
 
  private:
+  friend class google::protobuf::MessageLite;
+  friend struct CordOutputStreamTestPeer;
+
+  // Consumes the first `size` bytes of the stream without appending any
+  // pending buffer bytes past `size` (which may be uninitialized after an
+  // untrimmed serialization error).
+  // Requires `size <= cord_.size() + buffer_.length()`.
+  absl::Cord ConsumePrefix(size_t size);
+
   // State of `buffer_` and 'cord_. As a default CordBuffer instance always has
   // inlined capacity, we track state explicitly to avoid returning 'existing
   // capacity' from the default or 'moved from' CordBuffer. 'kSteal' indicates

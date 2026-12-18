@@ -980,6 +980,7 @@ uint8_t* EpsCopyOutputStream::WriteRawLittleEndian64(const void* data, int size,
 #endif
 
 uint8_t* EpsCopyOutputStream::WriteCord(const absl::Cord& cord, uint8_t* ptr) {
+  if (ABSL_PREDICT_FALSE(had_error_)) return buffer_;
   int s = GetSize(ptr);
   if (stream_ == nullptr) {
     if (static_cast<int64_t>(cord.size()) <= s) {
