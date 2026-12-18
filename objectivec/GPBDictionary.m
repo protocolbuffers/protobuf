@@ -349,18 +349,19 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
       if ((keyDataType == GPBDataTypeString) && GPBDataTypeIsObject(valueDataType)) {
         // mapDictionary is an NSMutableDictionary
         [(NSMutableDictionary *)mapDictionary setObject:value.valueString forKey:key.valueString];
+      } else if (valueDataType == GPBDataTypeEnum &&
+                 ![field.enumDescriptor isOpenOrValidValue:value.valueEnum]) {
+        NSData *data = [mapDictionary serializedDataForUnknownValue:value.valueEnum
+                                                             forKey:&key
+                                                        keyDataType:keyDataType];
+        [parentMessage addUnknownMapEntry:GPBFieldNumber(field) value:data];
       } else {
-        if (valueDataType == GPBDataTypeEnum) {
-          if ([field.enumDescriptor isOpenOrValidValue:value.valueEnum]) {
-            [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
-          } else {
-            NSData *data = [mapDictionary serializedDataForUnknownValue:value.valueEnum
-                                                                 forKey:&key
-                                                            keyDataType:keyDataType];
-            [parentMessage addUnknownMapEntry:GPBFieldNumber(field) value:data];
-          }
-        } else {
-          [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
+        [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
+        // All typed GPB*Dictionary classes share _autocreator as their first ivar (matching
+        // GPBMessage.m's GetMapIvarWithField / GPBAutocreatedDictionaryModified).
+        GPBInt32Int32Dictionary *gpbDict = mapDictionary;
+        if (gpbDict->_autocreator) {
+          GPBAutocreatedDictionaryModified(gpbDict->_autocreator, mapDictionary);
         }
       }
     }
