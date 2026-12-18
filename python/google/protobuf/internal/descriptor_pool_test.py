@@ -10,10 +10,12 @@
 __author__ = 'matthewtoia@google.com (Matt Toia)'
 
 import copy
+import gc
 import sys
 import timeit
 import unittest
 import warnings
+import weakref
 
 from google.protobuf import descriptor
 from google.protobuf import descriptor_database
@@ -2214,6 +2216,23 @@ class DescriptorPoolDependencyLoadingTest(unittest.TestCase):
     db.pool = pool
     with self.assertRaises((RecursionError, KeyError, TypeError)):
       pool.FindFileByName('reentrant.proto')
+
+  def testWeakrefCallbackTriggersGC(self):
+    pool = descriptor_pool.DescriptorPool()
+    callback_called = []
+
+    def OnPoolDeleted(ref):
+      del ref
+      callback_called.append(True)
+      gc.collect()
+
+    try:
+      ref = weakref.ref(pool, OnPoolDeleted)
+    except TypeError:
+      self.skipTest('DescriptorPool does not support weakrefs in this build')
+    del pool
+    self.assertEqual(callback_called, [True])
+    self.assertIsNone(ref())
 
 
 if __name__ == '__main__':
