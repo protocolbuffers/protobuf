@@ -512,6 +512,23 @@ jobs:
               -Dprotobuf_BUILD_EXAMPLES=ON
             vsversion: '2022'
             cache-prefix: windows-2022-cmake
+          - name: Windows CMake ASan
+            os: windows-2022
+            # MSVC ASan is incompatible with Debug's /RTC and incremental linking.
+            # Instrumentation also increases stack usage in the recursion tests.
+            configure-env: >-
+              CFLAGS='-fsanitize=address -Z7'
+              CXXFLAGS='-fsanitize=address -Z7'
+            flags: >-
+              -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TRY_COMPILE_CONFIGURATION=Release
+              "-DCMAKE_C_FLAGS_DEBUG=-Od -Ob0" "-DCMAKE_CXX_FLAGS_DEBUG=-Od -Ob0"
+              "-DCMAKE_EXE_LINKER_FLAGS_DEBUG=-DEBUG -INCREMENTAL:NO -STACK:8388608"
+              -Dprotobuf_WITH_ZLIB=OFF -Dprotobuf_BUILD_SHARED_LIBS=OFF
+            parallel: 3
+            test-parallel: 1
+            vsversion: '2022'
+            cache-prefix: windows-2022-cmake-asan
+            continuous-only: true
           - name: Windows CMake 32-bit
             os: windows-2022
             flags: >-
@@ -598,18 +615,18 @@ jobs:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazel-version: 8.7.0
           command: >-
-            cmake . -DCMAKE_CXX_STANDARD=17 -Dprotobuf_BUILD_TESTS=ON ${{ matrix.flags }}
-            ${{ env.SCCACHE_CMAKE_FLAGS }} -Dprotobuf_ALLOW_CCACHE=ON
+            ${{ matrix.configure-env }} cmake . -DCMAKE_CXX_STANDARD=17 -Dprotobuf_BUILD_TESTS=ON
+            ${{ matrix.flags }} ${{ env.SCCACHE_CMAKE_FLAGS }} -Dprotobuf_ALLOW_CCACHE=ON
 
       - name: Build
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
         shell: bash
-        run: VERBOSE=1 cmake --build . --parallel 20
+        run: VERBOSE=1 cmake --build . --parallel ${{ matrix.parallel || 20 }}
 
       - name: Test
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
         shell: bash
-        run: ctest --no-tests=error --verbose --parallel 20 -C Debug
+        run: ctest --no-tests=error --verbose --parallel ${{ matrix.test-parallel || 20 }} -C Debug
 
       - name: Report sccache stats
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
