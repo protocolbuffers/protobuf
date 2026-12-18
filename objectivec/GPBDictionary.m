@@ -10236,8 +10236,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                     format:@"Attempting to add nil object to a Dictionary"];
       }
       int idx = keys[i] ? 1 : 0;
-      [_values[idx] release];
+      id oldValue = _values[idx];
       _values[idx] = (id)[objects[i] retain];
+      [oldValue release];
     }
   }
   return self;
@@ -10315,8 +10316,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)setGPBGenericValue:(GPBGenericValue *)value forGPBGenericValueKey:(GPBGenericValue *)key {
   int idx = (key->valueBool ? 1 : 0);
-  [_values[idx] release];
+  id oldValue = _values[idx];
   _values[idx] = [value->valueString retain];
+  [oldValue release];
 }
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
@@ -10399,8 +10401,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   if (otherDictionary) {
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_values[i] != nil) {
-        [_values[i] release];
+        id oldValue = _values[i];
         _values[i] = [otherDictionary->_values[i] retain];
+        [oldValue release];
       }
     }
     if (_autocreator) {
@@ -10415,8 +10418,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                 format:@"Attempting to add nil object to a Dictionary"];
   }
   int idx = (key ? 1 : 0);
-  [_values[idx] release];
+  id oldValue = _values[idx];
   _values[idx] = [object retain];
+  [oldValue release];
   if (_autocreator) {
     GPBAutocreatedDictionaryModified(_autocreator, self);
   }
