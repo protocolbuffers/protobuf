@@ -13,6 +13,7 @@
 #include <Python.h>
 #include <structmember.h>  // A Python header file.
 
+#include <algorithm>
 #include <atomic>
 #include <climits>
 #include <cstddef>
@@ -482,11 +483,27 @@ struct Impl {
   static PyObject* NewMessageOwnedExternally(Message* message,
                                              PyObject* py_message_factory);
   static Message* GetMutableMessagePointer(PyObject* msg);
+  struct PendingMergeReleases {
+    struct OneofField {
+      ScopedPythonPtr<CMessage> owner;
+      const FieldDescriptor* field;
+    };
+    struct MapValue {
+      ScopedPythonPtr<CMessage> owner;
+      Message* sub;
+    };
+    std::vector<OneofField> oneof_fields;
+    std::vector<MapValue> map_values;
+  };
+  static int CollectReleasesBeforeMerge(CMessage* self, const Message& other,
+                                        const WriteAccess& lock,
+                                        const WriteReadSource* src,
+                                        PendingMergeReleases* pending);
   // `src` is the WriteReadSource when called from inside WithWriteRead(), else
   // nullptr.
-  static int MaybeReleaseOneofBeforeMerge(CMessage* self, const Message& other,
-                                          const WriteAccess& lock,
-                                          const WriteReadSource* src);
+  static int MaybeReleaseBeforeMerge(CMessage* self, const Message& other,
+                                     const WriteAccess& lock,
+                                     const WriteReadSource* src);
   static PyObject* GetFieldValue(CMessage* self,
                                  const FieldDescriptor* field_descriptor);
   static PyObject* GetCompositeField(const CMessage* self,
@@ -899,18 +916,20 @@ static int MaybeReleaseOverlappingOneofField(CMessage* cmessage,
   return 0;
 }
 
-int Impl::MaybeReleaseOneofBeforeMerge(CMessage* self, const Message& other,
-                                       const WriteAccess& lock,
-                                       const WriteReadSource* src) {
-  if (!self->composite_fields.WasEverUsed(lock)) {
+int Impl::CollectReleasesBeforeMerge(CMessage* self, const Message& other,
+                                     const WriteAccess& lock,
+                                     const WriteReadSource* src,
+                                     PendingMergeReleases* pending) {
+  const bool has_submessages = self->HasSubmessages(lock);
+  if (!self->composite_fields.WasEverUsed(lock) && !has_submessages) {
     return 0;
   }
 
   Message* message = AssureWritable(self, lock, src);
   if (message == nullptr) return -1;
   const Reflection* reflection = message->GetReflection();
+  const Reflection* other_reflection = other.GetReflection();
   PyMessageFactory* factory = GetFactoryForMessage(self);
-  std::vector<const FieldDescriptor*> fields_to_release;
   std::vector<std::pair<const FieldDescriptor*, ScopedPyObjectPtr>>
       nested_message_fields;
   self->composite_fields.ForEach(
@@ -921,37 +940,109 @@ int Impl::MaybeReleaseOneofBeforeMerge(CMessage* self, const Message& other,
             reinterpret_cast<const FieldDescriptor*>(key);
         if (descriptor->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE &&
             // For normal repeated message, MergeFrom will append the messages.
-            // For message map with same keys, it is overwrite
+            // Message maps are handled via child_submessages below.
             !descriptor->is_repeated() &&
             reflection->HasField(*message, descriptor)) {
-          if (reflection->HasField(other, descriptor)) {
+          if (other_reflection->HasField(other, descriptor)) {
             Py_INCREF(value);
             nested_message_fields.emplace_back(descriptor, value);
           } else {
             // Release oneof message if the other message has set a different
             // oneof
             const OneofDescriptor* oneof = descriptor->containing_oneof();
-            if (oneof && reflection->HasOneof(other, oneof)) {
-              fields_to_release.push_back(descriptor);
+            if (oneof && other_reflection->HasOneof(other, oneof)) {
+              Py_INCREF(self);
+              pending->oneof_fields.push_back(
+                  {ScopedPythonPtr<CMessage>(self), descriptor});
             }
           }
         }
       },
       lock);
 
+  // Collect overwritten message-map values while `other` is still intact.
+  // Detachment runs only after the entire tree walk finishes so that
+  // swapping out a detached map value cannot empty `other` when `other` is a
+  // descendant of `self` (possible when !PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES).
+  if (has_submessages) {
+    std::vector<const FieldDescriptor*> map_fields;
+    self->child_submessages.ForEach(
+        [&](const void* key, PyObject* value) {
+          Impl::DCheckChildWrapper(self, key, value,
+                                   /*is_submessage_map=*/true, lock);
+          const FieldDescriptor* fd =
+              reinterpret_cast<CMessage*>(value)->parent_field_descriptor;
+          if (fd != nullptr && fd->is_map()) {
+            map_fields.push_back(fd);
+          }
+        },
+        lock);
+    std::sort(map_fields.begin(), map_fields.end(),
+              [](const FieldDescriptor* a, const FieldDescriptor* b) {
+                return a->number() < b->number();
+              });
+    map_fields.erase(std::unique(map_fields.begin(), map_fields.end()),
+                     map_fields.end());
+    for (const FieldDescriptor* field : map_fields) {
+      // Calling GetMap() on `other` also syncs DynamicMessage map fields out
+      // of STATE_MODIFIED_REPEATED (e.g. after _InternalParse), so that
+      // ReflectionOps::Merge() takes the map-to-map merge path instead of
+      // transitioning `message`'s map field to STATE_MODIFIED_REPEATED
+      // (which would destroy all map values on a later const GetMap() sync).
+      auto other_entries = other_reflection->GetMap(other, field);
+      if (!other_entries.ok()) {
+        PyErr_SetString(PyExc_SystemError,
+                        other_entries.status().ToString().c_str());
+        return -1;
+      }
+      if (other_entries->empty()) {
+        continue;
+      }
+      auto entries = reflection->MutableMap(message, field);
+      if (!entries.ok()) {
+        PyErr_SetString(PyExc_SystemError, entries.status().ToString().c_str());
+        return -1;
+      }
+      for (auto entry : *other_entries) {
+        if (auto it = entries->find(entry.key()); it != entries->end()) {
+          Py_INCREF(self);
+          pending->map_values.push_back({ScopedPythonPtr<CMessage>(self),
+                                         it->value().MutableMessageValue()});
+        }
+      }
+    }
+  }
+
   for (const auto& [field, value] : nested_message_fields) {
-    if (Impl::MaybeReleaseOneofBeforeMerge(
+    if (Impl::CollectReleasesBeforeMerge(
             reinterpret_cast<CMessage*>(value.get()),
-            reflection->GetMessage(other, field, factory->message_factory),
-            lock, src) < 0) {
+            other_reflection->GetMessage(other, field,
+                                         factory->message_factory),
+            lock, src, pending) < 0) {
+      return -1;
+    }
+  }
+  return 0;
+}
+
+int Impl::MaybeReleaseBeforeMerge(CMessage* self, const Message& other,
+                                  const WriteAccess& lock,
+                                  const WriteReadSource* src) {
+  PendingMergeReleases pending;
+  if (Impl::CollectReleasesBeforeMerge(self, other, lock, src, &pending) < 0) {
+    return -1;
+  }
+
+  for (const auto& entry : pending.oneof_fields) {
+    if (Impl::InternalReleaseFieldByDescriptor(entry.owner.get(), entry.field,
+                                               lock, src) < 0) {
       return -1;
     }
   }
 
-  for (const FieldDescriptor* field : fields_to_release) {
-    if (Impl::InternalReleaseFieldByDescriptor(self, field, lock, src) < 0) {
-      return -1;
-    }
+  for (const auto& entry : pending.map_values) {
+    entry.owner.get()->MaybeReleaseSubMessage(entry.sub, lock,
+                                              /*swap_to_new=*/true, src);
   }
   return 0;
 }
@@ -2306,12 +2397,12 @@ PyObject* MergeFrom(CMessage* self, PyObject* arg) {
       self, other_message, nullptr,
       [&](const WriteAccess& w, const ReadAccess& r) -> PyObject* {
         const WriteReadSource src{other_message, r};
-        if (Impl::MaybeReleaseOneofBeforeMerge(
+        if (Impl::MaybeReleaseBeforeMerge(
                 self, *other_message->TargetMessage(r), w, &src) < 0) {
           return nullptr;
         }
-        // If releasing a oneof detached other_message onto a new tree, r now
-        // holds that tree's lock (see TreeLockable::WithWriteRead).
+        // If releasing a oneof or map entry detached other_message onto a new
+        // tree, r now holds that tree's lock (see TreeLockable::WithWriteRead).
         self->TargetMessage(w)->MergeFrom(*other_message->TargetMessage(r));
         // Child message might be lazily created before MergeFrom. Make sure
         // they are mutable at this point if child messages are really created.
@@ -2476,11 +2567,11 @@ static PyObject* MergeFromStringImpl(CMessage* self, PyObject* arg,
     }
 
     if (!is_cleared) {
-      // If we are doing a real merge, fix oneofs, merge the object, then do
-      // after-merge fixup.
+      // If we are doing a real merge, release switching oneofs and overwritten
+      // map values, merge the object, then do after-merge fixup.
 
-      if (Impl::MaybeReleaseOneofBeforeMerge(self, *temp_message, w,
-                                             /*src=*/nullptr) < 0) {
+      if (Impl::MaybeReleaseBeforeMerge(self, *temp_message, w,
+                                        /*src=*/nullptr) < 0) {
         return nullptr;
       }
 
@@ -3402,7 +3493,13 @@ bool CMessage::MaybeReleaseSubMessage(Message* sub_message,
   this->child_submessages.Erase(sub_message, released->AsPyObject(), lock);
   if (swap_to_new) {
     Message* new_msg = sub_message->New();
-    sub_message->GetReflection()->Swap(sub_message, new_msg);
+    if (sub_message->GetArena() == new_msg->GetArena()) {
+      // Preserve child Message* addresses for nested live wrappers even when
+      // DebugHardenForceCopyInSwap() is active (e.g. under ASan/TSan).
+      sub_message->GetReflection()->UnsafeArenaSwap(sub_message, new_msg);
+    } else {
+      sub_message->GetReflection()->Swap(sub_message, new_msg);
+    }
     sub_message = new_msg;
   }
   released->message.Set(sub_message, lock);

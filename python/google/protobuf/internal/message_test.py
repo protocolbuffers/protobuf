@@ -3500,6 +3500,114 @@ class Proto3Test(unittest.TestCase):
     self.assertEqual(7, msg.map_int32_foreign_message[1].d)
     self.assertFalse(msg.map_int32_foreign_message[1].HasField('c'))
 
+  def testMessageMergeFromKeepsHeldOverwrittenMapValues(self):
+    msg = map_unittest_pb2.TestMap()
+    msg.map_int32_foreign_message[1].c = 5
+    msg.map_int32_foreign_message[2].c = 9
+    held_overwritten = msg.map_int32_foreign_message[1]
+    held_kept = msg.map_int32_foreign_message[2]
+    other = map_unittest_pb2.TestMap()
+    other.map_int32_foreign_message[1].d = 7
+
+    msg.MergeFrom(other)
+
+    # Overwritten entry is detached and keeps its old value.
+    self.assertEqual(5, held_overwritten.c)
+    self.assertFalse(held_overwritten.HasField('d'))
+    self.assertEqual(7, msg.map_int32_foreign_message[1].d)
+    self.assertFalse(msg.map_int32_foreign_message[1].HasField('c'))
+    held_overwritten.c = 50
+    self.assertEqual(7, msg.map_int32_foreign_message[1].d)
+    # Non-overlapping entry remains attached.
+    self.assertEqual(9, held_kept.c)
+    held_kept.c = 90
+    self.assertEqual(90, msg.map_int32_foreign_message[2].c)
+
+  def testMessageMergeFromStringKeepsHeldOverwrittenMapValues(self):
+    msg = map_unittest_pb2.TestMap()
+    msg.map_int32_foreign_message[1].c = 5
+    msg.map_int32_foreign_message[2].c = 9
+    held_overwritten = msg.map_int32_foreign_message[1]
+    held_kept = msg.map_int32_foreign_message[2]
+    other = map_unittest_pb2.TestMap()
+    other.map_int32_foreign_message[1].d = 7
+    other.map_int32_foreign_message[3].c = 11
+
+    msg.MergeFromString(other.SerializeToString())
+
+    # Overwritten entry is detached and keeps its old value.
+    self.assertEqual(5, held_overwritten.c)
+    self.assertFalse(held_overwritten.HasField('d'))
+    self.assertEqual(7, msg.map_int32_foreign_message[1].d)
+    self.assertFalse(msg.map_int32_foreign_message[1].HasField('c'))
+    # Non-overlapping entry remains valid and attached even after map access.
+    self.assertEqual(11, msg.map_int32_foreign_message[3].c)
+    self.assertEqual(9, held_kept.c)
+    held_kept.c = 90
+    self.assertEqual(90, msg.map_int32_foreign_message[2].c)
+
+  def testNestedMessageMergeFromStringKeepsHeldOverwrittenMapValues(self):
+    msg = map_unittest_pb2.TestMapSubmessage()
+    msg.test_map.map_int32_foreign_message[1].c = 5
+    msg.test_map.map_int32_foreign_message[2].c = 9
+    held_overwritten = msg.test_map.map_int32_foreign_message[1]
+    held_kept = msg.test_map.map_int32_foreign_message[2]
+    other = map_unittest_pb2.TestMapSubmessage()
+    other.test_map.map_int32_foreign_message[1].d = 7
+
+    msg.MergeFromString(other.SerializeToString())
+
+    self.assertEqual(5, held_overwritten.c)
+    self.assertFalse(held_overwritten.HasField('d'))
+    self.assertEqual(7, msg.test_map.map_int32_foreign_message[1].d)
+    self.assertFalse(msg.test_map.map_int32_foreign_message[1].HasField('c'))
+    self.assertEqual(9, held_kept.c)
+    held_kept.c = 90
+    self.assertEqual(90, msg.test_map.map_int32_foreign_message[2].c)
+
+  def testMessageMergeFromParsedMessageKeepsHeldMapValues(self):
+    msg = map_unittest_pb2.TestMap()
+    msg.map_int32_foreign_message[1].c = 5
+    msg.map_int32_foreign_message[2].c = 9
+    held_overwritten = msg.map_int32_foreign_message[1]
+    held_kept = msg.map_int32_foreign_message[2]
+    src = map_unittest_pb2.TestMap()
+    src.map_int32_foreign_message[1].d = 7
+    src.map_int32_foreign_message[3].c = 11
+    parsed_other = map_unittest_pb2.TestMap()
+    parsed_other.ParseFromString(src.SerializeToString())
+
+    msg.MergeFrom(parsed_other)
+
+    self.assertEqual(5, held_overwritten.c)
+    self.assertFalse(held_overwritten.HasField('d'))
+    self.assertEqual(7, msg.map_int32_foreign_message[1].d)
+    self.assertFalse(msg.map_int32_foreign_message[1].HasField('c'))
+    self.assertEqual(11, msg.map_int32_foreign_message[3].c)
+    self.assertEqual(9, held_kept.c)
+    held_kept.c = 90
+    self.assertEqual(90, msg.map_int32_foreign_message[2].c)
+
+  def testMessageMergeFromKeepsHeldNestedWrapperInOverwrittenMapValue(self):
+    msg = test_proto2_pb2.OneofTreeTestMessage()
+    msg.child_map['a'].direct_leaf.value = 5
+    msg.child_map['b'].direct_leaf.value = 9
+    # Hold only the nested submessage wrapper, not the map-value wrapper itself.
+    held_nested = msg.child_map['a'].direct_leaf
+    held_kept = msg.child_map['b'].direct_leaf
+    other = test_proto2_pb2.OneofTreeTestMessage()
+    other.child_map['a'].other_leaf.value = 7
+
+    msg.MergeFromString(other.SerializeToString())
+
+    self.assertEqual(5, held_nested.value)
+    held_nested.value = 50
+    self.assertEqual(7, msg.child_map['a'].other_leaf.value)
+    self.assertFalse(msg.child_map['a'].HasField('direct_leaf'))
+    self.assertEqual(9, held_kept.value)
+    held_kept.value = 90
+    self.assertEqual(90, msg.child_map['b'].direct_leaf.value)
+
   @unittest.skipIf(
       api_implementation.Type() != 'cpp',
       'Testing C++ implementation only',
