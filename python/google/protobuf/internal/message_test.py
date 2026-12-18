@@ -3978,6 +3978,33 @@ class Proto3Test(unittest.TestCase):
     with self.assertRaises(TypeError):
       map_unittest_pb2.TestMap(map_string_foreign_message=1)
 
+  def testMapMessageFieldInitRaisesFromIter(self):
+    class BadMapAfterYield:
+
+      def __iter__(self):
+        yield 'a'
+        raise RuntimeError('iter failure after yield')
+
+      def __getitem__(self, key):
+        return unittest_pb2.ForeignMessage(c=1)
+
+    with self.assertRaisesRegex(RuntimeError, 'iter failure after yield'):
+      map_unittest_pb2.TestMap(map_string_foreign_message=BadMapAfterYield())
+
+    class BadMapImmediate:
+
+      def __iter__(self):
+        return self
+
+      def __next__(self):
+        raise RuntimeError('iter failure immediate')
+
+      def __getitem__(self, key):
+        return unittest_pb2.ForeignMessage(c=1)
+
+    with self.assertRaisesRegex(RuntimeError, 'iter failure immediate'):
+      map_unittest_pb2.TestMap(map_string_foreign_message=BadMapImmediate())
+
   def testMapValidAfterFieldCleared(self):
     # Map needs to work even if field is cleared.
     # For the C++ implementation this tests the correctness of
