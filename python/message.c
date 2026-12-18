@@ -2632,8 +2632,11 @@ static PyObject* PyUpb_MessageMeta_GetDynamicAttr(PyObject* self,
   } else if ((enumdef = upb_DefPool_FindEnumByName(symtab, key))) {
     PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(pool);
     PyObject* klass = state->enum_type_wrapper_class;
-    ret = PyUpb_EnumDescriptor_Get(pool, enumdef);
-    ret = PyObject_CallFunctionObjArgs(klass, ret, NULL);
+    PyObject* enum_desc = PyUpb_EnumDescriptor_Get(pool, enumdef);
+    if (enum_desc) {
+      ret = PyObject_CallFunctionObjArgs(klass, enum_desc, NULL);
+      Py_DECREF(enum_desc);
+    }
   } else if ((enumval = upb_DefPool_FindEnumValueByName(symtab, key))) {
     ret = PyLong_FromLong(upb_EnumValueDef_Number(enumval));
   } else if ((ext = upb_DefPool_FindExtensionByName(symtab, key))) {
@@ -2641,6 +2644,7 @@ static PyObject* PyUpb_MessageMeta_GetDynamicAttr(PyObject* self,
   }
 
   Py_DECREF(py_key);
+  if (ret || PyErr_Occurred()) return ret;
 
   const char* suffix = "_FIELD_NUMBER";
   size_t n = strlen(name_buf);
