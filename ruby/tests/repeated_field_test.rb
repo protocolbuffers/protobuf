@@ -721,6 +721,43 @@ class RepeatedFieldTest < Test::Unit::TestCase
   assert_nil m.repeated_string[0, -1]
   assert_nil m.repeated_int32[1, -5]
 end
+
+  def test_index_arity_and_coercion
+    m = TestMessage.new
+    m.repeated_string += %w[a b c]
+
+    assert_raises(ArgumentError) { m.repeated_string[] }
+    assert_raises(ArgumentError) { m.repeated_string.at }
+    assert_raises(ArgumentError) { m.repeated_string[0, 1, 2] }
+    assert_raises(ArgumentError) { m.repeated_string.at(0, 1, 2) }
+
+    if Google::Protobuf::IMPLEMENTATION == :NATIVE
+      to_int_one = Object.new
+      to_int_one.define_singleton_method(:to_int) { 1 }
+      assert_equal "a", m.repeated_string[0.0]
+      assert_equal "b", m.repeated_string.at(to_int_one)
+      assert_raises(TypeError) { m.repeated_string["bad"] }
+      assert_raises(TypeError) { m.repeated_string.at("bad") }
+
+      clear_one = Object.new
+      clear_one.define_singleton_method(:to_int) { m.repeated_string.clear; 1 }
+      assert_nil m.repeated_string[clear_one]
+
+      m.repeated_string.replace(%w[a b c])
+      assert_equal [], m.repeated_string[0, clear_one]
+
+      m.repeated_string.replace(%w[a b c])
+      assert_nil m.repeated_string[-1, clear_one]
+
+      m.repeated_string.replace(%w[a b c])
+      assert_nil m.repeated_string[clear_one, 1]
+
+      m.repeated_string.replace(%w[a b c])
+      grow_one = Object.new
+      grow_one.define_singleton_method(:to_int) { m.repeated_string.push("d", "e"); 1 }
+      assert_equal ["b"], m.repeated_string[-4, grow_one]
+    end
+  end
   
   def test_slice!
     m = TestMessage.new
