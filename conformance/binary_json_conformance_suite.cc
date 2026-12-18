@@ -433,6 +433,11 @@ void BinaryAndJsonConformanceSuite::RunDelimitedFieldTests() {
       absl::StrCat("ValidDelimitedExtension.NotGroupLike"), REQUIRED,
       group(122, field(1, WireFormatLite::WIRETYPE_VARINT, varint(99))),
       R"pb([protobuf_test_messages.editions.delimited_ext] { c: 99 })pb");
+
+  // ProtoJSON uses the field name (not the group-like message type name).
+  ExpectParseFailureForJson<TestAllTypesEdition2023>(
+      "DelimitedFieldTypeName", REQUIRED,
+      R"({"GroupLikeType": {"groupInt32": 1}})");
 }
 
 void BinaryAndJsonConformanceSuite::RunUnstableTests() {
@@ -3247,6 +3252,12 @@ void BinaryAndJsonConformanceSuiteImpl<
                                   [](const Json::Value& value) {
                                     return !value.isMember("FieldName13");
                                   });
+  } else {
+    // ProtoJSON uses the lowercase field name, not the group message type name.
+    ExpectParseFailureForJson("GroupFieldTypeName", REQUIRED,
+                              R"({"Data": {"groupInt32": 1}})");
+    ExpectParseFailureForJson("GroupFieldMultiWordTypeName", REQUIRED,
+                              R"({"MultiWordGroupField": {"groupInt32": 1}})");
   }
 }
 
