@@ -1146,6 +1146,46 @@ TEST(FieldMaskUtilTest, MergeMessageMaterializeEvenIfUnsetOnSource) {
   }
 }
 
+TEST(FieldMaskUtilTest, TrimMessageKeepRequiredFieldsDeepAndCyclic) {
+  // Deep dotted mask path on a shallow message must not recurse along the mask.
+  constexpr int kDepth = 100000;
+  std::string deep_path = "child";
+  for (int i = 1; i < kDepth; ++i) {
+    deep_path += ".child";
+  }
+  deep_path += ".payload.optional_int32";
+
+  FieldMask deep_mask;
+  FieldMaskUtil::FromString(deep_path, &deep_mask);
+  NestedTestAllTypes shallow_msg;
+  shallow_msg.mutable_payload()->set_optional_int32(1);
+  FieldMaskUtil::TrimOptions trim_options;
+  trim_options.set_keep_required_fields(true);
+  EXPECT_TRUE(
+      FieldMaskUtil::TrimMessage(deep_mask, &shallow_msg, trim_options));
+  EXPECT_FALSE(shallow_msg.has_payload());
+
+  // Cyclic required message descriptors must terminate cleanly, trimming
+  // optional fields only on required submessages that have direct required
+  // fields and keeping required submessages without direct required fields
+  // intact.
+  third_party_protobuf_util::TestTrimMessageCyclicRequiredA msg;
+  msg.set_opt(1);
+  msg.mutable_b()->set_req(2);
+  msg.mutable_b()->set_opt(3);
+  msg.mutable_c()->set_opt(4);
+
+  FieldMask mask;
+  FieldMaskUtil::FromString("opt", &mask);
+  EXPECT_TRUE(FieldMaskUtil::TrimMessage(mask, &msg, trim_options));
+  EXPECT_EQ(msg.opt(), 1);
+  ASSERT_TRUE(msg.has_b());
+  EXPECT_EQ(msg.b().req(), 2);
+  EXPECT_FALSE(msg.b().has_opt());
+  ASSERT_TRUE(msg.has_c());
+  EXPECT_EQ(msg.c().opt(), 4);
+}
+
 }  // namespace
 }  // namespace util
 }  // namespace protobuf

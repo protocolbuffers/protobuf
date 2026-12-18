@@ -20,3 +20,19 @@ message TestTrimMessageRepeatedField {
   repeated NestedMessage repeated_nested_message = 2;
   optional NestedMessage nested_message2 = 3;
 }
+
+message TestTrimMessageCyclicRequiredA {
+  required TestTrimMessageCyclicRequiredB b = 1;
+  required TestTrimMessageCyclicRequiredC c = 2;
+  optional int32 opt = 3;
+}
+
+message TestTrimMessageCyclicRequiredB {
+  required TestTrimMessageCyclicRequiredA a = 1;
+  required int32 req = 2;
+  optional int32 opt = 3;
+}
+
+message TestTrimMessageCyclicRequiredC {
+  optional int32 opt = 1;
+}
