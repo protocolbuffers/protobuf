@@ -23,6 +23,7 @@ bzl_library(
         "//bazel/common:proto_info_bzl",
         "//bazel/private:cc_proto_support_bzl",
         "//bazel/private:toolchain_helpers_bzl",
+        "@bazel_skylib//rules:common_settings",
         "@proto_bazel_features//:features",
         "@rules_cc//cc:find_cc_toolchain_bzl",
     ],
