@@ -41,6 +41,7 @@
 #include "google/protobuf/message_traits.h"
 #include "google/protobuf/parse_context.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/private_access.h"
 #include "google/protobuf/test_protos/repeated_ptr_field_test.pb.h"
 #include "google/protobuf/test_protos/tctable_long_name_test.pb.h"
 #include "google/protobuf/unittest.pb.h"
@@ -57,6 +58,8 @@ namespace internal {
 
 namespace {
 
+using ::proto2_unittest::NestedTestAllTypes;
+using ::proto2_unittest::TestAllTypes;
 using ::testing::AnyOf;
 using ::testing::ElementsAreArray;
 using ::testing::Eq;
@@ -1729,6 +1732,7 @@ TEST(TcParserTest, OobGenReproduction) {
 
   (void)msg->ParseFromString(payload);
 }
+
 
 }  // namespace internal
 }  // namespace protobuf
