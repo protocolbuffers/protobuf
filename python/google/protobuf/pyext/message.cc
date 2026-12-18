@@ -374,9 +374,9 @@ static PyObject* GetClassAttribute(CMessageClass* self, PyObject* name) {
   return nullptr;
 }
 
-static PyObject* GetAttr(CMessageClass* self, PyObject* name) {
-  PyObject* result = CMessageClass_Type->tp_base->tp_getattro(
-      reinterpret_cast<PyObject*>(self), name);
+static PyObject* GetAttr(PyObject* pself, PyObject* name) {
+  CMessageClass* self = reinterpret_cast<CMessageClass*>(pself);
+  PyObject* result = CMessageClass_Type->tp_base->tp_getattro(pself, name);
   if (result != nullptr) {
     return result;
   }
@@ -413,19 +413,19 @@ static PyTypeObject _CMessageClass_Type = {
 #else
     0, /* tp_vectorcall_offset */
 #endif
-    nullptr,                              // tp_getattr
-    nullptr,                              // tp_setattr
-    nullptr,                              // tp_compare
-    nullptr,                              // tp_repr
-    nullptr,                              // tp_as_number
-    nullptr,                              // tp_as_sequence
-    nullptr,                              // tp_as_mapping
-    nullptr,                              // tp_hash
-    nullptr,                              // tp_call
-    nullptr,                              // tp_str
-    (getattrofunc)message_meta::GetAttr,  // tp_getattro
-    nullptr,                              // tp_setattro
-    nullptr,                              // tp_as_buffer
+    nullptr,                // tp_getattr
+    nullptr,                // tp_setattr
+    nullptr,                // tp_compare
+    nullptr,                // tp_repr
+    nullptr,                // tp_as_number
+    nullptr,                // tp_as_sequence
+    nullptr,                // tp_as_mapping
+    nullptr,                // tp_hash
+    nullptr,                // tp_call
+    nullptr,                // tp_str
+    message_meta::GetAttr,  // tp_getattro
+    nullptr,                // tp_setattro
+    nullptr,                // tp_as_buffer
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,  // tp_flags
     "The metaclass of ProtocolMessages",                            // tp_doc
     message_meta::GcTraverse,  // tp_traverse
