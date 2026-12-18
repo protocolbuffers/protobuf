@@ -3768,6 +3768,144 @@ TEST(DecodeTest, DelimitedSizeInt32MaxOverflow) {
     }
   }
 }
+
+TEST(DecodeTest, SubMessageMaxDepthWithMalformedLengthReturnsMalformed) {
+  Arena mt_arena;
+  auto [mt, field] = MiniTable::MakeSingleFieldTable<field_types::Message>(
+      1, kUpb_DecodeFast_Scalar, mt_arena.ptr());
+  const upb_MiniTable* subs[1] = {mt};
+  ASSERT_TRUE(
+      upb_MiniTable_Link(const_cast<upb_MiniTable*>(mt), subs, 1, nullptr, 0));
+#if UPB_FASTTABLE
+  ASSERT_TRUE(MiniTable::HasFastTableEntry(mt, field));
+#endif
+
+  // With MaxDepth(1), decoding the 1st-level submessage reaches d->depth == 0.
+  // A truncated or malformed length on the 2nd-level submessage must report
+  // Malformed (matching the MiniTable decoder), whereas a valid length reports
+  // MaxDepthExceeded.
+  static constexpr char kTruncatedLength[] = {'\x0a', '\x02', '\x0a', '\x0a'};
+  static constexpr char kMalformedLength[] = {'\x0a', '\x06', '\x0a', '\x80',
+                                              '\x80', '\x80', '\x80', '\x80'};
+  static constexpr char kValidExceedsDepth[] = {'\x0a', '\x02', '\x0a', '\x00'};
+
+  for (int base_options : GetDecodeOptionsToTest()) {
+    const int options =
+        base_options | static_cast<int>(upb_DecodeOptions_MaxDepth(1));
+    SCOPED_TRACE(absl::StrCat("options=", options));
+    {
+      Arena msg_arena;
+      upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+      EXPECT_EQ(upb_Decode(kTruncatedLength, sizeof(kTruncatedLength), msg, mt,
+                           nullptr, options, msg_arena.ptr()),
+                kUpb_DecodeStatus_Malformed);
+    }
+    {
+      Arena msg_arena;
+      upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+      EXPECT_EQ(upb_Decode(kMalformedLength, sizeof(kMalformedLength), msg, mt,
+                           nullptr, options, msg_arena.ptr()),
+                kUpb_DecodeStatus_Malformed);
+    }
+    {
+      Arena msg_arena;
+      upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+      EXPECT_EQ(upb_Decode(kValidExceedsDepth, sizeof(kValidExceedsDepth), msg,
+                           mt, nullptr, options, msg_arena.ptr()),
+                kUpb_DecodeStatus_MaxDepthExceeded);
+    }
+  }
+}
+
+TEST(DecodeTest, RepeatedClosedEnumUnknownFirstAndArrayGrowth) {
+  Arena mt_arena;
+  MtDataEncoder enum_enc;
+  ASSERT_TRUE(enum_enc.StartEnum());
+  ASSERT_TRUE(enum_enc.PutEnumValue(0));
+  ASSERT_TRUE(enum_enc.PutEnumValue(1));
+  ASSERT_TRUE(enum_enc.EndEnum());
+  Status status;
+  upb_MiniTableEnum* closed_enum =
+      upb_MiniTableEnum_Build(enum_enc.data().data(), enum_enc.data().size(),
+                              mt_arena.ptr(), status.ptr());
+  ASSERT_NE(closed_enum, nullptr) << status.error_message();
+
+  MtDataEncoder msg_enc;
+  ASSERT_TRUE(msg_enc.StartMessage(0));
+  ASSERT_TRUE(msg_enc.PutField(
+      kUpb_FieldType_Enum, 1,
+      kUpb_FieldModifier_IsClosedEnum | kUpb_FieldModifier_IsRepeated));
+  upb_MiniTable* mt =
+      upb_MiniTable_Build(msg_enc.data().data(), msg_enc.data().size(),
+                          mt_arena.ptr(), status.ptr());
+  ASSERT_NE(mt, nullptr) << status.error_message();
+  upb_MiniTableField* field =
+      const_cast<upb_MiniTableField*>(upb_MiniTable_FindFieldByNumber(mt, 1));
+  ASSERT_NE(field, nullptr);
+  ASSERT_TRUE(upb_MiniTable_SetSubEnum(mt, field, closed_enum));
+#if UPB_FASTTABLE
+  ASSERT_TRUE(MiniTable::HasFastTableEntry(mt, field));
+#endif
+
+  auto collect_unknowns = [](const upb_Message* msg) {
+    std::string out;
+    uintptr_t iter = kUpb_Message_UnknownBegin;
+    upb_MessageUnknown unk;
+    while (upb_Message_NextUnknown2(msg, &unk, &iter)) {
+      EXPECT_EQ(unk.type, kUpb_MessageUnknownType_StringView);
+      out.append(unk.value.bytes.data, unk.value.bytes.size);
+    }
+    return out;
+  };
+
+  // Case 1: Single unknown first element (exercises empty-array unknown path).
+  static constexpr char kSingleUnknown[] = {'\x08', '\x05'};
+  for (int options : GetDecodeOptionsToTest()) {
+    SCOPED_TRACE(absl::StrCat("single_unknown options=", options));
+    Arena msg_arena;
+    upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+    ASSERT_EQ(upb_Decode(kSingleUnknown, sizeof(kSingleUnknown), msg, mt,
+                         nullptr, options, msg_arena.ptr()),
+              kUpb_DecodeStatus_Ok);
+    const upb_Array* arr = upb_Message_GetArray(msg, field);
+    EXPECT_EQ(arr ? upb_Array_Size(arr) : 0u, 0u);
+    EXPECT_EQ(collect_unknowns(msg),
+              std::string(kSingleUnknown, sizeof(kSingleUnknown)));
+  }
+
+  // Case 2: Unknown first element followed by alternating unknown and valid
+  // elements exceeding initial array capacity (4), triggering array growth.
+  std::string alternating;
+  std::string expected_unknowns;
+  std::vector<int32_t> expected_values;
+  for (int i = 0; i < 6; ++i) {
+    char unk_val = static_cast<char>(5 + i);
+    alternating.push_back('\x08');
+    alternating.push_back(unk_val);
+    expected_unknowns.push_back('\x08');
+    expected_unknowns.push_back(unk_val);
+
+    int32_t valid_val = i & 1;
+    alternating.push_back('\x08');
+    alternating.push_back(static_cast<char>(valid_val));
+    expected_values.push_back(valid_val);
+  }
+  for (int options : GetDecodeOptionsToTest()) {
+    SCOPED_TRACE(absl::StrCat("alternating options=", options));
+    Arena msg_arena;
+    upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+    ASSERT_EQ(upb_Decode(alternating.data(), alternating.size(), msg, mt,
+                         nullptr, options, msg_arena.ptr()),
+              kUpb_DecodeStatus_Ok);
+    const upb_Array* arr = upb_Message_GetArray(msg, field);
+    ASSERT_NE(arr, nullptr);
+    ASSERT_EQ(upb_Array_Size(arr), expected_values.size());
+    for (size_t i = 0; i < expected_values.size(); ++i) {
+      EXPECT_EQ(upb_Array_Get(arr, i).int32_val, expected_values[i]);
+    }
+    EXPECT_EQ(collect_unknowns(msg), expected_unknowns);
+  }
+}
 }  // namespace
 
 }  // namespace test
