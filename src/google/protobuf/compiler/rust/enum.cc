@@ -100,10 +100,9 @@ void MiniTable(Context& ctx, const EnumDescriptor& desc,
       fn mini_table() -> $pbr$::MiniTableEnumPtr {
         static MINI_TABLE: $std$::sync::OnceLock<$pbr$::MiniTableEnumInitPtr> =
             $std$::sync::OnceLock::new();
-        MINI_TABLE.get_or_init(|| unsafe {
-          $pbr$::MiniTableEnumInitPtr(
-              $pbr$::build_enum_mini_table("$mini_descriptor$"))
-        }).0
+        unsafe {
+          $pbr$::get_or_init_enum_mini_table(&MINI_TABLE, "$mini_descriptor$")
+        }
       }
     }
   )rs");
@@ -183,6 +182,7 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
   ctx.Emit(
       {
           {"name", name},
+          {"full_name", desc.full_name()},
           Sub("definition_name", name).AnnotatedAs(&desc),
           {"variants",
            [&] {
@@ -420,6 +420,7 @@ void GenerateEnumDefinition(Context& ctx, const EnumDescriptor& desc,
       // SAFETY: this is an enum type
       unsafe impl $pbi$::Enum for $name$ {
         const NAME: &'static str = "$name$";
+        const FULL_NAME: &'static str = "$full_name$";
 
         fn is_known(value: i32) -> bool {
           matches!(value, $known_values_pattern$)

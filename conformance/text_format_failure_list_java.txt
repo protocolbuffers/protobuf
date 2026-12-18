@@ -4,8 +4,26 @@ Recommended.*.ProtobufInput.RepeatedUnknownFields_Drop.TextFormatOutput         
 Recommended.*.ProtobufInput.ScalarUnknownFields_Drop.TextFormatOutput                                              # TEXT_FORMAT output we received from test was unparseable.
 Required.*.TextFormatInput.AnyField.ProtobufOutput                                                                 # Failed to parse input or produce output.
 Required.*.TextFormatInput.AnyField.TextFormatOutput                                                               # Failed to parse input or produce output.
+Required.*.TextFormatInput.DuplicateMapEntryKey                                                                    # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateMapEntryMessageValue                                                           # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateMapEntryValue                                                                  # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateOneofDefaultValue                                                              # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateOneofDifferentFields                                                           # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateOneofMessageAndScalar                                                          # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateOneofSameField                                                                 # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateSingularBool                                                                   # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateSingularEmptyMessage                                                           # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateSingularEnum                                                                   # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateSingularInt32                                                                  # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateSingularMessage                                                                # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DuplicateSingularString                                                                 # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DoubleFieldNoNegativeOctal                                                              # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.DoubleFieldNoOctal                                                                      # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.FloatFieldNoNegativeOctal                                                               # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.FloatFieldNoNegativeTwoDigitOctal                                                       # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.FloatFieldNoOctal                                                                       # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.FloatFieldNoTwoDigitOctal                                                               # Should have failed to parse, but didn't.
+Required.*.TextFormatInput.FloatFieldOctalWithDecimalPoint                                                         # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.StringFieldBadUTF8Hex                                                                   # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.StringFieldBadUTF8Octal                                                                 # Should have failed to parse, but didn't.
 Required.*.TextFormatInput.ReservedFieldName.*.ProtobufOutput                                                      # Failed to parse input or produce output.

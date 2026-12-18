@@ -12,6 +12,7 @@
 #include <limits>
 #include <new>  // IWYU pragma: keep for operator new
 #include <numeric>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -26,7 +27,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/arenastring.h"
 #include "google/protobuf/class_data.h"
@@ -422,14 +422,14 @@ int TcParser::FieldNumber(const TcParseTableBase* table,
   // But it is fine because we are only using this for debug check messages.
   size_t need_to_skip = entry - table->field_entries_begin();
   const auto visit_bitmap = [&](uint32_t field_bitmap,
-                                int base_field_number) -> absl::optional<int> {
+                                int base_field_number) -> std::optional<int> {
     for (; field_bitmap != 0; field_bitmap &= field_bitmap - 1) {
       if (need_to_skip == 0) {
         return absl::countr_zero(field_bitmap) + base_field_number;
       }
       --need_to_skip;
     }
-    return absl::nullopt;
+    return std::nullopt;
   };
   if (auto number = visit_bitmap(~table->skipmap32, 1)) {
     return *number;
@@ -2659,8 +2659,9 @@ PROTOBUF_ALWAYS_INLINE std::string* TcParser::ParseRepeatedStringOnce(
   // For simplicity we allocate and add the object now, even though it is not
   // yet initialized.
   // We make sure below to not have early exits that leave it uninitialized.
-  auto* mem = serial_arena != nullptr ? serial_arena->AllocateFromStringBlock()
-                                      : ::operator new(sizeof(std::string));
+  auto* mem = serial_arena != nullptr
+                  ? serial_arena->AllocateFromStringBlock().ptr
+                  : ::operator new(sizeof(std::string));
   field.AddAllocatedForParse(mem, serial_arena);
   int size = ReadSize(&ptr);
   if (ABSL_PREDICT_FALSE(!ptr)) {

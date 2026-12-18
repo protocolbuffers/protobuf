@@ -17,3 +17,5 @@ Recommended.Editions.ProtobufInput.RejectInvalidUtf8.String.Extension           
 # Recommended.Proto2.ProtobufInput.RejectInvalidUtf8.String.Repeated                                                 # Should have failed to parse, but didn't.
 # Recommended.Proto2.ProtobufInput.RejectInvalidUtf8.String.Singular                                                 # Should have failed to parse, but didn't.
 Recommended.Proto2.ProtobufInput.ValidMessageSetEncoding.DuplicateValue.ProtobufOutput                                # Output was not equivalent to reference message
+Recommended.Proto2.ProtobufInput.ValidMessageSetEncoding.SubmessageEncoding.Merge.ProtobufOutput                      # Output was not equivalent to reference message
+Required.Proto2.ProtobufInput.ValidMessageSetEncoding.DuplicateItems.ProtobufOutput                                   # Output was not equivalent to reference message

@@ -264,5 +264,4 @@ def _generate_csharp_sources(name, variant, all_files):
             "$(SRCS)"
         ),
         tools = ["//:protoc"],
-        visibility = ["//src/google/protobuf/csharp:__subpackages__"],
     )

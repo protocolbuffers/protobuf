@@ -26,5 +26,5 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - run: >
-          ${{ github.event.pull_request.head.repo.full_name == 'protocolbuffers/protobuf' }} ||
+          ${{ github.repository_owner == 'protocolbuffers' && github.event.pull_request.head.repo.full_name == github.repository }} ||
           (echo "This pull request is from an unsafe fork (${{ github.event.pull_request.head.repo.full_name }}) and isn't allowed to modify workflow files!" && exit 1)

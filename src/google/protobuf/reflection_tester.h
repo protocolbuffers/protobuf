@@ -8,8 +8,9 @@
 #ifndef GOOGLE_PROTOBUF_REFLECTION_TESTER_H__
 #define GOOGLE_PROTOBUF_REFLECTION_TESTER_H__
 
+#include <optional>
+
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/map_field.h"
 #include "google/protobuf/message.h"
 
@@ -89,14 +90,14 @@ class MapReflectionTester {
 
   int MapSize(const Message& message, absl::string_view field_name);
 
-  static absl::optional<MapValueConstRef> LookupMapValue(
+  static std::optional<MapValueConstRef> LookupMapValue(
       const Reflection& reflection, const Message& message,
       const FieldDescriptor& descriptor, const MapKey& map_key) {
     auto map = reflection.GetMap(message, &descriptor);
-    if (!map.ok()) return absl::nullopt;
+    if (!map.ok()) return std::nullopt;
     auto it = map->find(map_key);
     if (it == map->end()) {
-      return absl::nullopt;
+      return std::nullopt;
     }
     return it->value();
   }

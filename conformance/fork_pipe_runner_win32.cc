@@ -23,13 +23,13 @@
 #include <future>  // NOLINT(build/c++11)
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "absl/log/absl_log.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 
 namespace google {

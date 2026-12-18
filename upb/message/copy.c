@@ -8,10 +8,12 @@
 #include "upb/message/copy.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "upb/base/descriptor_constants.h"
+#include "upb/base/error_handler.h"
 #include "upb/base/string_view.h"
 #include "upb/hash/common.h"
 #include "upb/hash/int_table.h"
@@ -21,13 +23,13 @@
 #include "upb/message/array.h"
 #include "upb/message/internal/accessors.h"
 #include "upb/message/internal/array.h"
+#include "upb/message/internal/copy.h"
 #include "upb/message/internal/extension.h"
 #include "upb/message/internal/map.h"
 #include "upb/message/internal/message.h"
 #include "upb/message/internal/types.h"
 #include "upb/message/map.h"
 #include "upb/message/message.h"
-#include "upb/mini_table/extension.h"
 #include "upb/mini_table/field.h"
 #include "upb/mini_table/internal/field.h"
 #include "upb/mini_table/internal/size_log2.h"
@@ -37,6 +39,47 @@
 
 // Must be last.
 #include "upb/port/def.inc"
+
+// Passed as `remaining_depth` when depth enforcement is disabled. Non-negative
+// values enforce that at most `remaining_depth` levels of nested submessages
+// may appear beneath the current message.
+enum { kUpb_Copy_UnlimitedDepth = -1 };
+
+// Records that a copy failed because it exceeded its depth limit. `status` may
+// be NULL (for callers that don't need to know why a copy failed). Copies that
+// fail without recording this ran out of memory.
+static void upb_Copy_SetMaxDepthExceeded(upb_ErrorCode* status) {
+  if (status) *status = kUpb_ErrorCode_MaxDepthExceeded;
+}
+
+static upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
+                                      const upb_MiniTable* mini_table,
+                                      upb_Arena* arena, int remaining_depth,
+                                      upb_ErrorCode* status);
+
+static upb_Message* _upb_Message_DeepClone(const upb_Message* msg,
+                                           const upb_MiniTable* m,
+                                           upb_Arena* arena,
+                                           int remaining_depth,
+                                           upb_ErrorCode* status) {
+  upb_Message* clone = upb_Message_New(m, arena);
+  if (!clone) return NULL;
+  return _upb_Message_Copy(clone, msg, m, arena, remaining_depth, status);
+}
+
+static upb_Message* _upb_Message_DeepCloneChild(const upb_Message* msg,
+                                                const upb_MiniTable* m,
+                                                upb_Arena* arena,
+                                                int remaining_depth,
+                                                upb_ErrorCode* status) {
+  if (UPB_UNLIKELY(remaining_depth == 0)) {
+    upb_Copy_SetMaxDepthExceeded(status);
+    return NULL;
+  }
+  int next_depth =
+      remaining_depth > 0 ? remaining_depth - 1 : kUpb_Copy_UnlimitedDepth;
+  return _upb_Message_DeepClone(msg, m, arena, next_depth, status);
+}
 
 static upb_StringView upb_Clone_StringView(upb_StringView str,
                                            upb_Arena* arena) {
@@ -52,7 +95,8 @@ static upb_StringView upb_Clone_StringView(upb_StringView str,
 }
 
 static bool upb_Clone_MessageValue(void* value, upb_CType value_type,
-                                   const upb_MiniTable* sub, upb_Arena* arena) {
+                                   const upb_MiniTable* sub, upb_Arena* arena,
+                                   int remaining_depth, upb_ErrorCode* status) {
   switch (value_type) {
     case kUpb_CType_Bool:
     case kUpb_CType_Float:
@@ -80,7 +124,8 @@ static bool upb_Clone_MessageValue(void* value, upb_CType value_type,
       UPB_ASSERT(sub);
       const upb_Message* source = *(upb_Message**)value;
       UPB_ASSERT(source);
-      upb_Message* clone = upb_Message_DeepClone(source, sub, arena);
+      upb_Message* clone = _upb_Message_DeepCloneChild(source, sub, arena,
+                                                       remaining_depth, status);
       *(upb_Message**)value = clone;
       return clone != NULL;
     } break;
@@ -91,10 +136,12 @@ static bool upb_Clone_MessageValue(void* value, upb_CType value_type,
 static bool upb_Clone_MapValue(upb_value* tabval, size_t map_val_size,
                                upb_CType value_field_type,
                                const upb_MiniTable* value_sub, upb_Arena* arena,
+                               int remaining_depth, upb_ErrorCode* status,
                                upb_value* cloned_tabval) {
   upb_MessageValue val;
   _upb_map_fromvalue(*tabval, &val, map_val_size);
-  if (!upb_Clone_MessageValue(&val, value_field_type, value_sub, arena)) {
+  if (!upb_Clone_MessageValue(&val, value_field_type, value_sub, arena,
+                              remaining_depth, status)) {
     return false;
   }
   *cloned_tabval = (upb_value){0};  // Initialize
@@ -104,10 +151,11 @@ static bool upb_Clone_MapValue(upb_value* tabval, size_t map_val_size,
   return true;
 }
 
-upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
-                           upb_CType value_type,
-                           const upb_MiniTable* map_entry_table,
-                           upb_Arena* arena) {
+static upb_Map* _upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
+                                   upb_CType value_type,
+                                   const upb_MiniTable* map_entry_table,
+                                   upb_Arena* arena, int remaining_depth,
+                                   upb_ErrorCode* status) {
   upb_Map* cloned_map = upb_Arena_Malloc(arena, sizeof(upb_Map));
   if (cloned_map == NULL) {
     return NULL;
@@ -138,7 +186,8 @@ upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
           upb_strtable_next2(&cloned_map->t.strtable, &key, &tabval, &iter)) {
         upb_value cloned_tabval;
         if (!upb_Clone_MapValue(&tabval, map->val_size, value_field_type,
-                                value_sub, arena, &cloned_tabval)) {
+                                value_sub, arena, remaining_depth, status,
+                                &cloned_tabval)) {
           return NULL;
         }
         upb_strtable_setentryvalue(&cloned_map->t.strtable, iter,
@@ -156,7 +205,8 @@ upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
       while (upb_inttable_next(&cloned_map->t.inttable, &key, &tabval, &iter)) {
         upb_value cloned_tabval;
         if (!upb_Clone_MapValue(&tabval, map->val_size, value_field_type,
-                                value_sub, arena, &cloned_tabval)) {
+                                value_sub, arena, remaining_depth, status,
+                                &cloned_tabval)) {
           return NULL;
         }
         upb_inttable_setentryvalue(&cloned_map->t.inttable, iter,
@@ -167,11 +217,20 @@ upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
   return cloned_map;
 }
 
+upb_Map* upb_Map_DeepClone(const upb_Map* map, upb_CType key_type,
+                           upb_CType value_type,
+                           const upb_MiniTable* map_entry_table,
+                           upb_Arena* arena) {
+  return _upb_Map_DeepClone(map, key_type, value_type, map_entry_table, arena,
+                            kUpb_Copy_UnlimitedDepth, NULL);
+}
+
 static upb_Map* upb_Message_Map_DeepClone(const upb_Map* map,
                                           const upb_MiniTable* mini_table,
                                           const upb_MiniTableField* f,
-                                          upb_Message* clone,
-                                          upb_Arena* arena) {
+                                          upb_Message* clone, upb_Arena* arena,
+                                          int remaining_depth,
+                                          upb_ErrorCode* status) {
   UPB_ASSERT(!upb_Message_IsFrozen(clone));
   const upb_MiniTable* map_entry_table = upb_MiniTable_MapEntrySubMessage(f);
   UPB_ASSERT(map_entry_table);
@@ -180,9 +239,10 @@ static upb_Map* upb_Message_Map_DeepClone(const upb_Map* map,
   const upb_MiniTableField* value_field =
       upb_MiniTable_MapValue(map_entry_table);
 
-  upb_Map* cloned_map = upb_Map_DeepClone(
-      map, upb_MiniTableField_CType(key_field),
-      upb_MiniTableField_CType(value_field), map_entry_table, arena);
+  upb_Map* cloned_map =
+      _upb_Map_DeepClone(map, upb_MiniTableField_CType(key_field),
+                         upb_MiniTableField_CType(value_field), map_entry_table,
+                         arena, remaining_depth, status);
   if (!cloned_map) {
     return NULL;
   }
@@ -190,8 +250,11 @@ static upb_Map* upb_Message_Map_DeepClone(const upb_Map* map,
   return cloned_map;
 }
 
-upb_Array* upb_Array_DeepClone(const upb_Array* array, upb_CType value_type,
-                               const upb_MiniTable* sub, upb_Arena* arena) {
+static upb_Array* _upb_Array_DeepClone(const upb_Array* array,
+                                       upb_CType value_type,
+                                       const upb_MiniTable* sub,
+                                       upb_Arena* arena, int remaining_depth,
+                                       upb_ErrorCode* status) {
   const size_t size = upb_Array_Size(array);
   const int lg2 = UPB_PRIVATE(_upb_CType_SizeLg2)(value_type);
   upb_Array* cloned_array = UPB_PRIVATE(_upb_Array_New)(arena, size, lg2);
@@ -203,7 +266,8 @@ upb_Array* upb_Array_DeepClone(const upb_Array* array, upb_CType value_type,
   }
   for (size_t i = 0; i < size; ++i) {
     upb_MessageValue val = upb_Array_Get(array, i);
-    if (!upb_Clone_MessageValue(&val, value_type, sub, arena)) {
+    if (!upb_Clone_MessageValue(&val, value_type, sub, arena, remaining_depth,
+                                status)) {
       return NULL;
     }
     upb_Array_Set(cloned_array, i, val);
@@ -211,18 +275,26 @@ upb_Array* upb_Array_DeepClone(const upb_Array* array, upb_CType value_type,
   return cloned_array;
 }
 
+upb_Array* upb_Array_DeepClone(const upb_Array* array, upb_CType value_type,
+                               const upb_MiniTable* sub, upb_Arena* arena) {
+  return _upb_Array_DeepClone(array, value_type, sub, arena,
+                              kUpb_Copy_UnlimitedDepth, NULL);
+}
+
 static bool upb_Message_Array_DeepClone(const upb_Array* array,
                                         const upb_MiniTable* mini_table,
                                         const upb_MiniTableField* field,
-                                        upb_Message* clone, upb_Arena* arena) {
+                                        upb_Message* clone, upb_Arena* arena,
+                                        int remaining_depth,
+                                        upb_ErrorCode* status) {
   UPB_ASSERT(!upb_Message_IsFrozen(clone));
   UPB_PRIVATE(_upb_MiniTableField_CheckIsArray)(field);
   upb_Array* cloned_array =
-      upb_Array_DeepClone(array, upb_MiniTableField_CType(field),
-                          upb_MiniTableField_CType(field) == kUpb_CType_Message
-                              ? upb_MiniTable_GetSubMessageTable(field)
-                              : NULL,
-                          arena);
+      _upb_Array_DeepClone(array, upb_MiniTableField_CType(field),
+                           upb_MiniTableField_CType(field) == kUpb_CType_Message
+                               ? upb_MiniTable_GetSubMessageTable(field)
+                               : NULL,
+                           arena, remaining_depth, status);
   if (!cloned_array) return false;
 
   // Clear out upb_Array* due to parent memcpy.
@@ -232,19 +304,23 @@ static bool upb_Message_Array_DeepClone(const upb_Array* array,
 
 static bool upb_Clone_ExtensionValue(const upb_MiniTableField* field,
                                      const upb_AuxField* source,
-                                     upb_AuxField* dest, upb_Arena* arena) {
+                                     upb_AuxField* dest, upb_Arena* arena,
+                                     int remaining_depth,
+                                     upb_ErrorCode* status) {
   upb_MessageValue val = upb_Extension_GetValue(source);
   if (!upb_Clone_MessageValue(&val, upb_MiniTableField_CType(field),
-                              upb_MiniTable_SubMessage(field), arena)) {
+                              upb_MiniTable_SubMessage(field), arena,
+                              remaining_depth, status)) {
     return false;
   }
   upb_Extension_SetValue(dest, val);
   return true;
 }
 
-upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
-                               const upb_MiniTable* mini_table,
-                               upb_Arena* arena) {
+static upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
+                                      const upb_MiniTable* mini_table,
+                                      upb_Arena* arena, int remaining_depth,
+                                      upb_ErrorCode* status) {
   UPB_ASSERT(!upb_Message_IsFrozen(dst));
   if (UPB_UNLIKELY(mini_table->UPB_PRIVATE(size) < sizeof(upb_Message))) {
     return NULL;
@@ -262,8 +338,8 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
           if (sub_message != NULL) {
             const upb_MiniTable* sub_message_table =
                 upb_MiniTable_GetSubMessageTable(field);
-            upb_Message* dst_sub_message =
-                upb_Message_DeepClone(sub_message, sub_message_table, arena);
+            upb_Message* dst_sub_message = _upb_Message_DeepCloneChild(
+                sub_message, sub_message_table, arena, remaining_depth, status);
             if (dst_sub_message == NULL) goto err;
 
             upb_Message_SetBaseFieldMessage(dst, field, dst_sub_message);
@@ -287,15 +363,16 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
       if (upb_MiniTableField_IsMap(field)) {
         const upb_Map* map = upb_Message_GetMap(src, field);
         if (map != NULL) {
-          if (!upb_Message_Map_DeepClone(map, mini_table, field, dst, arena)) {
+          if (!upb_Message_Map_DeepClone(map, mini_table, field, dst, arena,
+                                         remaining_depth, status)) {
             goto err;
           }
         }
       } else {
         const upb_Array* array = upb_Message_GetArray(src, field);
         if (array != NULL) {
-          if (!upb_Message_Array_DeepClone(array, mini_table, field, dst,
-                                           arena)) {
+          if (!upb_Message_Array_DeepClone(array, mini_table, field, dst, arena,
+                                           remaining_depth, status)) {
             goto err;
           }
         }
@@ -317,9 +394,37 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
       // destination arena and store it as unknown bytes, preserving order.
       const upb_AuxField* msg_ext =
           upb_TaggedAuxPtr_UnknownAuxField(tagged_ptr);
+      int encode_options = 0;
+      if (remaining_depth != kUpb_Copy_UnlimitedDepth) {
+        UPB_ASSERT(remaining_depth >= 0);
+        const upb_MiniTableField* ext_field =
+            upb_Extension_MiniTableField(msg_ext);
+        if (upb_MiniTableField_IsSubMessage(ext_field)) {
+          bool has_submsg = false;
+          if (upb_MiniTableField_IsArray(ext_field)) {
+            const upb_Array* arr = upb_Extension_GetArray(msg_ext);
+            has_submsg = arr != NULL && upb_Array_Size(arr) > 0;
+          } else {
+            has_submsg = upb_Extension_GetValue(msg_ext).msg_val != NULL;
+          }
+          if (has_submsg) {
+            if (UPB_UNLIKELY(remaining_depth == 0)) {
+              upb_Copy_SetMaxDepthExceeded(status);
+              goto err;
+            }
+            UPB_ASSERT(remaining_depth <= UINT16_MAX);
+            encode_options =
+                (int)upb_EncodeOptions_MaxDepth((uint16_t)remaining_depth);
+          }
+        }
+      }
       upb_StringView encoded;
-      if (upb_EncodeExtension(msg_ext, arena, &encoded, /*encode_options=*/0) !=
-          kUpb_EncodeStatus_Ok) {
+      upb_EncodeStatus encode_status =
+          upb_EncodeExtension(msg_ext, arena, &encoded, encode_options);
+      if (encode_status != kUpb_EncodeStatus_Ok) {
+        if (encode_status == kUpb_EncodeStatus_MaxDepthExceeded) {
+          upb_Copy_SetMaxDepthExceeded(status);
+        }
         goto err;
       }
       if (encoded.size != 0 &&
@@ -336,7 +441,8 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
       if (!dst_ext) goto err;
 
       if (upb_MiniTableField_IsScalar(field)) {
-        if (!upb_Clone_ExtensionValue(field, msg_ext, dst_ext, arena)) {
+        if (!upb_Clone_ExtensionValue(field, msg_ext, dst_ext, arena,
+                                      remaining_depth, status)) {
           goto err;
         }
       } else {
@@ -344,9 +450,9 @@ upb_Message* _upb_Message_Copy(upb_Message* dst, const upb_Message* src,
         UPB_ASSERT(upb_MiniTableField_IsArray(field));
         const upb_Array* msg_array = upb_Extension_GetArray(msg_ext);
         UPB_ASSERT(msg_array);
-        upb_Array* cloned_array =
-            upb_Array_DeepClone(msg_array, upb_MiniTableField_CType(field),
-                                upb_MiniTable_SubMessage(field), arena);
+        upb_Array* cloned_array = _upb_Array_DeepClone(
+            msg_array, upb_MiniTableField_CType(field),
+            upb_MiniTable_SubMessage(field), arena, remaining_depth, status);
         if (!cloned_array) goto err;
 
         upb_Extension_SetArray(dst_ext, cloned_array);
@@ -368,21 +474,40 @@ err:
   return NULL;
 }
 
+bool upb_Message_DeepCopyWithMaxDepth(upb_Message* dst, const upb_Message* src,
+                                      const upb_MiniTable* mini_table,
+                                      upb_Arena* arena, int max_depth) {
+  UPB_ASSERT(!upb_Message_IsFrozen(dst));
+  upb_Message_Clear(dst, mini_table);
+  if (UPB_UNLIKELY(max_depth < 0)) return false;
+  if (max_depth > UINT16_MAX) max_depth = UINT16_MAX;
+  return _upb_Message_Copy(dst, src, mini_table, arena, max_depth, NULL) !=
+         NULL;
+}
+
 bool upb_Message_DeepCopy(upb_Message* dst, const upb_Message* src,
                           const upb_MiniTable* mini_table, upb_Arena* arena) {
   UPB_ASSERT(!upb_Message_IsFrozen(dst));
   upb_Message_Clear(dst, mini_table);
-  return _upb_Message_Copy(dst, src, mini_table, arena) != NULL;
+  return _upb_Message_Copy(dst, src, mini_table, arena,
+                           kUpb_Copy_UnlimitedDepth, NULL) != NULL;
 }
 
 // Deep clones a message using the provided target arena.
 //
 // Returns NULL on failure.
+upb_Message* upb_Message_DeepCloneWithMaxDepth(const upb_Message* msg,
+                                               const upb_MiniTable* m,
+                                               upb_Arena* arena,
+                                               int max_depth) {
+  if (UPB_UNLIKELY(max_depth < 0)) return NULL;
+  if (max_depth > UINT16_MAX) max_depth = UINT16_MAX;
+  return _upb_Message_DeepClone(msg, m, arena, max_depth, NULL);
+}
+
 upb_Message* upb_Message_DeepClone(const upb_Message* msg,
                                    const upb_MiniTable* m, upb_Arena* arena) {
-  upb_Message* clone = upb_Message_New(m, arena);
-  if (!clone) return NULL;
-  return _upb_Message_Copy(clone, msg, m, arena);
+  return _upb_Message_DeepClone(msg, m, arena, kUpb_Copy_UnlimitedDepth, NULL);
 }
 
 // Performs a shallow copy.
@@ -405,4 +530,57 @@ upb_Message* upb_Message_ShallowClone(const upb_Message* msg,
   if (!clone) return NULL;
   if (!upb_Message_ShallowCopy(clone, msg, m, arena)) return NULL;
   return clone;
+}
+
+// Sets `*status` for a clone that returned `ret`: Ok on success, otherwise
+// MaxDepthExceeded if that was recorded, and OutOfMemory if not.
+static void upb_Copy_FinishStatus(const void* ret, upb_ErrorCode* status) {
+  if (ret) {
+    *status = kUpb_ErrorCode_Ok;
+  } else if (*status != kUpb_ErrorCode_MaxDepthExceeded) {
+    *status = kUpb_ErrorCode_OutOfMemory;
+  }
+}
+
+static int upb_Copy_ClampMaxDepth(int max_depth) {
+  return max_depth > UINT16_MAX ? UINT16_MAX : max_depth;
+}
+
+upb_Message* UPB_PRIVATE(_upb_Message_DeepCloneWithStatus)(
+    const upb_Message* msg, const upb_MiniTable* m, upb_Arena* arena,
+    int max_depth, upb_ErrorCode* status) {
+  *status = kUpb_ErrorCode_Ok;
+  upb_Message* ret = NULL;
+  if (UPB_UNLIKELY(max_depth < 0)) {
+    upb_Copy_SetMaxDepthExceeded(status);
+  } else {
+    ret = _upb_Message_DeepClone(msg, m, arena,
+                                 upb_Copy_ClampMaxDepth(max_depth), status);
+  }
+  upb_Copy_FinishStatus(ret, status);
+  return ret;
+}
+
+upb_Array* UPB_PRIVATE(_upb_Array_DeepCloneWithStatus)(
+    const upb_Array* array, upb_CType value_type, const upb_MiniTable* sub,
+    upb_Arena* arena, int max_depth, upb_ErrorCode* status) {
+  UPB_ASSERT(max_depth >= 0);
+  *status = kUpb_ErrorCode_Ok;
+  upb_Array* ret = _upb_Array_DeepClone(
+      array, value_type, sub, arena, upb_Copy_ClampMaxDepth(max_depth), status);
+  upb_Copy_FinishStatus(ret, status);
+  return ret;
+}
+
+upb_Map* UPB_PRIVATE(_upb_Map_DeepCloneWithStatus)(
+    const upb_Map* map, upb_CType key_type, upb_CType value_type,
+    const upb_MiniTable* map_entry_table, upb_Arena* arena, int max_depth,
+    upb_ErrorCode* status) {
+  UPB_ASSERT(max_depth >= 0);
+  *status = kUpb_ErrorCode_Ok;
+  upb_Map* ret =
+      _upb_Map_DeepClone(map, key_type, value_type, map_entry_table, arena,
+                         upb_Copy_ClampMaxDepth(max_depth), status);
+  upb_Copy_FinishStatus(ret, status);
+  return ret;
 }

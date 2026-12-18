@@ -46,6 +46,10 @@ upb_Message* PyUpb_Message_GetIfReified(PyObject* _self);
 PyObject* PyUpb_Message_GetPool(PyObject* self);
 PyObject* PyUpb_MessageClass_GetPool(PyObject* cls);
 
+// Returns the module state for a given Message instance (via its arena; cheap
+// and always valid while `self` is alive).
+PyUpb_ModuleState* PyUpb_Message_GetModuleState(PyObject* self);
+
 // Returns the Python class (PyTypeObject*) for sub-message field `f` of
 // `parent`.
 PyObject* PyUpb_MessageMeta_GetSubClass(PyObject* parent,
@@ -97,6 +101,17 @@ int PyUpb_Message_GetVersion(PyObject* _self);
 
 // Returns true if the message or any of its parents is frozen.
 bool PyUpb_Message_IsFrozen(PyObject* self);
+
+// Returns the nearest reified ancestor's `upb_Message*` (walking stub parents
+// if `_self` is an unset stub).
+const upb_Message* PyUpb_Message_GetReifiedAncestor(PyObject* _self);
+
+// Returns true if `target` (a `upb_Map*` when `target_is_map` is true, else a
+// `upb_Message*`) equals `msg` or is reachable within `msg` (`m`).
+bool PyUpb_Message_ContainsSubobj(const upb_Message* msg,
+                                  const upb_MessageDef* m,
+                                  const upb_DefPool* symtab, const void* target,
+                                  bool target_is_map);
 
 // Module-level init.
 bool PyUpb_InitMessage(PyObject* m);

@@ -20,7 +20,6 @@ import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 
 /**
  * A set of low-level, high-performance static utility methods related to the UTF-8 character
@@ -432,7 +431,7 @@ final class Utf8 {
 
     protected int encodeUtf8Naive(String in, byte[] out, int offset, int length) {
       byte[] bytes = in.getBytes(StandardCharsets.UTF_8);
-      if (bytes.length - offset > length) {
+      if (offset < 0 || bytes.length > length || bytes.length > out.length - offset) {
         throw new ArrayIndexOutOfBoundsException(
             "Not enough space in output buffer to encode UTF-8 string");
       }
@@ -772,10 +771,7 @@ final class Utf8 {
       // Since s contains '\uFFFD' there are 2 options:
       // 1) The byte array slice is invalid UTF-8.
       // 2) The byte array slice is valid UTF-8 and contains encodings for "\uFFFD".
-      // To rule out (1), we encode s and compare it to the byte array slice.
-      // If the byte array slice was invalid UTF-8, then we would get a different sequence of bytes.
-      if (Arrays.equals(
-          s.getBytes(StandardCharsets.UTF_8), Arrays.copyOfRange(bytes, index, index + size))) {
+      if (isValidUtf8Internal(bytes, index, index + size)) {
         return s;
       }
 

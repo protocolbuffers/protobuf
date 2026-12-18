@@ -7,6 +7,7 @@
 
 package com.google.protobuf;
 
+import static com.google.protobuf.Internal.checkNotNull;
 import static com.google.protobuf.WireFormat.FIXED32_SIZE;
 import static com.google.protobuf.WireFormat.FIXED64_SIZE;
 import static com.google.protobuf.WireFormat.MAX_VARINT32_SIZE;
@@ -1058,9 +1059,7 @@ public abstract class CodedOutputStream extends ByteOutput {
     }
 
     ArrayEncoder(byte[] buffer, int offset, int length, ByteBufferFlusher flusher) {
-      if (buffer == null) {
-        throw new NullPointerException("buffer");
-      }
+      checkNotNull(buffer, "buffer");
       if ((offset | length | (buffer.length - (offset + length))) < 0) {
         throw new IllegalArgumentException(
             String.format(
@@ -1797,10 +1796,7 @@ public abstract class CodedOutputStream extends ByteOutput {
     private final OutputStream out;
 
     OutputStreamEncoder(OutputStream out, int bufferSize) {
-      if (out == null) {
-        throw new NullPointerException("out");
-      }
-      this.out = out;
+      this.out = checkNotNull(out, "out");
 
       if (bufferSize < 0) {
         throw new IllegalArgumentException("bufferSize must be >= 0");
@@ -2195,6 +2191,12 @@ public abstract class CodedOutputStream extends ByteOutput {
 
     @Override
     public void writeStringNoTag(String value) throws IOException {
+      if (Utf8.ENCODES_VIA_INTERMEDIATE_ARRAY) {
+        final byte[] encoded = value.getBytes(UTF_8);
+        writeUInt32NoTag(encoded.length);
+        writeLazy(encoded, 0, encoded.length);
+        return;
+      }
       // UTF-8 byte length of the string is at least its UTF-16 code unit length (value.length()),
       // and at most 3 times of it. We take advantage of this in both branches below.
       final int maxLength = value.length() * Utf8.MAX_BYTES_PER_CHAR;

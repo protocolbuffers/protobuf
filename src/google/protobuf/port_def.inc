@@ -30,6 +30,9 @@
 #error "port_def.inc included multiple times"
 #endif
 #define PROTOBUF_PORT_
+
+#include <cstdint>
+
 #include "absl/base/attributes.h"
 #include "absl/base/config.h"
 #include "absl/base/macros.h"
@@ -134,6 +137,9 @@
 
 #endif
 
+// Migration-only annotations for existing APIs whose callers are still being
+// updated. In new code, use `[[nodiscard]]` directly instead of
+// `PROTOBUF_FUTURE_ADD_EARLY_NODISCARD`.
 #define PROTOBUF_FUTURE_ADD_EARLY_NODISCARD [[nodiscard]]
 #if !defined(__clang__) && defined(__GNUC__) && __GNUC__ < 13
 // GCC < 13 doesn't support mixing [[]] attributes with __attribute__, and this
@@ -544,6 +550,16 @@
 #define PROTOBUF_DESCRIPTOR_WEAK_MESSAGES_ALLOWED
 #endif
 
+#ifdef PROTOBUF_CLEAR_NO_REUSE
+#error PROTOBUF_CLEAR_NO_REUSE was previously defined
+#endif
+#if !defined(PROTOBUF_INTERNAL_CLEAR_NO_REUSE_OPTOUT) && \
+    !defined(PROTOBUF_ENABLE_STABLE_EXPERIMENTS)
+// When defined, Clear() drops memory/objects instead of retaining them for
+// reuse.
+#define PROTOBUF_CLEAR_NO_REUSE 1
+#endif
+
 #ifdef PROTOBUF_PREFETCH_WITH_OFFSET
 #error PROTOBUF_PREFETCH_WITH_OFFSET was previously defined
 #endif
@@ -658,10 +674,6 @@
 #define PROTOBUF_DEBUG true
 #else
 #define PROTOBUF_DEBUG false
-#endif
-
-#ifdef PROTOBUF_NO_THREADLOCAL
-#error PROTOBUF_NO_THREADLOCAL was previously defined
 #endif
 
 // port_def.inc may be included in very large compilation targets, so we need to

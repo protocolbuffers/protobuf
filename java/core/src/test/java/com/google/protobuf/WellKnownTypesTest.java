@@ -7,22 +7,13 @@
 
 package com.google.protobuf;
 
-import com.google.protobuf.Descriptors.Descriptor;
-import com.google.protobuf.Descriptors.EnumDescriptor;
-import com.google.protobuf.Descriptors.EnumValueDescriptor;
-import com.google.protobuf.Descriptors.FieldDescriptor;
+import com.google.protobuf.compiler.PluginProtos;
 import com.google.protobuf.test.TestWellKnownTypes;
-
 import junit.framework.TestCase;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
 /**
- * This test ensures that well-known types are included in protobuf Java
- * runtime library.
+ * This test ensures that well-known types and built-in runtime protos are included in the protobuf
+ * Java full and lite runtime libraries.
  */
 public class WellKnownTypesTest extends TestCase {
   public void testWellKnownTypes() {
@@ -38,5 +29,12 @@ public class WellKnownTypesTest extends TestCase {
     assertEquals(0, message.getTimestampField().getSerializedSize());
     assertEquals(0, message.getTypeField().getSerializedSize());
     assertEquals(0, message.getInt32Field().getSerializedSize());
+    assertEquals(0, DescriptorProtos.FileDescriptorProto.newBuilder().build().getSerializedSize());
+    assertEquals(0, JavaFeaturesProto.JavaFeatures.newBuilder().build().getSerializedSize());
+    assertEquals(
+        0, PluginProtos.CodeGeneratorRequest.newBuilder().build().getSerializedSize());
+    assertEquals(
+        0, PluginProtos.CodeGeneratorResponse.newBuilder().build().getSerializedSize());
+    assertEquals(0, PluginProtos.Version.newBuilder().build().getSerializedSize());
   }
 }

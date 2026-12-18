@@ -24,6 +24,7 @@
 #include "python/unknown_fields.h"
 #include "upb/mem/alloc.h"
 #include "upb/mem/arena.h"
+#include "upb/port/atomic.h"
 
 // Must be last.
 #include "upb/port/def.inc"
@@ -42,8 +43,9 @@ PyObject* PyUpb_SetAllowOversizeProtos(PyObject* m, PyObject* arg) {
                     "Argument to SetAllowOversizeProtos must be boolean");
     return NULL;
   }
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
-  state->allow_oversize_protos = PyObject_IsTrue(arg);
+  PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(m);
+  upb_Atomic_Store(&state->allow_oversize_protos, PyObject_IsTrue(arg) ? 1 : 0,
+                   memory_order_relaxed);
   Py_INCREF(arg);
   return arg;
 }
@@ -105,17 +107,6 @@ static struct PyModuleDef module_def = {PyModuleDef_HEAD_INIT,
 // ModuleState
 // -----------------------------------------------------------------------------
 
-PyUpb_ModuleState* PyUpb_ModuleState_MaybeGet(void) {
-#if PYUPB_MIN_PY_VERSION_HEX >= 0x030D0000  // >= 3.13
-  /* Calling `PyState_FindModule` during interpreter shutdown causes a crash. */
-  if (Py_IsFinalizing()) {
-    return NULL;
-  }
-#endif
-  PyObject* module = PyState_FindModule(&module_def);
-  return module ? PyModule_GetState(module) : NULL;
-}
-
 PyUpb_ModuleState* PyUpb_ModuleState_GetFromModule(PyObject* module) {
   PyUpb_ModuleState* state = PyModule_GetState(module);
   assert(state);
@@ -123,13 +114,8 @@ PyUpb_ModuleState* PyUpb_ModuleState_GetFromModule(PyObject* module) {
   return state;
 }
 
-PyUpb_ModuleState* PyUpb_ModuleState_Get(void) {
-  PyObject* module = PyState_FindModule(&module_def);
-  assert(module);
-  return PyUpb_ModuleState_GetFromModule(module);
-}
-
-PyObject* PyUpb_GetWktBases(PyUpb_ModuleState* state) {
+PyObject* PyUpb_GetWktBases(PyObject* module) {
+  PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(module);
   if (!state->wkt_bases) {
     PyObject* wkt_module = PyImport_ImportModule(PYUPB_PROTOBUF_INTERNAL_PACKAGE
                                                  ".well_known_types");
@@ -139,9 +125,8 @@ PyObject* PyUpb_GetWktBases(PyUpb_ModuleState* state) {
     }
 
     state->wkt_bases = PyObject_GetAttrString(wkt_module, "WKTBASES");
-    PyObject* m = PyState_FindModule(&module_def);
-    // Reparent ownership to m.
-    PyModule_AddObject(m, "__internal_wktbases", state->wkt_bases);
+    // Reparent ownership to module.
+    PyModule_AddObject(module, "__internal_wktbases", state->wkt_bases);
     Py_DECREF(wkt_module);
   }
 
@@ -205,11 +190,7 @@ static upb_Arena* PyUpb_NewArena(void) {
 
 PyObject* PyUpb_Arena_New(PyObject* pool) {
   assert(pool != NULL);
-  PyUpb_ModuleState* state = PyUpb_ModuleState_MaybeGet();
-  if (!state) {
-    PyErr_SetString(PyExc_RuntimeError, "Interpreter is finalizing");
-    return NULL;
-  }
+  PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(pool);
   PyUpb_Arena* arena = (void*)PyType_GenericAlloc(state->arena_type, 0);
   if (!arena) return NULL;
   arena->arena = PyUpb_NewArena();
@@ -233,6 +214,10 @@ PyObject* PyUpb_Arena_GetPool(PyObject* self) {
   PyUpb_Arena* me = (PyUpb_Arena*)self;
   assert(me->pool != NULL);
   return me->pool;
+}
+
+PyUpb_ModuleState* PyUpb_Arena_GetModuleState(PyObject* self) {
+  return PyUpb_DescriptorPool_GetModuleState(PyUpb_Arena_GetPool(self));
 }
 
 static void PyUpb_Arena_Dealloc(PyObject* self) {
@@ -413,19 +398,16 @@ bool PyUpb_IndexToRange(PyObject* index, Py_ssize_t size, Py_ssize_t* i,
   return true;
 }
 
-PyObject* PyUpb_SetFrozenErrorWithMsg(const char* msg) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
+PyObject* PyUpb_SetFrozenErrorWithMsg(PyUpb_ModuleState* state,
+                                      const char* msg) {
   PyErr_SetString(state->frozen_instance_error_class, msg);
   return NULL;
 }
 
-PyObject* PyUpb_SetFrozenError(void) {
-  return PyUpb_SetFrozenErrorWithMsg("Message is immutable.");
-}
-
-bool PyUpb_CheckFrozen(bool is_frozen, const char* error_msg) {
+bool PyUpb_CheckFrozen(PyUpb_ModuleState* state, bool is_frozen,
+                       const char* error_msg) {
   if (is_frozen) {
-    PyUpb_SetFrozenErrorWithMsg(error_msg);
+    PyUpb_SetFrozenErrorWithMsg(state, error_msg);
     return false;
   }
   return true;
@@ -441,7 +423,7 @@ PyMODINIT_FUNC PyInit__message(void) {
 
   PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(m);
 
-  state->allow_oversize_protos = false;
+  upb_Atomic_Init(&state->allow_oversize_protos, 0);
   state->wkt_bases = NULL;
   state->c_descriptor_symtab = NULL;
 

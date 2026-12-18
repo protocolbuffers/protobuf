@@ -4,6 +4,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -404,6 +405,11 @@ static PyMethodDef ModuleMethods[] = {
     {"SetAllowOversizeProtos",
      (PyCFunction)google::protobuf::python::cmessage::SetAllowOversizeProtos, METH_O,
      "Enable/disable oversize proto parsing."},
+    {"_InternalForceEnableAccessGuard",
+     (PyCFunction)google::protobuf::python::cmessage::InternalForceEnableAccessGuard,
+     METH_NOARGS,
+     "Internal-only: Force-enable AccessGuard in TSan builds for testing. "
+     "Must be called single-threaded before spawning worker threads."},
     // DO NOT USE: For migration and testing only.
     {nullptr, nullptr}};
 

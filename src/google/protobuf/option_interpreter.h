@@ -9,12 +9,12 @@
 #define GOOGLE_PROTOBUF_OPTION_INTERPRETER_H__
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/functional/function_ref.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor_builder.h"
@@ -275,7 +275,7 @@ class OptionInterpreter {
   // option values we encounter. Scoped to each InterpretOptionsSpan() call so
   // prototypes cached before PostProcessFieldFeatures() cannot be reused in
   // later passes after field representations (e.g., ctype) change.
-  absl::optional<DynamicMessageFactory> dynamic_factory_;
+  std::optional<DynamicMessageFactory> dynamic_factory_;
 
   // Accumulates all sub-field locations gathered during aggregate option
   // interpretation.

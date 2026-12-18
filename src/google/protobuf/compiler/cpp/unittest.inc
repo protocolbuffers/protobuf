@@ -90,8 +90,6 @@ class MockErrorCollector : public MultiFileErrorCollector {
   }
 };
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
-
 // Test that generated code has proper descriptors:
 // Parse a descriptor directly (using google::protobuf::compiler::Importer) and
 // compare it to the one that was produced by generated code.
@@ -134,8 +132,6 @@ TEST(GENERATED_DESCRIPTOR_TEST_NAME, EnormousDescriptor) {
   EXPECT_TRUE(generated_descriptor != nullptr);
 }
 #endif
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 
 // ===================================================================
 
@@ -377,7 +373,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, StringCharStarLength) {
 }
 
 
-#if !defined(PROTOBUF_TEST_NO_DESCRIPTORS) || defined(NDEBUG)
 TEST(GENERATED_MESSAGE_TEST_NAME, CopyFrom) {
   UNITTEST::TestAllTypes message1, message2;
 
@@ -402,7 +397,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, CopyAssignmentOperator) {
   message2.operator=(message2);
   TestUtil::ExpectAllFieldsSet(message2);
 }
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS || NDEBUG
 
 
 TEST(GENERATED_MESSAGE_TEST_NAME, SwapWithEmpty) {
@@ -548,7 +542,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, CopyConstructor) {
   }
 }
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
 TEST(GENERATED_MESSAGE_TEST_NAME, CopyConstructorWithArenas) {
   Arena arena;
   UNITTEST::TestAllTypes* message1 =
@@ -601,8 +594,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, DynamicMessageCopyFrom) {
 
   TestUtil::ExpectAllFieldsSet(message2);
 }
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 
 TEST(GENERATED_MESSAGE_TEST_NAME, NonEmptyMergeFrom) {
   // Test merging with a non-empty message. Code is a modified form
@@ -811,8 +802,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, CamelCaseFieldNames) {
   EXPECT_EQ(15, message.repeatedmessagefield(0).c());
 }
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
-
 TEST(GENERATED_MESSAGE_TEST_NAME, TestOptimizedForSize) {
   // We rely on the tests in reflection_ops_unittest and wire_format_unittest
   // to really test that reflection-based methods work.  Here we are mostly
@@ -920,8 +909,6 @@ TEST(GENERATED_MESSAGE_TEST_NAME, TestOneofSpaceUsed) {
   EXPECT_LE(empty_message_size + sizeof(UNITTEST::TestOneof2::NestedMessage),
             message1->SpaceUsedLong());
 }
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 
 TEST(GENERATED_MESSAGE_TEST_NAME, FieldConstantValues) {
   EXPECT_EQ(UNITTEST::TestAllTypes_NestedMessage::kBbFieldNumber, 1);
@@ -1050,8 +1037,6 @@ TEST(GENERATED_ENUM_TEST_NAME, MinAndMax) {
   }
 }
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
-
 TEST(GENERATED_ENUM_TEST_NAME, Name) {
   // "Names" in the presence of dup values map to the first alias.
   EXPECT_EQ("FOO1", UNITTEST::TestEnumWithDupValue_Name(UNITTEST::FOO1));
@@ -1100,297 +1085,8 @@ TEST(GENERATED_ENUM_TEST_NAME, IsProtoEnumTypeTrait) {
   EXPECT_FALSE(is_proto_enum<NonProtoEnum>::value);
 }
 
-#endif  // PROTOBUF_TEST_NO_DESCRIPTORS
-
 // ===================================================================
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
-
-// Support code for testing services.
-class GENERATED_SERVICE_TEST_NAME : public testing::Test {
- protected:
-  class MockTestService : public UNITTEST::TestService {
-   public:
-    MockTestService()
-        : called_(false),
-          method_(""),
-          controller_(nullptr),
-          request_(nullptr),
-          response_(nullptr) {}
-
-    ~MockTestService() override = default;
-
-    void Reset() { called_ = false; }
-
-    // implements TestService ----------------------------------------
-
-    void Foo(RpcController* controller, const UNITTEST::FooRequest* request,
-             UNITTEST::FooResponse* response, Closure* done) override {
-      ASSERT_FALSE(called_);
-      called_ = true;
-      method_ = "Foo";
-      controller_ = controller;
-      request_ = request;
-      response_ = response;
-      done->Run();
-    }
-
-    void Bar(RpcController* controller, const UNITTEST::BarRequest* request,
-             UNITTEST::BarResponse* response, Closure* done) override {
-      ASSERT_FALSE(called_);
-      called_ = true;
-      method_ = "Bar";
-      controller_ = controller;
-      request_ = request;
-      response_ = response;
-      done->Run();
-    }
-
-    // ---------------------------------------------------------------
-
-    bool called_;
-    std::string method_;
-    RpcController* controller_;
-    const Message* request_;
-    Message* response_;
-  };
-
-  class MockRpcChannel : public RpcChannel {
-   public:
-    MockRpcChannel()
-        : called_(false),
-          method_(nullptr),
-          controller_(nullptr),
-          request_(nullptr),
-          response_(nullptr),
-          destroyed_(nullptr) {}
-
-    ~MockRpcChannel() override {
-      if (destroyed_ != nullptr) *destroyed_ = true;
-    }
-
-    void Reset() { called_ = false; }
-
-    // implements TestService ----------------------------------------
-
-    void CallMethod(const MethodDescriptor* method, RpcController* controller,
-                    const Message* request, Message* response,
-                    Closure* done) override {
-      ASSERT_FALSE(called_);
-      called_ = true;
-      method_ = method;
-      controller_ = controller;
-      request_ = request;
-      response_ = response;
-      done->Run();
-    }
-
-    // ---------------------------------------------------------------
-
-    bool called_;
-    const MethodDescriptor* method_;
-    RpcController* controller_;
-    const Message* request_;
-    Message* response_;
-    bool* destroyed_;
-  };
-
-  class MockController : public RpcController {
-   public:
-    void Reset() override {
-      ADD_FAILURE() << "Reset() not expected during this test.";
-    }
-    bool Failed() const override {
-      ADD_FAILURE() << "Failed() not expected during this test.";
-      return false;
-    }
-    std::string ErrorText() const override {
-      ADD_FAILURE() << "ErrorText() not expected during this test.";
-      return "";
-    }
-    void StartCancel() override {
-      ADD_FAILURE() << "StartCancel() not expected during this test.";
-    }
-    void SetFailed(const std::string& reason) override {
-      ADD_FAILURE() << "SetFailed() not expected during this test.";
-    }
-    bool IsCanceled() const override {
-      ADD_FAILURE() << "IsCanceled() not expected during this test.";
-      return false;
-    }
-    void NotifyOnCancel(Closure* callback) override {
-      ADD_FAILURE() << "NotifyOnCancel() not expected during this test.";
-    }
-  };
-
-  GENERATED_SERVICE_TEST_NAME()
-    : descriptor_(UNITTEST::TestService::descriptor()),
-      foo_(descriptor_->FindMethodByName("Foo")),
-      bar_(descriptor_->FindMethodByName("Bar")),
-      stub_(&mock_channel_),
-      done_(::google::protobuf::NewPermanentCallback(&DoNothing)) {}
-
-  void SetUp() override {
-    ASSERT_TRUE(foo_ != nullptr);
-    ASSERT_TRUE(bar_ != nullptr);
-  }
-
-  const ServiceDescriptor* descriptor_;
-  const MethodDescriptor* foo_;
-  const MethodDescriptor* bar_;
-
-  MockTestService mock_service_;
-  MockController mock_controller_;
-
-  MockRpcChannel mock_channel_;
-  UNITTEST::TestService::Stub stub_;
-
-  // Just so we don't have to re-define these with every test.
-  UNITTEST::FooRequest foo_request_;
-  UNITTEST::FooResponse foo_response_;
-  UNITTEST::BarRequest bar_request_;
-  UNITTEST::BarResponse bar_response_;
-  std::unique_ptr<Closure> done_;
-};
-
-TEST_F(GENERATED_SERVICE_TEST_NAME, GetDescriptor) {
-  // Test that GetDescriptor() works.
-
-  EXPECT_EQ(descriptor_, mock_service_.GetDescriptor());
-}
-
-TEST_F(GENERATED_SERVICE_TEST_NAME, GetChannel) {
-  EXPECT_EQ(&mock_channel_, stub_.channel());
-}
-
-TEST_F(GENERATED_SERVICE_TEST_NAME, OwnsChannel) {
-  MockRpcChannel* channel = new MockRpcChannel;
-  bool destroyed = false;
-  channel->destroyed_ = &destroyed;
-
-  {
-    UNITTEST::TestService::Stub owning_stub(channel,
-                                            Service::STUB_OWNS_CHANNEL);
-    EXPECT_FALSE(destroyed);
-  }
-
-  EXPECT_TRUE(destroyed);
-}
-
-TEST_F(GENERATED_SERVICE_TEST_NAME, CallMethod) {
-  // Test that CallMethod() works.
-  Closure* done = done_.get();
-
-  // Call Foo() via CallMethod().
-  mock_service_.CallMethod(foo_, &mock_controller_, &foo_request_,
-                           &foo_response_, done);
-
-  ASSERT_TRUE(mock_service_.called_);
-
-  EXPECT_EQ("Foo"            , mock_service_.method_    );
-  EXPECT_EQ(&mock_controller_, mock_service_.controller_);
-  EXPECT_EQ(&foo_request_    , mock_service_.request_   );
-  EXPECT_EQ(&foo_response_, mock_service_.response_);
-
-  // Try again, but call Bar() instead.
-  mock_service_.Reset();
-  mock_service_.CallMethod(bar_, &mock_controller_, &bar_request_,
-                           &bar_response_, done);
-
-  ASSERT_TRUE(mock_service_.called_);
-  EXPECT_EQ("Bar", mock_service_.method_);
-}
-
-TEST_F(GENERATED_SERVICE_TEST_NAME, CallMethodTypeFailure) {
-  // Verify death if we call Foo() with Bar's message types.
-
-  Closure* done = done_.get();
-
-#if GTEST_HAS_DEATH_TEST  // death tests do not work on Windows yet
-  EXPECT_DEBUG_DEATH(
-      mock_service_.CallMethod(foo_, &mock_controller_, &foo_request_,
-                               &bar_response_, done),
-      "Cannot downcast proto2_unittest.*.BarResponse to "
-      "proto2_unittest.*.FooResponse");
-
-  mock_service_.Reset();
-  EXPECT_DEBUG_DEATH(
-      mock_service_.CallMethod(foo_, &mock_controller_, &bar_request_,
-                               &foo_response_, done),
-      "Cannot downcast proto2_unittest.*.BarRequest to "
-      "proto2_unittest.*.FooRequest");
-#endif  // GTEST_HAS_DEATH_TEST
-}
-
-TEST_F(GENERATED_SERVICE_TEST_NAME, GetPrototypes) {
-  // Test Get{Request,Response}Prototype() methods.
-
-  EXPECT_EQ(&UNITTEST::FooRequest::default_instance(),
-            &mock_service_.GetRequestPrototype(foo_));
-  EXPECT_EQ(&UNITTEST::BarRequest::default_instance(),
-            &mock_service_.GetRequestPrototype(bar_));
-
-  EXPECT_EQ(&UNITTEST::FooResponse::default_instance(),
-            &mock_service_.GetResponsePrototype(foo_));
-  EXPECT_EQ(&UNITTEST::BarResponse::default_instance(),
-            &mock_service_.GetResponsePrototype(bar_));
-}
-
-TEST_F(GENERATED_SERVICE_TEST_NAME, Stub) {
-  // Test that the stub class works.
-
-  // Call Foo() via the stub.
-  stub_.Foo(&mock_controller_, &foo_request_, &foo_response_, done_.get());
-
-  ASSERT_TRUE(mock_channel_.called_);
-
-  EXPECT_EQ(foo_             , mock_channel_.method_    );
-  EXPECT_EQ(&mock_controller_, mock_channel_.controller_);
-  EXPECT_EQ(&foo_request_    , mock_channel_.request_   );
-  EXPECT_EQ(&foo_response_, mock_channel_.response_);
-
-  // Call Bar() via the stub.
-  mock_channel_.Reset();
-  stub_.Bar(&mock_controller_, &bar_request_, &bar_response_, done_.get());
-
-  ASSERT_TRUE(mock_channel_.called_);
-  EXPECT_EQ(bar_, mock_channel_.method_);
-}
-
-TEST_F(GENERATED_SERVICE_TEST_NAME, NotImplemented) {
-  // Test that failing to implement a method of a service causes it to fail
-  // with a "not implemented" error message.
-
-  // A service which doesn't implement any methods.
-  class UnimplementedService : public UNITTEST::TestService {
-   public:
-    UnimplementedService() = default;
-  };
-
-  UnimplementedService unimplemented_service;
-
-  // And a controller which expects to get a "not implemented" error.
-  class ExpectUnimplementedController : public MockController {
-   public:
-    ExpectUnimplementedController() : called_(false) {}
-
-    void SetFailed(const std::string& reason) override {
-      EXPECT_FALSE(called_);
-      called_ = true;
-      EXPECT_EQ("Method Foo() not implemented.", reason);
-    }
-
-    bool called_;
-  };
-
-  ExpectUnimplementedController controller;
-
-  // Call Foo.
-  unimplemented_service.Foo(&controller, &foo_request_, &foo_response_,
-                            done_.get());
-
-  EXPECT_TRUE(controller.called_);
-}
 
 // ===================================================================
 
@@ -2128,7 +1824,6 @@ TEST(HELPERS_TEST_NAME, TestSCCAnalysis) {
 }  // namespace protobuf
 }  // namespace google
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
 // We use a separate namespace to test the ADL hooks.
 // Doing the calls from the protobuf namespace might hide lexical scope lookups.
 namespace other_ns {
@@ -2147,7 +1842,6 @@ TEST(GENERATED_ENUM_TEST_NAME, GetEnumDescriptorViaADL) {
 }
 }  // namespace
 }  // namespace other_ns
-#endif  // PROTOBUF_TEST_NO_DESCRIPTORS
 
 namespace no_generic_services_test {
   // Verify that no class called "TestService" was defined in
@@ -2164,7 +1858,7 @@ namespace compiler {
 namespace cpp {
 namespace cpp_unittest {
 
-TEST_F(GENERATED_SERVICE_TEST_NAME, NoGenericServices) {
+TEST(GENERATED_MESSAGE_TEST_NAME, NoGenericServices) {
   // Verify that non-services in unittest_no_generic_services.proto were
   // generated.
   ::proto2_unittest::no_generic_services_test::TestMessage message;
@@ -2185,27 +1879,6 @@ TEST_F(GENERATED_SERVICE_TEST_NAME, NoGenericServices) {
   EXPECT_EQ("TestService", file->service(0)->name());
   ASSERT_EQ(1, file->service(0)->method_count());
   EXPECT_EQ("Foo", file->service(0)->method(0)->name());
-}
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
-
-// ===================================================================
-
-// This test must run last.  It verifies that descriptors were or were not
-// initialized depending on whether PROTOBUF_TEST_NO_DESCRIPTORS was defined.
-// When this is defined, we skip all tests which are expected to trigger
-// descriptor initialization.  This verifies that everything else still works
-// if descriptors are not initialized.
-TEST(DESCRIPTOR_INIT_TEST_NAME, Initialized) {
-#ifdef PROTOBUF_TEST_NO_DESCRIPTORS
-  bool should_have_descriptors = false;
-#else
-  bool should_have_descriptors = true;
-#endif
-
-  EXPECT_EQ(should_have_descriptors,
-            DescriptorPool::generated_pool()->InternalIsFileLoaded(
-                UNITTEST_PROTO_PATH));
 }
 
 }  // namespace cpp_unittest

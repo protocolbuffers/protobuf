@@ -383,7 +383,10 @@ class PROTOBUF_EXPORT RepeatedPtrFieldBase {
   void DebugAssertAllSameType(const ClassData* class_data) const;
 
   // Specialized destructor routine for repeated message objects.
-  void DestroyMessageLites(const ClassDataPrefix* class_data);
+  void DestroyMessageLites(const ClassData* class_data);
+
+  template <bool kCheckElementType>
+  void DestroyMessageLitesImpl(const ClassData* class_data);
 #endif  // PROTOBUF_CUSTOM_VTABLE
 
   bool NeedsDestroy() const {
@@ -1228,8 +1231,13 @@ class GenericTypeHandler<std::string> {
   }
   static constexpr auto GetSerialArenaNewFunc() {
     return [](SerialArena* arena, void*& ptr) {
-      void* mem = arena == nullptr ? Allocate(sizeof(Type))
-                                   : arena->AllocateFromStringBlock();
+      void* mem;
+      if (arena == nullptr) {
+        mem = Allocate(sizeof(Type));
+      } else {
+        auto res = arena->AllocateFromStringBlock();
+        mem = res.ptr;
+      }
       ptr = new (mem) Type();
     };
   }

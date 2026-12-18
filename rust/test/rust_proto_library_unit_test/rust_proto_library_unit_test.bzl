@@ -9,6 +9,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("//bazel:proto_library.bzl", "proto_library")
+load("//bazel/common:proto_info.bzl", "ProtoInfo")
 load("//rust:defs.bzl", "rust_cc_proto_library", "rust_upb_proto_library")
 load(
     "//rust/bazel:aspects.bzl",
@@ -142,6 +143,47 @@ def _test_upb_aspect():
     )
 
 ####################################################################################################
+
+def _rust_output_hash_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target_under_test = analysistest.target_under_test(env)
+    actions = target_under_test[ActionsInfo].actions
+    rustc_action = _find_actions_with_mnemonic(actions, "Rustc")[0]
+
+    # The test pins the crate hash to `short_path` of the crate root. The
+    # platform suffix only makes `path` visibly configuration-specific.
+    roots = [i for i in rustc_action.inputs.to_list() if i.basename == "child_proto.generated.u.rs"]
+    asserts.equals(env, 1, len(roots))
+
+    expected_hash = repr(hash(roots[0].short_path))
+
+    rlibs = [o for o in rustc_action.outputs.to_list() if o.basename.endswith(".rlib")]
+    asserts.equals(env, 1, len(rlibs))
+    asserts.true(
+        env,
+        rlibs[0].basename.endswith("-{}.rlib".format(expected_hash)),
+        "{} must end with -{}.rlib".format(rlibs[0].basename, expected_hash),
+    )
+    asserts.true(
+        env,
+        "--codegen=metadata=-{}".format(expected_hash) in rustc_action.argv,
+        "Rustc argv must contain --codegen=metadata=-{}".format(expected_hash),
+    )
+
+    return analysistest.end(env)
+
+rust_output_hash_test = analysistest.make(
+    _rust_output_hash_test_impl,
+    config_settings = {"//command_line_option:platform_suffix": "output_hash_test"},
+)
+
+def _test_output_hash():
+    rust_output_hash_test(
+        name = "rust_upb_output_hash_test",
+        target_under_test = ":child_proto_with_upb_aspect",
+    )
+
+####################################################################################################
 def _rust_cc_aspect_test_impl(ctx):
     env = analysistest.begin(ctx)
     target_under_test = analysistest.target_under_test(env)
@@ -174,6 +216,62 @@ def _test_cc_aspect():
     rust_cc_aspect_test(
         name = "rust_cc_aspect_test",
         target_under_test = ":child_proto_with_cc_aspect",
+    )
+
+####################################################################################################
+
+def _rust_cc_aspect_no_dynamic_linker_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target_under_test = analysistest.target_under_test(env)
+    cc_info = target_under_test[RustProtoInfo].dep_variant_infos[0].cc_info
+
+    # The aspect still needs to pass the compiled C++ thunks to the eventual linking...
+    thunks_libraries = [
+        ltl
+        for linker_input in cc_info.linking_context.linker_inputs.to_list()
+        for ltl in linker_input.libraries
+        if [
+            lib
+            for lib in [ltl.static_library, ltl.pic_static_library]
+            if lib and "no_dynamic_linker.pb.thunks" in lib.basename
+        ]
+    ]
+    asserts.equals(env, 1, len(thunks_libraries))
+
+    # ...but must not link them into a dynamic library when the C++ toolchain doesn't support
+    # dynamic linking.
+    thunks_dynamic_libraries = [
+        lib.basename
+        for ltl in thunks_libraries
+        for lib in [ltl.dynamic_library, ltl.interface_library]
+        if lib
+    ]
+    asserts.equals(env, [], thunks_dynamic_libraries)
+
+    return analysistest.end(env)
+
+rust_cc_aspect_no_dynamic_linker_test = analysistest.make(
+    _rust_cc_aspect_no_dynamic_linker_test_impl,
+)
+
+def _test_cc_aspect_no_dynamic_linker():
+    # Disable the feature on the target rather than through a `--features` transition: overriding
+    # `--features` would also drop the features of the rest of the build configuration (e.g. `ubsan`
+    # under `--config=ubsan`), which breaks the Rust toolchain resolution.
+    proto_library(
+        name = "no_dynamic_linker_proto",
+        srcs = ["no_dynamic_linker.proto"],
+        features = ["-supports_dynamic_linker"],
+    )
+
+    attach_cc_aspect(
+        name = "no_dynamic_linker_proto_with_cc_aspect",
+        dep = ":no_dynamic_linker_proto",
+    )
+
+    rust_cc_aspect_no_dynamic_linker_test(
+        name = "rust_cc_aspect_no_dynamic_linker_test",
+        target_under_test = ":no_dynamic_linker_proto_with_cc_aspect",
     )
 
 ####################################################################################################
@@ -485,6 +583,62 @@ def _test_crate_names():
         ],
     )
 
+def _empty_rule_impl(_ctx):
+    return []
+
+_empty_rule = rule(
+    implementation = _empty_rule_impl,
+)
+
+def _custom_proto_library_impl(ctx):
+    descriptor_set = ctx.actions.declare_file(ctx.label.name + "-descriptor-set.proto.bin")
+    ctx.actions.write(descriptor_set, "")
+    proto_file = ctx.actions.declare_file(ctx.label.name + ".proto")
+    ctx.actions.write(proto_file, 'syntax = "proto2";\n')
+    proto_deps = [dep[ProtoInfo] for dep in ctx.attr.deps if ProtoInfo in dep]
+    return [
+        ProtoInfo(
+            srcs = [proto_file],
+            deps = proto_deps,
+            descriptor_set = descriptor_set,
+            workspace_root = ctx.label.workspace_root,
+        ),
+    ]
+
+_custom_proto_library = rule(
+    implementation = _custom_proto_library_impl,
+    attrs = {
+        "deps": attr.label_list(),
+        "exports": attr.label_list(),
+    },
+    provides = [ProtoInfo],
+)
+
+def _non_proto_deps_test_impl(ctx):
+    # Analysis succeeding verifies that rust_cc_proto_library_aspect tolerates
+    # deps and exports without `ProtoInfo`, `RustProtoInfo`, or `CcInfo`.
+    env = analysistest.begin(ctx)
+    return analysistest.end(env)
+
+non_proto_deps_test = analysistest.make(_non_proto_deps_test_impl)
+
+def _test_non_proto_deps():
+    _empty_rule(name = "non_proto_target")
+
+    _custom_proto_library(
+        name = "custom_proto_with_non_proto_deps",
+        deps = [":non_proto_target"],
+        exports = [":non_proto_target"],
+    )
+    attach_cc_aspect(
+        name = "custom_proto_with_non_proto_deps_cc",
+        dep = ":custom_proto_with_non_proto_deps",
+    )
+    non_proto_deps_test(
+        name = "non_proto_deps_test",
+        target_under_test = ":custom_proto_with_non_proto_deps_cc",
+    )
+
 def rust_proto_library_unit_test(name):
     """Sets up rust_proto_library_unit_test test suite.
 
@@ -508,18 +662,24 @@ def rust_proto_library_unit_test(name):
     )
 
     _test_upb_aspect()
+    _test_output_hash()
     _test_cc_aspect()
+    _test_cc_aspect_no_dynamic_linker()
     _test_cc_outputs()
     _test_upb_outputs()
     _test_crate_names()
+    _test_non_proto_deps()
 
     native.test_suite(
         name = name,
         tests = [
             ":rust_upb_aspect_test",
+            ":rust_upb_output_hash_test",
             ":rust_cc_aspect_test",
+            ":rust_cc_aspect_no_dynamic_linker_test",
             ":rust_cc_outputs_test",
             ":rust_upb_outputs_test",
             ":crate_names_tests",
+            ":non_proto_deps_test",
         ],
     )

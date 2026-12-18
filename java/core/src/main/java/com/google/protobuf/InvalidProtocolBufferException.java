@@ -133,8 +133,22 @@ public class InvalidProtocolBufferException extends IOException {
     }
   }
 
-  static InvalidProtocolBufferException recursionLimitExceeded() {
-    return new InvalidProtocolBufferException(
+  /**
+   * Exception indicating that a protocol message exceeded a recursion depth limit, either while
+   * parsing binary data (see {@link CodedInputStream#setRecursionLimit}) or while converting a
+   * message to another format (such as in {@code JsonFormat.Printer}).
+   */
+  @ExperimentalApi
+  public static final class RecursionLimitExceededException extends InvalidProtocolBufferException {
+    private static final long serialVersionUID = -2447313718617478183L;
+
+    public RecursionLimitExceededException(String description) {
+      super(description);
+    }
+  }
+
+  static RecursionLimitExceededException recursionLimitExceeded() {
+    return new RecursionLimitExceededException(
         "Protocol message had too many levels of nesting.  May be malicious.  "
             + "Use setRecursionLimit() to increase the recursion depth limit.");
   }

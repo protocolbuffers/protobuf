@@ -228,22 +228,25 @@ bool ObjCache_Get(const void* upb_obj, zval* val) {
 
 void NameMap_AddMessage(const upb_MessageDef* m) {
   for (int i = 0; i < 2; ++i) {
-    char* k = GetPhpClassname(upb_MessageDef_File(m),
-                              upb_MessageDef_FullName(m), (bool)i);
-    zend_hash_str_add_ptr(&PROTOBUF_G(name_msg_cache), k, strlen(k), (void*)m);
-    if (!IsPreviouslyUnreservedClassName(k)) {
-      free(k);
+    zend_string* k = GetPhpClassname(upb_MessageDef_File(m),
+                                     upb_MessageDef_FullName(m), (bool)i);
+    zend_hash_str_add_ptr(&PROTOBUF_G(name_msg_cache), ZSTR_VAL(k), ZSTR_LEN(k),
+                          (void*)m);
+    bool is_previously_unreserved =
+        IsPreviouslyUnreservedClassName(ZSTR_VAL(k));
+    zend_string_release(k);
+    if (!is_previously_unreserved) {
       return;
     }
-    free(k);
   }
 }
 
 void NameMap_AddEnum(const upb_EnumDef* e) {
-  char* k =
+  zend_string* k =
       GetPhpClassname(upb_EnumDef_File(e), upb_EnumDef_FullName(e), false);
-  zend_hash_str_add_ptr(&PROTOBUF_G(name_enum_cache), k, strlen(k), (void*)e);
-  free(k);
+  zend_hash_str_add_ptr(&PROTOBUF_G(name_enum_cache), ZSTR_VAL(k), ZSTR_LEN(k),
+                        (void*)e);
+  zend_string_release(k);
 }
 
 const upb_MessageDef* NameMap_GetMessage(zend_class_entry* ce) {

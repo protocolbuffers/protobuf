@@ -3,7 +3,7 @@
 
 module(
     name = "protobuf",
-    version = "38.0-dev",  # Automatically updated on release
+    version = "39.0-dev",  # Automatically updated on release
     bazel_compatibility = [">=8.0.0"],
     compatibility_level = 1,
     repo_name = "com_google_protobuf",
@@ -21,7 +21,7 @@ bazel_dep(name = "rules_proto", version = "7.1.0")
 
 # protoc dependencies
 bazel_dep(name = "abseil-cpp", version = "20250814.1")
-bazel_dep(name = "rules_cc", version = "0.2.18")
+bazel_dep(name = "rules_cc", version = "0.2.31")
 bazel_dep(name = "zlib", version = "1.3.1.bcr.5")
 
 # other dependencies
@@ -362,45 +362,45 @@ use_repo(jq, "jq_toolchains")
 
 flag_alias(
     name = "experimental_proto_descriptor_sets_include_source_info",
-    starlark_flag = "@//bazel/flags:experimental_proto_descriptor_sets_include_source_info",
+    starlark_flag = "//bazel/flags:experimental_proto_descriptor_sets_include_source_info",
 )
 
 flag_alias(
     name = "experimental_protoc_opts",
-    starlark_flag = "@//bazel/flags:protocopt",
+    starlark_flag = "//bazel/flags:protocopt",
 )
 
 flag_alias(
     name = "protocopt",
-    starlark_flag = "@//bazel/flags:protocopt",
+    starlark_flag = "//bazel/flags:protocopt",
 )
 
 flag_alias(
     name = "proto_compiler",
-    starlark_flag = "@//bazel/flags:proto_compiler",
+    starlark_flag = "//bazel/flags:proto_compiler",
 )
 
 flag_alias(
     name = "proto_toolchain_for_cc",
-    starlark_flag = "@//bazel/flags/cc:proto_toolchain_for_cc",
+    starlark_flag = "//bazel/flags/cc:proto_toolchain_for_cc",
 )
 
 flag_alias(
     name = "proto_toolchain_for_java",
-    starlark_flag = "@//bazel/flags/java:proto_toolchain_for_java",
+    starlark_flag = "//bazel/flags/java:proto_toolchain_for_java",
 )
 
 flag_alias(
     name = "proto_toolchain_for_javalite",
-    starlark_flag = "@//bazel/flags/java:proto_toolchain_for_javalite",
+    starlark_flag = "//bazel/flags/java:proto_toolchain_for_javalite",
 )
 
 flag_alias(
     name = "strict_public_imports",
-    starlark_flag = "@//bazel/flags:strict_public_imports",
+    starlark_flag = "//bazel/flags:strict_public_imports",
 )
 
 flag_alias(
     name = "cc_proto_library_header_suffixes",
-    starlark_flag = "@//bazel/flags/cc:cc_proto_library_header_suffixes",
+    starlark_flag = "//bazel/flags/cc:cc_proto_library_header_suffixes",
 )

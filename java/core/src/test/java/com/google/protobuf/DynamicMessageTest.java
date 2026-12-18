@@ -29,6 +29,7 @@ import proto2_unittest.UnittestProto.TestOneof2;
 import proto2_unittest.UnittestProto.TestPackedTypes;
 import proto2_wireformat_unittest.UnittestMsetWireFormat.TestMessageSet;
 import proto3_unittest.UnittestProto3;
+import java.io.IOException;
 import java.util.ArrayList;
 import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
@@ -433,6 +434,56 @@ public class DynamicMessageTest {
   }
 
   @Test
+  public void serialize_lazyFieldInNonMessageSetExtension() throws Exception {
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+    registry.add(UnittestProto.optionalNestedMessageExtension);
+    ExtensionRegistryLite verifyOnAccessRegistry = registry.withLazyExtensionsOverride(true);
+    FieldDescriptor ext = UnittestProto.optionalNestedMessageExtension.getDescriptor();
+    DynamicMessage defaultNested = DynamicMessage.getDefaultInstance(NestedMessage.getDescriptor());
+    NestedMessage nested = NestedMessage.newBuilder().setBb(42).build();
+    ByteString suboptimal = nested.toByteString().concat(nested.toByteString());
+    ByteString corrupt = ByteString.copyFrom(new byte[] {(byte) 0xFF, (byte) 0xFF});
+
+    DynamicMessage suboptimalMsg =
+        DynamicMessage.newBuilder(TestAllExtensions.getDescriptor())
+            .setField(ext, new InternalLazyField(defaultNested, registry, suboptimal))
+            .build();
+    ByteString serializedSuboptimal = suboptimalMsg.toByteString();
+    assertThat(serializedSuboptimal).isEqualTo(expectedExtensionWire(ext.getNumber(), suboptimal));
+    DynamicMessage roundtripped =
+        DynamicMessage.newBuilder(TestAllExtensions.getDescriptor())
+            .mergeFrom(serializedSuboptimal, registry)
+            .build();
+    assertThat(roundtripped.getField(ext)).isEqualTo(nested);
+
+    DynamicMessage corruptMsg =
+        DynamicMessage.newBuilder(TestAllExtensions.getDescriptor())
+            .setField(ext, new InternalLazyField(defaultNested, registry, corrupt))
+            .build();
+    assertThat(corruptMsg.toByteString())
+        .isEqualTo(expectedExtensionWire(ext.getNumber(), corrupt));
+    assertThat(corruptMsg.getField(ext)).isEqualTo(defaultNested);
+
+    DynamicMessage corruptVerifyOnAccessMsg =
+        DynamicMessage.newBuilder(TestAllExtensions.getDescriptor())
+            .setField(ext, new InternalLazyField(defaultNested, verifyOnAccessRegistry, corrupt))
+            .build();
+    assertThat(corruptVerifyOnAccessMsg.toByteString())
+        .isEqualTo(expectedExtensionWire(ext.getNumber(), corrupt));
+    assertThrows(
+        InvalidProtobufRuntimeException.class, () -> corruptVerifyOnAccessMsg.getField(ext));
+  }
+
+  private static ByteString expectedExtensionWire(int fieldNumber, ByteString rawBytes)
+      throws IOException {
+    ByteString.Output out = ByteString.newOutput();
+    CodedOutputStream codedOut = CodedOutputStream.newInstance(out);
+    codedOut.writeBytes(fieldNumber, rawBytes);
+    codedOut.flush();
+    return out.toByteString();
+  }
+
+  @Test
   public void hashCode_matchesGeneratedMessage_defaultInstanceWithImplicitPresence() {
     UnittestProto3.TestAllTypes proto3Default = UnittestProto3.TestAllTypes.getDefaultInstance();
     assertThat(
@@ -571,6 +622,81 @@ public class DynamicMessageTest {
 
     assertThat(dynamicFromCopy.hashCode()).isEqualTo(generated.hashCode());
     assertThat(dynamicFromBytes.hashCode()).isEqualTo(generated.hashCode());
+  }
+
+  @Test
+  public void extensionRegistryAdd_defaultInstanceOfExtensionType_succeeds() throws Exception {
+    FieldDescriptor extension = UnittestProto.optionalNestedMessageExtension.getDescriptor();
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+
+    registry.add(extension, DynamicMessage.getDefaultInstance(NestedMessage.getDescriptor()));
+
+    TestAllExtensions message =
+        TestAllExtensions.newBuilder()
+            .setExtension(
+                UnittestProto.optionalNestedMessageExtension,
+                NestedMessage.newBuilder().setBb(42).build())
+            .build();
+    DynamicMessage parsed =
+        DynamicMessage.parseFrom(
+            TestAllExtensions.getDescriptor(), message.toByteString(), registry);
+    Message parsedExtension = (Message) parsed.getField(extension);
+    assertThat(parsedExtension.getDescriptorForType()).isEqualTo(NestedMessage.getDescriptor());
+    assertThat(parsedExtension.toByteString())
+        .isEqualTo(NestedMessage.newBuilder().setBb(42).build().toByteString());
+  }
+
+  @Test
+  public void extensionRegistryAdd_generatedDefaultInstanceForEquivalentDescriptor_throws()
+      throws Exception {
+    // Rebuild unittest.proto in a separate pool, so its extension descriptors and message types are
+    // equivalent to, but not the same objects as, the generated ones.
+    Descriptors.FileDescriptor generatedFile = UnittestProto.getDescriptor();
+    Descriptors.FileDescriptor rebuiltFile =
+        Descriptors.FileDescriptor.buildFrom(
+            generatedFile.toProto(),
+            generatedFile.getDependencies().toArray(new Descriptors.FileDescriptor[0]));
+    FieldDescriptor rebuiltExtension =
+        rebuiltFile.findExtensionByName("optional_nested_message_extension");
+    assertThat(rebuiltExtension.getMessageType())
+        .isNotSameInstanceAs(NestedMessage.getDescriptor());
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+
+    // Message types are compared by descriptor identity, so an equivalent type from another pool is
+    // rejected.
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> registry.add(rebuiltExtension, NestedMessage.getDefaultInstance()));
+    assertThat(registry.findImmutableExtensionByName(rebuiltExtension.getFullName())).isNull();
+  }
+
+  @Test
+  public void extensionRegistryAdd_defaultInstanceOfOtherType_throws() {
+    FieldDescriptor extension = UnittestProto.optionalNestedMessageExtension.getDescriptor();
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+
+    IllegalArgumentException e =
+        assertThrows(
+            IllegalArgumentException.class, () -> registry.add(extension, extension.toProto()));
+    assertThat(e)
+        .hasMessageThat()
+        .contains(
+            "default instance of type "
+                + DescriptorProtos.FieldDescriptorProto.getDescriptor().getFullName()
+                + " for extension "
+                + extension.getFullName());
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> registry.add(extension, TestAllTypes.getDefaultInstance()));
+    assertThat(registry.findImmutableExtensionByName(extension.getFullName())).isNull();
+  }
+
+  @Test
+  public void extensionRegistryAdd_nullDefaultInstance_throws() {
+    FieldDescriptor extension = UnittestProto.optionalNestedMessageExtension.getDescriptor();
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+
+    assertThrows(NullPointerException.class, () -> registry.add(extension, null));
   }
 
   @Test

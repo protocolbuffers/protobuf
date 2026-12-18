@@ -1,0 +1,52 @@
+name: Monolithic Bazel Tests
+
+on:
+  workflow_call:
+    inputs:
+      continuous-run:
+        required: true
+        description: "Boolean string denoting whether this run is continuous --
+          empty string for presubmit, non-empty string for continuous."
+        type: string
+      safe-checkout:
+        required: true
+        description: "The SHA key for the commit we want to run over"
+        type: string
+      continuous-prefix:
+        required: true
+        description: "The string continuous-only tests should be prefixed with when displaying test
+          results."
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: ${{ inputs.continuous-prefix }} Linux (monolithic image)
+    runs-on: ubuntu-22-4core
+    timeout-minutes: 180
+    steps:
+      - name: Checkout pending changes
+        if: ${{ inputs.continuous-run }}
+        uses: protocolbuffers/protobuf-ci/checkout@v7
+        with:
+          ref: ${{ inputs.safe-checkout }}
+      - name: Run tests
+        if: ${{ inputs.continuous-run }}
+        uses: protocolbuffers/protobuf-ci/bazel-docker@v7
+        with:
+          image: us-docker.pkg.dev/protobuf-build/containers/test/linux/monolithic@sha256:76504fd115bd939b9c15c175245af1f6aa57c61316376171d8b53ef520d487df
+          credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
+          bazel-cache: monolithic
+          bash: >-
+            bazel test
+            --config=opt
+            --//python:use_hermetic_python=true
+            --@rules_python//python/config_settings:python_version=3.14
+            --action_env=PATH --test_env=PATH --test_env=BAZEL=true
+            $BAZEL_FLAGS
+            -- //...
+            -//build_defs:cc_proto_blacklist_test
+            -//csharp:conformance_performance_test
+            -//csharp/compatibility_tests/...

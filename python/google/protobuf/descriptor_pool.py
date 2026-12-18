@@ -48,6 +48,7 @@ _USE_C_DESCRIPTORS = descriptor._USE_C_DESCRIPTORS  # pylint: disable=protected-
 
 _MAX_PACKAGE_NAME_LENGTH = 511
 _MAX_PACKAGE_PERIODS = 64
+_MAX_DEPENDENCY_DEPTH = 100
 
 
 def _ValidatePackageName(package):
@@ -146,6 +147,8 @@ class DescriptorPool(object):
     self._edition_defaults = None
     self._feature_cache = dict()
     self._lock = threading.RLock()
+    self._in_progress = set()
+    self._load_depth = 0
 
   def __deepcopy__(self, memo):
     cls = self.__class__
@@ -418,7 +421,9 @@ class DescriptorPool(object):
       FileDescriptor: The descriptor for the named file.
 
     Raises:
-      KeyError: if the file cannot be found in the pool.
+      KeyError: if the file cannot be found in the pool or recursively imports
+        itself.
+      TypeError: if dependency loading exceeds the maximum depth.
     """
 
     try:
@@ -426,9 +431,8 @@ class DescriptorPool(object):
     except KeyError:
       pass
 
-    return self._ConvertFileProtoToFileDescriptor(
-        self._FindFileProtoByName(file_name)
-    )
+    with self._lock:
+      return self._LoadFileLocked(file_name)
 
   def FindFileContainingSymbol(self, symbol):
     """Gets the FileDescriptor for the file containing the specified symbol.
@@ -878,16 +882,50 @@ class DescriptorPool(object):
 
     Returns:
       A FileDescriptor matching the passed in proto.
+
+    Raises:
+      KeyError: if the file recursively imports itself.
+      TypeError: if dependency loading exceeds the maximum depth.
     """
     if file_proto.name in self._file_descriptors:
       return self._file_descriptors[file_proto.name]
 
-    _ValidatePackageName(file_proto.package)
-
     with self._lock:
+      return self._LoadFileLocked(file_proto.name, file_proto)
+
+  def _LoadFileLocked(self, lookup_name, file_proto=None):
+    """Loads a FileDescriptor under self._lock with cycle and depth checks."""
+    if lookup_name in self._file_descriptors:
+      return self._file_descriptors[lookup_name]
+    if lookup_name in self._in_progress:
+      raise KeyError('File recursively imports itself: %s' % lookup_name)
+    if self._load_depth >= _MAX_DEPENDENCY_DEPTH:
+      raise TypeError(
+          'DescriptorPool dependency depth exceeds maximum of %d.'
+          % _MAX_DEPENDENCY_DEPTH
+      )
+    self._in_progress.add(lookup_name)
+    self._load_depth += 1
+    try:
+      if file_proto is None:
+        file_proto = self._FindFileProtoByName(lookup_name)
       if file_proto.name in self._file_descriptors:
         return self._file_descriptors[file_proto.name]
-      return self._BuildFileDescriptor(file_proto)
+      _ValidatePackageName(file_proto.package)
+      if file_proto.name == lookup_name:
+        return self._BuildFileDescriptor(file_proto)
+      if file_proto.name in self._in_progress:
+        raise KeyError(
+            'File recursively imports itself: %s' % file_proto.name
+        )
+      self._in_progress.add(file_proto.name)
+      try:
+        return self._BuildFileDescriptor(file_proto)
+      finally:
+        self._in_progress.discard(file_proto.name)
+    finally:
+      self._load_depth -= 1
+      self._in_progress.discard(lookup_name)
 
   def _BuildFileDescriptor(self, file_proto):
     """Builds and registers a FileDescriptor from a FileDescriptorProto."""
@@ -1447,7 +1485,7 @@ class DescriptorPool(object):
         yield (_PrefixWithDot(enum.full_name), enum)
 
   def _GetDeps(self, dependencies, visited=None):
-    """Recursively finds dependencies for file protos.
+    """Finds direct and public dependencies for file protos.
 
     Args:
       dependencies: The names of the files being depended on.
@@ -1458,13 +1496,14 @@ class DescriptorPool(object):
     """
 
     visited = visited or set()
-    for dependency in dependencies:
+    stack = list(reversed(dependencies))
+    while stack:
+      dependency = stack.pop()
       if dependency not in visited:
         visited.add(dependency)
         dep_desc = self.FindFileByName(dependency)
         yield dep_desc
-        public_files = [d.name for d in dep_desc.public_dependencies]
-        yield from self._GetDeps(public_files, visited)
+        stack.extend(d.name for d in reversed(dep_desc.public_dependencies))
 
   def _GetTypeFromScope(self, package, type_name, scope):
     """Finds a given type name in the current scope.

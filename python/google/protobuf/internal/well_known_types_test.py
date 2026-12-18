@@ -797,6 +797,20 @@ class TimeUtilTest(TimeUtilTestBase):
     self.assertEqual(expected_nano, msg.optional_timestamp.nanos)
 
 
+def _MakeNestedDict(depth):
+  result = {'leaf': 1}
+  for _ in range(depth - 1):
+    result = {'n': result}
+  return result
+
+
+def _MakeNestedList(depth):
+  result = [1]
+  for _ in range(depth - 1):
+    result = [result]
+  return result
+
+
 @testing_refleaks.TestCase
 class StructTest(unittest.TestCase):
 
@@ -1112,6 +1126,79 @@ class StructTest(unittest.TestCase):
     self.assertEqual(False, struct['key5'][0][0])
     self.assertEqual(5, struct['key5'][0][1])
 
+  def testStructAtRecursionLimit(self):
+    nested_dict = _MakeNestedDict(100)
+    struct = struct_pb2.Struct()
+    struct.update(nested_dict)
+    self.assertEqual(struct, nested_dict)
+
+  def testListValueAtRecursionLimit(self):
+    nested_list = _MakeNestedList(100)
+    list_value = struct_pb2.ListValue()
+    list_value.extend(nested_list)
+    self.assertEqual(list_value, nested_list)
+
+  def testStructExceedsRecursionLimit(self):
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.Struct().update(_MakeNestedDict(101))
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.Struct()['k'] = _MakeNestedDict(100)
+
+  def testListValueExceedsRecursionLimit(self):
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.ListValue().extend(_MakeNestedList(101))
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.ListValue().append(_MakeNestedList(100))
+
+  def testCyclicContainersRaiseValueError(self):
+    cyclic_dict = {}
+    cyclic_dict['self'] = cyclic_dict
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.Struct().update(cyclic_dict)
+
+    cyclic_list = []
+    cyclic_list.append(cyclic_list)
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      struct_pb2.ListValue().extend(cyclic_list)
+
+  def testCompareExceedsRecursionLimit(self):
+    deep_struct = struct_pb2.Struct()
+    current = deep_struct
+    for _ in range(100):
+      current = current.fields['n'].struct_value
+    current.fields['leaf'].number_value = 1
+    with self.assertRaisesRegex(ValueError, 'max recursion depth'):
+      _ = deep_struct == _MakeNestedDict(101)
+
+  def testSharedNonCyclicContainers(self):
+    shared_dict = {'x': 1}
+    shared_list = [1, 2]
+    struct = struct_pb2.Struct()
+    struct.update({
+        'a': shared_dict,
+        'b': shared_dict,
+        'c': [shared_list, shared_list],
+    })
+    self.assertEqual(
+        struct,
+        {'a': {'x': 1}, 'b': {'x': 1}, 'c': [[1, 2], [1, 2]]},
+    )
+
+  def testCompareTypeMismatch(self):
+    # pylint: disable=g-generic-assert
+    struct = struct_pb2.Struct()
+    struct.update({'num': 1, 'lst': [1], 'obj': {'a': 1}})
+    self.assertFalse(struct == {'num': {'a': 1}, 'lst': [1], 'obj': {'a': 1}})
+    self.assertFalse(struct == {'num': 1, 'lst': {'a': 1}, 'obj': {'a': 1}})
+    self.assertFalse(struct == {'num': 1, 'lst': [1], 'obj': [1]})
+
+    list_value = struct_pb2.ListValue()
+    list_value.extend([1, [2], {'a': 3}])
+    self.assertFalse(list_value == [{'a': 1}, [2], {'a': 3}])
+    self.assertFalse(list_value == [1, {'a': 2}, {'a': 3}])
+    self.assertFalse(list_value == [1, [2], [3]])
+    # pylint: enable=g-generic-assert
+
 
 @testing_refleaks.TestCase
 class AnyTest(unittest.TestCase):
@@ -1217,24 +1304,38 @@ class AnyTest(unittest.TestCase):
         type_url='type.googleapis.com/google.protobuf.internal.TestAny',
         value=b'\x10\x00\x10\x01',
     )
-    # TODO: b/578046804 - The cpp backend still unpacks Any in __eq__.
-    if api_implementation.Type() != 'cpp':
-      self.assertNotEqual(any1, any2)
+    # Also test with google.protobuf.Any itself, which is registered in the
+    # C++ generated descriptor pool.
+    nested_any1 = any_pb2.Any(
+        type_url='type.googleapis.com/google.protobuf.Any',
+        value=b'\x0a\x01a',
+    )
+    nested_any2 = any_pb2.Any(
+        type_url='type.googleapis.com/google.protobuf.Any',
+        value=b'\x0a\x01b\x0a\x01a',
+    )
+    self.assertNotEqual(any1, any2)
+    self.assertNotEqual(nested_any1, nested_any2)
+    self.assertNotEqual(
+        well_known_types_test_pb2.TestAny(value=nested_any1),
+        well_known_types_test_pb2.TestAny(value=nested_any2),
+    )
 
   def testDeeplyNestedAnyEquals(self):
-    # Comparing deeply nested Any-in-Any chains must not recursively unpack.
+    # Comparing deeply nested Any-in-Any chains compares raw type_url and value
+    # fields without unpacking nested payloads.
+    leaf = any_pb2.Any()
+    leaf.Pack(well_known_types_test_pb2.TestAny(int_value=42))
+    payload = leaf.SerializeToString()
+    for _ in range(5000):
+      payload = any_pb2.Any(
+          type_url='type.googleapis.com/google.protobuf.Any',
+          value=payload,
+      ).SerializeToString()
     nested1 = any_pb2.Any()
+    nested1.ParseFromString(payload)
     nested2 = any_pb2.Any()
-    leaf = well_known_types_test_pb2.TestAny(int_value=42)
-    nested1.Pack(leaf)
-    nested2.Pack(leaf)
-    for _ in range(1000):
-      parent1 = any_pb2.Any()
-      parent1.Pack(nested1)
-      nested1 = parent1
-      parent2 = any_pb2.Any()
-      parent2.Pack(nested2)
-      nested2 = parent2
+    nested2.ParseFromString(payload)
     self.assertEqual(nested1, nested2)
 
   def testJsonStruct(self):

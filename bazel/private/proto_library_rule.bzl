@@ -10,11 +10,14 @@ Implementation of proto_library rule.
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@proto_bazel_features//:cc_shared_library_propagate_info.bzl", "CcSharedLibraryPropagateInfo")
 load("@proto_bazel_features//:features.bzl", "bazel_features")
 load("//bazel/common:proto_common.bzl", "proto_common")
 load("//bazel/common:proto_info.bzl", "ProtoInfo")
 load("//bazel/private:proto_compile.bzl", "proto_compile")
 load("//bazel/private:toolchain_helpers.bzl", "toolchains")
+
+_CC_SHARED_LIBRARY_PROPAGATE_INFO = CcSharedLibraryPropagateInfo() if CcSharedLibraryPropagateInfo else None
 
 # Keep violation message templates as module-level constants with `%%s` (escaped
 # for protoc) and `%s` (lazily formatted by `args.add(target_label, format = ...)`
@@ -66,6 +69,23 @@ def _get_strip_import_prefix(ctx):
         strip_import_prefix = _join(ctx.label.package, strip_import_prefix)
 
     return strip_import_prefix.removesuffix("/")
+
+def _get_proto_compiler_and_opts(ctx):
+    """Resolves the protocol compiler executable, options, and toolchain type."""
+    if proto_common.INCOMPATIBLE_ENABLE_PROTO_TOOLCHAIN_RESOLUTION:
+        toolchain = ctx.toolchains[toolchains.PROTO_TOOLCHAIN]
+        if not toolchain:
+            fail("Protocol compiler toolchain could not be resolved.")
+        return (
+            toolchain.proto.proto_compiler,
+            toolchain.proto.protoc_opts,
+            getattr(toolchain.proto, "toolchain_type", None),
+        )
+    return (
+        ctx.executable._proto_compiler,
+        ctx.attr._protocopt[BuildSettingInfo].value,
+        None,
+    )
 
 def _proto_library_impl(ctx):
     # Verifies attributes.
@@ -119,19 +139,9 @@ def _proto_library_impl(ctx):
         protoc_deps = deps + option_deps
         dependencies_descriptor_sets = depset(
             transitive = [dep.transitive_descriptor_sets for dep in protoc_deps],
-        )
+        ) if protoc_deps else None
 
-        if proto_common.INCOMPATIBLE_ENABLE_PROTO_TOOLCHAIN_RESOLUTION:
-            toolchain = ctx.toolchains[toolchains.PROTO_TOOLCHAIN]
-            if not toolchain:
-                fail("Protocol compiler toolchain could not be resolved.")
-            proto_compiler = toolchain.proto.proto_compiler
-            protoc_opts = toolchain.proto.protoc_opts
-            toolchain_type = getattr(toolchain.proto, "toolchain_type", None)
-        else:
-            proto_compiler = ctx.executable._proto_compiler
-            protoc_opts = ctx.attr._protocopt[BuildSettingInfo].value
-            toolchain_type = None
+        proto_compiler, protoc_opts, toolchain_type = _get_proto_compiler_and_opts(ctx)
 
         # Reuse `proto_info.check_deps_sources` when `deps` or `option_deps` is
         # empty (the common case for `option_deps`) to avoid allocating duplicate
@@ -192,7 +202,7 @@ def _proto_library_impl(ctx):
             data_runfiles = data_runfiles,
         ),
         OutputGroupInfo(_validation = ctx.attr._authenticity_validation[OutputGroupInfo]._validation),
-    ]
+    ] + ([_CC_SHARED_LIBRARY_PROPAGATE_INFO] if _CC_SHARED_LIBRARY_PROPAGATE_INFO else [])
 
 def _process_srcs(ctx, srcs, import_prefix, strip_import_prefix):
     """Returns proto_path and sources, optionally symlinking them to _virtual_imports.
@@ -383,6 +393,6 @@ for use with MessageSet.
     fragments = [
         "proto",
     ],
-    provides = [ProtoInfo],
+    provides = [ProtoInfo] + ([CcSharedLibraryPropagateInfo] if CcSharedLibraryPropagateInfo else []),
     toolchains = toolchains.use_toolchain(toolchains.PROTO_TOOLCHAIN),
 )

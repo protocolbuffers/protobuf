@@ -720,6 +720,7 @@ proto_library(
     name = "generated_protos_proto",
     testonly = 1,
     srcs = [":generated_protos"],
+    exports = ["//src/google/protobuf:generic_test_protos"],
     deps = ["//src/google/protobuf:generic_test_protos"],
 )
 

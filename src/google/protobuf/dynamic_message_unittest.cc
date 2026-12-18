@@ -132,7 +132,7 @@ TEST(DynamicMessageTest,
 
   Reflection::ScratchSpace scratch;
   absl::string_view default_value = ref->GetStringView(*msg, field, scratch);
-  ref->SetString(msg.get(), field, std::string("foo"));
+  ref->SetString(msg.get(), field, "foo");
   EXPECT_EQ("foo", ref->GetStringView(*msg, field, scratch));
   msg->Clear();
   EXPECT_EQ(default_value, ref->GetStringView(*msg, field, scratch));
@@ -230,6 +230,11 @@ std::unique_ptr<OverflowTestCase> FindOverflowTestCase() {
 }
 
 TEST(DynamicMessageTest, IncompatibleFastFieldsAreRejected) {
+  // TODO: b/595222554 - Remove once Linux aarch64 GHA jobs run on native ARM
+  // runners.
+  if (internal::SkipSlowTestsOnEmulatedAarch64()) {
+    GTEST_SKIP() << "Test is too slow on emulated Linux aarch64.";
+  }
   auto test_case = FindOverflowTestCase();
 
   // The fast table should have 2 entries for the two good fields.

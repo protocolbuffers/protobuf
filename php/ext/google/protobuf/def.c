@@ -142,18 +142,15 @@ static void EnumDescriptor_FromEnumDef(zval* val, const upb_EnumDef* m) {
   if (!m) {
     ZVAL_NULL(val);
   } else {
-    char* classname =
+    zend_string* str =
         GetPhpClassname(upb_EnumDef_File(m), upb_EnumDef_FullName(m), false);
-    zend_string* str = zend_string_init(classname, strlen(classname), 0);
     zend_class_entry* ce = zend_lookup_class(str);  // May autoload the class.
 
-    zend_string_release(str);
-
     if (!ce) {
-      zend_error(E_ERROR, "Couldn't load generated class %s", classname);
+      zend_error(E_ERROR, "Couldn't load generated class %s", ZSTR_VAL(str));
     }
 
-    free(classname);
+    zend_string_release(str);
     EnumDescriptor_FromClassEntry(val, ce);
   }
 }
@@ -554,22 +551,21 @@ static void Descriptor_destructor(zend_object* obj) {
 
 static zend_class_entry* Descriptor_GetGeneratedClass(const upb_MessageDef* m) {
   for (int i = 0; i < 2; ++i) {
-    char* classname = GetPhpClassname(upb_MessageDef_File(m),
-                                      upb_MessageDef_FullName(m), (bool)i);
-    zend_string* str = zend_string_init(classname, strlen(classname), 0);
+    zend_string* str = GetPhpClassname(upb_MessageDef_File(m),
+                                       upb_MessageDef_FullName(m), (bool)i);
     zend_class_entry* ce = zend_lookup_class(str);  // May autoload the class.
 
     zend_string_release(str);
-    free(classname);
 
     if (ce) {
       return ce;
     }
   }
 
-  char* classname = GetPhpClassname(upb_MessageDef_File(m),
-                                    upb_MessageDef_FullName(m), false);
-  zend_error(E_ERROR, "Couldn't load generated class %s", classname);
+  zend_string* str = GetPhpClassname(upb_MessageDef_File(m),
+                                     upb_MessageDef_FullName(m), false);
+  zend_error(E_ERROR, "Couldn't load generated class %s", ZSTR_VAL(str));
+  zend_string_release(str);
   return NULL;
 }
 
@@ -998,10 +994,15 @@ bool DescriptorPool_HasFile(const char* filename) {
 void DescriptorPool_AddDescriptor(const char* filename, const char* data,
                                   int size) {
   upb_Arena* arena = upb_Arena_New();
+  if (!arena) {
+    zend_error(E_ERROR, "Out of memory");
+    return;
+  }
   const google_protobuf_FileDescriptorProto* file =
       google_protobuf_FileDescriptorProto_parse(data, size, arena);
 
   if (!file) {
+    upb_Arena_Free(arena);
     zend_error(E_ERROR, "Failed to parse binary descriptor for %s\n", filename);
     return;
   }
@@ -1035,6 +1036,10 @@ PHP_METHOD(DescriptorPool, internalAddGeneratedFile) {
   (void)custom_json_names;
 
   arena = upb_Arena_New();
+  if (!arena) {
+    OutOfMemory();
+    return;
+  }
   add_descriptor_set(intern->symtab, data, data_len, arena);
   upb_Arena_Free(arena);
 }

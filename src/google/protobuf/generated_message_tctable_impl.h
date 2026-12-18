@@ -1040,6 +1040,7 @@ class PROTOBUF_EXPORT TcParser final {
                           uint32_t field_num, ParseContext* ctx,
                           MessageLite* msg);
 
+
   // UTF-8 validation:
   static void ReportFastUtf8Error(uint32_t decoded_tag,
                                   const TcParseTableBase* table);

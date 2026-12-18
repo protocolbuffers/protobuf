@@ -11,6 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "upb/mini_table/internal/message.h"
+#include "upb/mini_table/internal/sub.h"
+
 // Must be last.
 #include "upb/port/def.inc"
 
@@ -229,6 +232,29 @@ UPB_INLINE uint8_t upb_DecodeFastData_GetPresence(uint64_t data) {
 
 UPB_INLINE uint8_t upb_DecodeFastData_GetSubofs(uint64_t data) {
   return data >> 16;
+}
+
+// Returns the upb_MiniTableSubInternal of the field of `table` whose fast data
+// is `data`.
+UPB_FORCEINLINE const upb_MiniTableSubInternal* _upb_DecodeFastData_GetSub(
+    const struct upb_MiniTable* table, uint64_t data) {
+  uint32_t sub_ofs = upb_DecodeFastData_GetSubofs(data) * 8;
+  return UPB_PTR_AT(table->UPB_ONLYBITS(fields), sub_ofs,
+                    upb_MiniTableSubInternal);
+}
+
+// Returns the submessage MiniTable of the message or map field of `table`
+// whose fast data is `data`. Returns NULL if the submessage is unlinked.
+UPB_FORCEINLINE const struct upb_MiniTable* upb_DecodeFastData_GetSubTable(
+    const struct upb_MiniTable* table, uint64_t data) {
+  return _upb_DecodeFastData_GetSub(table, data)->UPB_PRIVATE(submsg);
+}
+
+// Returns the enum MiniTable of the closed enum field of `table` whose fast
+// data is `data`. Returns NULL if the enum is unlinked.
+UPB_FORCEINLINE const struct upb_MiniTableEnum* upb_DecodeFastData_GetSubEnum(
+    const struct upb_MiniTable* table, uint64_t data) {
+  return _upb_DecodeFastData_GetSub(table, data)->UPB_PRIVATE(subenum);
 }
 
 UPB_INLINE uint16_t upb_DecodeFastData_GetExpectedTag(uint64_t data) {

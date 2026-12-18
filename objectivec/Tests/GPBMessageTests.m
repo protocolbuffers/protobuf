@@ -22,6 +22,7 @@
 #import "objectivec/Tests/UnittestImport.pbobjc.h"
 #import "objectivec/Tests/UnittestObjc.pbobjc.h"
 #import "objectivec/Tests/UnittestObjcOptions.pbobjc.h"
+#import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 
 // Helper class to test KVO.
 @interface GPBKVOTestObserver : NSObject {
@@ -60,6 +61,138 @@
   if ([keyPath isEqualToString:keyPath_]) {
     self.didObserve = YES;
   }
+}
+
+@end
+
+// Helper to observe synchronous deallocation of an object under MRC.
+@interface GPBTestDeallocWatcher : NSObject {
+  BOOL *deallocated_;
+}
+- (instancetype)initWithFlag:(BOOL *)deallocated;
+@end
+
+@implementation GPBTestDeallocWatcher
+
+- (instancetype)initWithFlag:(BOOL *)deallocated {
+  if ((self = [super init])) {
+    deallocated_ = deallocated;
+  }
+  return self;
+}
+
+- (void)dealloc {
+  *deallocated_ = YES;
+  [super dealloc];
+}
+
+@end
+
+// Minimal NSCoder returning arbitrary values (or failing) for kGPBDataCoderKey ("GPBData").
+@interface GPBTestCorruptArchiveCoder : NSCoder {
+  id value_;
+  NSError *recordedError_;
+  BOOL throwOnFail_;
+  BOOL throwOnDecode_;
+  BOOL failOnDecode_;
+}
+@property(nonatomic, readonly, retain) NSError *recordedError;
+- (instancetype)initWithValue:(id)value
+                  throwOnFail:(BOOL)throwOnFail
+                throwOnDecode:(BOOL)throwOnDecode
+                 failOnDecode:(BOOL)failOnDecode;
+@end
+
+@implementation GPBTestCorruptArchiveCoder
+
+@synthesize recordedError = recordedError_;
+
+- (instancetype)initWithValue:(id)value
+                  throwOnFail:(BOOL)throwOnFail
+                throwOnDecode:(BOOL)throwOnDecode
+                 failOnDecode:(BOOL)failOnDecode {
+  if ((self = [super init])) {
+    value_ = [value retain];
+    throwOnFail_ = throwOnFail;
+    throwOnDecode_ = throwOnDecode;
+    failOnDecode_ = failOnDecode;
+  }
+  return self;
+}
+
+- (void)dealloc {
+  [value_ release];
+  [recordedError_ release];
+  [super dealloc];
+}
+
+- (BOOL)allowsKeyedCoding {
+  return YES;
+}
+
+- (id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key {
+  if (throwOnDecode_) {
+    [NSException raise:NSInvalidUnarchiveOperationException format:@"Simulated decode failure"];
+  }
+  if (failOnDecode_) {
+    [self failWithError:[NSError errorWithDomain:NSCocoaErrorDomain
+                                            code:NSCoderReadCorruptError
+                                        userInfo:nil]];
+    return nil;
+  }
+  if ([key isEqualToString:@"GPBData"] && aClass == [NSData class]) {
+    return value_;
+  }
+  return nil;
+}
+
+- (NSError *)error {
+  return recordedError_;
+}
+
+- (void)failWithError:(NSError *)error {
+  if (recordedError_ != error) {
+    [recordedError_ release];
+    recordedError_ = [error retain];
+  }
+  if (throwOnFail_) {
+    [NSException raise:NSInvalidUnarchiveOperationException format:@"%@", error];
+  }
+}
+
+@end
+
+// Helper to build a real NSKeyedArchiver payload with an arbitrary object under "GPBData".
+@interface GPBTestCorruptArchiveEncoder : NSObject <NSSecureCoding> {
+  id value_;
+}
+- (instancetype)initWithValue:(id)value;
+@end
+
+@implementation GPBTestCorruptArchiveEncoder
+
++ (BOOL)supportsSecureCoding {
+  return YES;
+}
+
+- (instancetype)initWithValue:(id)value {
+  if ((self = [super init])) {
+    value_ = [value retain];
+  }
+  return self;
+}
+
+- (instancetype)initWithCoder:(__unused NSCoder *)aDecoder {
+  return [super init];
+}
+
+- (void)encodeWithCoder:(NSCoder *)aCoder {
+  [aCoder encodeObject:value_ forKey:@"GPBData"];
+}
+
+- (void)dealloc {
+  [value_ release];
+  [super dealloc];
 }
 
 @end
@@ -460,6 +593,163 @@
 
   // Intentionally doing a pointer comparison.
   XCTAssertNotEqual(unarchivedObject, original);
+}
+
+- (void)testSecureCodingCorruptData {
+  // Truncated varint for field 1 (optional_int32).
+  NSData *corruptBytes = DataFromBytes(0x08, 0xff, 0xff);
+  // Stray end-group tag at top level (field 1, wire type 4).
+  NSData *strayEndGroupBytes = DataFromBytes(0x0c);
+  static char kWatcherKey;
+
+  // 1. Direct -initWithCoder: with SetErrorAndReturn semantics releases self and reports error.
+  for (NSData *badData in @[ corruptBytes, strayEndGroupBytes ]) {
+    BOOL deallocated = NO;
+    @autoreleasepool {
+      TestAllTypes *allocated = [TestAllTypes alloc];
+      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
+      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [watcher release];
+
+      GPBTestCorruptArchiveCoder *coder = [[GPBTestCorruptArchiveCoder alloc] initWithValue:badData
+                                                                                throwOnFail:NO
+                                                                              throwOnDecode:NO
+                                                                               failOnDecode:NO];
+      TestAllTypes *result = [allocated initWithCoder:coder];
+      XCTAssertNil(result);
+      XCTAssertTrue(deallocated);
+      XCTAssertNotNil(coder.recordedError);
+      XCTAssertEqualObjects(coder.recordedError.domain, GPBCodedInputStreamErrorDomain);
+      [coder release];
+    }
+  }
+
+  // 2. Direct -initWithCoder: with RaiseException semantics still releases self before throwing.
+  {
+    BOOL deallocated = NO;
+    @autoreleasepool {
+      TestAllTypes *allocated = [TestAllTypes alloc];
+      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
+      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [watcher release];
+
+      GPBTestCorruptArchiveCoder *coder =
+          [[GPBTestCorruptArchiveCoder alloc] initWithValue:corruptBytes
+                                                throwOnFail:YES
+                                              throwOnDecode:NO
+                                               failOnDecode:NO];
+      XCTAssertThrowsSpecificNamed([allocated initWithCoder:coder], NSException,
+                                   NSInvalidUnarchiveOperationException);
+      XCTAssertTrue(deallocated);
+      XCTAssertNotNil(coder.recordedError);
+      [coder release];
+    }
+  }
+
+  // 3. Direct -initWithCoder: releases self if decodeObjectOfClass:forKey: throws or fails coder.
+  {
+    BOOL deallocated = NO;
+    @autoreleasepool {
+      TestAllTypes *allocated = [TestAllTypes alloc];
+      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
+      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [watcher release];
+
+      GPBTestCorruptArchiveCoder *coder = [[GPBTestCorruptArchiveCoder alloc] initWithValue:nil
+                                                                                throwOnFail:NO
+                                                                              throwOnDecode:YES
+                                                                               failOnDecode:NO];
+      XCTAssertThrowsSpecificNamed([allocated initWithCoder:coder], NSException,
+                                   NSInvalidUnarchiveOperationException);
+      XCTAssertTrue(deallocated);
+      [coder release];
+    }
+  }
+
+  {
+    BOOL deallocated = NO;
+    @autoreleasepool {
+      TestAllTypes *allocated = [TestAllTypes alloc];
+      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
+      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [watcher release];
+
+      GPBTestCorruptArchiveCoder *coder = [[GPBTestCorruptArchiveCoder alloc] initWithValue:nil
+                                                                                throwOnFail:NO
+                                                                              throwOnDecode:NO
+                                                                               failOnDecode:YES];
+      TestAllTypes *result = [allocated initWithCoder:coder];
+      XCTAssertNil(result);
+      XCTAssertTrue(deallocated);
+      XCTAssertNotNil(coder.recordedError);
+      [coder release];
+    }
+  }
+
+  // 4. Direct -initWithCoder: rejects non-NSData objects without leaking self or throwing
+  // unrecognized selector exceptions (covers non-secure coders and Foundation safe-plist bypass).
+  for (id wrongTypeValue in @[ @"not_nsdata", @(123) ]) {
+    BOOL deallocated = NO;
+    @autoreleasepool {
+      TestAllTypes *allocated = [TestAllTypes alloc];
+      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
+      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [watcher release];
+
+      GPBTestCorruptArchiveCoder *coder =
+          [[GPBTestCorruptArchiveCoder alloc] initWithValue:wrongTypeValue
+                                                throwOnFail:NO
+                                              throwOnDecode:NO
+                                               failOnDecode:NO];
+      TestAllTypes *result = [allocated initWithCoder:coder];
+      XCTAssertNil(result);
+      XCTAssertTrue(deallocated);
+      XCTAssertEqualObjects(coder.recordedError.domain, NSCocoaErrorDomain);
+      XCTAssertEqual(coder.recordedError.code, NSCoderReadCorruptError);
+      [coder release];
+    }
+  }
+
+  // 5. End-to-end NSKeyedArchiver / NSKeyedUnarchiver with corrupt GPBData and wrong value types.
+  NSString *key = @"testingCorrupt";
+  for (id badArchivedValue in @[ corruptBytes, @"not_nsdata", @(123), [NSUUID UUID] ]) {
+    NSMutableData *archiveData = [NSMutableData data];
+    NSKeyedArchiver *archiver = [[NSKeyedArchiver alloc] initForWritingWithMutableData:archiveData];
+    [archiver setRequiresSecureCoding:YES];
+    [archiver setClassName:NSStringFromClass([TestAllTypes class])
+                  forClass:[GPBTestCorruptArchiveEncoder class]];
+    GPBTestCorruptArchiveEncoder *encoder =
+        [[GPBTestCorruptArchiveEncoder alloc] initWithValue:badArchivedValue];
+    [archiver encodeObject:encoder forKey:key];
+    [archiver finishEncoding];
+    [encoder release];
+    [archiver release];
+
+    for (NSNumber *secureCoding in @[ @YES, @NO ]) {
+      {
+        NSKeyedUnarchiver *unarchiver =
+            [[NSKeyedUnarchiver alloc] initForReadingWithData:archiveData];
+        [unarchiver setRequiresSecureCoding:secureCoding.boolValue];
+        unarchiver.decodingFailurePolicy = NSDecodingFailurePolicySetErrorAndReturn;
+        id unarchivedObject = [unarchiver decodeObjectOfClass:[TestAllTypes class] forKey:key];
+        [unarchiver finishDecoding];
+        XCTAssertNil(unarchivedObject);
+        XCTAssertNotNil(unarchiver.error);
+        [unarchiver release];
+      }
+
+      {
+        NSKeyedUnarchiver *unarchiver =
+            [[NSKeyedUnarchiver alloc] initForReadingWithData:archiveData];
+        [unarchiver setRequiresSecureCoding:secureCoding.boolValue];
+        unarchiver.decodingFailurePolicy = NSDecodingFailurePolicyRaiseException;
+        XCTAssertThrowsSpecificNamed([unarchiver decodeObjectOfClass:[TestAllTypes class]
+                                                              forKey:key],
+                                     NSException, NSInvalidUnarchiveOperationException);
+        [unarchiver release];
+      }
+    }
+  }
 }
 
 #pragma clang diagnostic pop
@@ -1383,6 +1673,179 @@
   XCTAssertTrue([message2a hasA]);
   XCTAssertTrue([message2b hasA]);
   XCTAssertEqual(message2a.a.strToStr, message2b.a.strToStr);
+}
+
+- (void)testAutocreatedTypedMapWireMergeViaReadMessage {
+  TestRecursiveMessageWithRepeatedField *source = [TestRecursiveMessageWithRepeatedField message];
+  [source.iToI setInt32:42 forKey:7];
+  NSData *delimited = [source delimitedData];
+  XCTAssertNotNil(delimited);
+
+  TestRecursiveMessageWithRepeatedField *parent = [TestRecursiveMessageWithRepeatedField message];
+  XCTAssertEqual(parent.a.iToI.count, (NSUInteger)0);
+  XCTAssertFalse(parent.hasA);
+  XCTAssertEqual(parent.a.iToI->_autocreator, parent.a);
+
+  GPBCodedInputStream *input = [GPBCodedInputStream streamWithData:delimited];
+  [input readMessage:parent.a extensionRegistry:nil];
+
+  XCTAssertTrue(parent.hasA);
+  XCTAssertNil(parent.a.iToI->_autocreator);
+  int32_t value = 0;
+  XCTAssertTrue([parent.a.iToI getInt32:&value forKey:7]);
+  XCTAssertEqual(value, 42);
+
+  NSData *parentData = [parent data];
+  XCTAssertNotNil(parentData);
+  NSError *error = nil;
+  TestRecursiveMessageWithRepeatedField *roundTripped =
+      [TestRecursiveMessageWithRepeatedField parseFromData:parentData error:&error];
+  XCTAssertNil(error);
+  XCTAssertTrue(roundTripped.hasA);
+  value = 0;
+  XCTAssertTrue([roundTripped.a.iToI getInt32:&value forKey:7]);
+  XCTAssertEqual(value, 42);
+}
+
+- (void)testAutocreatedTypedMapSharedWireMerge {
+  TestRecursiveMessageWithRepeatedField *source = [TestRecursiveMessageWithRepeatedField message];
+  [source.iToI setInt32:99 forKey:3];
+  NSData *wireData = [source data];
+  XCTAssertNotNil(wireData);
+
+  TestRecursiveMessageWithRepeatedField *messageA = [TestRecursiveMessageWithRepeatedField message];
+  TestRecursiveMessageWithRepeatedField *messageB = [TestRecursiveMessageWithRepeatedField message];
+  messageA.a.iToI = messageB.a.iToI;
+  XCTAssertTrue(messageA.hasA);
+  XCTAssertFalse(messageB.hasA);
+  XCTAssertEqual(messageA.a.iToI->_autocreator, messageB.a);
+
+  NSError *error = nil;
+  XCTAssertTrue([messageA.a mergeFromData:wireData extensionRegistry:nil error:&error]);
+  XCTAssertNil(error);
+
+  XCTAssertTrue(messageB.hasA);
+  XCTAssertNil(messageB.a.iToI->_autocreator);
+  NSData *messageBData = [messageB data];
+  XCTAssertNotNil(messageBData);
+  TestRecursiveMessageWithRepeatedField *roundTripped =
+      [TestRecursiveMessageWithRepeatedField parseFromData:messageBData error:&error];
+  XCTAssertNil(error);
+  XCTAssertTrue(roundTripped.hasA);
+  int32_t value = 0;
+  XCTAssertTrue([roundTripped.a.iToI getInt32:&value forKey:3]);
+  XCTAssertEqual(value, 99);
+}
+
+- (void)testAutocreatedBoolMapWireMergeViaReadMessage {
+  Message2 *source = [Message2 message];
+  [source.mapBoolBool setBool:YES forKey:YES];
+  NSData *delimited = [source delimitedData];
+  XCTAssertNotNil(delimited);
+
+  Message2 *parent = [Message2 message];
+  XCTAssertEqual(parent.optionalMessage.mapBoolBool.count, (NSUInteger)0);
+  XCTAssertFalse(parent.hasOptionalMessage);
+  XCTAssertEqual(parent.optionalMessage.mapBoolBool->_autocreator, parent.optionalMessage);
+
+  GPBCodedInputStream *input = [GPBCodedInputStream streamWithData:delimited];
+  [input readMessage:parent.optionalMessage extensionRegistry:nil];
+
+  XCTAssertTrue(parent.hasOptionalMessage);
+  XCTAssertNil(parent.optionalMessage.mapBoolBool->_autocreator);
+  BOOL value = NO;
+  XCTAssertTrue([parent.optionalMessage.mapBoolBool getBool:&value forKey:YES]);
+  XCTAssertTrue(value);
+
+  NSData *parentData = [parent data];
+  XCTAssertNotNil(parentData);
+  NSError *error = nil;
+  Message2 *roundTripped = [Message2 parseFromData:parentData error:&error];
+  XCTAssertNil(error);
+  XCTAssertTrue(roundTripped.hasOptionalMessage);
+  value = NO;
+  XCTAssertTrue([roundTripped.optionalMessage.mapBoolBool getBool:&value forKey:YES]);
+  XCTAssertTrue(value);
+}
+
+- (void)testAutocreatedEnumMapValidEntryWireMerge {
+  Message2 *source = [Message2 message];
+  [source.mapInt32Enum setEnum:Message2_Enum_Bar forKey:7];
+  NSData *delimited = [source delimitedData];
+  XCTAssertNotNil(delimited);
+
+  Message2 *parent = [Message2 message];
+  XCTAssertEqual(parent.optionalMessage.mapInt32Enum.count, (NSUInteger)0);
+  XCTAssertFalse(parent.hasOptionalMessage);
+  XCTAssertEqual(parent.optionalMessage.mapInt32Enum->_autocreator, parent.optionalMessage);
+
+  GPBCodedInputStream *input = [GPBCodedInputStream streamWithData:delimited];
+  [input readMessage:parent.optionalMessage extensionRegistry:nil];
+
+  XCTAssertTrue(parent.hasOptionalMessage);
+  XCTAssertNil(parent.optionalMessage.mapInt32Enum->_autocreator);
+  int32_t value = 0;
+  XCTAssertTrue([parent.optionalMessage.mapInt32Enum getEnum:&value forKey:7]);
+  XCTAssertEqual(value, Message2_Enum_Bar);
+
+  NSData *parentData = [parent data];
+  XCTAssertNotNil(parentData);
+  NSError *error = nil;
+  Message2 *roundTripped = [Message2 parseFromData:parentData error:&error];
+  XCTAssertNil(error);
+  XCTAssertTrue(roundTripped.hasOptionalMessage);
+  value = 0;
+  XCTAssertTrue([roundTripped.optionalMessage.mapInt32Enum getEnum:&value forKey:7]);
+  XCTAssertEqual(value, Message2_Enum_Bar);
+}
+
+- (void)testAutocreatedEnumMapUnknownEntryDoesNotPromoteSharedAutocreator {
+  Message2 *source = [Message2 message];
+  [source.mapInt32Enum setRawValue:999 forKey:7];
+  NSData *wireData = [source data];
+  XCTAssertNotNil(wireData);
+
+  Message2 *messageA = [Message2 message];
+  Message2 *messageB = [Message2 message];
+  messageA.optionalMessage.mapInt32Enum = messageB.optionalMessage.mapInt32Enum;
+  XCTAssertTrue(messageA.hasOptionalMessage);
+  XCTAssertFalse(messageB.hasOptionalMessage);
+  XCTAssertEqual(messageA.optionalMessage.mapInt32Enum->_autocreator, messageB.optionalMessage);
+
+  NSError *error = nil;
+  XCTAssertTrue([messageA.optionalMessage mergeFromData:wireData
+                                      extensionRegistry:nil
+                                                  error:&error]);
+  XCTAssertNil(error);
+
+  XCTAssertEqual(messageA.optionalMessage.mapInt32Enum.count, (NSUInteger)0);
+  XCTAssertFalse(messageB.hasOptionalMessage);
+  XCTAssertEqual(messageB.optionalMessage.mapInt32Enum->_autocreator, messageB.optionalMessage);
+  GPBUnknownFields *unknowns =
+      [[[GPBUnknownFields alloc] initFromMessage:messageA.optionalMessage] autorelease];
+  XCTAssertFalse(unknowns.empty);
+}
+
+- (void)testAutocreatedEnumMapUnknownEntryPromotesParentViaUnknownFields {
+  Message2 *source = [Message2 message];
+  [source.mapInt32Enum setRawValue:999 forKey:7];
+  NSData *delimited = [source delimitedData];
+  XCTAssertNotNil(delimited);
+
+  Message2 *parent = [Message2 message];
+  XCTAssertEqual(parent.optionalMessage.mapInt32Enum.count, (NSUInteger)0);
+  XCTAssertFalse(parent.hasOptionalMessage);
+  XCTAssertEqual(parent.optionalMessage.mapInt32Enum->_autocreator, parent.optionalMessage);
+
+  GPBCodedInputStream *input = [GPBCodedInputStream streamWithData:delimited];
+  [input readMessage:parent.optionalMessage extensionRegistry:nil];
+
+  XCTAssertTrue(parent.hasOptionalMessage);
+  XCTAssertEqual(parent.optionalMessage.mapInt32Enum.count, (NSUInteger)0);
+  XCTAssertEqual(parent.optionalMessage.mapInt32Enum->_autocreator, parent.optionalMessage);
+  GPBUnknownFields *unknowns =
+      [[[GPBUnknownFields alloc] initFromMessage:parent.optionalMessage] autorelease];
+  XCTAssertFalse(unknowns.empty);
 }
 
 - (void)testAutocreatedMapCopy {

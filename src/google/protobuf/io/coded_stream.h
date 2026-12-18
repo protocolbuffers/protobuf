@@ -131,6 +131,7 @@ class CodedOutputStream;
 namespace internal {
 void MapTestForceDeterministic();
 class EpsCopyByteStream;
+class WireFormatLite;
 [[nodiscard]] inline int64_t ByteCount64(const io::CodedOutputStream* output);
 }  // namespace internal
 
@@ -685,7 +686,7 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
   // will never fail! The underlying stream can produce an error. Use HadError
   // to check for errors.
   [[nodiscard]] uint8_t* EnsureSpace(uint8_t* ptr) {
-    if (ABSL_PREDICT_FALSE(ptr >= end_)) {
+    if (ABSL_PREDICT_FALSE(!HasSpace(ptr))) {
       return EnsureSpaceFallback(ptr);
     }
     return ptr;
@@ -873,6 +874,9 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
   bool is_serialization_deterministic_;
   bool skip_check_consistency_ = false;
 
+  // Returns true if at least kSlopBytes are available to write at ptr.
+  [[nodiscard]] bool HasSpace(const uint8_t* ptr) const { return ptr < end_; }
+
   uint8_t* EnsureSpaceFallback(uint8_t* ptr);
   inline uint8_t* Next();
   int Flush(uint8_t* ptr);
@@ -1004,6 +1008,7 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
   uint8_t* GetDirectBufferForNBytesAndAdvance(int size, uint8_t** pp);
 
   friend class CodedOutputStream;
+  friend class google::protobuf::internal::WireFormatLite;
 };
 
 template <>

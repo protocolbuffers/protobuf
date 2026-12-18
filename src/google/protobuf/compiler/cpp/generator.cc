@@ -22,6 +22,7 @@
 #include "absl/log/absl_check.h"
 #include "absl/memory/memory.h"
 #include "absl/status/status.h"
+#include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
@@ -90,6 +91,25 @@ absl::flat_hash_map<absl::string_view, std::string> CommonVars(
   };
 }
 
+// Writes the annotations collected for a generated header to `info_path`. With
+// `inline_annotations`, appends them to the header instead, as a comment that
+// starts with `info_path`, the name that the annotation pragma refers to:
+//
+//   // <info_path> <base64-encoded GeneratedCodeInfo>
+void WriteAnnotations(const Options& options,
+                      const GeneratedCodeInfo& annotations,
+                      const std::string& info_path, io::Printer* header,
+                      GeneratorContext* generator_context) {
+  if (options.inline_annotations) {
+    header->PrintRaw(absl::StrCat(
+        "// ", info_path, " ",
+        absl::Base64Escape(annotations.SerializeAsString()), "\n"));
+    return;
+  }
+  auto info_output = absl::WrapUnique(generator_context->Open(info_path));
+  ABSL_CHECK(annotations.SerializeToZeroCopyStream(info_output.get()));
+}
+
 
 }  // namespace
 
@@ -143,8 +163,8 @@ bool CppGenerator::GenerateImpl(const FileDescriptor* file,
         &p, file_options.annotate_headers ? info_path : "");
 
     if (file_options.annotate_headers) {
-      auto info_output = absl::WrapUnique(generator_context->Open(info_path));
-      ABSL_CHECK(annotations.SerializeToZeroCopyStream(info_output.get()));
+      WriteAnnotations(file_options, annotations, info_path, &p,
+                       generator_context);
     }
   }
 
@@ -168,8 +188,8 @@ bool CppGenerator::GenerateImpl(const FileDescriptor* file,
         &p, file_options.annotate_headers ? info_path : "");
 
     if (file_options.annotate_headers) {
-      auto info_output = absl::WrapUnique(generator_context->Open(info_path));
-      ABSL_CHECK(annotations.SerializeToZeroCopyStream(info_output.get()));
+      WriteAnnotations(file_options, annotations, info_path, &p,
+                       generator_context);
     }
   }
 
@@ -333,6 +353,11 @@ bool CppGenerator::GenerateAll(const std::vector<const FileDescriptor*>& files,
   //
   // If the lite option is passed to the compiler, we will generate the
   // current files and all transitive dependencies using the LITE runtime.
+  //
+  // If the experimental_inline_annotations option is passed together with
+  // annotate_headers, we will append the GeneratedCodeInfo of each header to
+  // the header itself as a comment, instead of writing it to a separate
+  // <header>.meta file.
   Options common_file_options;
 
   common_file_options.opensource_runtime = opensource_runtime_;
@@ -352,6 +377,8 @@ bool CppGenerator::GenerateAll(const std::vector<const FileDescriptor*>& files,
       common_file_options.annotation_pragma_name = value;
     } else if (key == "annotation_guard_name") {
       common_file_options.annotation_guard_name = value;
+    } else if (key == "experimental_inline_annotations") {
+      common_file_options.inline_annotations = true;
     } else if (key == "speed") {
       common_file_options.enforce_mode = EnforceOptimizeMode::kSpeed;
     } else if (key == "code_size") {
@@ -396,6 +423,8 @@ bool CppGenerator::GenerateAll(const std::vector<const FileDescriptor*>& files,
       common_file_options.strip_nonfunctional_codegen = true;
     } else if (key == "experimental_cpp_micro_string") {
       common_file_options.experimental_use_micro_string = true;
+    } else if (key == "allow_legacy_generic_services") {
+      common_file_options.allow_legacy_generic_services = true;
     } else {
       *error = absl::StrCat("Unknown generator option: ", key);
       return false;

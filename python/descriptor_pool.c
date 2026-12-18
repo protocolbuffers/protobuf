@@ -40,19 +40,18 @@ typedef struct {
   // clang-format on
   PyObject* db;  // The DescriptorDatabase underlying this pool.  May be NULL.
   PyUpb_WeakMap* obj_cache;
+  // The module that created this pool, and its state. We own a ref on `module`,
+  // which keeps `state` alive for the lifetime of the pool.
+  PyObject* module;
+  PyUpb_ModuleState* state;
 } PyUpb_DescriptorPool;
 
 static PyObject* PyUpb_DescriptorPool_AsPyObj(PyUpb_DescriptorPool* pool) {
   return pool ? &pool->ob_base : NULL;
 }
 
-PyObject* PyUpb_DescriptorPool_GetDefaultPool(void) {
-  PyUpb_ModuleState* s = PyUpb_ModuleState_Get();
-  return s->default_pool;
-}
-
-const upb_MessageDef* PyUpb_DescriptorPool_GetFileProtoDef(void) {
-  PyUpb_ModuleState* s = PyUpb_ModuleState_Get();
+static const upb_MessageDef* PyUpb_DescriptorPool_GetFileProtoDef(
+    PyUpb_ModuleState* s) {
   if (!s->c_descriptor_symtab) {
     s->c_descriptor_symtab = upb_DefPool_New();
   }
@@ -60,9 +59,13 @@ const upb_MessageDef* PyUpb_DescriptorPool_GetFileProtoDef(void) {
 }
 
 static PyObject* PyUpb_DescriptorPool_DoCreateWithCache(
-    PyTypeObject* type, PyObject* db, PyUpb_WeakMap* obj_cache) {
+    PyObject* module, PyTypeObject* type, PyObject* db,
+    PyUpb_WeakMap* obj_cache) {
   PyUpb_DescriptorPool* pool = (void*)PyType_GenericAlloc(type, 0);
   if (!pool) goto err;
+  pool->module = module;
+  Py_INCREF(pool->module);
+  pool->state = PyUpb_ModuleState_GetFromModule(module);
   pool->symtab = upb_DefPool_New();
   if (!pool->symtab) {
     PyErr_SetNone(PyExc_MemoryError);
@@ -89,17 +92,34 @@ err:
 
 static PyObject* PyUpb_DescriptorPool_DoCreate(PyTypeObject* type,
                                                PyObject* db) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
-  return PyUpb_DescriptorPool_DoCreateWithCache(type, db, state->obj_cache);
+  PyObject* module = PyType_GetModule(type);
+  if (!module) return NULL;
+  PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(module);
+  return PyUpb_DescriptorPool_DoCreateWithCache(module, type, db,
+                                                state->obj_cache);
 }
 
 upb_DefPool* PyUpb_DescriptorPool_GetSymtab(PyObject* pool) {
   return ((PyUpb_DescriptorPool*)pool)->symtab;
 }
 
+PyObject* PyUpb_DescriptorPool_GetModule(PyObject* pool) {
+  return ((PyUpb_DescriptorPool*)pool)->module;
+}
+
+PyUpb_ModuleState* PyUpb_DescriptorPool_GetModuleState(PyObject* pool) {
+  return ((PyUpb_DescriptorPool*)pool)->state;
+}
+
 static int PyUpb_DescriptorPool_Traverse(PyUpb_DescriptorPool* self,
                                          visitproc visit, void* arg) {
+  Py_VISIT(Py_TYPE(&self->ob_base));
   Py_VISIT(self->db);
+  // We deliberately don't clear `module` in tp_clear (it must stay valid until
+  // dealloc, because `state` points into it), but we report the edge so that
+  // the GC can see the cycle module -> module dict -> default_pool -> module
+  // and break it by clearing the module's dict.
+  Py_VISIT(self->module);
   return 0;
 }
 
@@ -108,30 +128,24 @@ static int PyUpb_DescriptorPool_Clear(PyUpb_DescriptorPool* self) {
   return 0;
 }
 
-PyObject* PyUpb_DescriptorPool_Get(const upb_DefPool* symtab) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
-  PyObject* pool = PyUpb_WeakMap_Get(state->obj_cache, symtab);
-  assert(pool
-#if PYUPB_MIN_PY_VERSION_HEX >= 0x030D0000  // >= 3.13
-         || Py_IsFinalizing()
-#endif
-  );
-  return pool;
-}
-
 static void PyUpb_DescriptorPool_Dealloc(PyUpb_DescriptorPool* self) {
 #if PYUPB_MIN_PY_VERSION_HEX >= 0x030C0000
   PyObject_ClearWeakRefs((PyObject*)self);
 #endif
   PyObject_GC_UnTrack(self);
   PyUpb_DescriptorPool_Clear(self);
-  PyUpb_ModuleState* state = PyUpb_ModuleState_MaybeGet();
-  if (state && state->obj_cache) {
-    PyUpb_WeakMap_EraseIfEqual(state->obj_cache, self->symtab, &self->ob_base);
+  // `symtab` may be NULL if creation failed on OOM before inserting into
+  // `obj_cache`.
+  PyObject* module = self->module;
+  if (module && self->symtab && self->state->obj_cache) {
+    PyUpb_WeakMap_EraseIfEqual(self->state->obj_cache, self->symtab,
+                               &self->ob_base);
   }
   PyUpb_WeakMap_Free(self->obj_cache);
   upb_DefPool_Free(self->symtab);
   PyUpb_Dealloc(self);
+  // Release the module last, since `self->state` points into it.
+  Py_XDECREF(module);
 }
 
 bool PyUpb_DescriptorPool_CacheAdd(PyObject* pool, const void* key,
@@ -170,11 +184,53 @@ static PyObject* PyUpb_DescriptorPool_New(PyTypeObject* type, PyObject* args,
   return PyUpb_DescriptorPool_DoCreate(type, db);
 }
 
-static PyObject* PyUpb_DescriptorPool_DoAdd(PyObject* _self,
-                                            PyObject* file_desc);
+#define PYUPB_MAX_DEPENDENCY_DEPTH 100
 
-static bool PyUpb_DescriptorPool_TryLoadFileProto(PyUpb_DescriptorPool* self,
-                                                  PyObject* proto) {
+typedef struct PyUpb_PendingFile {
+  upb_StringView name;
+  upb_StringView requested_name;  // {NULL, 0} if not loaded by filename.
+  const struct PyUpb_PendingFile* prev;
+} PyUpb_PendingFile;
+
+static bool PyUpb_DescriptorPool_IsPending(const PyUpb_PendingFile* pending,
+                                           upb_StringView name) {
+  for (; pending != NULL; pending = pending->prev) {
+    if (upb_StringView_IsEqual(pending->name, name)) return true;
+    if (pending->requested_name.data != NULL &&
+        upb_StringView_IsEqual(pending->requested_name, name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool PyUpb_DescriptorPool_GetStrView(PyObject* obj,
+                                            upb_StringView* out) {
+  if (PyUnicode_Check(obj)) {
+    Py_ssize_t size = 0;
+    const char* data = PyUnicode_AsUTF8AndSize(obj, &size);
+    if (!data) return false;
+    *out = upb_StringView_FromDataAndSize(data, (size_t)size);
+    return true;
+  } else if (PyBytes_Check(obj)) {
+    char* data = NULL;
+    Py_ssize_t size = 0;
+    if (PyBytes_AsStringAndSize(obj, &data, &size) < 0) return false;
+    *out = upb_StringView_FromDataAndSize(data, (size_t)size);
+    return true;
+  }
+  PyErr_Format(PyExc_TypeError, "Expected string: %S", obj);
+  return false;
+}
+
+static PyObject* PyUpb_DescriptorPool_DoAdd(PyObject* _self,
+                                            PyObject* file_desc, int depth,
+                                            const PyUpb_PendingFile* pending,
+                                            upb_StringView requested_name);
+
+static bool PyUpb_DescriptorPool_TryLoadFileProto(
+    PyUpb_DescriptorPool* self, PyObject* proto, int depth,
+    const PyUpb_PendingFile* pending, upb_StringView requested_name) {
   if (proto == NULL) {
     if (PyErr_ExceptionMatches(PyExc_KeyError)) {
       // Expected error: item was simply not found.
@@ -184,7 +240,8 @@ static bool PyUpb_DescriptorPool_TryLoadFileProto(PyUpb_DescriptorPool* self,
     return false;
   }
   if (proto == Py_None) return true;
-  PyObject* ret = PyUpb_DescriptorPool_DoAdd((PyObject*)self, proto);
+  PyObject* ret = PyUpb_DescriptorPool_DoAdd((PyObject*)self, proto, depth,
+                                             pending, requested_name);
   bool ok = ret != NULL;
   Py_XDECREF(ret);
   return ok;
@@ -193,20 +250,55 @@ static bool PyUpb_DescriptorPool_TryLoadFileProto(PyUpb_DescriptorPool* self,
 static bool PyUpb_DescriptorPool_TryLoadSymbol(PyUpb_DescriptorPool* self,
                                                PyObject* sym) {
   if (!self->db) return false;
+  if (Py_EnterRecursiveCall(" while loading protobuf descriptors")) {
+    return false;
+  }
   PyObject* file_proto =
       PyObject_CallMethod(self->db, "FindFileContainingSymbol", "O", sym);
-  bool ret = PyUpb_DescriptorPool_TryLoadFileProto(self, file_proto);
+  bool ret = PyUpb_DescriptorPool_TryLoadFileProto(
+      self, file_proto, 0, NULL, upb_StringView_FromDataAndSize(NULL, 0));
   Py_XDECREF(file_proto);
+  Py_LeaveRecursiveCall();
   return ret;
 }
 
-static bool PyUpb_DescriptorPool_TryLoadFilename(PyUpb_DescriptorPool* self,
-                                                 PyObject* filename) {
+static bool PyUpb_DescriptorPool_ShouldIgnoreDbExtensionError(void) {
+  return PyErr_ExceptionMatches(PyExc_Exception) &&
+         !PyErr_ExceptionMatches(PyExc_RecursionError) &&
+         !PyErr_ExceptionMatches(PyExc_MemoryError) &&
+         !PyErr_ExceptionMatches(PyExc_TypeError);
+}
+
+static bool PyUpb_DescriptorPool_TryLoadFilename(
+    PyUpb_DescriptorPool* self, PyObject* filename, int depth,
+    const PyUpb_PendingFile* pending) {
   if (!self->db) return false;
+  upb_StringView requested_name;
+  if (!PyUpb_DescriptorPool_GetStrView(filename, &requested_name)) {
+    return false;
+  }
+  if (PyUpb_DescriptorPool_IsPending(pending, requested_name)) {
+    PyErr_Format(PyExc_KeyError,
+                 "Couldn't build proto file into descriptor pool: "
+                 "File recursively imports itself: %S",
+                 filename);
+    return false;
+  }
+  if (depth >= PYUPB_MAX_DEPENDENCY_DEPTH) {
+    PyErr_Format(PyExc_TypeError,
+                 "DescriptorPool dependency depth exceeds maximum of %d.",
+                 PYUPB_MAX_DEPENDENCY_DEPTH);
+    return false;
+  }
+  if (Py_EnterRecursiveCall(" while loading protobuf descriptors")) {
+    return false;
+  }
   PyObject* file_proto =
       PyObject_CallMethod(self->db, "FindFileByName", "O", filename);
-  bool ret = PyUpb_DescriptorPool_TryLoadFileProto(self, file_proto);
+  bool ret = PyUpb_DescriptorPool_TryLoadFileProto(self, file_proto, depth,
+                                                   pending, requested_name);
   Py_XDECREF(file_proto);
+  Py_LeaveRecursiveCall();
   return ret;
 }
 
@@ -214,31 +306,55 @@ static bool PyUpb_DescriptorPool_TryLoadExtension(PyUpb_DescriptorPool* self,
                                                   const upb_MessageDef* m,
                                                   int32_t field_number) {
   if (!self->db) return false;
+  if (Py_EnterRecursiveCall(" while loading protobuf descriptors")) {
+    return false;
+  }
   const char* full_name = upb_MessageDef_FullName(m);
   PyObject* py_name = PyUnicode_FromStringAndSize(full_name, strlen(full_name));
+  if (!py_name) {
+    Py_LeaveRecursiveCall();
+    return false;
+  }
   PyObject* py_descriptor = PyObject_CallMethod(
       self->db, "FindFileContainingExtension", "Oi", py_name, field_number);
   Py_DECREF(py_name);
   if (!py_descriptor) {
-    PyErr_Clear();
+    if (PyUpb_DescriptorPool_ShouldIgnoreDbExtensionError()) {
+      PyErr_Clear();
+    }
+    Py_LeaveRecursiveCall();
     return false;
   }
-  bool ret = PyUpb_DescriptorPool_TryLoadFileProto(self, py_descriptor);
+  bool ret = PyUpb_DescriptorPool_TryLoadFileProto(
+      self, py_descriptor, 0, NULL, upb_StringView_FromDataAndSize(NULL, 0));
   Py_DECREF(py_descriptor);
+  Py_LeaveRecursiveCall();
   return ret;
 }
 
-static void PyUpb_DescriptorPool_TryLoadAllExtensions(
+static bool PyUpb_DescriptorPool_TryLoadAllExtensions(
     PyUpb_DescriptorPool* self, const upb_MessageDef* m) {
-  if (!self->db) return;
+  if (!self->db) return true;
+  if (Py_EnterRecursiveCall(" while loading protobuf descriptors")) {
+    return false;
+  }
   const char* full_name = upb_MessageDef_FullName(m);
   PyObject* py_name = PyUnicode_FromStringAndSize(full_name, strlen(full_name));
+  if (!py_name) {
+    Py_LeaveRecursiveCall();
+    return false;
+  }
   PyObject* py_list =
       PyObject_CallMethod(self->db, "FindAllExtensionNumbers", "O", py_name);
   Py_DECREF(py_name);
   if (!py_list) {
+    if (!PyUpb_DescriptorPool_ShouldIgnoreDbExtensionError()) {
+      Py_LeaveRecursiveCall();
+      return false;
+    }
     PyErr_Clear();
-    return;
+    Py_LeaveRecursiveCall();
+    return true;
   }
   Py_ssize_t size = PyList_Size(py_list);
   if (size == -1) {
@@ -248,7 +364,8 @@ static void PyUpb_DescriptorPool_TryLoadAllExtensions(
         py_list);
     PyErr_Print();
     Py_DECREF(py_list);
-    return;
+    Py_LeaveRecursiveCall();
+    return true;
   }
   int64_t field_number;
   const upb_ExtensionRegistry* reg =
@@ -259,10 +376,17 @@ static void PyUpb_DescriptorPool_TryLoadAllExtensions(
     field_number = PyLong_AsLong(item);
     Py_DECREF(item);
     if (!upb_ExtensionRegistry_Lookup(reg, t, field_number)) {
-      PyUpb_DescriptorPool_TryLoadExtension(self, m, field_number);
+      if (!PyUpb_DescriptorPool_TryLoadExtension(self, m, field_number) &&
+          PyErr_Occurred()) {
+        Py_DECREF(py_list);
+        Py_LeaveRecursiveCall();
+        return false;
+      }
     }
   }
   Py_DECREF(py_list);
+  Py_LeaveRecursiveCall();
+  return true;
 }
 
 bool PyUpb_DescriptorPool_CheckNoDatabase(PyObject* _self) { return true; }
@@ -311,14 +435,14 @@ static google_protobuf_FileDescriptorProto* PyUpb_DescriptorPool_ParseSerialized
 }
 
 static bool PyUpb_DescriptorPool_FileEqualsExisting(
-    const upb_FileDef* file, google_protobuf_FileDescriptorProto* proto,
-    upb_Arena* arena, bool* equal) {
+    PyUpb_DescriptorPool* self, const upb_FileDef* file,
+    google_protobuf_FileDescriptorProto* proto, upb_Arena* arena, bool* equal) {
   google_protobuf_FileDescriptorProto* existing = upb_FileDef_ToProto(file, arena);
   if (!existing) {
     PyErr_SetNone(PyExc_MemoryError);
     return false;
   }
-  const upb_MessageDef* m = PyUpb_DescriptorPool_GetFileProtoDef();
+  const upb_MessageDef* m = PyUpb_DescriptorPool_GetFileProtoDef(self->state);
   const int options = kUpb_CompareOption_IncludeUnknownFields;
   *equal = upb_Message_IsEqualByDef(UPB_UPCAST(proto), UPB_UPCAST(existing), m,
                                     options);
@@ -326,7 +450,8 @@ static bool PyUpb_DescriptorPool_FileEqualsExisting(
 }
 
 static bool PyUpb_DescriptorPool_LoadDependentFiles(
-    PyUpb_DescriptorPool* self, google_protobuf_FileDescriptorProto* proto) {
+    PyUpb_DescriptorPool* self, google_protobuf_FileDescriptorProto* proto, int depth,
+    const PyUpb_PendingFile* pending) {
   size_t n;
   const upb_StringView* deps = google_protobuf_FileDescriptorProto_dependency(proto, &n);
   for (size_t i = 0; i < n; i++) {
@@ -336,7 +461,8 @@ static bool PyUpb_DescriptorPool_LoadDependentFiles(
       PyObject* filename =
           PyUnicode_FromStringAndSize(deps[i].data, deps[i].size);
       if (!filename) return false;
-      bool ok = PyUpb_DescriptorPool_TryLoadFilename(self, filename);
+      bool ok =
+          PyUpb_DescriptorPool_TryLoadFilename(self, filename, depth, pending);
       Py_DECREF(filename);
       if (!ok) return false;
     }
@@ -344,8 +470,27 @@ static bool PyUpb_DescriptorPool_LoadDependentFiles(
   return true;
 }
 
+static PyObject* PyUpb_DescriptorPool_AddToSymtab(
+    PyObject* _self, google_protobuf_FileDescriptorProto* proto) {
+  PyUpb_DescriptorPool* self = (PyUpb_DescriptorPool*)_self;
+  upb_Status status;
+  upb_Status_Clear(&status);
+
+  const upb_FileDef* filedef =
+      upb_DefPool_AddFile(self->symtab, proto, &status);
+  if (!filedef) {
+    PyErr_Format(PyExc_TypeError,
+                 "Couldn't build proto file into descriptor pool: %s",
+                 upb_Status_ErrorMessage(&status));
+    return NULL;
+  }
+
+  return PyUpb_FileDescriptor_Get(_self, filedef);
+}
+
 static PyObject* PyUpb_DescriptorPool_DoAddSerializedFile(
-    PyObject* _self, PyObject* serialized_pb) {
+    PyObject* _self, PyObject* serialized_pb, int depth,
+    const PyUpb_PendingFile* pending, upb_StringView requested_name) {
   PyUpb_DescriptorPool* self = (PyUpb_DescriptorPool*)_self;
   upb_Arena* arena = upb_Arena_New();
   if (!arena) PYUPB_RETURN_OOM;
@@ -362,7 +507,8 @@ static PyObject* PyUpb_DescriptorPool_DoAddSerializedFile(
     // If the existing file is equal to the new file, then silently ignore the
     // duplicate add.
     bool equal = false;
-    if (!PyUpb_DescriptorPool_FileEqualsExisting(file, proto, arena, &equal)) {
+    if (!PyUpb_DescriptorPool_FileEqualsExisting(self, file, proto, arena,
+                                                 &equal)) {
       goto done;
     }
     if (equal) {
@@ -372,22 +518,25 @@ static PyObject* PyUpb_DescriptorPool_DoAddSerializedFile(
   }
 
   if (self->db) {
-    if (!PyUpb_DescriptorPool_LoadDependentFiles(self, proto)) goto done;
+    if (PyUpb_DescriptorPool_IsPending(pending, name)) {
+      PyObject* py_name = PyUnicode_FromStringAndSize(name.data, name.size);
+      if (py_name) {
+        PyErr_Format(PyExc_KeyError,
+                     "Couldn't build proto file into descriptor pool: "
+                     "File recursively imports itself: %S",
+                     py_name);
+        Py_DECREF(py_name);
+      }
+      goto done;
+    }
+    PyUpb_PendingFile current = {name, requested_name, pending};
+    if (!PyUpb_DescriptorPool_LoadDependentFiles(self, proto, depth + 1,
+                                                 &current)) {
+      goto done;
+    }
   }
 
-  upb_Status status;
-  upb_Status_Clear(&status);
-
-  const upb_FileDef* filedef =
-      upb_DefPool_AddFile(self->symtab, proto, &status);
-  if (!filedef) {
-    PyErr_Format(PyExc_TypeError,
-                 "Couldn't build proto file into descriptor pool: %s",
-                 upb_Status_ErrorMessage(&status));
-    goto done;
-  }
-
-  result = PyUpb_FileDescriptor_Get(_self, filedef);
+  result = PyUpb_DescriptorPool_AddToSymtab(_self, proto);
 
 done:
   upb_Arena_Free(arena);
@@ -395,10 +544,13 @@ done:
 }
 
 static PyObject* PyUpb_DescriptorPool_DoAdd(PyObject* _self,
-                                            PyObject* file_desc) {
+                                            PyObject* file_desc, int depth,
+                                            const PyUpb_PendingFile* pending,
+                                            upb_StringView requested_name) {
   PyObject* serialized = PyUpb_DescriptorPool_SerializeFileProto(file_desc);
   if (!serialized) return NULL;
-  PyObject* ret = PyUpb_DescriptorPool_DoAddSerializedFile(_self, serialized);
+  PyObject* ret = PyUpb_DescriptorPool_DoAddSerializedFile(
+      _self, serialized, depth, pending, requested_name);
   Py_DECREF(serialized);
   return ret;
 }
@@ -421,7 +573,8 @@ static PyObject* PyUpb_DescriptorPool_AddSerializedFile(
         "DescriptorDatabase. Add your file to the underlying database.");
     return NULL;
   }
-  return PyUpb_DescriptorPool_DoAddSerializedFile(_self, serialized_pb);
+  return PyUpb_DescriptorPool_DoAddSerializedFile(
+      _self, serialized_pb, 0, NULL, upb_StringView_FromDataAndSize(NULL, 0));
 }
 
 static PyObject* PyUpb_DescriptorPool_Add(PyObject* _self,
@@ -434,7 +587,8 @@ static PyObject* PyUpb_DescriptorPool_Add(PyObject* _self,
         "Add your file to the underlying database.");
     return NULL;
   }
-  return PyUpb_DescriptorPool_DoAdd(_self, file_desc);
+  return PyUpb_DescriptorPool_DoAdd(_self, file_desc, 0, NULL,
+                                    upb_StringView_FromDataAndSize(NULL, 0));
 }
 
 static PyObject* PyUpb_DescriptorPool_SetFeatureSetDefaults(
@@ -495,7 +649,7 @@ static PyObject* PyUpb_DescriptorPool_FindFileByName(PyObject* _self,
   const upb_FileDef* file = upb_DefPool_FindFileByNameWithSize(
       self->symtab, name, PyObject_Size(arg));
   if (file == NULL && self->db) {
-    if (!PyUpb_DescriptorPool_TryLoadFilename(self, arg)) return NULL;
+    if (!PyUpb_DescriptorPool_TryLoadFilename(self, arg, 0, NULL)) return NULL;
     file = upb_DefPool_FindFileByNameWithSize(self->symtab, name,
                                               PyObject_Size(arg));
   }
@@ -759,6 +913,8 @@ static PyObject* PyUpb_DescriptorPool_FindExtensionByNumber(PyObject* _self,
   if (f == NULL && self->db) {
     if (PyUpb_DescriptorPool_TryLoadExtension(self, message_def, number)) {
       f = upb_DefPool_FindExtensionByNumber(self->symtab, message_def, number);
+    } else if (PyErr_Occurred()) {
+      return NULL;
     }
   }
   if (f == NULL) {
@@ -773,7 +929,7 @@ static PyObject* PyUpb_DescriptorPool_FindAllExtensions(PyObject* _self,
   PyUpb_DescriptorPool* self = (PyUpb_DescriptorPool*)_self;
   const upb_MessageDef* m = PyUpb_Descriptor_GetDef(msg_desc);
   if (self->db) {
-    PyUpb_DescriptorPool_TryLoadAllExtensions(self, m);
+    if (!PyUpb_DescriptorPool_TryLoadAllExtensions(self, m)) return NULL;
   }
   size_t n;
   const upb_FieldDef** ext = upb_DefPool_GetAllExtensions(self->symtab, m, &n);
@@ -864,12 +1020,21 @@ bool PyUpb_InitDescriptorPool(PyObject* m) {
   state->obj_cache = PyUpb_WeakMap_New();
   if (!state->obj_cache) return false;
 
-  state->descriptor_pool_type = PyUpb_AddClass(m, &PyUpb_DescriptorPool_Spec);
-
-  if (!state->descriptor_pool_type) return false;
+  // Associate DescriptorPool with `m` so DescriptorPool.__new__() can recover
+  // the module via PyType_GetModule(type) without calling PyState_FindModule().
+  // Because PyUpb_DescriptorPool_Spec does not set Py_TPFLAGS_BASETYPE, `type`
+  // is always DescriptorPool itself (never a Python subclass).
+  PyObject* type =
+      PyType_FromModuleAndSpec(m, &PyUpb_DescriptorPool_Spec, NULL);
+  if (!type) return false;
+  if (PyModule_AddObject(m, "DescriptorPool", type) < 0) {
+    Py_DECREF(type);
+    return false;
+  }
+  state->descriptor_pool_type = (PyTypeObject*)type;
 
   state->default_pool = PyUpb_DescriptorPool_DoCreateWithCache(
-      state->descriptor_pool_type, NULL, state->obj_cache);
+      m, state->descriptor_pool_type, NULL, state->obj_cache);
   return state->default_pool &&
          PyModule_AddObject(m, "default_pool", state->default_pool) == 0;
 }

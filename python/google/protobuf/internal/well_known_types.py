@@ -552,7 +552,19 @@ def _RoundTowardZero(value, divider):
     return result
 
 
-def _SetStructValue(struct_value, value):
+_STRUCT_MAX_RECURSION_DEPTH = 100
+
+
+def _CheckStructDepth(depth):
+  if depth > _STRUCT_MAX_RECURSION_DEPTH:
+    raise ValueError(
+        'Struct/ListValue nesting exceeds max recursion depth of %d'
+        % _STRUCT_MAX_RECURSION_DEPTH
+    )
+
+
+def _SetStructValue(struct_value, value, depth=1):
+  """Sets a protobuf Value message from a Python value up to max depth."""
   if value is None:
     struct_value.null_value = 0
   elif isinstance(value, bool):
@@ -564,13 +576,60 @@ def _SetStructValue(struct_value, value):
   elif isinstance(value, (int, float)):
     struct_value.number_value = value
   elif isinstance(value, (dict, Struct)):
+    _CheckStructDepth(depth + 1)
     struct_value.struct_value.Clear()
-    struct_value.struct_value.update(value)
+    _UpdateStruct(struct_value.struct_value, value, depth + 1)
   elif isinstance(value, (list, tuple, ListValue)):
+    _CheckStructDepth(depth + 1)
     struct_value.list_value.Clear()
-    struct_value.list_value.extend(value)
+    _ExtendListValue(struct_value.list_value, value, depth + 1)
   else:
     raise ValueError('Unexpected type')
+
+
+def _UpdateStruct(struct, dictionary, depth=1):
+  for key, value in dictionary.items():
+    _SetStructValue(struct.fields[key], value, depth)
+
+
+def _ExtendListValue(list_value, elem_seq, depth=1):
+  for value in elem_seq:
+    _SetStructValue(list_value.values.add(), value, depth)
+
+
+def _CompareStructValue(value, other_value, depth):
+  if isinstance(other_value, dict):
+    return isinstance(value, Struct) and _CompareStruct(
+        value, other_value, depth + 1
+    )
+  if isinstance(other_value, list):
+    return isinstance(value, ListValue) and _CompareListValue(
+        value, other_value, depth + 1
+    )
+  return value == other_value
+
+
+def _CompareStruct(struct, other, depth=1):
+  _CheckStructDepth(depth)
+  if len(struct) != len(other):
+    return False
+  for key, value in struct.items():
+    if key not in other:
+      return False
+    if not _CompareStructValue(value, other[key], depth):
+      return False
+  return True
+
+
+def _CompareListValue(list_value, other, depth=1):
+  _CheckStructDepth(depth)
+  size = len(list_value)
+  if size != len(other):
+    return False
+  for i in range(size):
+    if not _CompareStructValue(list_value[i], other[i], depth):
+      return False
+  return True
 
 
 def _GetStructValue(struct_value):
@@ -616,18 +675,7 @@ class Struct(object):
     self.update(dictionary)
 
   def _internal_compare(self, other):
-    size = len(self)
-    if size != len(other):
-      return False
-    for key, value in self.items():
-      if key not in other:
-        return False
-      if isinstance(other[key], (dict, list)):
-        if not value._internal_compare(other[key]):
-          return False
-      elif value != other[key]:
-        return False
-    return True
+    return _CompareStruct(self, other)
 
   def keys(self):  # pylint: disable=invalid-name
     return self.fields.keys()
@@ -653,8 +701,7 @@ class Struct(object):
     return self.fields[key].struct_value
 
   def update(self, dictionary):  # pylint: disable=invalid-name
-    for key, value in dictionary.items():
-      _SetStructValue(self.fields[key], value)
+    _UpdateStruct(self, dictionary)
 
 
 collections.abc.MutableMapping.register(Struct)
@@ -672,8 +719,7 @@ class ListValue(object):
     _SetStructValue(self.values.add(), value)
 
   def extend(self, elem_seq):
-    for value in elem_seq:
-      self.append(value)
+    _ExtendListValue(self, elem_seq)
 
   def __getitem__(self, index):
     """Retrieves item by the specified index."""
@@ -690,16 +736,7 @@ class ListValue(object):
     self.extend(elem_seq)
 
   def _internal_compare(self, other):
-    size = len(self)
-    if size != len(other):
-      return False
-    for i in range(size):
-      if isinstance(other[i], (dict, list)):
-        if not self[i]._internal_compare(other[i]):
-          return False
-      elif self[i] != other[i]:
-        return False
-    return True
+    return _CompareListValue(self, other)
 
   def items(self):
     for i in range(len(self)):

@@ -36,7 +36,6 @@
 #define GENERATED_ENUM_TEST_NAME GeneratedEnumTest
 #define GENERATED_SERVICE_TEST_NAME GeneratedServiceTest
 #define HELPERS_TEST_NAME HelpersTest
-#define DESCRIPTOR_INIT_TEST_NAME DescriptorInitializationTest
 
 #define UNITTEST_PROTO_PATH "google/protobuf/unittest.proto"
 #define UNITTEST ::proto2_unittest

@@ -8,6 +8,7 @@
 #include "google/protobuf/testing/get_type_name.h"
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,7 +18,6 @@
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_replace.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 
 namespace google {
@@ -27,12 +27,12 @@ namespace {
 
 // Uses a known `probe` instantiation (whose argument is `target`) to determine
 // the compiler-specific prefix and suffix in `RawPrettyFunction` output.
-absl::optional<absl::string_view> ExtractRaw(
-    absl::optional<absl::string_view> raw,
-    absl::optional<absl::string_view> probe, absl::string_view target) {
-  if (!raw.has_value() || !probe.has_value()) return absl::nullopt;
+std::optional<absl::string_view> ExtractRaw(
+    std::optional<absl::string_view> raw,
+    std::optional<absl::string_view> probe, absl::string_view target) {
+  if (!raw.has_value() || !probe.has_value()) return std::nullopt;
   size_t prefix = probe->find(target);
-  if (prefix == absl::string_view::npos) return absl::nullopt;
+  if (prefix == absl::string_view::npos) return std::nullopt;
   size_t suffix = probe->size() - prefix - target.size();
   // On MSVC, `__FUNCSIG__` precedes `TypeIdentity` with `"struct "` (7 chars),
   // whereas template arguments may begin with `"class "` (6 chars). Exclude the
@@ -46,10 +46,10 @@ absl::optional<absl::string_view> ExtractRaw(
   return *raw;
 }
 
-absl::optional<std::string> CleanTypeName(absl::string_view str) {
+std::optional<std::string> CleanTypeName(absl::string_view str) {
   // Reject names that still contain template arguments we couldn't decompose
   // (e.g. non-type template parameters or nested types inside templates).
-  if (absl::StrContains(str, '<')) return absl::nullopt;
+  if (absl::StrContains(str, '<')) return std::nullopt;
   // Strip MSVC tag keywords, anonymous namespace markers, and standard library
   // inline namespaces.
   return absl::StrReplaceAll(absl::StripAsciiWhitespace(str),
@@ -68,28 +68,28 @@ absl::optional<std::string> CleanTypeName(absl::string_view str) {
 
 }  // namespace
 
-absl::optional<std::string> CleanRawTypeName(
-    absl::optional<absl::string_view> raw) {
-  absl::optional<absl::string_view> extracted =
+std::optional<std::string> CleanRawTypeName(
+    std::optional<absl::string_view> raw) {
+  std::optional<absl::string_view> extracted =
       ExtractRaw(raw, RawPrettyFunction::Get<double>(), "double");
-  if (!extracted.has_value()) return absl::nullopt;
+  if (!extracted.has_value()) return std::nullopt;
   return CleanTypeName(*extracted);
 }
 
-absl::optional<std::string> FormatTemplateTypeName(
-    absl::optional<absl::string_view> raw,
-    absl::Span<const absl::optional<std::string>> args) {
-  absl::optional<absl::string_view> extracted =
+std::optional<std::string> FormatTemplateTypeName(
+    std::optional<absl::string_view> raw,
+    absl::Span<const std::optional<std::string>> args) {
+  std::optional<absl::string_view> extracted =
       ExtractRaw(raw, RawPrettyFunction::Get<TypeIdentity>(),
                  "google::protobuf::internal::TypeIdentity");
-  if (!extracted.has_value()) return absl::nullopt;
-  absl::optional<std::string> base = CleanTypeName(*extracted);
-  if (!base.has_value()) return absl::nullopt;
+  if (!extracted.has_value()) return std::nullopt;
+  std::optional<std::string> base = CleanTypeName(*extracted);
+  if (!base.has_value()) return std::nullopt;
 
   std::vector<absl::string_view> unwrapped_args;
   unwrapped_args.reserve(args.size());
   for (const auto& arg : args) {
-    if (!arg.has_value()) return absl::nullopt;
+    if (!arg.has_value()) return std::nullopt;
     unwrapped_args.push_back(*arg);
   }
   return absl::StrCat(*base, "<", absl::StrJoin(unwrapped_args, ", "), ">");

@@ -115,6 +115,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #ifndef UINTPTR_MAX
 Error, UINTPTR_MAX is undefined
 #endif
@@ -439,7 +443,8 @@ Error, UINTPTR_MAX is undefined
   } while (0)
 #endif
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 8192
 #else
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 32768
@@ -509,7 +514,8 @@ Error, UINTPTR_MAX is undefined
 #define UPB_PRESERVE_NONE
 #endif
 
-#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__)) && \
+    !defined(_WIN32)
 #define UPB_ARM64_ASM 1
 #else
 #define UPB_ARM64_ASM 0
@@ -928,6 +934,7 @@ Error, UINTPTR_MAX is undefined
 #ifndef UPB_MESSAGE_ACCESSORS_H_
 #define UPB_MESSAGE_ACCESSORS_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifndef UPB_BASE_STRING_VIEW_H_
@@ -1898,7 +1905,7 @@ UPB_INLINE void UPB_PRIVATE(_upb_Arena_Harvest)(struct upb_Arena* a, void* ptr,
 size_t UPB_PRIVATE(_upb_Arena_NextBlockSize)(struct upb_Arena* a, size_t span,
                                              bool* one_off);
 
-// Updates the arena's growth state based on the block size actually allocated.
+// Updates the arena's growth state based on the block size.
 void UPB_PRIVATE(_upb_Arena_UpdateGrowthState)(struct upb_Arena* a, size_t span,
                                                size_t block_size, bool one_off);
 
@@ -2032,8 +2039,16 @@ UPB_NODISCARD bool upb_Arena_RefArena(upb_Arena* from, const upb_Arena* to);
 bool upb_Arena_HasRef(const upb_Arena* from, const upb_Arena* to);
 #endif
 
+// Returns the total bytes allocated across `a` and all arenas fused with it.
+// If `fused_count` is non-NULL, stores the number of fused arenas (excluding
+// any marked via `upb_Arena_ExcludeFromFusedCount`).
 // This operation is safe to use concurrently from multiple threads.
 uintptr_t upb_Arena_SpaceAllocated(const upb_Arena* a, size_t* fused_count);
+// Marks `a` to be excluded from the `fused_count` reported by
+// `upb_Arena_SpaceAllocated` (its allocated space is still included).
+// Once excluded, an arena cannot be re-included.
+// This operation is safe to use concurrently from multiple threads.
+void upb_Arena_ExcludeFromFusedCount(const upb_Arena* a);
 // This operation is safe to use concurrently from multiple threads.
 uint32_t upb_Arena_DebugRefCount(const upb_Arena* a);
 
@@ -2330,6 +2345,54 @@ UPB_API_INLINE void* upb_Array_MutableDataPtr(struct upb_Array* array) {
   return (void*)upb_Array_DataPtr(array);
 }
 
+// All access to `size` and `capacity` goes through these functions. The getters
+// tell the optimizer about the invariants that the setters maintain.
+
+// Returns the number of elements in the array. This never exceeds the
+// capacity, and their size in bytes always fits in a size_t.
+UPB_FORCEINLINE size_t
+UPB_PRIVATE(_upb_Array_GetSize)(const struct upb_Array* array) {
+  const size_t size = array->UPB_ONLYBITS(size);
+  UPB_ASSUME(size <= array->UPB_PRIVATE(capacity));
+  UPB_ASSUME(size <= (SIZE_MAX >> UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array)));
+  return size;
+}
+
+// Returns the number of elements the array has room for. Their size in bytes
+// always fits in a size_t.
+UPB_FORCEINLINE size_t
+UPB_PRIVATE(_upb_Array_GetCapacity)(const struct upb_Array* array) {
+  const size_t capacity = array->UPB_PRIVATE(capacity);
+  UPB_ASSUME(capacity <=
+             (SIZE_MAX >> UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array)));
+  return capacity;
+}
+
+// Sets the number of elements in the array, which must not exceed its
+// capacity.
+UPB_FORCEINLINE void UPB_PRIVATE(_upb_Array_SetSize)(struct upb_Array* array,
+                                                     size_t size) {
+  UPB_ASSERT(size <= UPB_PRIVATE(_upb_Array_GetCapacity)(array));
+  array->UPB_ONLYBITS(size) = size;
+}
+
+// Sets the number of elements the array has room for, which must not be less
+// than its size. The size of that many elements in bytes must fit in a size_t.
+UPB_FORCEINLINE void UPB_PRIVATE(_upb_Array_SetCapacity)(
+    struct upb_Array* array, size_t capacity) {
+  UPB_ASSERT(capacity >= array->UPB_ONLYBITS(size));
+  UPB_ASSERT(capacity <=
+             (SIZE_MAX >> UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array)));
+  array->UPB_PRIVATE(capacity) = capacity;
+}
+
+// Initializes a new array to be empty, with room for `capacity` elements.
+UPB_FORCEINLINE void UPB_PRIVATE(_upb_Array_Init)(struct upb_Array* array,
+                                                  size_t capacity) {
+  array->UPB_ONLYBITS(size) = 0;
+  UPB_PRIVATE(_upb_Array_SetCapacity)(array, capacity);
+}
+
 UPB_NODISCARD UPB_INLINE struct upb_Array* UPB_PRIVATE(
     _upb_Array_NewMaybeAllowSlow)(upb_Arena* arena, size_t init_capacity,
                                   int elem_size_lg2, bool allow_slow) {
@@ -2360,8 +2423,7 @@ UPB_NODISCARD UPB_INLINE struct upb_Array* UPB_PRIVATE(
         }
         UPB_PRIVATE(_upb_Array_SetTaggedPtr)(array, data,
                                              (size_t)elem_size_lg2);
-        array->UPB_ONLYBITS(size) = 0;
-        array->UPB_PRIVATE(capacity) = pool_bytes >> elem_size_lg2;
+        UPB_PRIVATE(_upb_Array_Init)(array, pool_bytes >> elem_size_lg2);
         return array;
       }
     }
@@ -2375,8 +2437,7 @@ UPB_NODISCARD UPB_INLINE struct upb_Array* UPB_PRIVATE(
   if (!array) return NULL;
   UPB_PRIVATE(_upb_Array_SetTaggedPtr)
   (array, UPB_PTR_AT(array, array_size, void), (size_t)elem_size_lg2);
-  array->UPB_ONLYBITS(size) = 0;
-  array->UPB_PRIVATE(capacity) = init_capacity;
+  UPB_PRIVATE(_upb_Array_Init)(array, init_capacity);
   return array;
 }
 
@@ -2403,11 +2464,12 @@ UPB_NODISCARD UPB_FORCEINLINE bool UPB_PRIVATE(_upb_Array_TryFastRealloc)(
   const size_t max_bytes =
       SIZE_MAX - (UPB_MALLOC_ALIGN - 1) - UPB_PRIVATE(kUpb_Asan_GuardSize);
   if (UPB_UNLIKELY(capacity > max_bytes >> elem_size_lg2)) return false;
-  size_t old_bytes = array->UPB_PRIVATE(capacity) << elem_size_lg2;
+  size_t old_bytes = UPB_PRIVATE(_upb_Array_GetCapacity)(array)
+                     << elem_size_lg2;
   size_t new_bytes = capacity << elem_size_lg2;
   UPB_ASSUME(new_bytes > old_bytes);
   if (!upb_Arena_TryExtend(arena, array, old_bytes, new_bytes)) return false;
-  array->UPB_PRIVATE(capacity) = capacity;
+  UPB_PRIVATE(_upb_Array_SetCapacity)(array, capacity);
   return true;
 }
 
@@ -2415,7 +2477,7 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Array_Reserve(struct upb_Array* array,
                                                     size_t size,
                                                     upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(array));
-  if (array->UPB_PRIVATE(capacity) < size)
+  if (UPB_PRIVATE(_upb_Array_GetCapacity)(array) < size)
     return UPB_PRIVATE(_upb_Array_Realloc)(array, size, arena);
   return true;
 }
@@ -2424,10 +2486,10 @@ UPB_NODISCARD UPB_API_INLINE bool upb_Array_Reserve(struct upb_Array* array,
 UPB_NODISCARD UPB_INLINE bool UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
     struct upb_Array* array, size_t size, upb_Arena* arena) {
   UPB_ASSERT(!upb_Array_IsFrozen(array));
-  UPB_ASSERT(size <= array->UPB_ONLYBITS(size) ||
+  UPB_ASSERT(size <= UPB_PRIVATE(_upb_Array_GetSize)(array) ||
              arena);  // Allow NULL arena when shrinking.
   if (!upb_Array_Reserve(array, size, arena)) return false;
-  array->UPB_ONLYBITS(size) = size;
+  UPB_PRIVATE(_upb_Array_SetSize)(array, size);
   return true;
 }
 
@@ -2438,18 +2500,18 @@ UPB_INLINE void UPB_PRIVATE(_upb_Array_Set)(struct upb_Array* array, size_t i,
                                             const void* data,
                                             size_t elem_size) {
   UPB_ASSERT(!upb_Array_IsFrozen(array));
-  UPB_ASSERT(i < array->UPB_ONLYBITS(size));
+  UPB_ASSERT(i < UPB_PRIVATE(_upb_Array_GetSize)(array));
   UPB_ASSERT(elem_size == 1U << UPB_PRIVATE(_upb_Array_ElemSizeLg2)(array));
   char* arr_data = (char*)upb_Array_MutableDataPtr(array);
   memcpy(arr_data + (i * elem_size), data, elem_size);
 }
 
 UPB_API_INLINE size_t upb_Array_Size(const struct upb_Array* arr) {
-  return arr->UPB_ONLYBITS(size);
+  return UPB_PRIVATE(_upb_Array_GetSize)(arr);
 }
 
 UPB_API_INLINE size_t upb_Array_Capacity(const struct upb_Array* arr) {
-  return arr->UPB_PRIVATE(capacity);
+  return UPB_PRIVATE(_upb_Array_GetCapacity)(arr);
 }
 
 #ifdef __cplusplus
@@ -5915,12 +5977,15 @@ UPB_FORCEINLINE void _upb_Message_GetNonExtensionField(
   (field, val, UPB_PRIVATE(_upb_Message_DataPtr)(msg, field));
 }
 
-UPB_INLINE void _upb_Message_GetExtensionField(
-    const struct upb_Message* msg, const upb_MiniTableExtension* mt_ext,
-    const void* default_val, void* val) {
-  const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_Getext)(msg, mt_ext);
-  const upb_MiniTableField* f = &mt_ext->UPB_PRIVATE(field);
+// `f` is the upb_MiniTableField that describes the extension, e.g. as returned
+// by upb_MiniTableExtension_ToField(), upb_Message_NextExtensionField() or
+// upb_Message_FindExtensionFieldByNumber().
+UPB_INLINE void _upb_Message_GetExtensionField(const struct upb_Message* msg,
+                                               const upb_MiniTableField* f,
+                                               const void* default_val,
+                                               void* val) {
   UPB_ASSUME(upb_MiniTableField_IsExtension(f));
+  const upb_AuxField* ext = UPB_PRIVATE(_upb_Message_GetExtension)(msg, f);
 
   if (ext) {
     upb_Extension_GetField(ext, val);
@@ -5939,8 +6004,7 @@ UPB_API_INLINE upb_MessageValue upb_Message_GetField(
     upb_MessageValue default_val) {
   upb_MessageValue ret;
   if (upb_MiniTableField_IsExtension(field)) {
-    _upb_Message_GetExtensionField(msg, (upb_MiniTableExtension*)field,
-                                   &default_val, &ret);
+    _upb_Message_GetExtensionField(msg, field, &default_val, &ret);
   } else {
     _upb_Message_GetNonExtensionField(msg, field, &default_val, &ret);
   }
@@ -6239,6 +6303,18 @@ upb_Message_GetString(const struct upb_Message* msg,
   upb_MessageValue def;
   def.str_val = default_val;
   return upb_Message_GetField(msg, f, def).str_val;
+}
+
+UPB_API_INLINE const char* upb_Message_GetStringData(
+    const struct upb_Message* msg, const upb_MiniTableField* f) {
+  return upb_Message_GetString(msg, f, upb_StringView_FromDataAndSize(NULL, 0))
+      .data;
+}
+
+UPB_API_INLINE size_t upb_Message_GetStringSize(const struct upb_Message* msg,
+                                                const upb_MiniTableField* f) {
+  return upb_Message_GetString(msg, f, upb_StringView_FromDataAndSize(NULL, 0))
+      .size;
 }
 
 UPB_API_INLINE uint32_t upb_Message_GetUInt32(const struct upb_Message* msg,
@@ -7085,6 +7161,22 @@ UPB_NODISCARD UPB_API_INLINE upb_Message* upb_Message_GetOrCreateMutableMessage(
 UPB_API_INLINE upb_StringView
 upb_Message_GetString(const upb_Message* msg, const upb_MiniTableField* field,
                       upb_StringView default_val);
+
+// Scalar-returning variants of upb_Message_GetString (for both string and bytes
+// fields, including extensions) for FFI bindings where returning upb_StringView
+// by value is unsupported or allocates (e.g. Kotlin/Native, Wasm/JS, Dart FFI;
+// similar to accessors_split64.h).
+// Returns NULL / 0 when the field is unset; callers with non-empty defaults
+// should check presence first (via upb_Message_HasBaseField for
+// explicit-presence base fields, or upb_Message_HasExtension for extensions).
+// An explicitly set empty value has size 0 and may return a NULL or non-NULL
+// data pointer. Callers must ensure msg is not concurrently mutated between
+// upb_Message_GetStringSize and upb_Message_GetStringData.
+UPB_API_INLINE const char* upb_Message_GetStringData(
+    const upb_Message* msg, const upb_MiniTableField* field);
+
+UPB_API_INLINE size_t upb_Message_GetStringSize(
+    const upb_Message* msg, const upb_MiniTableField* field);
 
 UPB_API_INLINE uint32_t upb_Message_GetUInt32(const upb_Message* msg,
                                               const upb_MiniTableField* f,
@@ -8612,7 +8704,7 @@ UPB_INLINE const google_protobuf_FileDescriptorProto* const* google_protobuf_Fil
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FileDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_FileDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -8627,7 +8719,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileDescriptorSet_file_upb_array(
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FileDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8639,7 +8731,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileDescriptorSet_file_mutable_upb_array(
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8650,7 +8742,7 @@ UPB_INLINE google_protobuf_FileDescriptorProto** google_protobuf_FileDescriptorS
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FileDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_FileDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -8676,11 +8768,11 @@ UPB_INLINE struct google_protobuf_FileDescriptorProto* google_protobuf_FileDescr
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -8771,7 +8863,7 @@ UPB_INLINE upb_StringView const* google_protobuf_FileDescriptorProto_dependency(
   const upb_MiniTableField field = {3, UPB_SIZE(12, 64), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -8785,7 +8877,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileDescriptorProto_dependency_upb_
   const upb_MiniTableField field = {3, UPB_SIZE(12, 64), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8796,7 +8888,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileDescriptorProto_dependency_mutable_up
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8810,7 +8902,7 @@ UPB_INLINE const google_protobuf_DescriptorProto* const* google_protobuf_FileDes
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_DescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -8825,7 +8917,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileDescriptorProto_message_type_up
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8837,7 +8929,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileDescriptorProto_message_type_mutable_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8851,7 +8943,7 @@ UPB_INLINE const google_protobuf_EnumDescriptorProto* const* google_protobuf_Fil
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_EnumDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -8866,7 +8958,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileDescriptorProto_enum_type_upb_a
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8878,7 +8970,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileDescriptorProto_enum_type_mutable_upb
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8892,7 +8984,7 @@ UPB_INLINE const google_protobuf_ServiceDescriptorProto* const* google_protobuf_
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__ServiceDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_ServiceDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -8907,7 +8999,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileDescriptorProto_service_upb_arr
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__ServiceDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8919,7 +9011,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileDescriptorProto_service_mutable_upb_a
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8933,7 +9025,7 @@ UPB_INLINE const google_protobuf_FieldDescriptorProto* const* google_protobuf_Fi
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_FieldDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -8948,7 +9040,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileDescriptorProto_extension_upb_a
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -8960,7 +9052,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileDescriptorProto_extension_mutable_upb
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9007,7 +9099,7 @@ UPB_INLINE int32_t const* google_protobuf_FileDescriptorProto_public_dependency(
   const upb_MiniTableField field = {10, UPB_SIZE(40, 120), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9021,7 +9113,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileDescriptorProto_public_dependen
   const upb_MiniTableField field = {10, UPB_SIZE(40, 120), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9032,7 +9124,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileDescriptorProto_public_dependency_mut
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9045,7 +9137,7 @@ UPB_INLINE int32_t const* google_protobuf_FileDescriptorProto_weak_dependency(co
   const upb_MiniTableField field = {11, UPB_SIZE(44, 128), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9059,7 +9151,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileDescriptorProto_weak_dependency
   const upb_MiniTableField field = {11, UPB_SIZE(44, 128), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9070,7 +9162,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileDescriptorProto_weak_dependency_mutab
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9115,7 +9207,7 @@ UPB_INLINE upb_StringView const* google_protobuf_FileDescriptorProto_option_depe
   const upb_MiniTableField field = {15, UPB_SIZE(52, 136), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9129,7 +9221,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileDescriptorProto_option_dependen
   const upb_MiniTableField field = {15, UPB_SIZE(52, 136), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9140,7 +9232,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileDescriptorProto_option_dependency_mut
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9158,7 +9250,7 @@ UPB_INLINE upb_StringView* google_protobuf_FileDescriptorProto_mutable_dependenc
   upb_MiniTableField field = {3, UPB_SIZE(12, 64), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9179,11 +9271,11 @@ UPB_INLINE bool google_protobuf_FileDescriptorProto_add_dependency(google_protob
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 UPB_INLINE google_protobuf_DescriptorProto** google_protobuf_FileDescriptorProto_mutable_message_type(google_protobuf_FileDescriptorProto* msg,
@@ -9192,7 +9284,7 @@ UPB_INLINE google_protobuf_DescriptorProto** google_protobuf_FileDescriptorProto
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_DescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9218,11 +9310,11 @@ UPB_INLINE struct google_protobuf_DescriptorProto* google_protobuf_FileDescripto
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE google_protobuf_EnumDescriptorProto** google_protobuf_FileDescriptorProto_mutable_enum_type(google_protobuf_FileDescriptorProto* msg,
@@ -9231,7 +9323,7 @@ UPB_INLINE google_protobuf_EnumDescriptorProto** google_protobuf_FileDescriptorP
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_EnumDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9257,11 +9349,11 @@ UPB_INLINE struct google_protobuf_EnumDescriptorProto* google_protobuf_FileDescr
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE google_protobuf_ServiceDescriptorProto** google_protobuf_FileDescriptorProto_mutable_service(google_protobuf_FileDescriptorProto* msg,
@@ -9270,7 +9362,7 @@ UPB_INLINE google_protobuf_ServiceDescriptorProto** google_protobuf_FileDescript
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__ServiceDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_ServiceDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9296,11 +9388,11 @@ UPB_INLINE struct google_protobuf_ServiceDescriptorProto* google_protobuf_FileDe
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE google_protobuf_FieldDescriptorProto** google_protobuf_FileDescriptorProto_mutable_extension(google_protobuf_FileDescriptorProto* msg,
@@ -9309,7 +9401,7 @@ UPB_INLINE google_protobuf_FieldDescriptorProto** google_protobuf_FileDescriptor
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_FieldDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9335,11 +9427,11 @@ UPB_INLINE struct google_protobuf_FieldDescriptorProto* google_protobuf_FileDesc
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE void google_protobuf_FileDescriptorProto_set_options(google_protobuf_FileDescriptorProto* msg, google_protobuf_FileOptions* value) {
@@ -9375,7 +9467,7 @@ UPB_INLINE int32_t* google_protobuf_FileDescriptorProto_mutable_public_dependenc
   upb_MiniTableField field = {10, UPB_SIZE(40, 120), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9396,11 +9488,11 @@ UPB_INLINE bool google_protobuf_FileDescriptorProto_add_public_dependency(google
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 UPB_INLINE int32_t* google_protobuf_FileDescriptorProto_mutable_weak_dependency(google_protobuf_FileDescriptorProto* msg,
@@ -9408,7 +9500,7 @@ UPB_INLINE int32_t* google_protobuf_FileDescriptorProto_mutable_weak_dependency(
   upb_MiniTableField field = {11, UPB_SIZE(44, 128), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9429,11 +9521,11 @@ UPB_INLINE bool google_protobuf_FileDescriptorProto_add_weak_dependency(google_p
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 UPB_INLINE void google_protobuf_FileDescriptorProto_set_syntax(google_protobuf_FileDescriptorProto* msg, upb_StringView value) {
@@ -9449,7 +9541,7 @@ UPB_INLINE upb_StringView* google_protobuf_FileDescriptorProto_mutable_option_de
   upb_MiniTableField field = {15, UPB_SIZE(52, 136), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9470,11 +9562,11 @@ UPB_INLINE bool google_protobuf_FileDescriptorProto_add_option_dependency(google
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 
@@ -9550,7 +9642,7 @@ UPB_INLINE const google_protobuf_FieldDescriptorProto* const* google_protobuf_De
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_FieldDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9565,7 +9657,7 @@ UPB_INLINE const upb_Array* _google_protobuf_DescriptorProto_field_upb_array(
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9577,7 +9669,7 @@ UPB_INLINE upb_Array* _google_protobuf_DescriptorProto_field_mutable_upb_array(
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9591,7 +9683,7 @@ UPB_INLINE const google_protobuf_DescriptorProto* const* google_protobuf_Descrip
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_DescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9606,7 +9698,7 @@ UPB_INLINE const upb_Array* _google_protobuf_DescriptorProto_nested_type_upb_arr
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9618,7 +9710,7 @@ UPB_INLINE upb_Array* _google_protobuf_DescriptorProto_nested_type_mutable_upb_a
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9632,7 +9724,7 @@ UPB_INLINE const google_protobuf_EnumDescriptorProto* const* google_protobuf_Des
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_EnumDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9647,7 +9739,7 @@ UPB_INLINE const upb_Array* _google_protobuf_DescriptorProto_enum_type_upb_array
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9659,7 +9751,7 @@ UPB_INLINE upb_Array* _google_protobuf_DescriptorProto_enum_type_mutable_upb_arr
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9673,7 +9765,7 @@ UPB_INLINE const google_protobuf_DescriptorProto_ExtensionRange* const* google_p
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto__ExtensionRange_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_DescriptorProto_ExtensionRange* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9688,7 +9780,7 @@ UPB_INLINE const upb_Array* _google_protobuf_DescriptorProto_extension_range_upb
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto__ExtensionRange_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9700,7 +9792,7 @@ UPB_INLINE upb_Array* _google_protobuf_DescriptorProto_extension_range_mutable_u
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9714,7 +9806,7 @@ UPB_INLINE const google_protobuf_FieldDescriptorProto* const* google_protobuf_De
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_FieldDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9729,7 +9821,7 @@ UPB_INLINE const upb_Array* _google_protobuf_DescriptorProto_extension_upb_array
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9741,7 +9833,7 @@ UPB_INLINE upb_Array* _google_protobuf_DescriptorProto_extension_mutable_upb_arr
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9772,7 +9864,7 @@ UPB_INLINE const google_protobuf_OneofDescriptorProto* const* google_protobuf_De
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__OneofDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_OneofDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9787,7 +9879,7 @@ UPB_INLINE const upb_Array* _google_protobuf_DescriptorProto_oneof_decl_upb_arra
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__OneofDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9799,7 +9891,7 @@ UPB_INLINE upb_Array* _google_protobuf_DescriptorProto_oneof_decl_mutable_upb_ar
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9813,7 +9905,7 @@ UPB_INLINE const google_protobuf_DescriptorProto_ReservedRange* const* google_pr
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto__ReservedRange_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_DescriptorProto_ReservedRange* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9828,7 +9920,7 @@ UPB_INLINE const upb_Array* _google_protobuf_DescriptorProto_reserved_range_upb_
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto__ReservedRange_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9840,7 +9932,7 @@ UPB_INLINE upb_Array* _google_protobuf_DescriptorProto_reserved_range_mutable_up
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9853,7 +9945,7 @@ UPB_INLINE upb_StringView const* google_protobuf_DescriptorProto_reserved_name(c
   const upb_MiniTableField field = {10, UPB_SIZE(44, 96), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9867,7 +9959,7 @@ UPB_INLINE const upb_Array* _google_protobuf_DescriptorProto_reserved_name_upb_a
   const upb_MiniTableField field = {10, UPB_SIZE(44, 96), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9878,7 +9970,7 @@ UPB_INLINE upb_Array* _google_protobuf_DescriptorProto_reserved_name_mutable_upb
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -9909,7 +10001,7 @@ UPB_INLINE google_protobuf_FieldDescriptorProto** google_protobuf_DescriptorProt
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_FieldDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9935,11 +10027,11 @@ UPB_INLINE struct google_protobuf_FieldDescriptorProto* google_protobuf_Descript
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE google_protobuf_DescriptorProto** google_protobuf_DescriptorProto_mutable_nested_type(google_protobuf_DescriptorProto* msg,
@@ -9948,7 +10040,7 @@ UPB_INLINE google_protobuf_DescriptorProto** google_protobuf_DescriptorProto_mut
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_DescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -9974,11 +10066,11 @@ UPB_INLINE struct google_protobuf_DescriptorProto* google_protobuf_DescriptorPro
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE google_protobuf_EnumDescriptorProto** google_protobuf_DescriptorProto_mutable_enum_type(google_protobuf_DescriptorProto* msg,
@@ -9987,7 +10079,7 @@ UPB_INLINE google_protobuf_EnumDescriptorProto** google_protobuf_DescriptorProto
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_EnumDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10013,11 +10105,11 @@ UPB_INLINE struct google_protobuf_EnumDescriptorProto* google_protobuf_Descripto
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE google_protobuf_DescriptorProto_ExtensionRange** google_protobuf_DescriptorProto_mutable_extension_range(google_protobuf_DescriptorProto* msg,
@@ -10026,7 +10118,7 @@ UPB_INLINE google_protobuf_DescriptorProto_ExtensionRange** google_protobuf_Desc
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto__ExtensionRange_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_DescriptorProto_ExtensionRange**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10052,11 +10144,11 @@ UPB_INLINE struct google_protobuf_DescriptorProto_ExtensionRange* google_protobu
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE google_protobuf_FieldDescriptorProto** google_protobuf_DescriptorProto_mutable_extension(google_protobuf_DescriptorProto* msg,
@@ -10065,7 +10157,7 @@ UPB_INLINE google_protobuf_FieldDescriptorProto** google_protobuf_DescriptorProt
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_FieldDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10091,11 +10183,11 @@ UPB_INLINE struct google_protobuf_FieldDescriptorProto* google_protobuf_Descript
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE void google_protobuf_DescriptorProto_set_options(google_protobuf_DescriptorProto* msg, google_protobuf_MessageOptions* value) {
@@ -10118,7 +10210,7 @@ UPB_INLINE google_protobuf_OneofDescriptorProto** google_protobuf_DescriptorProt
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__OneofDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_OneofDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10144,11 +10236,11 @@ UPB_INLINE struct google_protobuf_OneofDescriptorProto* google_protobuf_Descript
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE google_protobuf_DescriptorProto_ReservedRange** google_protobuf_DescriptorProto_mutable_reserved_range(google_protobuf_DescriptorProto* msg,
@@ -10157,7 +10249,7 @@ UPB_INLINE google_protobuf_DescriptorProto_ReservedRange** google_protobuf_Descr
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__DescriptorProto__ReservedRange_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_DescriptorProto_ReservedRange**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10183,11 +10275,11 @@ UPB_INLINE struct google_protobuf_DescriptorProto_ReservedRange* google_protobuf
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE upb_StringView* google_protobuf_DescriptorProto_mutable_reserved_name(google_protobuf_DescriptorProto* msg,
@@ -10195,7 +10287,7 @@ UPB_INLINE upb_StringView* google_protobuf_DescriptorProto_mutable_reserved_name
   upb_MiniTableField field = {10, UPB_SIZE(44, 96), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10216,11 +10308,11 @@ UPB_INLINE bool google_protobuf_DescriptorProto_add_reserved_name(google_protobu
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 UPB_INLINE void google_protobuf_DescriptorProto_set_visibility(google_protobuf_DescriptorProto* msg, int32_t value) {
@@ -10491,7 +10583,7 @@ UPB_INLINE const google_protobuf_ExtensionRangeOptions_Declaration* const* googl
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__ExtensionRangeOptions__Declaration_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_ExtensionRangeOptions_Declaration* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10506,7 +10598,7 @@ UPB_INLINE const upb_Array* _google_protobuf_ExtensionRangeOptions_declaration_u
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__ExtensionRangeOptions__Declaration_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -10518,7 +10610,7 @@ UPB_INLINE upb_Array* _google_protobuf_ExtensionRangeOptions_declaration_mutable
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -10565,7 +10657,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption* const* google_protobuf_Ext
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10580,7 +10672,7 @@ UPB_INLINE const upb_Array* _google_protobuf_ExtensionRangeOptions_uninterpreted
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -10592,7 +10684,7 @@ UPB_INLINE upb_Array* _google_protobuf_ExtensionRangeOptions_uninterpreted_optio
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -10603,7 +10695,7 @@ UPB_INLINE google_protobuf_ExtensionRangeOptions_Declaration** google_protobuf_E
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__ExtensionRangeOptions__Declaration_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_ExtensionRangeOptions_Declaration**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10629,11 +10721,11 @@ UPB_INLINE struct google_protobuf_ExtensionRangeOptions_Declaration* google_prot
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE void google_protobuf_ExtensionRangeOptions_set_verification(google_protobuf_ExtensionRangeOptions* msg, int32_t value) {
@@ -10660,7 +10752,7 @@ UPB_INLINE google_protobuf_UninterpretedOption** google_protobuf_ExtensionRangeO
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -10686,11 +10778,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption* google_protobuf_Extension
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -11292,7 +11384,7 @@ UPB_INLINE const google_protobuf_EnumValueDescriptorProto* const* google_protobu
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumValueDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_EnumValueDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -11307,7 +11399,7 @@ UPB_INLINE const upb_Array* _google_protobuf_EnumDescriptorProto_value_upb_array
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumValueDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -11319,7 +11411,7 @@ UPB_INLINE upb_Array* _google_protobuf_EnumDescriptorProto_value_mutable_upb_arr
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -11350,7 +11442,7 @@ UPB_INLINE const google_protobuf_EnumDescriptorProto_EnumReservedRange* const* g
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumDescriptorProto__EnumReservedRange_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_EnumDescriptorProto_EnumReservedRange* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -11365,7 +11457,7 @@ UPB_INLINE const upb_Array* _google_protobuf_EnumDescriptorProto_reserved_range_
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumDescriptorProto__EnumReservedRange_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -11377,7 +11469,7 @@ UPB_INLINE upb_Array* _google_protobuf_EnumDescriptorProto_reserved_range_mutabl
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -11390,7 +11482,7 @@ UPB_INLINE upb_StringView const* google_protobuf_EnumDescriptorProto_reserved_na
   const upb_MiniTableField field = {5, UPB_SIZE(24, 56), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -11404,7 +11496,7 @@ UPB_INLINE const upb_Array* _google_protobuf_EnumDescriptorProto_reserved_name_u
   const upb_MiniTableField field = {5, UPB_SIZE(24, 56), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -11415,7 +11507,7 @@ UPB_INLINE upb_Array* _google_protobuf_EnumDescriptorProto_reserved_name_mutable
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -11446,7 +11538,7 @@ UPB_INLINE google_protobuf_EnumValueDescriptorProto** google_protobuf_EnumDescri
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumValueDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_EnumValueDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -11472,11 +11564,11 @@ UPB_INLINE struct google_protobuf_EnumValueDescriptorProto* google_protobuf_Enum
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE void google_protobuf_EnumDescriptorProto_set_options(google_protobuf_EnumDescriptorProto* msg, google_protobuf_EnumOptions* value) {
@@ -11499,7 +11591,7 @@ UPB_INLINE google_protobuf_EnumDescriptorProto_EnumReservedRange** google_protob
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__EnumDescriptorProto__EnumReservedRange_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_EnumDescriptorProto_EnumReservedRange**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -11525,11 +11617,11 @@ UPB_INLINE struct google_protobuf_EnumDescriptorProto_EnumReservedRange* google_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE upb_StringView* google_protobuf_EnumDescriptorProto_mutable_reserved_name(google_protobuf_EnumDescriptorProto* msg,
@@ -11537,7 +11629,7 @@ UPB_INLINE upb_StringView* google_protobuf_EnumDescriptorProto_mutable_reserved_
   upb_MiniTableField field = {5, UPB_SIZE(24, 56), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -11558,11 +11650,11 @@ UPB_INLINE bool google_protobuf_EnumDescriptorProto_add_reserved_name(google_pro
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 UPB_INLINE void google_protobuf_EnumDescriptorProto_set_visibility(google_protobuf_EnumDescriptorProto* msg, int32_t value) {
@@ -11849,7 +11941,7 @@ UPB_INLINE const google_protobuf_MethodDescriptorProto* const* google_protobuf_S
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__MethodDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_MethodDescriptorProto* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -11864,7 +11956,7 @@ UPB_INLINE const upb_Array* _google_protobuf_ServiceDescriptorProto_method_upb_a
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__MethodDescriptorProto_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -11876,7 +11968,7 @@ UPB_INLINE upb_Array* _google_protobuf_ServiceDescriptorProto_method_mutable_upb
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -11908,7 +12000,7 @@ UPB_INLINE google_protobuf_MethodDescriptorProto** google_protobuf_ServiceDescri
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__MethodDescriptorProto_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_MethodDescriptorProto**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -11934,11 +12026,11 @@ UPB_INLINE struct google_protobuf_MethodDescriptorProto* google_protobuf_Service
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE void google_protobuf_ServiceDescriptorProto_set_options(google_protobuf_ServiceDescriptorProto* msg, google_protobuf_ServiceOptions* value) {
@@ -12512,7 +12604,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption* const* google_protobuf_Fil
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -12527,7 +12619,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FileOptions_uninterpreted_option_up
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -12539,7 +12631,7 @@ UPB_INLINE upb_Array* _google_protobuf_FileOptions_uninterpreted_option_mutable_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -12640,7 +12732,7 @@ UPB_INLINE google_protobuf_UninterpretedOption** google_protobuf_FileOptions_mut
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -12666,11 +12758,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption* google_protobuf_FileOptio
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -12827,7 +12919,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption* const* google_protobuf_Mes
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -12842,7 +12934,7 @@ UPB_INLINE const upb_Array* _google_protobuf_MessageOptions_uninterpreted_option
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -12854,7 +12946,7 @@ UPB_INLINE upb_Array* _google_protobuf_MessageOptions_uninterpreted_option_mutab
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -12899,7 +12991,7 @@ UPB_INLINE google_protobuf_UninterpretedOption** google_protobuf_MessageOptions_
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -12925,11 +13017,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption* google_protobuf_MessageOp
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -13132,7 +13224,7 @@ UPB_INLINE int32_t const* google_protobuf_FieldOptions_targets(const google_prot
   const upb_MiniTableField field = {19, UPB_SIZE(28, 32), 0, UPB_SIZE(18, 21), 14, (int)kUpb_FieldMode_Array | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -13146,7 +13238,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FieldOptions_targets_upb_array(
   const upb_MiniTableField field = {19, UPB_SIZE(28, 32), 0, UPB_SIZE(18, 21), 14, (int)kUpb_FieldMode_Array | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -13157,7 +13249,7 @@ UPB_INLINE upb_Array* _google_protobuf_FieldOptions_targets_mutable_upb_array(
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -13171,7 +13263,7 @@ UPB_INLINE const google_protobuf_FieldOptions_EditionDefault* const* google_prot
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldOptions__EditionDefault_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_FieldOptions_EditionDefault* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -13186,7 +13278,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FieldOptions_edition_defaults_upb_a
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldOptions__EditionDefault_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -13198,7 +13290,7 @@ UPB_INLINE upb_Array* _google_protobuf_FieldOptions_edition_defaults_mutable_upb
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -13246,7 +13338,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption* const* google_protobuf_Fie
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -13261,7 +13353,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FieldOptions_uninterpreted_option_u
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -13273,7 +13365,7 @@ UPB_INLINE upb_Array* _google_protobuf_FieldOptions_uninterpreted_option_mutable
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -13319,7 +13411,7 @@ UPB_INLINE int32_t* google_protobuf_FieldOptions_mutable_targets(google_protobuf
   upb_MiniTableField field = {19, UPB_SIZE(28, 32), 0, UPB_SIZE(18, 21), 14, (int)kUpb_FieldMode_Array | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -13340,11 +13432,11 @@ UPB_INLINE bool google_protobuf_FieldOptions_add_targets(google_protobuf_FieldOp
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 UPB_INLINE google_protobuf_FieldOptions_EditionDefault** google_protobuf_FieldOptions_mutable_edition_defaults(google_protobuf_FieldOptions* msg,
@@ -13353,7 +13445,7 @@ UPB_INLINE google_protobuf_FieldOptions_EditionDefault** google_protobuf_FieldOp
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FieldOptions__EditionDefault_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_FieldOptions_EditionDefault**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -13379,11 +13471,11 @@ UPB_INLINE struct google_protobuf_FieldOptions_EditionDefault* google_protobuf_F
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE void google_protobuf_FieldOptions_set_features(google_protobuf_FieldOptions* msg, google_protobuf_FeatureSet* value) {
@@ -13420,7 +13512,7 @@ UPB_INLINE google_protobuf_UninterpretedOption** google_protobuf_FieldOptions_mu
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -13446,11 +13538,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption* google_protobuf_FieldOpti
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -13763,7 +13855,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption* const* google_protobuf_One
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -13778,7 +13870,7 @@ UPB_INLINE const upb_Array* _google_protobuf_OneofOptions_uninterpreted_option_u
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -13790,7 +13882,7 @@ UPB_INLINE upb_Array* _google_protobuf_OneofOptions_uninterpreted_option_mutable
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -13815,7 +13907,7 @@ UPB_INLINE google_protobuf_UninterpretedOption** google_protobuf_OneofOptions_mu
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -13841,11 +13933,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption* google_protobuf_OneofOpti
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -13970,7 +14062,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption* const* google_protobuf_Enu
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -13985,7 +14077,7 @@ UPB_INLINE const upb_Array* _google_protobuf_EnumOptions_uninterpreted_option_up
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -13997,7 +14089,7 @@ UPB_INLINE upb_Array* _google_protobuf_EnumOptions_uninterpreted_option_mutable_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -14034,7 +14126,7 @@ UPB_INLINE google_protobuf_UninterpretedOption** google_protobuf_EnumOptions_mut
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -14060,11 +14152,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption* google_protobuf_EnumOptio
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -14190,7 +14282,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption* const* google_protobuf_Enu
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -14205,7 +14297,7 @@ UPB_INLINE const upb_Array* _google_protobuf_EnumValueOptions_uninterpreted_opti
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -14217,7 +14309,7 @@ UPB_INLINE upb_Array* _google_protobuf_EnumValueOptions_uninterpreted_option_mut
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -14264,7 +14356,7 @@ UPB_INLINE google_protobuf_UninterpretedOption** google_protobuf_EnumValueOption
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -14290,11 +14382,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption* google_protobuf_EnumValue
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -14387,7 +14479,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption* const* google_protobuf_Ser
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -14402,7 +14494,7 @@ UPB_INLINE const upb_Array* _google_protobuf_ServiceOptions_uninterpreted_option
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -14414,7 +14506,7 @@ UPB_INLINE upb_Array* _google_protobuf_ServiceOptions_uninterpreted_option_mutab
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -14443,7 +14535,7 @@ UPB_INLINE google_protobuf_UninterpretedOption** google_protobuf_ServiceOptions_
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -14469,11 +14561,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption* google_protobuf_ServiceOp
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -14582,7 +14674,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption* const* google_protobuf_Met
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -14597,7 +14689,7 @@ UPB_INLINE const upb_Array* _google_protobuf_MethodOptions_uninterpreted_option_
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -14609,7 +14701,7 @@ UPB_INLINE upb_Array* _google_protobuf_MethodOptions_uninterpreted_option_mutabl
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -14642,7 +14734,7 @@ UPB_INLINE google_protobuf_UninterpretedOption** google_protobuf_MethodOptions_m
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -14668,11 +14760,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption* google_protobuf_MethodOpt
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -14732,7 +14824,7 @@ UPB_INLINE const google_protobuf_UninterpretedOption_NamePart* const* google_pro
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption__NamePart_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_UninterpretedOption_NamePart* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -14747,7 +14839,7 @@ UPB_INLINE const upb_Array* _google_protobuf_UninterpretedOption_name_upb_array(
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption__NamePart_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -14759,7 +14851,7 @@ UPB_INLINE upb_Array* _google_protobuf_UninterpretedOption_name_mutable_upb_arra
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -14866,7 +14958,7 @@ UPB_INLINE google_protobuf_UninterpretedOption_NamePart** google_protobuf_Uninte
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__UninterpretedOption__NamePart_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_UninterpretedOption_NamePart**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -14892,11 +14984,11 @@ UPB_INLINE struct google_protobuf_UninterpretedOption_NamePart* google_protobuf_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE void google_protobuf_UninterpretedOption_set_identifier_value(google_protobuf_UninterpretedOption* msg, upb_StringView value) {
@@ -15392,7 +15484,7 @@ UPB_INLINE const google_protobuf_FeatureSetDefaults_FeatureSetEditionDefault* co
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FeatureSetDefaults__FeatureSetEditionDefault_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_FeatureSetDefaults_FeatureSetEditionDefault* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -15407,7 +15499,7 @@ UPB_INLINE const upb_Array* _google_protobuf_FeatureSetDefaults_defaults_upb_arr
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FeatureSetDefaults__FeatureSetEditionDefault_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15419,7 +15511,7 @@ UPB_INLINE upb_Array* _google_protobuf_FeatureSetDefaults_defaults_mutable_upb_a
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15462,7 +15554,7 @@ UPB_INLINE google_protobuf_FeatureSetDefaults_FeatureSetEditionDefault** google_
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__FeatureSetDefaults__FeatureSetEditionDefault_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_FeatureSetDefaults_FeatureSetEditionDefault**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -15488,11 +15580,11 @@ UPB_INLINE struct google_protobuf_FeatureSetDefaults_FeatureSetEditionDefault* g
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 UPB_INLINE void google_protobuf_FeatureSetDefaults_set_minimum_edition(google_protobuf_FeatureSetDefaults* msg, int32_t value) {
@@ -15690,7 +15782,7 @@ UPB_INLINE const google_protobuf_SourceCodeInfo_Location* const* google_protobuf
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__SourceCodeInfo__Location_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_SourceCodeInfo_Location* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -15705,7 +15797,7 @@ UPB_INLINE const upb_Array* _google_protobuf_SourceCodeInfo_location_upb_array(
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__SourceCodeInfo__Location_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15717,7 +15809,7 @@ UPB_INLINE upb_Array* _google_protobuf_SourceCodeInfo_location_mutable_upb_array
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15728,7 +15820,7 @@ UPB_INLINE google_protobuf_SourceCodeInfo_Location** google_protobuf_SourceCodeI
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__SourceCodeInfo__Location_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_SourceCodeInfo_Location**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -15754,11 +15846,11 @@ UPB_INLINE struct google_protobuf_SourceCodeInfo_Location* google_protobuf_Sourc
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -15817,7 +15909,7 @@ UPB_INLINE int32_t const* google_protobuf_SourceCodeInfo_Location_path(const goo
   const upb_MiniTableField field = {1, UPB_SIZE(12, 48), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsPacked | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -15831,7 +15923,7 @@ UPB_INLINE const upb_Array* _google_protobuf_SourceCodeInfo_Location_path_upb_ar
   const upb_MiniTableField field = {1, UPB_SIZE(12, 48), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsPacked | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15842,7 +15934,7 @@ UPB_INLINE upb_Array* _google_protobuf_SourceCodeInfo_Location_path_mutable_upb_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15855,7 +15947,7 @@ UPB_INLINE int32_t const* google_protobuf_SourceCodeInfo_Location_span(const goo
   const upb_MiniTableField field = {2, UPB_SIZE(16, 56), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsPacked | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -15869,7 +15961,7 @@ UPB_INLINE const upb_Array* _google_protobuf_SourceCodeInfo_Location_span_upb_ar
   const upb_MiniTableField field = {2, UPB_SIZE(16, 56), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsPacked | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15880,7 +15972,7 @@ UPB_INLINE upb_Array* _google_protobuf_SourceCodeInfo_Location_span_mutable_upb_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15925,7 +16017,7 @@ UPB_INLINE upb_StringView const* google_protobuf_SourceCodeInfo_Location_leading
   const upb_MiniTableField field = {6, UPB_SIZE(20, 64), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -15939,7 +16031,7 @@ UPB_INLINE const upb_Array* _google_protobuf_SourceCodeInfo_Location_leading_det
   const upb_MiniTableField field = {6, UPB_SIZE(20, 64), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15950,7 +16042,7 @@ UPB_INLINE upb_Array* _google_protobuf_SourceCodeInfo_Location_leading_detached_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -15960,7 +16052,7 @@ UPB_INLINE int32_t* google_protobuf_SourceCodeInfo_Location_mutable_path(google_
   upb_MiniTableField field = {1, UPB_SIZE(12, 48), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsPacked | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -15981,11 +16073,11 @@ UPB_INLINE bool google_protobuf_SourceCodeInfo_Location_add_path(google_protobuf
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 UPB_INLINE int32_t* google_protobuf_SourceCodeInfo_Location_mutable_span(google_protobuf_SourceCodeInfo_Location* msg,
@@ -15993,7 +16085,7 @@ UPB_INLINE int32_t* google_protobuf_SourceCodeInfo_Location_mutable_span(google_
   upb_MiniTableField field = {2, UPB_SIZE(16, 56), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsPacked | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -16014,11 +16106,11 @@ UPB_INLINE bool google_protobuf_SourceCodeInfo_Location_add_span(google_protobuf
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 UPB_INLINE void google_protobuf_SourceCodeInfo_Location_set_leading_comments(google_protobuf_SourceCodeInfo_Location* msg, upb_StringView value) {
@@ -16034,7 +16126,7 @@ UPB_INLINE upb_StringView* google_protobuf_SourceCodeInfo_Location_mutable_leadi
   upb_MiniTableField field = {6, UPB_SIZE(20, 64), 0, kUpb_NoSub, 12, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsAlternate | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (upb_StringView*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -16055,11 +16147,11 @@ UPB_INLINE bool google_protobuf_SourceCodeInfo_Location_add_leading_detached_com
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 
@@ -16119,7 +16211,7 @@ UPB_INLINE const google_protobuf_GeneratedCodeInfo_Annotation* const* google_pro
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__GeneratedCodeInfo__Annotation_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (const google_protobuf_GeneratedCodeInfo_Annotation* const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -16134,7 +16226,7 @@ UPB_INLINE const upb_Array* _google_protobuf_GeneratedCodeInfo_annotation_upb_ar
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__GeneratedCodeInfo__Annotation_msg_init);
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -16146,7 +16238,7 @@ UPB_INLINE upb_Array* _google_protobuf_GeneratedCodeInfo_annotation_mutable_upb_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -16157,7 +16249,7 @@ UPB_INLINE google_protobuf_GeneratedCodeInfo_Annotation** google_protobuf_Genera
   UPB_PRIVATE(_upb_MiniTable_StrongReference)(&google__protobuf__GeneratedCodeInfo__Annotation_msg_init);
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (google_protobuf_GeneratedCodeInfo_Annotation**)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -16183,11 +16275,11 @@ UPB_INLINE struct google_protobuf_GeneratedCodeInfo_Annotation* google_protobuf_
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return NULL;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &sub, sizeof(sub));
+  (arr, upb_Array_Size(arr) - 1, &sub, sizeof(sub));
   return sub;
 }
 
@@ -16246,7 +16338,7 @@ UPB_INLINE int32_t const* google_protobuf_GeneratedCodeInfo_Annotation_path(cons
   const upb_MiniTableField field = {1, UPB_SIZE(12, 40), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsPacked | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t const*)upb_Array_DataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -16260,7 +16352,7 @@ UPB_INLINE const upb_Array* _google_protobuf_GeneratedCodeInfo_Annotation_path_u
   const upb_MiniTableField field = {1, UPB_SIZE(12, 40), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsPacked | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   const upb_Array* arr = upb_Message_GetArray(UPB_UPCAST(msg), &field);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -16271,7 +16363,7 @@ UPB_INLINE upb_Array* _google_protobuf_GeneratedCodeInfo_Annotation_path_mutable
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(UPB_UPCAST(msg),
                                                        &field, arena);
   if (size) {
-    *size = arr ? arr->UPB_PRIVATE(size) : 0;
+    *size = arr ? upb_Array_Size(arr) : 0;
   }
   return arr;
 }
@@ -16345,7 +16437,7 @@ UPB_INLINE int32_t* google_protobuf_GeneratedCodeInfo_Annotation_mutable_path(go
   upb_MiniTableField field = {1, UPB_SIZE(12, 40), 0, kUpb_NoSub, 5, (int)kUpb_FieldMode_Array | (int)kUpb_LabelFlags_IsPacked | ((int)UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte) << kUpb_FieldRep_Shift)};
   upb_Array* arr = upb_Message_GetMutableArray(UPB_UPCAST(msg), &field);
   if (arr) {
-    if (size) *size = arr->UPB_PRIVATE(size);
+    if (size) *size = upb_Array_Size(arr);
     return (int32_t*)upb_Array_MutableDataPtr(arr);
   } else {
     if (size) *size = 0;
@@ -16366,11 +16458,11 @@ UPB_INLINE bool google_protobuf_GeneratedCodeInfo_Annotation_add_path(google_pro
   upb_Array* arr = upb_Message_GetOrCreateMutableArray(
       UPB_UPCAST(msg), &field, arena);
   if (!arr || !UPB_PRIVATE(_upb_Array_ResizeUninitialized)(
-                  arr, arr->UPB_PRIVATE(size) + 1, arena)) {
+                  arr, upb_Array_Size(arr) + 1, arena)) {
     return false;
   }
   UPB_PRIVATE(_upb_Array_Set)
-  (arr, arr->UPB_PRIVATE(size) - 1, &val, sizeof(val));
+  (arr, upb_Array_Size(arr) - 1, &val, sizeof(val));
   return true;
 }
 UPB_INLINE void google_protobuf_GeneratedCodeInfo_Annotation_set_source_file(google_protobuf_GeneratedCodeInfo_Annotation* msg, upb_StringView value) {
@@ -17611,7 +17703,8 @@ UPB_API bool upb_Message_Next(const upb_Message* msg, const upb_MessageDef* m,
                               const upb_FieldDef** f, upb_MessageValue* val,
                               size_t* iter);
 
-// Clears all unknown field data from this message and all submessages.
+// Clears all unknown field data from this message and all submessages up to
+// `maxdepth` levels of nesting, returning false if `maxdepth` is exceeded.
 UPB_API bool upb_Message_DiscardUnknown(upb_Message* msg,
                                         const upb_MessageDef* m,
                                         const upb_DefPool* ext_pool,
@@ -18491,6 +18584,9 @@ struct upb_EpsCopyInputStream {
   bool error;                // To distinguish between EOF and error.
 #ifndef NDEBUG
   int guaranteed_bytes;
+  // End of the region validated by SizeFitsWithoutSwap() to lie within
+  // e->limit_ptr without a buffer flip. Cleared whenever limit_ptr changes.
+  const char* checked_end;
 #endif
   // Allocate double the size of what's required; this permits a fixed-size copy
   // from the input buffer, regardless of how many bytes actually remain in the
@@ -18501,6 +18597,10 @@ struct upb_EpsCopyInputStream {
 UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
     struct upb_EpsCopyInputStream* e, int n);
 UPB_INLINE int UPB_PRIVATE(upb_EpsCopyInputStream_GetBoundsCheckedBytes)(
+    const struct upb_EpsCopyInputStream* e);
+UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(
+    struct upb_EpsCopyInputStream* e, const char* end);
+UPB_INLINE const char* UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(
     const struct upb_EpsCopyInputStream* e);
 
 UPB_INLINE bool upb_EpsCopyInputStream_IsError(
@@ -18529,6 +18629,7 @@ UPB_INLINE void upb_EpsCopyInputStream_InitWithErrorHandler(
   e->error = false;
   UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
       e, kUpb_EpsCopyInputStream_SlopBytes);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
 }
 
 UPB_INLINE void upb_EpsCopyInputStream_Init(struct upb_EpsCopyInputStream* e,
@@ -18586,6 +18687,22 @@ UPB_INLINE int UPB_PRIVATE(upb_EpsCopyInputStream_GetBoundsCheckedBytes)(
   return e ? e->guaranteed_bytes : 0;
 #else
   return 0;
+#endif
+}
+
+UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(
+    struct upb_EpsCopyInputStream* e, const char* end) {
+#ifndef NDEBUG
+  e->checked_end = end;
+#endif
+}
+
+UPB_INLINE const char* UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(
+    const struct upb_EpsCopyInputStream* e) {
+#ifndef NDEBUG
+  return e->checked_end;
+#else
+  return NULL;
 #endif
 }
 
@@ -18691,6 +18808,7 @@ UPB_FORCEINLINE bool upb_EpsCopyInputStream_SizeFitsWithoutSwap(
   }
   UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
       e, UPB_PRIVATE(upb_EpsCopyInputStream_GuaranteedBytes)(size));
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, ptr + size);
   return true;
 }
 
@@ -18793,15 +18911,19 @@ UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(
 UPB_INLINE ptrdiff_t upb_EpsCopyInputStream_PushLimit(
     struct upb_EpsCopyInputStream* e, const char* ptr, size_t size) {
   UPB_ASSERT(size <= PTRDIFF_MAX);
-  ptrdiff_t limit = (ptrdiff_t)size + (ptr - e->end);
-  ptrdiff_t delta = e->limit - limit;
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
+  ptrdiff_t overrun = ptr - e->end;
+  ptrdiff_t rem = e->limit - overrun;
+  if (UPB_UNLIKELY(rem < (ptrdiff_t)size)) {
+    UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(e);
+    return -1;
+  }
+  ptrdiff_t delta = rem - (ptrdiff_t)size;
+  ptrdiff_t limit = (ptrdiff_t)size + overrun;
   e->limit = limit;
   e->limit_ptr = e->end + UPB_MIN(0, limit);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
-  if (UPB_UNLIKELY(delta < 0)) {
-    UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(e);
-  }
   return delta;
 }
 
@@ -18814,31 +18936,58 @@ UPB_INLINE void upb_EpsCopyInputStream_PopLimit(
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
   e->limit += saved_delta;
   e->limit_ptr = e->end + UPB_MIN(0, e->limit);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
 }
 
 typedef const char* upb_EpsCopyInputStream_ParseDelimitedFunc(
     struct upb_EpsCopyInputStream* e, const char* ptr, int size, void* ctx);
 
-UPB_FORCEINLINE bool upb_EpsCopyInputStream_TryParseDelimitedFast(
+// Like upb_EpsCopyInputStream_TryParseDelimitedFast(), but requires that the
+// caller has already validated via upb_EpsCopyInputStream_SizeFitsWithoutSwap()
+// that [*ptr, *ptr + size) fits within e->limit_ptr without a buffer flip.
+UPB_FORCEINLINE void UPB_PRIVATE(upb_EpsCopyInputStream_ParseDelimitedFast)(
     struct upb_EpsCopyInputStream* e, const char** ptr, size_t size,
     upb_EpsCopyInputStream_ParseDelimitedFunc* func, void* ctx) {
   UPB_ASSERT(size <= PTRDIFF_MAX);
-  if ((ptrdiff_t)size > e->limit_ptr - *ptr) {
-    return false;
-  }
+  UPB_ASSERT((ptrdiff_t)size <= e->limit_ptr - *ptr);
+#ifndef NDEBUG
+  UPB_ASSERT(e->checked_end != NULL);
+  UPB_ASSERT(*ptr + size <= e->checked_end);
+  UPB_ASSERT(e->checked_end <= e->limit_ptr);
+#endif
 
-  // Fast case: Sub-message is <128 bytes and fits in the current buffer.
-  // This means we can preserve limit/limit_ptr verbatim.
+  // Fast case: Sub-message fits in the current buffer, so no buffer flip can
+  // happen inside it and we can preserve limit/limit_ptr verbatim.
   const char* saved_limit_ptr = e->limit_ptr;
   ptrdiff_t saved_limit = e->limit;
+  const char* saved_checked_end =
+      UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(e);
   e->limit_ptr = *ptr + size;
   e->limit = e->limit_ptr - e->end;
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
   UPB_ASSERT(e->limit_ptr == e->end + UPB_MIN(0, e->limit));
   *ptr = func(e, *ptr, size, ctx);
   e->limit_ptr = saved_limit_ptr;
   e->limit = saved_limit;
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, saved_checked_end);
   UPB_ASSERT(e->limit_ptr == e->end + UPB_MIN(0, e->limit));
+}
+
+UPB_FORCEINLINE bool upb_EpsCopyInputStream_TryParseDelimitedFast(
+    struct upb_EpsCopyInputStream* e, const char** ptr, size_t size,
+    upb_EpsCopyInputStream_ParseDelimitedFunc* func, void* ctx) {
+  UPB_ASSERT(size <= PTRDIFF_MAX);
+  if (UPB_UNLIKELY((ptrdiff_t)size > e->limit_ptr - *ptr)) {
+    return false;
+  }
+
+  const char* saved_checked_end =
+      UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(e);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, *ptr + size);
+  UPB_PRIVATE(upb_EpsCopyInputStream_ParseDelimitedFast)(e, ptr, size, func,
+                                                         ctx);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, saved_checked_end);
   return true;
 }
 
@@ -19636,6 +19785,8 @@ upb_EncodeStatus _upb_Encode(const upb_Message* msg, const upb_MiniTable* l,
 #ifndef UPB_MESSAGE_COPY_H_
 #define UPB_MESSAGE_COPY_H_
 
+#include <stdbool.h>
+
 
 // Must be last.
 
@@ -19656,6 +19807,24 @@ extern "C" {
 UPB_NODISCARD upb_Message* upb_Message_DeepClone(const upb_Message* msg,
                                                  const upb_MiniTable* m,
                                                  upb_Arena* arena);
+
+// Deep clones `msg` into `arena`, like `upb_Message_DeepClone()`, while
+// enforcing `max_depth`.
+//
+// `max_depth` uses the same submessage nesting depth counting as
+// `upb_EncodeOptions_MaxDepth` (the root message is at depth 0, map entries do
+// not add an extra wrapper level, and serialized unknown fields are copied
+// opaquely), except that 0 literally allows zero nested submessages rather than
+// selecting a default; negative values fail immediately. Values above
+// `UINT16_MAX` (65535) are clamped to `UINT16_MAX`. Callers should choose
+// `max_depth` to fit their available call stack.
+//
+// Returns NULL on failure (both allocation failure and exceeding or passing a
+// negative `max_depth` fail identically). Any partial allocations made before
+// failure remain in `arena`.
+UPB_NODISCARD upb_Message* upb_Message_DeepCloneWithMaxDepth(
+    const upb_Message* msg, const upb_MiniTable* m, upb_Arena* arena,
+    int max_depth);
 
 // Shallow clones a message using the provided target arena.
 // `msg` must outlive the returned message since all strings, repeated fields,
@@ -19691,6 +19860,20 @@ UPB_NODISCARD bool upb_Message_DeepCopy(upb_Message* dst,
                                         const upb_MiniTable* m,
                                         upb_Arena* arena);
 
+// Deep copies the message from `src` to `dst`, allocating from `arena`, like
+// `upb_Message_DeepCopy()`, while enforcing `max_depth` as in
+// `upb_Message_DeepCloneWithMaxDepth()`.
+//
+// `dst` is cleared first (including when `max_depth` is negative). Returns
+// false on failure (both allocation failure and exceeding or passing a
+// negative `max_depth` fail identically), in which case `dst` remains cleared
+// and any partial allocations remain in `arena`.
+UPB_NODISCARD bool upb_Message_DeepCopyWithMaxDepth(upb_Message* dst,
+                                                    const upb_Message* src,
+                                                    const upb_MiniTable* m,
+                                                    upb_Arena* arena,
+                                                    int max_depth);
+
 // Shallow copies the message from src to dst.
 // `src` must outlive `dst` since all strings, repeated fields, maps, and
 // unknown fields will alias the original message.
@@ -19706,8 +19889,57 @@ UPB_NODISCARD UPB_API bool upb_Message_ShallowCopy(upb_Message* dst,
 
 #endif  // UPB_MESSAGE_COPY_H_
 
+#ifndef UPB_MESSAGE_INTERNAL_COPY_H_
+#define UPB_MESSAGE_INTERNAL_COPY_H_
+
+
+// Must be last.
+
+// Depth-limited deep clones that report why they failed, for use within this
+// library (currently by upb_Message_MergeFrom()). They may move to the public
+// API (copy.h) later.
+//
+// On success, they return the clone and set `*status` to kUpb_ErrorCode_Ok. On
+// failure, they return NULL and set `*status` to
+// kUpb_ErrorCode_MaxDepthExceeded or kUpb_ErrorCode_OutOfMemory. Any partial
+// allocations remain in `arena`.
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Like upb_Message_DeepCloneWithMaxDepth(): `msg` itself is at depth 0, and at
+// most `max_depth` levels of nested submessages may appear beneath it. A
+// negative `max_depth` fails with kUpb_ErrorCode_MaxDepthExceeded.
+UPB_NODISCARD upb_Message* UPB_PRIVATE(_upb_Message_DeepCloneWithStatus)(
+    const upb_Message* msg, const upb_MiniTable* m, upb_Arena* arena,
+    int max_depth, upb_ErrorCode* status);
+
+// Like upb_Array_DeepClone() and upb_Map_DeepClone(), but at most `max_depth`
+// levels of submessages may appear in the clone, where message elements (or
+// map values) are at depth 1. So a `max_depth` of 0 allows no message elements
+// at all, while any number of scalar elements. `max_depth` must not be
+// negative.
+UPB_NODISCARD upb_Array* UPB_PRIVATE(_upb_Array_DeepCloneWithStatus)(
+    const upb_Array* array, upb_CType value_type, const upb_MiniTable* sub,
+    upb_Arena* arena, int max_depth, upb_ErrorCode* status);
+
+UPB_NODISCARD upb_Map* UPB_PRIVATE(_upb_Map_DeepCloneWithStatus)(
+    const upb_Map* map, upb_CType key_type, upb_CType value_type,
+    const upb_MiniTable* map_entry_table, upb_Arena* arena, int max_depth,
+    upb_ErrorCode* status);
+
+#ifdef __cplusplus
+} /* extern "C" */
+#endif
+
+
+#endif  // UPB_MESSAGE_INTERNAL_COPY_H_
+
 #ifndef GOOGLE_UPB_UPB_MESSAGE_MERGE_H__
 #define GOOGLE_UPB_UPB_MESSAGE_MERGE_H__
+
+#include <stdint.h>
 
 
 // Must be last.
@@ -19716,9 +19948,83 @@ UPB_NODISCARD UPB_API bool upb_Message_ShallowCopy(upb_Message* dst,
 extern "C" {
 #endif
 
-UPB_NODISCARD UPB_API bool upb_Message_MergeFrom(
-    upb_Message* dst, const upb_Message* src, const upb_MiniTable* mt,
-    const upb_ExtensionRegistry* extreg, upb_Arena* arena);
+enum {
+  /* If set, string/bytes fields, submessages (when absent in destination),
+   * repeated fields, maps, and unknown fields will alias source memory when
+   * possible instead of deep-copying into the destination arena.
+   *
+   * - Repeated fields (arrays) and maps: If absent in destination, the
+   *   container pointer directly aliases the source array/map. If already
+   *   present in destination, new elements/entries are appended/inserted into
+   *   a destination container allocated on `arena`, but string and submessage
+   *   elements/values alias their source data pointers.
+   * - Submessages: If absent in destination, the pointer aliases the source
+   *   submessage directly. If already present, submessages are recursively
+   *   merged.
+   * - Strings, bytes, and unknown fields: String views and unknown fields
+   *   alias the source memory buffer.
+   *
+   * IMPORTANT: If using this option, the caller is responsible for ensuring:
+   * 1. The source message and its submessages remain valid (i.e. not freed
+   *    or modified) for the lifetime of the destination message.
+   * 2. The destination message is not mutated unless the source message is
+   *    known to be safe to mutate.
+   */
+  kUpb_MergeOption_Alias = 1,
+};
+
+// Encodes a maximum submessage nesting depth in the upper 16 bits of `options`,
+// using the same depth counting as `upb_EncodeOptions_MaxDepth()` (the root
+// message is at depth 0, map entries do not add an extra wrapper level, and
+// serialized unknown fields are copied opaquely). A depth of 0 (including when
+// omitted) uses the default limit (100).
+UPB_NODISCARD UPB_INLINE uint32_t upb_MergeOptions_MaxDepth(uint16_t depth) {
+  return (uint32_t)depth << 16;
+}
+
+UPB_NODISCARD UPB_INLINE uint16_t
+upb_MergeOptions_GetMaxDepth(uint32_t options) {
+  return options >> 16;
+}
+
+// LINT.IfChange
+typedef enum {
+  kUpb_MergeStatus_Ok = kUpb_ErrorCode_Ok,
+  kUpb_MergeStatus_OutOfMemory =
+      kUpb_ErrorCode_OutOfMemory,  // Arena alloc failed
+  kUpb_MergeStatus_MaxDepthExceeded = kUpb_ErrorCode_MaxDepthExceeded,
+
+  kUpb_MergeStatus_SelfMerge = 10,
+} upb_MergeStatus;
+// LINT.ThenChange(rust/upb/sys/message/message.rs:merge_status)
+
+// Merges the contents of the source message `src` into the destination
+// message `dst`.
+//
+// In detail:
+// - Normal fields and canonical extensions are merged according to the rules of
+// proto merging.
+// - Unknown fields and non-canonical extensions are copied directly to the
+// destination without being parsed or promoted as normal fields or canonical
+// extensions.
+//
+// Both `dst` and `src` must conform to the schema and layout defined by `mt`.
+// If the messages are defined by different (but compatible) minitables,
+// encode and then decode, or use `upb_Message_Convert()` to first convert the
+// source message to the destination minitable if applicable.
+//
+// `options` is a bitmask of `kUpb_MergeOption_*` flags optionally combined
+// with `upb_MergeOptions_MaxDepth()`.
+//
+// Self-merge is not supported and will return `kUpb_MergeStatus_SelfMerge`.
+// This check guards against self-merging at any of the following levels:
+// - The root messages (`dst` and `src` pointing to the same message)
+// - Submessage fields recursively at any depth
+// - Repeated fields (arrays)
+// - Map fields
+UPB_NODISCARD UPB_API upb_MergeStatus
+upb_Message_MergeFrom(upb_Message* dst, const upb_Message* src,
+                      const upb_MiniTable* mt, int options, upb_Arena* arena);
 
 #ifdef __cplusplus
 } /* extern "C" */
@@ -20652,7 +20958,9 @@ pb_enumvalue_json(const struct google_protobuf_EnumValueOptions* msg) {
                  &ext->UPB_PRIVATE(field)) == UPB_SIZE(kUpb_FieldRep_4Byte, kUpb_FieldRep_8Byte));
   const pb_enumvalue_JsonEnumValueOptions* default_val = NULL;
   const pb_enumvalue_JsonEnumValueOptions* ret;
-  _upb_Message_GetExtensionField((upb_Message*)msg, ext, &default_val, &ret);
+  _upb_Message_GetExtensionField((upb_Message*)msg,
+                                 &ext->UPB_PRIVATE(field),
+                                 &default_val, &ret);
   return ret;
 }
 

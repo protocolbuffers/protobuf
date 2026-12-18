@@ -9,11 +9,11 @@
 #define GOOGLE_PROTOBUF_COMPILER_CPP_FIELD_LAYOUT_H__
 
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/log/absl_check.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/cpp/options.h"
 #include "google/protobuf/descriptor.h"
@@ -44,14 +44,14 @@ class FieldLayout {
   // Returns the number of 32-bit words needed for the _has_bits_ field.
   int HasBitsSize() const { return (has_bit_count_ + 31) / 32; }
 
-  // Returns the index of the hasbit for the given field, or absl::nullopt if
+  // Returns the index of the hasbit for the given field, or std::nullopt if
   // the field does not have a hasbit.
-  absl::optional<int> GetHasBitIndex(
+  std::optional<int> GetHasBitIndex(
       const FieldDescriptor* absl_nonnull field) const;
 
   // Returns the index into the _has_bits_ field that this field's hasbit
-  // resides in, or absl::nullopt if the field does not have a hasbit.
-  absl::optional<int> GetHasWordIndex(
+  // resides in, or std::nullopt if the field does not have a hasbit.
+  std::optional<int> GetHasWordIndex(
       const FieldDescriptor* absl_nonnull field) const;
 
   // This is the order we layout the message's fields in the class. This is

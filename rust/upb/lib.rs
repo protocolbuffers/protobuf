@@ -66,7 +66,7 @@ pub use sys::message::message::{
     upb_Message_SetExtensionBool, upb_Message_SetExtensionDouble, upb_Message_SetExtensionFloat,
     upb_Message_SetExtensionInt32, upb_Message_SetExtensionInt64, upb_Message_SetExtensionMessage,
     upb_Message_SetExtensionString, upb_Message_SetExtensionUInt32, upb_Message_SetExtensionUInt64,
-    upb_Message_WhichOneofFieldNumber, RawMessage,
+    upb_Message_WhichOneofFieldNumber, MergeStatus, RawMessage,
 };
 
 pub use sys::message::message_value::upb_MessageValue;

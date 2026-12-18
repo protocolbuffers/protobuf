@@ -148,6 +148,8 @@ void EnumLiteGenerator::Generate(io::Printer* printer) {
   if (google::protobuf::internal::IsOss()) {
     printer->Print(
         "/**\n"
+        " * Returns the enum value of the specified numeric wire value.\n"
+        " *\n"
         " * @param value The number of the enum to look for.\n"
         " * @return The enum associated with the given number.\n"
         " * @deprecated Use {@link #forNumber(int)} instead.\n"

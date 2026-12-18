@@ -8,6 +8,7 @@
 #include "google/protobuf/parse_context.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -55,6 +56,35 @@ TEST(ParseContextTest, NoOverflowMaxDepth) {
   const char* result = ctx.ParseMessage(&proto, kPayload);
 
   ASSERT_EQ(result, nullptr);
+}
+
+// The largest valid length is `kSlopBytes` (16) below INT_MAX.
+TEST(ParseContextTest, IsValidLengthDelimitedSizeAcceptsLargestLength) {
+  EXPECT_TRUE(ParseContext::IsValidLengthDelimitedSize(size_t{INT_MAX - 16}));
+}
+
+TEST(ParseContextTest, IsValidLengthDelimitedSizeRejectsLargerLength) {
+  EXPECT_FALSE(ParseContext::IsValidLengthDelimitedSize(size_t{INT_MAX - 15}));
+}
+
+TEST(ParseContextTest, ReadSizeAcceptsLargestLengthDelimitedSize) {
+  char buf[16] = {};
+  EXPECT_NE(io::CodedOutputStream::WriteVarint32ToArray(
+                uint32_t{INT_MAX - 16}, reinterpret_cast<uint8_t*>(buf)),
+            nullptr);
+  const char* ptr = buf;
+  EXPECT_EQ(ReadSize(&ptr), INT_MAX - 16);
+  EXPECT_NE(ptr, nullptr);
+}
+
+TEST(ParseContextTest, ReadSizeRejectsInvalidLengthDelimitedSize) {
+  char buf[16] = {};
+  EXPECT_NE(io::CodedOutputStream::WriteVarint32ToArray(
+                uint32_t{INT_MAX - 15}, reinterpret_cast<uint8_t*>(buf)),
+            nullptr);
+  const char* ptr = buf;
+  (void)ReadSize(&ptr);
+  EXPECT_EQ(ptr, nullptr);
 }
 
 TEST(ParseContextTest, VerifyUTF8) {
@@ -466,15 +496,18 @@ PB_TEST(ReadPackedFixedTest, ChunkedInputAllocatesOnce) {
 
   Arena flat_arena;
   auto* flat = Arena::Create<proto2_unittest::TestPackedTypes>(&flat_arena);
+  const uint64_t flat_before = flat_arena.SpaceUsed();
   ASSERT_TRUE(ParseInChunks(wire, -1, *flat));
   Arena chunked_arena;
   auto* chunked =
       Arena::Create<proto2_unittest::TestPackedTypes>(&chunked_arena);
+  const uint64_t chunked_before = chunked_arena.SpaceUsed();
   ASSERT_TRUE(ParseInChunks(wire, block_size, *chunked));
 
   EXPECT_THAT(PackedFixedField<T>(*chunked),
               ElementsAreArray(PackedFixedField<T>(*flat)));
-  EXPECT_EQ(chunked_arena.SpaceUsed(), flat_arena.SpaceUsed());
+  EXPECT_EQ(chunked_arena.SpaceUsed() - chunked_before,
+            flat_arena.SpaceUsed() - flat_before);
 }
 
 // The tests below check SpaceAllocated() rather than SpaceUsed() because a

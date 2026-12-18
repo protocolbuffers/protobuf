@@ -12,6 +12,8 @@
 
 #include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>
+#include "absl/strings/escaping.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/substitute.h"
 #include "google/protobuf/compiler/command_line_interface_tester.h"
 #include "google/protobuf/cpp_features.pb.h"
@@ -23,6 +25,7 @@ namespace protobuf {
 namespace compiler {
 namespace cpp {
 namespace {
+
 
 class CppGeneratorTest : public CommandLineInterfaceTester {
  protected:
@@ -534,6 +537,148 @@ TEST_F(CppGeneratorTest, MapOptionsDeterministicSerialization) {
   std::string file_content2 = FileContents("out2/foo.pb.cc");
 
   EXPECT_EQ(file_content1, file_content2);
+}
+
+constexpr char kGenericServicesProto[] = R"schema(
+    syntax = "proto2";
+    option cc_generic_services = true;
+    message Foo {}
+    service TestService {
+      rpc Method(Foo) returns (Foo);
+    })schema";
+
+TEST_F(CppGeneratorTest, GenericServicesDefault) {
+  CreateTempFile("foo.proto", kGenericServicesProto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir foo.proto");
+
+  ExpectWarningSubstring("Generic services");
+  ExpectFileContentNotContainsSubstring("foo.pb.cc", "TestService_Stub");
+}
+
+TEST_F(CppGeneratorTest, GenericServicesGeneratedWithLegacyOption) {
+  CreateTempFile("foo.proto", kGenericServicesProto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir "
+      "--cpp_opt=allow_legacy_generic_services foo.proto");
+
+  ExpectWarningSubstring("Generic services");
+  ExpectFileContentContainsSubstring("foo.pb.cc", "TestService_Stub");
+}
+
+TEST_F(CppGeneratorTest, InlineAnnotationsKeepSameMetadata) {
+  CreateTempFile("foo.proto",
+                 R"schema(
+    syntax = "proto2";
+    message Foo {
+      optional int32 bar = 1;
+    })schema");
+
+  // proto_h moves the annotated code from foo.pb.h to foo.proto.h, so this
+  // covers both headers, with and without annotations.
+  const std::string options =
+      "proto_h,annotate_headers,annotation_pragma_name=pragma,"
+      "annotation_guard_name=guard";
+  CreateTempDir("separate");
+  RunProtoc(absl::StrCat("protocol_compiler --proto_path=$tmpdir --cpp_out=",
+                         options, ":$tmpdir/separate foo.proto"));
+  ExpectNoErrors();
+  // Seed the separate annotation files to detect if inline mode writes them.
+  CreateTempFile("inline/foo.pb.h.meta", "placeholder");
+  CreateTempFile("inline/foo.proto.h.meta", "placeholder");
+  RunProtoc(absl::StrCat(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=", options,
+      ",experimental_inline_annotations:$tmpdir/inline foo.proto"));
+  ExpectNoErrors();
+
+  for (const char* header : {"foo.pb.h", "foo.proto.h"}) {
+    SCOPED_TRACE(header);
+    const std::string info_path = absl::StrCat(header, ".meta");
+    // The header is unchanged apart from a trailing comment that embeds the
+    // annotations, which are no longer written to a separate file.
+    EXPECT_EQ(FileContents(absl::StrCat("inline/", header)),
+              absl::StrCat(FileContents(absl::StrCat("separate/", header)),
+                           "// ", info_path, " ",
+                           absl::Base64Escape(FileContents(
+                               absl::StrCat("separate/", info_path))),
+                           "\n"));
+    ExpectFileContent(absl::StrCat("inline/", info_path), "placeholder");
+  }
+}
+
+TEST_F(CppGeneratorTest, InlineAnnotationsIgnoredWithoutAnnotateHeaders) {
+  CreateTempFile("foo.proto",
+                 R"schema(
+    syntax = "proto2";
+    message Foo {
+      optional int32 bar = 1;
+    })schema");
+
+  CreateTempDir("default");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir/default "
+      "foo.proto");
+  ExpectNoErrors();
+  CreateTempDir("inline");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--cpp_out=experimental_inline_annotations:$tmpdir/inline foo.proto");
+  ExpectNoErrors();
+
+  EXPECT_EQ(FileContents("inline/foo.pb.h"), FileContents("default/foo.pb.h"));
+}
+
+TEST_F(CppGeneratorTest, LiteEnumEntriesUseOffsetsInsteadOfPointers) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto2";
+    option optimize_for = LITE_RUNTIME;
+    enum TestEnum {
+      TEST_ENUM_ALPHA = 1;
+      TEST_ENUM_MIN = -2147483648;
+      TEST_ENUM_MAX = 2147483647;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir foo.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("foo.pb.cc",
+                                     "EnumEntry TestEnum_entries[] = {");
+  ExpectFileContentNotContainsSubstring("foo.pb.cc", "&TestEnum_names[");
+  // Sorted lexicographically:
+  // "TEST_ENUM_ALPHA" (0, 15), "TEST_ENUM_MAX" (15, 13),
+  // "TEST_ENUM_MIN" (28, 13).
+  ExpectFileContentContainsSubstring("foo.pb.cc", "{0u, 15u, 1},");
+  ExpectFileContentContainsSubstring("foo.pb.cc", "{15u, 13u, 2147483647},");
+  ExpectFileContentContainsSubstring("foo.pb.cc",
+                                     "{28u, 13u, -2147483647 - 1},");
+  ExpectFileContentContainsSubstring("foo.pb.cc",
+                                     "TestEnum_entries, TestEnum_names,");
+}
+
+TEST_F(CppGeneratorTest, LiteEnumEdition2024StringViewUsesOffsets) {
+  CreateTempFile("foo.proto", R"schema(
+    edition = "2024";
+    option optimize_for = LITE_RUNTIME;
+    enum TestEnum {
+      TEST_ENUM_ZERO = 0;
+      TEST_ENUM_ONE = 1;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir foo.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("foo.pb.cc",
+                                     "EnumEntry TestEnum_entries[] = {");
+  ExpectFileContentNotContainsSubstring("foo.pb.cc", "&TestEnum_names[");
+  // Sorted lexicographically:
+  // "TEST_ENUM_ONE" (0, 13), "TEST_ENUM_ZERO" (13, 14).
+  ExpectFileContentContainsSubstring("foo.pb.cc", "{0u, 13u, 1},");
+  ExpectFileContentContainsSubstring("foo.pb.cc", "{13u, 14u, 0},");
+  ExpectFileContentContainsSubstring("foo.pb.cc", ".name(TestEnum_names)");
 }
 
 

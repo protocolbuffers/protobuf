@@ -12,18 +12,19 @@
 // edition defaults.  Only helpers that are specific to
 // edition defaults tests should be added here.
 
+#include <optional>
+
 #include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 
 namespace google {
 namespace protobuf {
 namespace compiler {
 
-// Returns the FeatureSetEditionDefault for the given edition, or absl::nullopt
+// Returns the FeatureSetEditionDefault for the given edition, or std::nullopt
 // if edition is not found in defaults.
-absl::optional<FeatureSetDefaults::FeatureSetEditionDefault> FindEditionDefault(
+std::optional<FeatureSetDefaults::FeatureSetEditionDefault> FindEditionDefault(
     const FeatureSetDefaults& defaults, Edition edition);
 
 // Compares feature set defaults, ignoring unstable editions.

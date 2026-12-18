@@ -670,6 +670,7 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
    * @param value Object representing the field's value. Must be of the exact type which would be
    *     returned by {@link Message#getField(Descriptors.FieldDescriptor)} for this field.
    */
+  @SuppressWarnings("PatternMatchingInstanceof") // Java 8 compatibility.
   static void writeElementNoTag(
       final CodedOutputStream output, final WireFormat.FieldType type, final Object value)
       throws IOException {
@@ -702,7 +703,11 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
         output.writeGroupNoTag((MessageLite) value);
         break;
       case MESSAGE:
-        output.writeMessageNoTag((MessageLite) value);
+        if (value instanceof InternalLazyField) {
+          output.writeBytesNoTag(((InternalLazyField) value).toByteString());
+        } else {
+          output.writeMessageNoTag((MessageLite) value);
+        }
         break;
       case STRING:
         if (value instanceof ByteString) {
@@ -780,11 +785,7 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
         }
       }
     } else {
-      if (value instanceof InternalLazyField) {
-        writeElement(output, type, number, ((InternalLazyField) value).getValue());
-      } else {
-        writeElement(output, type, number, value);
-      }
+      writeElement(output, type, number, value);
     }
   }
 
@@ -1136,6 +1137,29 @@ final class FieldSet<T extends FieldSet.FieldDescriptorLite<T>> {
         return (InternalLazyField) o;
       }
       return null;
+    }
+
+    /**
+     * Stores the given bytes of a message field lazily, merging them into the existing value
+     * without parsing either if that is also lazy. Returns false, without storing them, if the
+     * field holds a parsed value.
+     */
+    boolean mergeLazyField(
+        final T descriptor,
+        MessageLite defaultInstance,
+        ExtensionRegistryLite extensionRegistry,
+        ByteString bytes) {
+      InternalLazyField existing = getLazyField(descriptor);
+      if (existing == null && hasField(descriptor)) {
+        return false;
+      }
+      InternalLazyField lazyField =
+          new InternalLazyField(defaultInstance, extensionRegistry, bytes);
+      if (existing != null) {
+        lazyField = InternalLazyField.mergeFrom(existing, lazyField);
+      }
+      setField(descriptor, lazyField);
+      return true;
     }
 
     private void ensureIsMutable() {

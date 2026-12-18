@@ -8,6 +8,7 @@
 #ifndef GOOGLE_PROTOBUF_CONFORMANCE_RESULT_LEDGER_H__
 #define GOOGLE_PROTOBUF_CONFORMANCE_RESULT_LEDGER_H__
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,7 +19,6 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "conformance/failure_list.h"
 #include "conformance/testee.h"
 
@@ -40,7 +40,7 @@ struct UnexpectedResult {
   // For an unexpected success, the failure list entry that matched
   // `test_name`, possibly a wildcard.  Unset for an unexpected failure, which
   // matched no entry or matched one with a different message.
-  absl::optional<std::string> matched_entry;
+  std::optional<std::string> matched_entry;
 };
 
 // How many tests one wildcard entry may cover with a verdict, that is an
@@ -233,7 +233,7 @@ class ResultLedger {
 
   // Marks the failure list entry `test_name` matches, if any, as matched (see
   // UnmatchedExpectedFailures()) and returns it.
-  absl::optional<std::string> MarkMatched(absl::string_view test_name);
+  std::optional<std::string> MarkMatched(absl::string_view test_name);
 
   // The outcome a test was reported with (see Report*()).
   struct ReportedOutcome {

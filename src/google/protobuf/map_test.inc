@@ -2600,7 +2600,6 @@ TEST(GeneratedMapFieldTest, CopyAssignmentOperator) {
   MapTestUtil::ExpectMapFieldsSet(message2);
 }
 
-#if !defined(PROTOBUF_TEST_NO_DESCRIPTORS) || PROTOBUF_RTTI
 TEST(GeneratedMapFieldTest, UpcastCopyFrom) {
   // Test the CopyFrom method that takes in the generic const Message&
   // parameter.
@@ -2613,9 +2612,6 @@ TEST(GeneratedMapFieldTest, UpcastCopyFrom) {
 
   MapTestUtil::ExpectMapFieldsSet(message2);
 }
-#endif
-
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
 
 TEST(GeneratedMapFieldTest, CopyFromDynamicMessage) {
   // Test copying from a DynamicMessage, which must fall back to using
@@ -2722,8 +2718,6 @@ TEST(GeneratedMapFieldTest, SyncDynamicMapWithRepeatedField) {
   reflection_tester.ExpectMapFieldsSetViaReflectionIterator(message.get());
   reflection_tester.ExpectMapFieldsSetViaReflection(*message);
 }
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 
 TEST(GeneratedMapFieldTest, NonEmptyMergeFrom) {
   UNITTEST::TestMap message1, message2;
@@ -3546,6 +3540,46 @@ TEST(GeneratedMapFieldReflectionTest, Proto2MapEntryClear) {
       message.GetReflection()->AddMessage(&message, field_descriptor);
   EXPECT_EQ(0, sub_message->GetReflection()->GetEnumValue(*sub_message,
                                                           value_descriptor));
+}
+
+TEST(GeneratedMapFieldReflectionTest, MapEntryParseAndClearHasBitConsistency) {
+  UNITTEST::TestMap message;
+  const Descriptor* descriptor = message.GetDescriptor();
+  const Reflection* reflection = message.GetReflection();
+
+  const std::pair<absl::string_view, absl::string_view> kCases[] = {
+      {"map_int32_foreign_message", "\x12\x02\x08\x07"},
+      {"map_int32_bytes", "\x12\x05hello"},
+      {"map_int32_double", "\x11\x01\x01\x01\x01\x01\x01\x01\x01"},
+  };
+
+  for (const auto& [field_name, value_wire] : kCases) {
+    SCOPED_TRACE(field_name);
+    const FieldDescriptor* map_field = descriptor->FindFieldByName(field_name);
+    const FieldDescriptor* key = map_field->message_type()->map_key();
+    const FieldDescriptor* value = map_field->message_type()->map_value();
+
+    Message* entry = reflection->AddMessage(&message, map_field);
+    const Reflection* entry_refl = entry->GetReflection();
+    const std::string empty_wire = entry->SerializeAsString();
+
+    ASSERT_TRUE(entry->ParseFromString("\x08\x2a"));
+    EXPECT_TRUE(entry_refl->HasField(*entry, key));
+    EXPECT_FALSE(entry_refl->HasField(*entry, value));
+    entry->Clear();
+    EXPECT_TRUE(entry_refl->IsEmpty(*entry));
+    EXPECT_EQ(entry->SerializeAsString(), empty_wire);
+
+    ASSERT_TRUE(entry->ParseFromString(value_wire));
+    EXPECT_FALSE(entry_refl->HasField(*entry, key));
+    EXPECT_TRUE(entry_refl->HasField(*entry, value));
+    entry->Clear();
+    EXPECT_TRUE(entry_refl->IsEmpty(*entry));
+    EXPECT_EQ(entry->SerializeAsString(), empty_wire);
+
+    entry_refl->SetInt32(entry, key, 42);
+    EXPECT_FALSE(entry->MergeFromString("\xff"));
+  }
 }
 
 // Map Reflection API Test =========================================

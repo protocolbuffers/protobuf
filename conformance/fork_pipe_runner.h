@@ -10,12 +10,12 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/test_runner.h"
@@ -85,7 +85,7 @@ class ForkPipeRunner : public ConformanceTestRunner {
   struct ShutdownResult {
     // How the testee ended: its wait status (POSIX) or exit code (Windows).
     // nullopt if there was nothing to reap, or if how it ended is unknown.
-    absl::optional<int> wait_status;
+    std::optional<int> wait_status;
     // True if the testee outlived the grace period and the runner killed it.
     bool killed = false;
     // True if something other than the runner reaped the testee, so how it

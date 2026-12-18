@@ -658,4 +658,26 @@ static GPBTestFakeImageSection *CreateFakeImageSections(size_t imageCount) {
   free(sections);
 }
 
+- (void)testNilDescriptor {
+  GPBDescriptor *nilDescriptor = (GPBDescriptor *_Nonnull)(id)nil;
+
+  GPBExtensionRegistry *registry = [[[GPBExtensionRegistry alloc] init] autorelease];
+  XCTAssertNil([registry extensionForDescriptor:nilDescriptor fieldNumber:1]);
+
+  [registry addExtension:OptionalInt32Extension()];
+  XCTAssertNil([registry extensionForDescriptor:nilDescriptor fieldNumber:1]);
+
+  GPBExtensionRegistry *copied = [[registry copy] autorelease];
+  XCTAssertNil([copied extensionForDescriptor:nilDescriptor fieldNumber:1]);
+
+  GPBExtensionRegistry *globalRegistry = [GPBExtensionRegistry globalExtensionRegistry];
+  XCTAssertNil([globalRegistry extensionForDescriptor:nilDescriptor fieldNumber:1]);
+  XCTAssertNil([globalRegistry extensionForDescriptor:nilDescriptor
+                                          fieldNumber:kLookupExtensionFieldNumber]);
+
+  [registry addExtensions:globalRegistry];
+  XCTAssertNil([registry extensionForDescriptor:nilDescriptor
+                                    fieldNumber:kLookupExtensionFieldNumber]);
+}
+
 @end

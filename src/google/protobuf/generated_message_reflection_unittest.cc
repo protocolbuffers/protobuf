@@ -1578,6 +1578,39 @@ TEST(GeneratedMessageReflectionTest, UsageErrors) {
       "  Message type: proto2_unittest.TestAllTypes\n"
       "  Field       : proto2_unittest.ForeignMessage.c\n"
       "  Problem     : Field does not match message type.");
+  EXPECT_DEATH(
+      reflection->SetEnum(
+          &message,
+          unittest::TestRequiredEnum::descriptor()->FindFieldByName(
+              "required_enum"),
+          unittest::ForeignEnum_descriptor()->FindValueByName("FOREIGN_BAR")),
+      "Protocol Buffer reflection usage error:\n"
+      "  Method      : google::protobuf::Reflection::SetEnum\n"
+      "  Message type: proto2_unittest.TestAllTypes\n"
+      "  Field       : proto2_unittest.TestRequiredEnum.required_enum\n"
+      "  Problem     : Field does not match message type.");
+  EXPECT_DEATH(
+      reflection->SetRepeatedEnum(
+          &message, descriptor->FindFieldByName("optional_nested_enum"), 0,
+          unittest::TestAllTypes::NestedEnum_descriptor()->FindValueByName(
+              "BAR")),
+      "Protocol Buffer reflection usage error:\n"
+      "  Method      : google::protobuf::Reflection::SetRepeatedEnum\n"
+      "  Message type: proto2_unittest.TestAllTypes\n"
+      "  Field       : proto2_unittest.TestAllTypes.optional_nested_enum\n"
+      "  Problem     : Field is singular; the method requires a repeated "
+      "field.");
+  EXPECT_DEATH(
+      reflection->AddEnum(
+          &message, descriptor->FindFieldByName("optional_nested_enum"),
+          unittest::TestAllTypes::NestedEnum_descriptor()->FindValueByName(
+              "BAR")),
+      "Protocol Buffer reflection usage error:\n"
+      "  Method      : google::protobuf::Reflection::AddEnum\n"
+      "  Message type: proto2_unittest.TestAllTypes\n"
+      "  Field       : proto2_unittest.TestAllTypes.optional_nested_enum\n"
+      "  Problem     : Field is singular; the method requires a repeated "
+      "field.");
 }
 
 TEST(GeneratedMessageReflectionTest, SwapFieldsForeignFieldCheck) {

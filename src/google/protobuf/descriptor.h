@@ -2396,6 +2396,22 @@ class PROTOBUF_EXPORT DescriptorPool {
     //
     // Not owned; must remain valid for the lifetime of this pool.
     ErrorCollector* error_collector = nullptr;
+
+    // EXPERIMENTAL: Subject to change. DO NOT USE without discussing with the
+    // protobuf team.
+    //
+    // If true, BuildFile*() may be called concurrently with other BuildFile*()
+    // and Find*By*() calls. If underlay is set, the underlay (and its
+    // underlays, transitively) must also be thread-safe (e.g. created with
+    // thread_safe = true, a standalone fallback_database pool, or
+    // DescriptorPool::generated_pool()); otherwise the constructor check-fails.
+    //
+    // Setup/configuration methods (such as AllowUnknownDependencies() or
+    // Enforce*()) are not synchronized and must still only be called before
+    // concurrent use. Any ErrorCollector shared across concurrent
+    // BuildFileCollectingErrors() or fallback_database calls must itself be
+    // thread-safe.
+    bool thread_safe = false;
   };
 
   // Constructs a DescriptorPool configured by options.
@@ -2782,6 +2798,9 @@ class PROTOBUF_EXPORT DescriptorPool {
   // Add a file to to apply more strict checks to.
   // - unused imports will log either warnings or errors.
   // - deprecated features will log warnings.
+  //
+  // Not synchronized, even when Options::thread_safe is true; must only be
+  // called before concurrent use.
   void AddDirectInputFile(absl::string_view file_name,
                           bool unused_import_is_error = false);
   void ClearDirectInputFiles();
@@ -2932,7 +2951,7 @@ class PROTOBUF_EXPORT DescriptorPool {
 #endif  // SWIG
 
   // Mutex which must be locked while accessing tables_ if a fallback database
-  // is present.
+  // is present or thread-safety is enabled.
   absl::Mutex* mutex() const;
 
   void AssertHeld() const;
@@ -2953,6 +2972,8 @@ class PROTOBUF_EXPORT DescriptorPool {
   // we'd like to keep out of the header.
   class Tables;
   std::unique_ptr<Tables> tables_;
+
+  const bool thread_safe_ = false;
 
   bool enforce_dependencies_ = true;
   bool lazily_build_dependencies_ = false;

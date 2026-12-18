@@ -265,8 +265,11 @@ public abstract class AbstractMessageLite<
     static final class LimitedInputStream extends FilterInputStream {
       private int limit;
 
-      LimitedInputStream(InputStream in, int limit) {
+      LimitedInputStream(InputStream in, int limit) throws InvalidProtocolBufferException {
         super(in);
+        if (limit < 0) {
+          throw InvalidProtocolBufferException.negativeSize();
+        }
         this.limit = limit;
       }
 
@@ -321,9 +324,6 @@ public abstract class AbstractMessageLite<
         return false;
       }
       final int size = CodedInputStream.readRawVarint32(firstByte, input);
-      if (size < 0) {
-        throw InvalidProtocolBufferException.negativeSize();
-      }
       final InputStream limitedInput = new LimitedInputStream(input, size);
       mergeFrom(limitedInput, extensionRegistry);
       return true;
@@ -354,10 +354,16 @@ public abstract class AbstractMessageLite<
     private static <T> void addAllCheckingNulls(Iterable<T> values, List<? super T> list) {
       if (values instanceof Collection) {
         int growth = ((Collection<T>) values).size();
-        if (list instanceof ArrayList) {
-          ((ArrayList<T>) list).ensureCapacity(list.size() + growth);
-        } else if (list instanceof ProtobufArrayList) {
-          ((ProtobufArrayList<T>) list).ensureCapacity(list.size() + growth);
+        if (growth > 0) {
+          int minCapacity = list.size() + growth;
+          if (minCapacity < 0) {
+            throw new OutOfMemoryError();
+          }
+          if (list instanceof ArrayList) {
+            ((ArrayList<T>) list).ensureCapacity(minCapacity);
+          } else if (list instanceof AbstractProtobufList) {
+            ((AbstractProtobufList<T>) list).ensureCapacity(minCapacity);
+          }
         }
       }
       int begin = list.size();

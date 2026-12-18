@@ -15,6 +15,7 @@
 
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,7 +32,6 @@
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "conformance/binary_wireformat.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/global_test_environment.h"
@@ -102,7 +102,7 @@ class FlaggingTestRunner : public FakeTestRunner {
 class ScopedEnvironmentVariable {
  public:
   ScopedEnvironmentVariable(absl::string_view name,
-                            const absl::optional<std::string>& value)
+                            const std::optional<std::string>& value)
       : name_(name) {
     if (const char* old = std::getenv(name_.c_str()); old != nullptr) {
       old_value_ = old;
@@ -112,7 +112,7 @@ class ScopedEnvironmentVariable {
   ~ScopedEnvironmentVariable() { Set(old_value_); }
 
  private:
-  void Set(const absl::optional<std::string>& value) {
+  void Set(const std::optional<std::string>& value) {
 #ifdef _WIN32
     // The MSVC CRT has no setenv()/unsetenv(); _putenv_s() with an empty
     // value removes the variable, so std::getenv() then returns null again.
@@ -128,7 +128,7 @@ class ScopedEnvironmentVariable {
   }
 
   std::string name_;
-  absl::optional<std::string> old_value_;
+  std::optional<std::string> old_value_;
 };
 
 // Changes the working directory for the lifetime of this object.
@@ -768,7 +768,7 @@ TEST_F(ConformanceEnvironmentTest,
   WriteFile("runfiles/failures.txt", "");
   ScopedWorkingDirectory cwd(runfiles);
   ScopedEnvironmentVariable build_workspace_directory(
-      "BUILD_WORKSPACE_DIRECTORY", absl::nullopt);
+      "BUILD_WORKSPACE_DIRECTORY", std::nullopt);
 
   ConformanceEnvironmentOptions options;
   options.runner = &fake_runner_;

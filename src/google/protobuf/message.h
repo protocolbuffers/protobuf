@@ -111,7 +111,6 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
@@ -422,10 +421,6 @@ class PROTOBUF_EXPORT Message : public MessageLite {
   }
 
  protected:
-#if !defined(PROTOBUF_CUSTOM_VTABLE)
-  constexpr Message() {}
-#endif  // PROTOBUF_CUSTOM_VTABLE
-
 #if defined(PROTOBUF_PROTECTED_MESSAGE_BASE_DESTRUCTOR)
   // Explicitly define the destructor as protected so it can't be called
   // directly.
