@@ -211,17 +211,20 @@ typedef struct PyUpb_Message {
     // when def is fielddef, owning pointer to parent
     struct PyUpb_Message* parent;
   } ptr;
-  uintptr_t ext_dict_cache_key;  // Address used as the arena cache key.
 
-  // upb_FieldDef* -> obj dict for non-present msg/map/repeated, NULL if none.
+  // upb_FieldDef* -> obj dict for non-present msg/map/repeated (plus the
+  // cached ExtensionDict under `&kPyUpb_ExtensionDictKey`), NULL if none.
   //
   // This has to be separate from the cache in the arena because it takes both
   // a parent message *and* a upb_FieldDef to uniquely identify a subobject, but
   // a cache can only be keyed by a single pointer.
   PYUPB_LAZYPTR(PyUpb_WeakMap) unset_subobj_map;
-
-  int version;
 } PyUpb_Message;
+
+// Pointer-aligned sentinel key for caching a message's ExtensionDict inside
+// `PyUpb_Message::unset_subobj_map` (distinct from any `const upb_FieldDef*`
+// and aligned to `sizeof(void*)` as required by `PyUpb_WeakMap_GetKey`).
+static const uintptr_t kPyUpb_ExtensionDictKey = 0;
 
 static PyObject* PyUpb_Message_GetAttr(PyObject* _self, PyObject* attr);
 static PyObject* PyUpb_Message_Clear(PyUpb_Message* self, PyObject* arg);
@@ -321,7 +324,6 @@ static PyObject* PyUpb_Message_New(PyObject* cls, PyObject* unused_args,
     goto err1;
   }
   msg->unset_subobj_map = NULL;
-  msg->version = 0;
 
   PyObject* ret = &msg->ob_base;
   if (!PyUpb_Arena_CacheAdd(msg->arena, msg->ptr.msg, &ret)) goto err2;
@@ -650,7 +652,6 @@ static PyObject* PyUpb_Message_NewStub(PyObject* parent, const upb_FieldDef* f,
   msg->arena = arena;
   msg->ptr.parent = (PyUpb_Message*)parent;
   msg->unset_subobj_map = NULL;
-  msg->version = 0;
 
   Py_DECREF(cls);
   Py_INCREF(parent);
@@ -805,7 +806,6 @@ bool PyUpb_Message_AssureWritable(PyUpb_Message* self) {
 
   // Releases ref previously owned by child->ptr.parent of our child.
   Py_DECREF(child);
-  self->version++;
   return true;
 
 err2:
@@ -1042,6 +1042,7 @@ static bool PyUpb_Message_SyncStubSubobjs(PyUpb_Message* self,
     return false;
   }
   while (PyUpb_WeakMapIter_Next(&iter, &key, &obj)) {
+    if (key == &kPyUpb_ExtensionDictKey) continue;
     if (!PyUpb_Message_SyncSubobj(self, obj, msg, key, &iter)) {
       ok = false;
       break;
@@ -1173,7 +1174,6 @@ PyObject* PyUpb_Message_Get(PyObject* pool, upb_Message* u_msg,
   py_msg->def = (uintptr_t)m;
   py_msg->ptr.msg = u_msg;
   py_msg->unset_subobj_map = NULL;
-  py_msg->version = 0;
   ret = &py_msg->ob_base;
   Py_DECREF(cls);
   Py_INCREF(arena);
@@ -1356,11 +1356,6 @@ int PyUpb_Message_SetFieldValue(PyObject* _self, const upb_FieldDef* field,
     return -1;
   }
   return 0;
-}
-
-int PyUpb_Message_GetVersion(PyObject* _self) {
-  PyUpb_Message* self = (void*)_self;
-  return self->version;
 }
 
 bool PyUpb_Message_IsFrozen(PyObject* _self) {
@@ -1942,6 +1937,10 @@ static PyObject* PyUpb_Message_Clear(PyUpb_Message* self, PyObject* arg) {
       return NULL;
     }
     while (PyUpb_WeakMapIter_Next(&iter, &key, &obj)) {
+      if (key == &kPyUpb_ExtensionDictKey) {
+        // Cached ExtensionDict; stays attached to `self`.
+        continue;
+      }
       const upb_FieldDef* f = key;
       if (upb_FieldDef_IsMap(f)) {
         assert(upb_Message_GetFieldByDef(msg, f).map_val == NULL);
@@ -2294,26 +2293,30 @@ PyObject* PyUpb_Message_Clone(PyObject* _self, PyObject* args) {
 
 void PyUpb_Message_ClearExtensionDict(PyObject* _self, PyObject* wrapper) {
   PyUpb_Message* self = (void*)_self;
-  PyUpb_Arena_CacheEraseIfEqual(self->arena, &self->ext_dict_cache_key,
-                                wrapper);
+  PyUpb_WeakMap* map = PyUpb_LazyPtr_RawGet(&self->unset_subobj_map);
+  if (map) {
+    PyUpb_WeakMap_EraseIfEqual(map, &kPyUpb_ExtensionDictKey, wrapper);
+  }
 }
 
 static PyObject* PyUpb_Message_GetExtensionDict(PyObject* _self,
                                                 void* closure) {
+  (void)closure;
   PyUpb_Message* self = (void*)_self;
-  PyObject* ext_dict =
-      PyUpb_Arena_CacheGet(self->arena, &self->ext_dict_cache_key);
-  if (ext_dict) return ext_dict;
-
   const upb_MessageDef* m = _PyUpb_Message_GetMsgdef(self);
   if (upb_MessageDef_ExtensionRangeCount(m) == 0) {
     PyErr_SetNone(PyExc_AttributeError);
     return NULL;
   }
 
+  PyUpb_WeakMap* map = PyUpb_Message_GetOrCreateUnsetSubobjMap(self);
+  if (!map) return NULL;
+  PyObject* ext_dict = PyUpb_WeakMap_Get(map, &kPyUpb_ExtensionDictKey);
+  if (ext_dict) return ext_dict;
+
   PyObject* ret = PyUpb_ExtensionDict_New(_self);
   if (!ret) return NULL;
-  if (!PyUpb_Arena_CacheAdd(self->arena, &self->ext_dict_cache_key, &ret)) {
+  if (!PyUpb_WeakMap_Add(map, &kPyUpb_ExtensionDictKey, &ret)) {
     Py_DECREF(ret);
     return NULL;
   }
