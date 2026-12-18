@@ -7,6 +7,7 @@
 
 """Unittest for thread safe"""
 
+import gc
 from importlib import util as importlib_util
 import os
 import sys
@@ -14,6 +15,7 @@ import threading
 import time
 import timeit
 import unittest
+import weakref
 
 from google.protobuf import descriptor_database
 from google.protobuf import descriptor_pb2
@@ -461,6 +463,306 @@ class FreeThreadingTest(unittest.TestCase):
 
       for thread in threads:
         thread.join()
+
+  # TODO: b/594444031, b/598450556 - Enable on cpp and python once concurrent
+  # GetMessageClass creation races are fixed.
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Blocked on concurrent GetMessageClass races in cpp (b/594444031) and'
+      ' python (b/598450556).',
+  )
+  def testConcurrentGCAndGetMessageClass(self):
+    """Races gc.collect() of unreachable classes against GetMessageClass."""
+    serialized_files = []
+
+    def AddFile(file_desc):
+      for dep in file_desc.dependencies:
+        AddFile(dep)
+      if file_desc.serialized_pb not in serialized_files:
+        serialized_files.append(file_desc.serialized_pb)
+
+    AddFile(unittest_pb2.DESCRIPTOR)
+
+    def DropUnreachableClasses(pool):
+      # Create and immediately discard classes (and their descriptors) so they
+      # become unreachable GC cycles while still present in pool->obj_cache.
+      # Interleave cyclic garbage to widen GC's delete_garbage() window after
+      # stop-the-world ends.
+      garbage = []
+      for _ in range(200):
+        a = []
+        a.append(a)
+        garbage.append(a)
+      _ = message_factory.GetMessageClass(
+          pool.FindMessageTypeByName('proto2_unittest.NestedTestAllTypes')
+      )
+      for _ in range(200):
+        a = []
+        a.append(a)
+        garbage.append(a)
+
+    for _ in range(20):
+      pool = descriptor_pool.DescriptorPool()
+      for serialized in serialized_files:
+        pool.AddSerializedFile(serialized)
+
+      DropUnreachableClasses(pool)
+
+      barrier = threading.Barrier(5, timeout=30)
+      stop = threading.Event()
+      errors = []
+
+      def Collector(barrier=barrier, stop=stop, errors=errors):
+        try:
+          barrier.wait()
+          for _ in range(5):
+            gc.collect()
+        except Exception as e:  # pylint: disable=broad-exception-caught
+          errors.append(e)
+        finally:
+          stop.set()
+
+      def LookupWorker(pool=pool, barrier=barrier, stop=stop, errors=errors):
+        try:
+          barrier.wait()
+          while not stop.is_set():
+            cls = message_factory.GetMessageClass(
+                pool.FindMessageTypeByName('proto2_unittest.TestAllTypes')
+            )
+            msg = cls(optional_int32=42)
+            msg.optional_nested_message.bb = 7
+            msg.repeated_nested_message.add(bb=11)
+            self.assertEqual(msg.optional_int32, 42)
+            self.assertEqual(msg.optional_nested_message.bb, 7)
+            self.assertEqual(msg.repeated_nested_message[0].bb, 11)
+            del msg, cls
+        except Exception as e:  # pylint: disable=broad-exception-caught
+          errors.append(e)
+
+      threads = [threading.Thread(target=Collector)] + [
+          threading.Thread(target=LookupWorker) for _ in range(4)
+      ]
+      for t in threads:
+        t.start()
+      for t in threads:
+        t.join()
+
+      self.assertEqual([], errors)
+
+  # TODO: b/594444031, b/598450556 - Enable on cpp and python once concurrent
+  # GetMessageClass creation races are fixed.
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Blocked on concurrent GetMessageClass races in cpp (b/594444031) and'
+      ' python (b/598450556).',
+  )
+  def testConcurrentFirstGetMessageClass(self):
+    """Races first-time GetMessageClass creation across threads."""
+    num_messages = 20
+    num_threads = 8
+    file_proto = descriptor_pb2.FileDescriptorProto(
+        name='concurrent_first_create.proto'
+    )
+    for i in range(num_messages):
+      msg_proto = file_proto.message_type.add(name=f'M{i}')
+      msg_proto.field.add(
+          name='x',
+          number=1,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+      )
+
+    def RunRace():
+      pool = descriptor_pool.DescriptorPool()
+      pool.Add(file_proto)
+      cls_refs = []
+
+      for i in range(num_messages):
+        msg_name = f'M{i}'
+        barrier = threading.Barrier(num_threads, timeout=30)
+        results = [None] * num_threads
+        errors = []
+
+        def Worker(
+            idx,
+            pool=pool,
+            msg_name=msg_name,
+            barrier=barrier,
+            results=results,
+            errors=errors,
+        ):
+          try:
+            barrier.wait()
+            desc = pool.FindMessageTypeByName(msg_name)
+            results[idx] = message_factory.GetMessageClass(desc)
+          except Exception as e:  # pylint: disable=broad-exception-caught
+            errors.append(e)
+
+        threads = [
+            threading.Thread(target=Worker, args=(idx,))
+            for idx in range(num_threads)
+        ]
+        for t in threads:
+          t.start()
+        for t in threads:
+          t.join()
+
+        self.assertEqual([], errors)
+        winner = results[0]
+        self.assertIsNotNone(winner)
+        for cls in results[1:]:
+          self.assertIs(cls, winner)
+        self.assertEqual(winner(x=i).x, i)
+        cls_refs.append(weakref.ref(winner))
+
+      try:
+        pool_ref = weakref.ref(pool)
+      except TypeError:
+        pool_ref = None
+      return pool_ref, cls_refs
+
+    pool_ref, cls_refs = RunRace()
+    gc.collect()
+    if pool_ref is not None:
+      self.assertIsNone(pool_ref())
+    for ref in cls_refs:
+      self.assertIsNone(ref())
+
+  # TODO: b/594444031, b/598450556 - Enable on cpp and python once concurrent
+  # GetMessageClass creation races are fixed.
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Blocked on concurrent GetMessageClass races in cpp (b/594444031) and'
+      ' python (b/598450556).',
+  )
+  def testConcurrentSubmessageAndRepeatedClassCache(self):
+    """Races lazy sub_classes[] init and repeated elem_class across threads."""
+    file_proto = descriptor_pb2.FileDescriptorProto(name='sub_cache_race.proto')
+    leaf_proto = file_proto.message_type.add(name='Leaf')
+    leaf_proto.field.add(
+        name='v',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+    )
+    mid_proto = file_proto.message_type.add(name='Mid')
+    mid_proto.field.add(
+        name='opt_leaf',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Leaf',
+    )
+    mid_proto.field.add(
+        name='rep_leaf',
+        number=2,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Leaf',
+    )
+    root_proto = file_proto.message_type.add(name='Root')
+    root_proto.field.add(
+        name='child',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Root',
+    )
+    root_proto.field.add(
+        name='mid',
+        number=2,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Mid',
+    )
+
+    # Pre-serialize one Root with populated singular + repeated submessages so
+    # half the threads race through pre-reified GetOrCreateWrapper /
+    # GetFieldMessage while the other half race through NewStub.
+    seed_pool = descriptor_pool.DescriptorPool()
+    seed_pool.Add(file_proto)
+    seed_root = message_factory.GetMessageClass(
+        seed_pool.FindMessageTypeByName('Root')
+    )()
+    seed_root.child.mid.opt_leaf.v = 99
+    seed_root.mid.rep_leaf.add(v=77)
+    seed_bytes = seed_root.SerializeToString()
+    del seed_root, seed_pool
+
+    num_threads = 8
+
+    def RunRound():
+      pool = descriptor_pool.DescriptorPool()
+      pool.Add(file_proto)
+
+      root_cls = message_factory.GetMessageClass(
+          pool.FindMessageTypeByName('Root')
+      )
+      barrier = threading.Barrier(num_threads, timeout=30)
+      sub_classes = [None] * num_threads
+      errors = []
+
+      def Worker(idx, root_cls=root_cls, barrier=barrier, errors=errors):
+        try:
+          barrier.wait()
+          if idx % 2 == 0:
+            msg = root_cls.FromString(seed_bytes)
+            self.assertEqual(msg.child.mid.opt_leaf.v, 99)
+            self.assertEqual(msg.mid.rep_leaf[0].v, 77)
+            sub_classes[idx] = (
+                type(msg.child),
+                type(msg.mid),
+                type(msg.child.mid.opt_leaf),
+                type(msg.mid.rep_leaf[0]),
+            )
+          else:
+            msg = root_cls()
+            msg.child.mid.opt_leaf.v = idx
+            msg.mid.rep_leaf.add(v=idx + 10)
+            msg.mid.rep_leaf.add(v=idx + 20)
+            self.assertEqual(msg.child.mid.opt_leaf.v, idx)
+            self.assertEqual(
+                [m.v for m in msg.mid.rep_leaf[:]], [idx + 10, idx + 20]
+            )
+            sub_classes[idx] = (
+                type(msg.child),
+                type(msg.mid),
+                type(msg.child.mid.opt_leaf),
+                type(msg.mid.rep_leaf[0]),
+            )
+        except Exception as e:  # pylint: disable=broad-exception-caught
+          errors.append(e)
+
+      threads = [
+          threading.Thread(target=Worker, args=(idx,))
+          for idx in range(num_threads)
+      ]
+      for t in threads:
+        t.start()
+      for t in threads:
+        t.join()
+
+      self.assertEqual([], errors)
+      for classes in sub_classes[1:]:
+        for a, b in zip(classes, sub_classes[0]):
+          self.assertIs(a, b)
+      self.assertIs(sub_classes[0][0], root_cls)
+      self.assertIs(sub_classes[0][2], sub_classes[0][3])
+
+      try:
+        pool_ref = weakref.ref(pool)
+      except TypeError:
+        pool_ref = None
+      cls_refs = [weakref.ref(c) for c in sub_classes[0][:3]]
+      return pool_ref, cls_refs
+
+    for _ in range(20):
+      pool_ref, cls_refs = RunRound()
+      gc.collect()
+      if pool_ref is not None:
+        self.assertIsNone(pool_ref())
+      for ref in cls_refs:
+        self.assertIsNone(ref())
 
   def testConcurrentExtensionAccessRace(self):
     """Tests concurrent lazy extension submessage wrapper creation."""
