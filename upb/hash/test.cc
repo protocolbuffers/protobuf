@@ -262,34 +262,39 @@ TEST(IntTableTest, Iteration) {
   EXPECT_TRUE(upb_inttable_insert(&t, 2, upb_value_bool(true), arena.ptr()));
   EXPECT_TRUE(upb_inttable_insert(&t, 4, upb_value_bool(true), arena.ptr()));
 
+  // Iteration order is hash-dependent and not guaranteed.
+  std::set<uintptr_t> seen_keys;
   intptr_t iter = UPB_INTTABLE_BEGIN;
   uintptr_t key;
   upb_value val;
-  // First element.
+
   EXPECT_TRUE(upb_inttable_next(&t, &key, &val, &iter));
-  EXPECT_EQ(key, 0);
-  EXPECT_EQ(upb_inttable_iter_key(&t, iter), 0);
+  EXPECT_TRUE(key == 0 || key == 2 || key == 4);
+  EXPECT_EQ(upb_inttable_iter_key(&t, iter), key);
   EXPECT_EQ(val.val, true);
   EXPECT_EQ(upb_inttable_iter_value(&t, iter).val, true);
   EXPECT_FALSE(upb_inttable_done(&t, iter));
+  seen_keys.insert(key);
 
-  // Second element.
   EXPECT_TRUE(upb_inttable_next(&t, &key, &val, &iter));
-  EXPECT_EQ(key, 2);
-  EXPECT_EQ(upb_inttable_iter_key(&t, iter), 2);
+  EXPECT_TRUE(key == 0 || key == 2 || key == 4);
+  EXPECT_EQ(upb_inttable_iter_key(&t, iter), key);
   EXPECT_EQ(val.val, true);
   EXPECT_EQ(upb_inttable_iter_value(&t, iter).val, true);
   EXPECT_FALSE(upb_inttable_done(&t, iter));
+  seen_keys.insert(key);
 
-  // Third element.
   EXPECT_TRUE(upb_inttable_next(&t, &key, &val, &iter));
-  EXPECT_EQ(key, 4);
-  EXPECT_EQ(upb_inttable_iter_key(&t, iter), 4);
+  EXPECT_TRUE(key == 0 || key == 2 || key == 4);
+  EXPECT_EQ(upb_inttable_iter_key(&t, iter), key);
   EXPECT_EQ(val.val, true);
   EXPECT_EQ(upb_inttable_iter_value(&t, iter).val, true);
   EXPECT_FALSE(upb_inttable_done(&t, iter));
+  seen_keys.insert(key);
 
-  // Update the third element.
+  EXPECT_EQ(seen_keys.size(), 3u);
+
+  // Update the last-visited element.
   upb_inttable_setentryvalue(&t, iter, upb_value_bool(false));
   EXPECT_EQ(upb_inttable_iter_value(&t, iter).val, false);
   EXPECT_FALSE(upb_inttable_done(&t, iter));
@@ -310,24 +315,35 @@ TEST(IntTableTest, IterationWithNonZeroStart) {
   EXPECT_TRUE(upb_inttable_insert(&t, 2, val_for_key_2, arena.ptr()));
   EXPECT_TRUE(upb_inttable_insert(&t, 4, val_for_key_4, arena.ptr()));
 
+  // Iteration order is hash-dependent and not guaranteed.
+  std::map<uintptr_t, uint64_t> expected;
+  expected[2] = val_for_key_2.val;
+  expected[4] = val_for_key_4.val;
+
   intptr_t iter = UPB_INTTABLE_BEGIN;
   uintptr_t key;
   upb_value val;
+  std::set<uintptr_t> seen_keys;
+
   // First element.
   EXPECT_TRUE(upb_inttable_next(&t, &key, &val, &iter));
-  EXPECT_EQ(key, 2);
-  EXPECT_EQ(upb_inttable_iter_key(&t, iter), 2);
-  EXPECT_EQ(val.val, val_for_key_2.val);
-  EXPECT_EQ(upb_inttable_iter_value(&t, iter).val, val_for_key_2.val);
+  EXPECT_TRUE(key == 2 || key == 4);
+  EXPECT_EQ(upb_inttable_iter_key(&t, iter), key);
+  EXPECT_EQ(val.val, expected[key]);
+  EXPECT_EQ(upb_inttable_iter_value(&t, iter).val, expected[key]);
   EXPECT_FALSE(upb_inttable_done(&t, iter));
+  seen_keys.insert(key);
 
   // Second element.
   EXPECT_TRUE(upb_inttable_next(&t, &key, &val, &iter));
-  EXPECT_EQ(key, 4);
-  EXPECT_EQ(upb_inttable_iter_key(&t, iter), 4);
-  EXPECT_EQ(val.val, val_for_key_4.val);
-  EXPECT_EQ(upb_inttable_iter_value(&t, iter).val, val_for_key_4.val);
+  EXPECT_TRUE(key == 2 || key == 4);
+  EXPECT_EQ(upb_inttable_iter_key(&t, iter), key);
+  EXPECT_EQ(val.val, expected[key]);
+  EXPECT_EQ(upb_inttable_iter_value(&t, iter).val, expected[key]);
   EXPECT_FALSE(upb_inttable_done(&t, iter));
+  seen_keys.insert(key);
+
+  EXPECT_EQ(seen_keys.size(), 2u);
 
   // Done with the iteration.
   EXPECT_FALSE(upb_inttable_next(&t, &key, &val, &iter));
@@ -659,4 +675,18 @@ TEST(IntTableTest, InPlaceGrow) {
   }
 
   upb_Arena_Free(arena);
+}
+
+TEST(IntTableTest, HashDistribution) {
+  // Verify that power-of-2-stride keys don't all map to the same bucket.
+  // Before salting, upb_inthash(i * 65536) & mask == 0 for all i when
+  // mask < 65536, causing O(n^2) insertion.
+  const uint32_t mask = 1023;  // 1024-entry table
+  std::set<uint32_t> buckets;
+  for (uintptr_t i = 0; i < 100; i++) {
+    buckets.insert(upb_inthash(i * 65536) & mask);
+  }
+  // With a salted hash, 100 keys should spread across many buckets.
+  // Without salt, all 100 keys map to bucket 0.
+  EXPECT_GT(buckets.size(), 50u);
 }
