@@ -13,7 +13,9 @@
 
 #include <math.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
@@ -21,8 +23,10 @@
 #include <gmock/gmock.h>
 #include "absl/base/macros.h"
 #include "absl/strings/escaping.h"
+#include "absl/strings/string_view.h"
 #include "absl/strings/substitute.h"
 #include "google/protobuf/io/zero_copy_stream_impl.h"
+#include "google/protobuf/port.h"
 #include "google/protobuf/testing/googletest.h"
 #include <gtest/gtest.h>
 
@@ -1369,6 +1373,134 @@ TEST_1D(TokenizerTest, BackUpOnDestruction, kBlockSizes) {
 
   // Only "foo" should have been read.
   EXPECT_EQ(strlen("foo"), input.ByteCount());
+}
+
+// -------------------------------------------------------------------
+
+class RepeatingCharInputStream : public ZeroCopyInputStream {
+ public:
+  RepeatingCharInputStream(char repeat_char, int64_t repeat_count,
+                           absl::string_view suffix)
+      : chunk_(65536, repeat_char), remaining_(repeat_count), suffix_(suffix) {}
+
+  bool Next(const void** data, int* size) override {
+    if (remaining_ > 0) {
+      const int n = static_cast<int>(
+          std::min<int64_t>(remaining_, static_cast<int64_t>(chunk_.size())));
+      *data = chunk_.data();
+      *size = n;
+      remaining_ -= n;
+      byte_count_ += n;
+      return true;
+    }
+    if (!suffix_.empty()) {
+      *data = suffix_.data();
+      *size = static_cast<int>(suffix_.size());
+      byte_count_ += static_cast<int64_t>(suffix_.size());
+      suffix_ = {};
+      return true;
+    }
+    return false;
+  }
+
+  void BackUp(int count) override { byte_count_ -= count; }
+  bool Skip(int count) override { return false; }
+  int64_t ByteCount() const override { return byte_count_; }
+
+ private:
+  std::string chunk_;
+  int64_t remaining_;
+  absl::string_view suffix_;
+  int64_t byte_count_ = 0;
+};
+
+TEST_F(TokenizerTest, LineOverflowReportsError) {
+  if (internal::PerformDebugChecks() || !internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Test is too slow in debug or sanitizer builds.";
+  }
+  constexpr int kMaxPosition = std::numeric_limits<int>::max() / 2;
+  RepeatingCharInputStream input('\n', kMaxPosition, "foo\nbar");
+  TestErrorCollector error_collector;
+  {
+    Tokenizer tokenizer(&input, &error_collector);
+
+    ExpectNextToken(tokenizer,
+                    {Tokenizer::TYPE_IDENTIFIER, "foo", kMaxPosition, 0, 3});
+    EXPECT_EQ("", error_collector.text_);
+
+    ExpectNextToken(tokenizer, {Tokenizer::TYPE_END, "", kMaxPosition, 0, 0});
+    ExpectNextToken(tokenizer, {Tokenizer::TYPE_END, "", kMaxPosition, 0, 0});
+    EXPECT_EQ(absl::Substitute("$0:0: Input exceeds maximum supported line "
+                               "count.\n",
+                               kMaxPosition),
+              error_collector.text_);
+  }
+  EXPECT_EQ(input.ByteCount(), int64_t{kMaxPosition} + 4);
+}
+
+TEST_F(TokenizerTest, ColumnOverflowReportsError) {
+  if (internal::PerformDebugChecks() || !internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Test is too slow in debug or sanitizer builds.";
+  }
+  constexpr int kMaxPosition = std::numeric_limits<int>::max() / 2;
+  // kMaxPosition / 8 tabs reach kMaxPosition - 7 (1073741816).
+  {
+    // Reaching kMaxPosition and resetting on '\n' is valid.
+    RepeatingCharInputStream input('\t', kMaxPosition / 8, "       \nfoo");
+    TestErrorCollector error_collector;
+    Tokenizer tokenizer(&input, &error_collector);
+    ExpectNextToken(tokenizer, {Tokenizer::TYPE_IDENTIFIER, "foo", 1, 0, 3});
+    ExpectNextToken(tokenizer, {Tokenizer::TYPE_END, "", 1, 3, 3});
+    EXPECT_EQ("", error_collector.text_);
+  }
+  {
+    // Single-character increment past kMaxPosition reports an error.
+    RepeatingCharInputStream input('\t', kMaxPosition / 8, "        foo");
+    TestErrorCollector error_collector;
+    Tokenizer tokenizer(&input, &error_collector);
+    ExpectNextToken(tokenizer,
+                    {Tokenizer::TYPE_END, "", 0, kMaxPosition, kMaxPosition});
+    EXPECT_EQ(absl::Substitute("0:$0: Input exceeds maximum supported line "
+                               "length.\n",
+                               kMaxPosition),
+              error_collector.text_);
+  }
+  {
+    // Tab expansion past kMaxPosition reports an error.
+    RepeatingCharInputStream input('\t', kMaxPosition / 8, " \tfoo");
+    TestErrorCollector error_collector;
+    Tokenizer tokenizer(&input, &error_collector);
+    ExpectNextToken(tokenizer,
+                    {Tokenizer::TYPE_END, "", 0, kMaxPosition, kMaxPosition});
+    EXPECT_EQ(absl::Substitute("0:$0: Input exceeds maximum supported line "
+                               "length.\n",
+                               kMaxPosition),
+              error_collector.text_);
+  }
+  {
+    // Overflow mid-token reports an error and stops cleanly with TYPE_END.
+    RepeatingCharInputStream input('\t', kMaxPosition / 8, "      foo bar");
+    TestErrorCollector error_collector;
+    Tokenizer tokenizer(&input, &error_collector);
+    ExpectNextToken(tokenizer,
+                    {Tokenizer::TYPE_END, "", 0, kMaxPosition, kMaxPosition});
+    EXPECT_EQ(absl::Substitute("0:$0: Input exceeds maximum supported line "
+                               "length.\n",
+                               kMaxPosition),
+              error_collector.text_);
+  }
+  {
+    // Slash-not-comment overflow in NextWithComments reports an error.
+    RepeatingCharInputStream input('\t', kMaxPosition / 8, "        /");
+    TestErrorCollector error_collector;
+    Tokenizer tokenizer(&input, &error_collector);
+    EXPECT_FALSE(tokenizer.NextWithComments(nullptr, nullptr, nullptr));
+    EXPECT_EQ(tokenizer.current().type, Tokenizer::TYPE_END);
+    EXPECT_EQ(absl::Substitute("0:$0: Input exceeds maximum supported line "
+                               "length.\n",
+                               kMaxPosition),
+              error_collector.text_);
+  }
 }
 
 

@@ -68,6 +68,7 @@
 #include "google/protobuf/io/tokenizer.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <string>
 
@@ -173,6 +174,12 @@ inline char TranslateEscape(char c) {
   }
 }
 
+constexpr int kMaxPosition = std::numeric_limits<int>::max() / 2;
+
+int ClampPosition(int64_t pos) {
+  return static_cast<int>(std::clamp<int64_t>(pos, 0, kMaxPosition));
+}
+
 }  // anonymous namespace
 
 ErrorCollector::~ErrorCollector() = default;
@@ -273,7 +280,8 @@ void Tokenizer::Refresh() {
   buffer_ = nullptr;
   buffer_pos_ = 0;
   do {
-    if (!input_->Next(&data, &buffer_size_)) {
+    if (line_ > kMaxPosition || column_ > kMaxPosition ||
+        !input_->Next(&data, &buffer_size_)) {
       // end of stream (or read error)
       buffer_size_ = 0;
       read_error_ = true;
@@ -308,14 +316,46 @@ inline void Tokenizer::StopRecording() {
 inline void Tokenizer::StartToken() {
   current_.type = TYPE_START;  // Just for the sake of initializing it.
   current_.text.clear();
-  current_.line = line_;
-  current_.column = column_;
+  current_.line = ClampPosition(line_);
+  current_.column = ClampPosition(column_);
   RecordTo(&current_.text);
 }
 
 inline void Tokenizer::EndToken() {
   StopRecording();
-  current_.end_column = column_;
+  current_.end_column = ClampPosition(column_);
+}
+
+void Tokenizer::RecordError(int64_t line, int64_t column,
+                            absl::string_view message) {
+  error_collector_->RecordError(ClampPosition(line), ClampPosition(column),
+                                message);
+}
+
+bool Tokenizer::CheckPositionOverflow() {
+  if (line_ <= kMaxPosition && column_ <= kMaxPosition) {
+    return false;
+  }
+  if (line_ > kMaxPosition) {
+    line_ = kMaxPosition;
+    column_ = std::min<int64_t>(column_, kMaxPosition);
+    AddError("Input exceeds maximum supported line count.");
+  } else {
+    column_ = kMaxPosition;
+    AddError("Input exceeds maximum supported line length.");
+  }
+  read_error_ = true;
+  current_char_ = '\0';
+  return true;
+}
+
+bool Tokenizer::SetEndOfInput() {
+  current_.type = TYPE_END;
+  current_.text.clear();
+  current_.line = ClampPosition(line_);
+  current_.column = ClampPosition(column_);
+  current_.end_column = ClampPosition(column_);
+  return false;
 }
 
 // -------------------------------------------------------------------
@@ -487,10 +527,9 @@ Tokenizer::TokenType Tokenizer::ConsumeNumber(bool started_with_zero,
 void Tokenizer::ConsumeSymbol() {
   // Check if the high order bit is set.
   if (current_char_ & 0x80) {
-    error_collector_->RecordError(
-        line_, column_,
-        absl::StrFormat("Interpreting non ascii codepoint %d.",
-                        static_cast<unsigned char>(current_char_)));
+    RecordError(line_, column_,
+                absl::StrFormat("Interpreting non ascii codepoint %d.",
+                                static_cast<unsigned char>(current_char_)));
   }
   NextChar();
 }
@@ -507,8 +546,8 @@ void Tokenizer::ConsumeLineComment(std::string* content) {
 }
 
 void Tokenizer::ConsumeBlockComment(std::string* content) {
-  int start_line = line_;
-  int start_column = column_ - 2;
+  int64_t start_line = line_;
+  int64_t start_column = column_ - 2;
 
   if (content != nullptr) RecordTo(content);
 
@@ -546,8 +585,7 @@ void Tokenizer::ConsumeBlockComment(std::string* content) {
           "\"/*\" inside block comment.  Block comments cannot be nested.");
     } else if (current_char_ == '\0') {
       AddError("End-of-file inside block comment.");
-      error_collector_->RecordError(start_line, start_column,
-                                    "  Comment started here.");
+      RecordError(start_line, start_column, "  Comment started here.");
       if (content != nullptr) StopRecording();
       break;
     }
@@ -564,9 +602,9 @@ Tokenizer::NextCommentStatus Tokenizer::TryConsumeCommentStart() {
       // Oops, it was just a slash.  Return it.
       current_.type = TYPE_SYMBOL;
       current_.text = "/";
-      current_.line = line_;
-      current_.column = column_ - 1;
-      current_.end_column = column_;
+      current_.line = ClampPosition(line_);
+      current_.column = ClampPosition(column_ - 1);
+      current_.end_column = ClampPosition(column_);
       return SLASH_NOT_COMMENT;
     }
   } else if (comment_style_ == SH_COMMENT_STYLE && TryConsume('#')) {
@@ -613,6 +651,7 @@ bool Tokenizer::Next() {
     StartToken();
     bool report_token = TryConsumeWhitespace() || TryConsumeNewline();
     EndToken();
+    if (CheckPositionOverflow()) break;
     if (report_token) {
       return true;
     }
@@ -625,6 +664,7 @@ bool Tokenizer::Next() {
         ConsumeBlockComment(nullptr);
         continue;
       case SLASH_NOT_COMMENT:
+        if (CheckPositionOverflow()) break;
         return true;
       case NO_COMMENT:
         break;
@@ -677,9 +717,8 @@ bool Tokenizer::Next() {
                 current_.line == previous_.line &&
                 current_.column == previous_.end_column) {
               // We don't accept syntax like "blah.123".
-              error_collector_->RecordError(
-                  line_, column_ - 2,
-                  "Need space between identifier and decimal point.");
+              RecordError(line_, column_ - 2,
+                          "Need space between identifier and decimal point.");
             }
             current_.type = ConsumeNumber(false, true);
           } else {
@@ -700,17 +739,13 @@ bool Tokenizer::Next() {
       }
 
       EndToken();
+      if (CheckPositionOverflow()) break;
       return true;
     }
   }
 
-  // EOF
-  current_.type = TYPE_END;
-  current_.text.clear();
-  current_.line = line_;
-  current_.column = column_;
-  current_.end_column = column_;
-  return false;
+  CheckPositionOverflow();
+  return SetEndOfInput();
 }
 
 namespace {
@@ -845,8 +880,8 @@ bool Tokenizer::NextWithComments(std::string* prev_trailing_comments,
   CommentCollector collector(prev_trailing_comments, detached_comments,
                              next_leading_comments);
 
-  int prev_line = line_;
-  int trailing_comment_end_line = -1;
+  int64_t prev_line = line_;
+  int64_t trailing_comment_end_line = -1;
 
   if (current_.type == TYPE_START) {
     // Ignore unicode byte order mark(BOM) if it appears at the file
@@ -885,6 +920,10 @@ bool Tokenizer::NextWithComments(std::string* prev_trailing_comments,
         collector.Flush();
         break;
       case SLASH_NOT_COMMENT:
+        if (CheckPositionOverflow()) {
+          collector.Flush();
+          return SetEndOfInput();
+        }
         return true;
       case NO_COMMENT:
         if (!TryConsume('\n')) {
@@ -912,6 +951,10 @@ bool Tokenizer::NextWithComments(std::string* prev_trailing_comments,
         TryConsume('\n');
         break;
       case SLASH_NOT_COMMENT:
+        if (CheckPositionOverflow()) {
+          collector.Flush();
+          return SetEndOfInput();
+        }
         return true;
       case NO_COMMENT:
         if (TryConsume('\n')) {
