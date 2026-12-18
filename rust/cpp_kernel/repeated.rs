@@ -261,7 +261,21 @@ where
 }
 
 macro_rules! impl_repeated_primitives {
-    (@impl $($t:ty => [
+    (@get_extern $get_thunk:ident, $t:ty, scalar) => {
+        fn $get_thunk(f: RawRepeatedField, i: usize) -> <$t as CppTypeConversions>::ElemType;
+    };
+    (@get_extern $get_thunk:ident, $t:ty, ptr_len) => {
+        fn $get_thunk(f: RawRepeatedField, i: usize, out_len: *mut usize) -> *const u8;
+    };
+    (@get_call $get_thunk:ident, $t:ty, $raw:expr, $i:expr, scalar) => {
+        <$t as CppTypeConversions>::elem_to_view($get_thunk($raw, $i))
+    };
+    (@get_call $get_thunk:ident, $t:ty, $raw:expr, $i:expr, ptr_len) => {{
+        let mut len = MaybeUninit::<usize>::uninit();
+        let ptr = $get_thunk($raw, $i, len.as_mut_ptr());
+        <$t as CppTypeConversions>::elem_to_view(PtrAndLen { ptr, len: len.assume_init() })
+    }};
+    (@impl $get_kind:ident; $($t:ty => [
         $new_thunk:ident,
         $free_thunk:ident,
         $add_thunk:ident,
@@ -279,9 +293,7 @@ macro_rules! impl_repeated_primitives {
                 fn $free_thunk(f: RawRepeatedField);
                 fn $add_thunk(f: RawRepeatedField, v: <$t as CppTypeConversions>::InsertElemType);
                 fn $size_thunk(f: RawRepeatedField) -> usize;
-                fn $get_thunk(
-                    f: RawRepeatedField,
-                    i: usize) -> <$t as CppTypeConversions>::ElemType;
+                impl_repeated_primitives!(@get_extern $get_thunk, $t, $get_kind);
                 fn $set_thunk(
                     f: RawRepeatedField,
                     i: usize,
@@ -330,9 +342,11 @@ macro_rules! impl_repeated_primitives {
                     // - The element returned by the getter thunk borrows from
                     //   the repeated field, which `f` keeps immutable for the
                     //   lifetime of the returned view.
+                    // - For `ptr_len` thunks, `out_len` is unconditionally initialized.
                     unsafe {
-                        <$t as CppTypeConversions>::elem_to_view(
-                        $get_thunk(f.as_raw(Private), i))
+                        impl_repeated_primitives!(
+                            @get_call $get_thunk, $t, f.as_raw(Private), i, $get_kind
+                        )
                     }
                 }
                 #[inline]
@@ -350,9 +364,9 @@ macro_rules! impl_repeated_primitives {
             }
         )*
     };
-    ($($t:ty),* $(,)?) => {
+    ($get_kind:ident: $($t:ty),* $(,)?) => {
         paste!{
-            impl_repeated_primitives!(@impl $(
+            impl_repeated_primitives!(@impl $get_kind; $(
                 $t => [
                     [< proto2_rust_RepeatedField_ $t _new >],
                     [< proto2_rust_RepeatedField_ $t _free >],
@@ -370,7 +384,8 @@ macro_rules! impl_repeated_primitives {
     };
 }
 
-impl_repeated_primitives!(i32, u32, i64, u64, f32, f64, bool, ProtoString, ProtoBytes);
+impl_repeated_primitives!(scalar: i32, u32, i64, u64, f32, f64, bool);
+impl_repeated_primitives!(ptr_len: ProtoString, ProtoBytes);
 
 /// Cast a `RepeatedView<SomeEnum>` to `RepeatedView<c_int>`.
 pub fn cast_enum_repeated_view<E: Enum>(repeated: RepeatedView<E>) -> RepeatedView<c_int> {

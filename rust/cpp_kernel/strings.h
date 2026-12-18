@@ -64,13 +64,19 @@ struct RustStringRawParts {
 extern "C" {
 
 // Allocates a new std::string on the C++ heap and returns a pointer to it.
-std::string* proto2_rust_cpp_new_string(google::protobuf::rust::PtrAndLen src);
+// Uses split arguments instead of PtrAndLen by value so clang and rustc emit
+// matching LLVM IR types for x86-64 ThinLTO. If len == 0, ptr may be null or
+// dangling.
+std::string* proto2_rust_cpp_new_string(const char* ptr, size_t len);
 
 // Deletes a std::string object from the C++ heap.
 void proto2_rust_cpp_delete_string(std::string* str);
 
-// Obtain a PtrAndLen, the FFI-safe view type, from a std::string.
-google::protobuf::rust::PtrAndLen proto2_rust_cpp_string_to_view(std::string* str);
+// Returns a pointer to str's bytes and writes its length to *out_len.
+// Uses an out-parameter instead of returning PtrAndLen by value so clang and
+// rustc emit matching LLVM IR types for x86-64 ThinLTO. The returned pointer
+// may be null if *out_len == 0.
+const char* proto2_rust_cpp_string_to_view(std::string* str, size_t* out_len);
 }
 
 #endif  // GOOGLE_PROTOBUF_RUST_CPP_KERNEL_STRINGS_H__

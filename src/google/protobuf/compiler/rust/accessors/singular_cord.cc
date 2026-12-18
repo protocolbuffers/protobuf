@@ -78,16 +78,20 @@ void SingularCord::InMsgImpl(Context& ctx, const FieldDescriptor& field,
             {"view_self", ViewReceiver(accessor_case)},
             {"getter_impl",
              [&] {
-                 ctx.Emit(
-                     {{"is_flat_thunk", ThunkName(ctx, field, "cord_is_flat")},
-                      {"borrowed_getter_thunk",
-                       ThunkName(ctx, field, "get_cord_borrowed")},
-                      {"owned_getter_thunk",
-                       ThunkName(ctx, field, "get_cord_owned")}},
-                     R"rs(
+               ctx.Emit(
+                   {{"is_flat_thunk", ThunkName(ctx, field, "cord_is_flat")},
+                    {"borrowed_getter_thunk",
+                     ThunkName(ctx, field, "get_cord_borrowed")},
+                    {"owned_getter_thunk",
+                     ThunkName(ctx, field, "get_cord_owned")}},
+                   R"rs(
                   let cord_is_flat = unsafe { $is_flat_thunk$(self.raw_msg()) };
                   if cord_is_flat {
-                    let view = unsafe { $borrowed_getter_thunk$(self.raw_msg()) };
+                    let mut len = $std$::mem::MaybeUninit::<usize>::uninit();
+                    let view = unsafe {
+                      let ptr = $borrowed_getter_thunk$(self.raw_msg(), len.as_mut_ptr());
+                      $pbr$::PtrAndLen { ptr, len: len.assume_init() }
+                    };
                     return $transform_borrowed$;
                   }
 
@@ -107,8 +111,8 @@ void SingularCord::InMsgImpl(Context& ctx, const FieldDescriptor& field,
              }},
             {"setter_impl",
              [&] {
-                 ctx.Emit({{"setter_thunk", ThunkName(ctx, field, "set")}},
-                          R"rs(
+               ctx.Emit({{"setter_thunk", ThunkName(ctx, field, "set")}},
+                        R"rs(
               let s = val.into_proxied($pbi$::Private);
               unsafe {
                 $setter_thunk$(
@@ -148,15 +152,15 @@ void SingularCord::InExternC(Context& ctx, const FieldDescriptor& field) const {
        {"setter_thunk", ThunkName(ctx, field, "set")},
        {"setter",
         [&] {
-            ctx.Emit(R"rs(
+          ctx.Emit(R"rs(
               fn $setter_thunk$(raw_msg: $pbr$::RawMessage, val: $pbr$::CppStdString);
             )rs");
         }},
        {"getter_thunks",
         [&] {
-            ctx.Emit(R"rs(
+          ctx.Emit(R"rs(
              fn $is_flat_thunk$(raw_msg: $pbr$::RawMessage) -> bool;
-             fn $borrowed_getter_thunk$(raw_msg: $pbr$::RawMessage) -> $pbr$::PtrAndLen;
+             fn $borrowed_getter_thunk$(raw_msg: $pbr$::RawMessage, out_len: *mut usize) -> *const u8;
              fn $owned_getter_thunk$(raw_msg: $pbr$::RawMessage) -> $pbr$::CppStdString;
            )rs");
         }}},
@@ -185,10 +189,11 @@ void SingularCord::InThunkCc(Context& ctx, const FieldDescriptor& field) const {
           const absl::Cord& cord = msg->$field$();
           return cord.TryFlat().has_value();
         }
-        ::google::protobuf::rust::PtrAndLen $borrowed_getter_thunk$($QualifiedMsg$* msg) {
+        const char* $borrowed_getter_thunk$($QualifiedMsg$* msg, size_t* out_len) {
           const absl::Cord& cord = msg->$field$();
           absl::string_view s = cord.TryFlat().value();
-          return ::google::protobuf::rust::PtrAndLen{s.data(), s.size()};
+          *out_len = s.size();
+          return s.data();
         }
         std::string* $owned_getter_thunk$($QualifiedMsg$* msg) {
           const absl::Cord& cord = msg->$field$();

@@ -343,7 +343,7 @@ impl CppMapTypeConversions for ProtoString {
 
     unsafe fn from_map_value<'a>(value: FfiMapValue) -> &'a ProtoStr {
         debug_assert_eq!(value.tag, FfiMapValueTag::String);
-        unsafe { ptrlen_to_str(proto2_rust_cpp_string_to_view(value.val.s.unwrap())) }
+        unsafe { ptrlen_to_str(cpp_string_to_view(value.val.s.unwrap())) }
     }
 }
 
@@ -358,7 +358,7 @@ impl CppMapTypeConversions for ProtoBytes {
 
     unsafe fn from_map_value<'a>(value: FfiMapValue) -> &'a [u8] {
         debug_assert_eq!(value.tag, FfiMapValueTag::String);
-        unsafe { proto2_rust_cpp_string_to_view(value.val.s.unwrap()).as_ref() }
+        unsafe { cpp_string_to_view(value.val.s.unwrap()).as_ref() }
     }
 }
 

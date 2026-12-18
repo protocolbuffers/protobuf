@@ -8,9 +8,25 @@
 use super::*;
 
 unsafe extern "C" {
-    pub fn proto2_rust_cpp_new_string(src: PtrAndLen) -> CppStdString;
+    pub fn proto2_rust_cpp_new_string(ptr: *const u8, len: usize) -> CppStdString;
     pub fn proto2_rust_cpp_delete_string(src: CppStdString);
-    pub fn proto2_rust_cpp_string_to_view(src: CppStdString) -> PtrAndLen;
+    pub fn proto2_rust_cpp_string_to_view(src: CppStdString, out_len: *mut usize) -> *const u8;
+}
+
+/// Returns a borrowed view of a C++ `std::string`.
+///
+/// # Safety
+/// - `src` must point to a valid `std::string`.
+#[inline]
+pub(crate) unsafe fn cpp_string_to_view(src: CppStdString) -> PtrAndLen {
+    let mut len = MaybeUninit::<usize>::uninit();
+    // SAFETY:
+    // - `src` points to a valid `std::string`, as promised by the caller.
+    // - `proto2_rust_cpp_string_to_view` unconditionally writes the length to `len`.
+    unsafe {
+        let ptr = proto2_rust_cpp_string_to_view(src, len.as_mut_ptr());
+        PtrAndLen { ptr, len: len.assume_init() }
+    }
 }
 
 /// Kernel-specific owned `string` and `bytes` field type.
@@ -32,7 +48,7 @@ impl Drop for InnerProtoString {
 impl InnerProtoString {
     pub(crate) fn as_bytes(&self) -> &[u8] {
         // SAFETY: `self.owned_ptr` points to a valid std::string object.
-        unsafe { proto2_rust_cpp_string_to_view(self.owned_ptr).as_ref() }
+        unsafe { cpp_string_to_view(self.owned_ptr).as_ref() }
     }
 
     pub fn into_raw(self) -> CppStdString {
@@ -50,7 +66,8 @@ impl InnerProtoString {
 impl From<&[u8]> for InnerProtoString {
     fn from(val: &[u8]) -> Self {
         // SAFETY: `val` is valid byte slice.
-        let owned_ptr: CppStdString = unsafe { proto2_rust_cpp_new_string(val.into()) };
+        let owned_ptr: CppStdString =
+            unsafe { proto2_rust_cpp_new_string(val.as_ptr(), val.len()) };
         InnerProtoString { owned_ptr }
     }
 }
