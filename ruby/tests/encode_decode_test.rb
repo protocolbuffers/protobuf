@@ -290,4 +290,16 @@ class EncodeDecodeTest < Test::Unit::TestCase
     assert_raises(ArgumentError) { A::B::C::TestMessage.new(cyclic_map) }
   end
 
+  def test_encode_decode_arity
+    msg = A::B::C::TestMessage.new(optional_int32: 42)
+    assert_raises(ArgumentError) { A::B::C::TestMessage.encode }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.encode(msg, {}, :extra) }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.encode_json }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.encode_json(msg, {}, :extra) }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.decode }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.decode("", {}, :extra) }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.decode_json }
+    assert_raises(ArgumentError) { A::B::C::TestMessage.decode_json("{}", {}, :extra) }
+  end
+
 end
