@@ -3371,3 +3371,67 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
 }
 
 @end
+
+#pragma mark - Self-Aliasing Tests
+
+@interface GPBArraySelfAliasingTests : XCTestCase
+@end
+
+@implementation GPBArraySelfAliasingTests
+
+- (void)testPrimitiveAddValuesFromSelfReallocatesSafely {
+  const int32_t kInitial[] = {10, 20, 30};
+  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:kInitial
+                                                         count:GPBARRAYSIZE(kInitial)];
+  for (NSUInteger round = 0; round < 10; ++round) {
+    [array addValuesFromArray:array];
+  }
+  NSUInteger expectedCount = GPBARRAYSIZE(kInitial) * ((NSUInteger)1 << 10);
+  XCTAssertEqual(array.count, expectedCount);
+  for (NSUInteger i = 0; i < expectedCount; ++i) {
+    XCTAssertEqual([array valueAtIndex:i], kInitial[i % GPBARRAYSIZE(kInitial)]);
+  }
+  [array release];
+}
+
+- (void)testSingleElementPrimitiveAddValuesFromSelf {
+  const int32_t kInitial = 42;
+  GPBInt32Array *array = [[GPBInt32Array alloc] initWithValues:&kInitial count:1];
+  [array addValuesFromArray:array];
+  XCTAssertEqual(array.count, (NSUInteger)2);
+  XCTAssertEqual([array valueAtIndex:0], 42);
+  XCTAssertEqual([array valueAtIndex:1], 42);
+  [array release];
+}
+
+- (void)testGeneratedBoolArrayAddValuesFromSelfReallocatesSafely {
+  const BOOL kInitial[] = {YES, NO, YES};
+  GPBBoolArray *array = [[GPBBoolArray alloc] initWithValues:kInitial count:GPBARRAYSIZE(kInitial)];
+  for (NSUInteger round = 0; round < 10; ++round) {
+    [array addValuesFromArray:array];
+  }
+  NSUInteger expectedCount = GPBARRAYSIZE(kInitial) * ((NSUInteger)1 << 10);
+  XCTAssertEqual(array.count, expectedCount);
+  for (NSUInteger i = 0; i < expectedCount; ++i) {
+    XCTAssertEqual([array valueAtIndex:i], kInitial[i % GPBARRAYSIZE(kInitial)]);
+  }
+  [array release];
+}
+
+- (void)testEnumArrayAddRawValuesFromSelfReallocatesSafely {
+  const int32_t kInitial[] = {71, 72, 73};
+  GPBEnumArray *array = [[GPBEnumArray alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                               rawValues:kInitial
+                                                                   count:GPBARRAYSIZE(kInitial)];
+  for (NSUInteger round = 0; round < 10; ++round) {
+    [array addRawValuesFromArray:array];
+  }
+  NSUInteger expectedCount = GPBARRAYSIZE(kInitial) * ((NSUInteger)1 << 10);
+  XCTAssertEqual(array.count, expectedCount);
+  for (NSUInteger i = 0; i < expectedCount; ++i) {
+    XCTAssertEqual([array rawValueAtIndex:i], kInitial[i % GPBARRAYSIZE(kInitial)]);
+  }
+  [array release];
+}
+
+@end

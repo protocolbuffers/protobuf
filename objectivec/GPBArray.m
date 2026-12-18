@@ -292,6 +292,21 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)addValuesFromArray:(GPBInt32Array *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -578,6 +593,21 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)addValuesFromArray:(GPBUInt32Array *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -860,6 +890,21 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)addValuesFromArray:(GPBInt64Array *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -1142,6 +1187,21 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)addValuesFromArray:(GPBUInt64Array *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -1424,6 +1484,21 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)addValuesFromArray:(GPBFloatArray *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -1706,6 +1781,21 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)addValuesFromArray:(GPBDoubleArray *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -1988,6 +2078,21 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)addValuesFromArray:(GPBBoolArray *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -2341,6 +2446,21 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)addRawValuesFromArray:(GPBEnumArray *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addRawValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addRawValues:array->_values count:array->_count];
 }
 
