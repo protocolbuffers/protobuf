@@ -2507,6 +2507,15 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
 #pragma mark - MergeFrom Support
 
 - (void)mergeFrom:(GPBMessage *)other {
+  if (other == self) {
+    // Merging a message into itself is not supported (matching C++ Message::MergeFrom):
+    // self-merging aliases repeated fields, maps, extensions, and nested submessages while
+    // mutating them. This can also trigger recursively if two distinct outer messages share
+    // the same nested submessage instance. Pass a copy (e.g. [other copy]) if you need to
+    // merge from an aliased source.
+    [NSException raise:NSInvalidArgumentException
+                format:@"Cannot merge a %@ into itself", [self class]];
+  }
   Class selfClass = [self class];
   Class otherClass = [other class];
   if (!([selfClass isSubclassOfClass:otherClass] || [otherClass isSubclassOfClass:selfClass])) {

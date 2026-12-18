@@ -261,7 +261,11 @@ CF_EXTERN_C_END
  * Merges the fields from another message (of the same type) into this
  * message.
  *
- * @param other Message to merge into this message.
+ * @param other Message to merge into this message. Must not be the receiver
+ *              itself (nor share a nested submessage instance with it).
+ *
+ * @note Raises NSInvalidArgumentException if @c other is the same instance as
+ *       the receiver or has an incompatible class.
  **/
 - (void)mergeFrom:(GPBMessage *)other;
 

@@ -570,4 +570,59 @@
   [msg1 release];
 }
 
+- (void)testMergeFromSelf_EmptyAndAutocreatedThrows {
+  TestAllTypes *msg = [[TestAllTypes alloc] init];
+  XCTAssertThrowsSpecificNamed([msg mergeFrom:msg], NSException, NSInvalidArgumentException);
+  TestAllTypes_NestedMessage *autocreated = msg.optionalNestedMessage;
+  XCTAssertThrowsSpecificNamed([autocreated mergeFrom:autocreated], NSException,
+                               NSInvalidArgumentException);
+  XCTAssertFalse(msg.hasOptionalNestedMessage);
+  [msg release];
+}
+
+- (void)testMergeFromSelf_PopulatedThrowsAndCopySucceeds {
+  TestAllTypes *msg = [[TestAllTypes alloc] init];
+  msg.optionalInt32 = 42;
+  [msg.repeatedInt32Array addValue:7];
+  msg.optionalNestedMessage.bb = 99;
+
+  XCTAssertThrowsSpecificNamed([msg mergeFrom:msg], NSException, NSInvalidArgumentException);
+  XCTAssertEqual(msg.optionalInt32, 42);
+  XCTAssertEqual(msg.repeatedInt32Array.count, (NSUInteger)1);
+  XCTAssertEqual([msg.repeatedInt32Array valueAtIndex:0], 7);
+  XCTAssertEqual(msg.optionalNestedMessage.bb, 99);
+
+  // Merging a copy works as expected.
+  TestAllTypes *copy = [msg copy];
+  XCTAssertNoThrow([msg mergeFrom:copy]);
+  XCTAssertEqual(msg.repeatedInt32Array.count, (NSUInteger)2);
+  [copy release];
+  [msg release];
+}
+
+- (void)testMergeFromSelf_SharedNestedSubmessageThrows {
+  TestAllTypes *dst = [[TestAllTypes alloc] init];
+  TestAllTypes *src = [[TestAllTypes alloc] init];
+  TestAllTypes_NestedMessage *shared = [[TestAllTypes_NestedMessage alloc] init];
+  shared.bb = 12;
+  dst.optionalNestedMessage = shared;
+  src.optionalNestedMessage = shared;
+
+  XCTAssertThrowsSpecificNamed([dst mergeFrom:src], NSException, NSInvalidArgumentException);
+
+  [shared release];
+  [src release];
+  [dst release];
+}
+
+- (void)testMergeFrom_MismatchedClassAndNilThrow {
+  TestAllTypes *msg = [[TestAllTypes alloc] init];
+  ForeignMessage *other = [[ForeignMessage alloc] init];
+  XCTAssertThrowsSpecificNamed([msg mergeFrom:(id)other], NSException, NSInvalidArgumentException);
+  GPBMessage *nilMsg = nil;
+  XCTAssertThrowsSpecificNamed([msg mergeFrom:nilMsg], NSException, NSInvalidArgumentException);
+  [other release];
+  [msg release];
+}
+
 @end
