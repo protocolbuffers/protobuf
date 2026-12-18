@@ -184,6 +184,8 @@ upb_Array* RepeatedField_GetUpbArray(zval* val, TypeInfo type,
     if (!TypeInfo_Eq(intern->type, type)) {
       php_error_docref(NULL, E_USER_ERROR,
                        "Wrong type for this repeated field.");
+      // Only reachable if a custom error handler bypasses the E_USER_ERROR.
+      return NULL;
     }
 
     upb_Arena_Fuse(arena, Arena_Get(&intern->arena));
