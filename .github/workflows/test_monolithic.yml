@@ -48,4 +48,3 @@ jobs:
             $BAZEL_FLAGS
             -- //...
             -//build_defs:cc_proto_blacklist_test
-            -//csharp:conformance_performance_test
