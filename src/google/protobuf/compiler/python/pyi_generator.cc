@@ -123,7 +123,8 @@ void CheckImportModules(const Descriptor* descriptor,
           import_modules->has_datetime = true;
         }
       }
-      if (value_des->cpp_type() == FieldDescriptor::CPPTYPE_ENUM) {
+      if (value_des->cpp_type() == FieldDescriptor::CPPTYPE_ENUM ||
+          value_des->type() == FieldDescriptor::TYPE_BYTES) {
         import_modules->has_union = true;
       }
     } else {
@@ -140,7 +141,8 @@ void CheckImportModules(const Descriptor* descriptor,
           import_modules->has_datetime = true;
         }
       }
-      if (field->cpp_type() == FieldDescriptor::CPPTYPE_ENUM) {
+      if (field->cpp_type() == FieldDescriptor::CPPTYPE_ENUM ||
+          field->type() == FieldDescriptor::TYPE_BYTES) {
         import_modules->has_union = true;
       }
     }
@@ -507,27 +509,47 @@ void PyiGenerator::PrintMessage(const Descriptor& message_descriptor,
     if (IsPythonKeyword(field_des.name())) {
       continue;
     }
+    if (!field_des.is_repeated() &&
+        field_des.type() == FieldDescriptor::TYPE_BYTES) {
+      printer_->Print("@property\n");
+      printer_->Print("def $name$(self) -> bytes: ...\n", "name",
+                      field_des.name());
+      Annotate("name", &field_des);
+      printer_->Print("@$name$.setter\n", "name", field_des.name());
+      printer_->Print(
+          "def $name$(self, value: _Union[bytes, memoryview]) -> None: ...\n",
+          "name", field_des.name());
+      Annotate("name", &field_des);
+      continue;
+    }
     std::string field_type = "";
     if (field_des.is_map()) {
       const FieldDescriptor* key_des = field_des.message_type()->field(0);
       const FieldDescriptor* value_des = field_des.message_type()->field(1);
-      field_type =
-          absl::StrCat(value_des->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE
-                           ? "_containers.MessageMap["
-                           : "_containers.ScalarMap[",
-                       GetFieldType(*key_des, message_descriptor), ", ",
-                       GetFieldType(*value_des, message_descriptor));
-    } else {
-      if (field_des.is_repeated()) {
-        field_type = (field_des.cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE
-                          ? "_containers.RepeatedCompositeFieldContainer["
-                          : "_containers.RepeatedScalarFieldContainer[");
+      if (value_des->type() == FieldDescriptor::TYPE_BYTES) {
+        field_type =
+            absl::StrCat("_containers.BytesScalarMap[",
+                         GetFieldType(*key_des, message_descriptor), "]");
+      } else {
+        field_type = absl::StrCat(
+            value_des->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE
+                ? "_containers.MessageMap["
+                : "_containers.ScalarMap[",
+            GetFieldType(*key_des, message_descriptor), ", ",
+            GetFieldType(*value_des, message_descriptor), "]");
       }
-      field_type += GetFieldType(field_des, message_descriptor);
-    }
-
-    if (field_des.is_repeated()) {
-      absl::StrAppend(&field_type, "]");
+    } else if (field_des.is_repeated()) {
+      if (field_des.type() == FieldDescriptor::TYPE_BYTES) {
+        field_type = "_containers.RepeatedBytesFieldContainer";
+      } else {
+        field_type = absl::StrCat(
+            field_des.cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE
+                ? "_containers.RepeatedCompositeFieldContainer["
+                : "_containers.RepeatedScalarFieldContainer[",
+            GetFieldType(field_des, message_descriptor), "]");
+      }
+    } else {
+      field_type = GetFieldType(field_des, message_descriptor);
     }
     printer_->Print("$name$: $type$\n",
                     "name", field_des.name(), "type", field_type);
@@ -559,11 +581,14 @@ void PyiGenerator::PrintMessage(const Descriptor& message_descriptor,
     printer_->Print("_Optional[");
     if (field_des->is_map()) {
       const Descriptor* map_entry = field_des->message_type();
-      printer_->Print(
-          "_Mapping[$key_type$, $value_type$]", "key_type",
-          GetFieldType(*map_entry->field(0), message_descriptor),
-          "value_type",
-          GetFieldType(*map_entry->field(1), message_descriptor));
+      const FieldDescriptor* value_des = map_entry->field(1);
+      std::string value_type =
+          value_des->type() == FieldDescriptor::TYPE_BYTES
+              ? "_Union[bytes, memoryview]"
+              : GetFieldType(*value_des, message_descriptor);
+      printer_->Print("_Mapping[$key_type$, $value_type$]", "key_type",
+                      GetFieldType(*map_entry->field(0), message_descriptor),
+                      "value_type", value_type);
     } else {
       if (field_des->is_repeated()) {
         printer_->Print("_Iterable[");
@@ -579,6 +604,8 @@ void PyiGenerator::PrintMessage(const Descriptor& message_descriptor,
         if (field_des->cpp_type() == FieldDescriptor::CPPTYPE_ENUM) {
           printer_->Print("_Union[$type_name$, str]", "type_name",
                           ModuleLevelName(*field_des->enum_type()));
+        } else if (field_des->type() == FieldDescriptor::TYPE_BYTES) {
+          printer_->Print("_Union[bytes, memoryview]");
         } else {
           printer_->Print(
               "$type_name$", "type_name",
