@@ -10,7 +10,9 @@
 __author__ = 'matthewtoia@google.com (Matt Toia)'
 
 import gc
+import sys
 import unittest
+import weakref
 
 from google.protobuf import descriptor
 from google.protobuf import descriptor_database
@@ -427,6 +429,149 @@ class MessageFactoryTest(unittest.TestCase):
     msg = factory_test2_pb2.Factory2Message()
     with self.assertRaises(UnicodeEncodeError):
       msg.double_with_default = InvalidName()
+
+  def testNestedEnumLookupDoesNotLeakPool(self):
+    pool = descriptor_pool.DescriptorPool()
+    f = descriptor_pb2.FileDescriptorProto(name='nested_enum_leak.proto')
+    msg_proto = f.message_type.add(name='M')
+    enum_proto = msg_proto.enum_type.add(name='NestedEnum')
+    enum_proto.value.add(name='ZERO', number=0)
+    pool.Add(f)
+
+    cls = message_factory.GetMessageClass(pool.FindMessageTypeByName('M'))
+    self.assertEqual(cls.NestedEnum.ZERO, 0)
+
+    try:
+      pool_ref = weakref.ref(pool)
+    except TypeError:
+      if not hasattr(sys, 'gettotalrefcount'):
+        self.skipTest('DescriptorPool does not support weakrefs in this build')
+      pool_ref = None
+    cls_ref = weakref.ref(cls)
+
+    del cls
+    del pool
+    gc.collect()
+    self.assertIsNone(cls_ref())
+    if pool_ref is not None:
+      self.assertIsNone(pool_ref())
+
+  def testNestedSymbolEndingWithFieldNumberSuffix(self):
+    pool = descriptor_pool.DescriptorPool()
+    f = descriptor_pb2.FileDescriptorProto(name='field_number_suffix.proto')
+    msg_proto = f.message_type.add(name='M')
+    msg_proto.field.add(
+        name='foo',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+    )
+    msg_proto.field.add(
+        name='normal',
+        number=2,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+    )
+    enum_no_field = msg_proto.enum_type.add(name='BAR_FIELD_NUMBER')
+    enum_no_field.value.add(name='BAR_VAL', number=3)
+    enum_with_field = msg_proto.enum_type.add(name='FOO_FIELD_NUMBER')
+    enum_with_field.value.add(name='FOO_VAL', number=4)
+    msg_proto.nested_type.add(name='MSG_FIELD_NUMBER')
+    pool.Add(f)
+
+    cls = message_factory.GetMessageClass(pool.FindMessageTypeByName('M'))
+    self.assertEqual(cls.BAR_FIELD_NUMBER.BAR_VAL, 3)
+    if api_implementation.Type() != 'python':
+      # Pure Python overwrites nested enum attributes with <FIELD>_FIELD_NUMBER
+      # constants when a field shares the prefix.
+      self.assertEqual(cls.FOO_FIELD_NUMBER.FOO_VAL, 4)
+    if api_implementation.Type() == 'upb':
+      # Only upb resolves nested message classes dynamically via GetMessageClass
+      # (cpp/python attach nested message classes only in generated modules).
+      self.assertEqual(
+          cls.MSG_FIELD_NUMBER.DESCRIPTOR.full_name, 'M.MSG_FIELD_NUMBER'
+      )
+    self.assertEqual(cls.NORMAL_FIELD_NUMBER, 2)
+
+  @unittest.skipIf(
+      api_implementation.Type() == 'python',
+      'Pure Python unconditionally overwrites nested symbol attributes with'
+      ' <FIELD>_FIELD_NUMBER constants.',
+  )
+  def testNestedSymbolEndingWithFieldNumberSuffixOrderIndependent(self):
+    f = descriptor_pb2.FileDescriptorProto(
+        name='field_number_suffix_order.proto'
+    )
+    f.message_type.add(name='Container').extension_range.add(start=100, end=200)
+    msg_proto = f.message_type.add(name='M')
+    for field_name, number in (
+        ('foo', 1),
+        ('val', 2),
+        ('ext', 3),
+        ('msg', 4),
+        ('normal', 5),
+    ):
+      msg_proto.field.add(
+          name=field_name,
+          number=number,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+      )
+    enum_with_field = msg_proto.enum_type.add(name='FOO_FIELD_NUMBER')
+    enum_with_field.value.add(name='FOO_VAL', number=4)
+    val_enum = msg_proto.enum_type.add(name='ValEnum')
+    val_enum.value.add(name='VAL_FIELD_NUMBER', number=42)
+    msg_proto.extension.add(
+        name='EXT_FIELD_NUMBER',
+        number=100,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+        extendee='Container',
+    )
+    msg_proto.nested_type.add(name='MSG_FIELD_NUMBER')
+    msg_proto.extension.add(
+        name='nested_ext',
+        number=101,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+        extendee='Container',
+    )
+    enum_with_ext = msg_proto.enum_type.add(name='NESTED_EXT_FIELD_NUMBER')
+    enum_with_ext.value.add(name='NESTED_EXT_VAL', number=7)
+    msg_proto.extension.add(
+        name='other_ext',
+        number=102,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+        extendee='Container',
+    )
+
+    def assert_nested_symbols(cls):
+      self.assertEqual(cls.FOO_FIELD_NUMBER.FOO_VAL, 4)
+      self.assertEqual(cls.VAL_FIELD_NUMBER, 42)
+      self.assertEqual(cls.EXT_FIELD_NUMBER.number, 100)
+      self.assertEqual(cls.NESTED_EXT_FIELD_NUMBER.NESTED_EXT_VAL, 7)
+      if api_implementation.Type() == 'upb':
+        self.assertEqual(
+            cls.MSG_FIELD_NUMBER.DESCRIPTOR.full_name, 'M.MSG_FIELD_NUMBER'
+        )
+
+    # Order 1: access nested symbols before and after *_FIELD_NUMBER lookups.
+    pool1 = descriptor_pool.DescriptorPool()
+    pool1.Add(f)
+    cls1 = message_factory.GetMessageClass(pool1.FindMessageTypeByName('M'))
+    assert_nested_symbols(cls1)
+    self.assertEqual(cls1.NORMAL_FIELD_NUMBER, 5)
+    self.assertEqual(cls1.OTHER_EXT_FIELD_NUMBER, 102)
+    assert_nested_symbols(cls1)
+
+    # Order 2: access *_FIELD_NUMBER before nested symbols on a fresh pool.
+    pool2 = descriptor_pool.DescriptorPool()
+    pool2.Add(f)
+    cls2 = message_factory.GetMessageClass(pool2.FindMessageTypeByName('M'))
+    self.assertEqual(cls2.NORMAL_FIELD_NUMBER, 5)
+    self.assertEqual(cls2.OTHER_EXT_FIELD_NUMBER, 102)
+    assert_nested_symbols(cls2)
 
 
 if __name__ == '__main__':

@@ -2578,7 +2578,35 @@ static void PyUpb_MessageMeta_Dealloc(PyObject* self) {
   Py_DECREF(tp);
 }
 
-void PyUpb_MessageMeta_AddFieldNumber(PyObject* self, const upb_FieldDef* f) {
+static bool PyUpb_MessageMeta_HasNestedSymbol(const upb_DefPool* symtab,
+                                              const upb_MessageDef* msgdef,
+                                              const char* name) {
+  PyObject* py_key =
+      PyBytes_FromFormat("%s.%s", upb_MessageDef_FullName(msgdef), name);
+  if (!py_key) {
+    PyErr_Clear();
+    // Conservatively treat allocation failure as a collision so we never
+    // overwrite a nested symbol.
+    return true;
+  }
+  const char* key = PyUpb_GetStrData(py_key);
+  if (!key) {
+    PyErr_Clear();
+    Py_DECREF(py_key);
+    return true;
+  }
+  bool exists = upb_DefPool_FindMessageByName(symtab, key) != NULL ||
+                upb_DefPool_FindEnumByName(symtab, key) != NULL ||
+                upb_DefPool_FindEnumValueByName(symtab, key) != NULL ||
+                upb_DefPool_FindExtensionByName(symtab, key) != NULL;
+  Py_DECREF(py_key);
+  return exists;
+}
+
+static void PyUpb_MessageMeta_AddFieldNumber(PyObject* self,
+                                             const upb_DefPool* symtab,
+                                             const upb_MessageDef* msgdef,
+                                             const upb_FieldDef* f) {
   PyObject* name =
       PyUnicode_FromFormat("%s_FIELD_NUMBER", upb_FieldDef_Name(f));
   if (!name) {
@@ -2591,14 +2619,19 @@ void PyUpb_MessageMeta_AddFieldNumber(PyObject* self, const upb_FieldDef* f) {
     Py_DECREF(name);
     return;
   }
-  PyObject* val = PyLong_FromLong(upb_FieldDef_Number(f));
-  if (val) {
-    if (PyObject_SetAttr(self, upper, val) < 0) {
+  const char* upper_buf = PyUpb_GetStrData(upper);
+  if (!upper_buf) {
+    PyErr_Clear();
+  } else if (!PyUpb_MessageMeta_HasNestedSymbol(symtab, msgdef, upper_buf)) {
+    PyObject* val = PyLong_FromLong(upb_FieldDef_Number(f));
+    if (val) {
+      if (PyObject_SetAttr(self, upper, val) < 0) {
+        PyErr_Clear();
+      }
+      Py_DECREF(val);
+    } else {
       PyErr_Clear();
     }
-    Py_DECREF(val);
-  } else {
-    PyErr_Clear();
   }
   Py_DECREF(name);
   Py_DECREF(upper);
@@ -2632,8 +2665,11 @@ static PyObject* PyUpb_MessageMeta_GetDynamicAttr(PyObject* self,
   } else if ((enumdef = upb_DefPool_FindEnumByName(symtab, key))) {
     PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(pool);
     PyObject* klass = state->enum_type_wrapper_class;
-    ret = PyUpb_EnumDescriptor_Get(pool, enumdef);
-    ret = PyObject_CallFunctionObjArgs(klass, ret, NULL);
+    PyObject* enum_desc = PyUpb_EnumDescriptor_Get(pool, enumdef);
+    if (enum_desc) {
+      ret = PyObject_CallFunctionObjArgs(klass, enum_desc, NULL);
+      Py_DECREF(enum_desc);
+    }
   } else if ((enumval = upb_DefPool_FindEnumValueByName(symtab, key))) {
     ret = PyLong_FromLong(upb_EnumValueDef_Number(enumval));
   } else if ((ext = upb_DefPool_FindExtensionByName(symtab, key))) {
@@ -2641,6 +2677,7 @@ static PyObject* PyUpb_MessageMeta_GetDynamicAttr(PyObject* self,
   }
 
   Py_DECREF(py_key);
+  if (ret || PyErr_Occurred()) return ret;
 
   const char* suffix = "_FIELD_NUMBER";
   size_t n = strlen(name_buf);
@@ -2651,12 +2688,13 @@ static PyObject* PyUpb_MessageMeta_GetDynamicAttr(PyObject* self,
     // So we just add all field numbers.
     int n = upb_MessageDef_FieldCount(msgdef);
     for (int i = 0; i < n; i++) {
-      PyUpb_MessageMeta_AddFieldNumber(self, upb_MessageDef_Field(msgdef, i));
+      PyUpb_MessageMeta_AddFieldNumber(self, symtab, msgdef,
+                                       upb_MessageDef_Field(msgdef, i));
     }
     n = upb_MessageDef_NestedExtensionCount(msgdef);
     for (int i = 0; i < n; i++) {
       PyUpb_MessageMeta_AddFieldNumber(
-          self, upb_MessageDef_NestedExtension(msgdef, i));
+          self, symtab, msgdef, upb_MessageDef_NestedExtension(msgdef, i));
     }
     ret = PyObject_GenericGetAttr(self, name);
   }
