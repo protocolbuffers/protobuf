@@ -7,7 +7,6 @@
 
 #import <Foundation/Foundation.h>
 #import <XCTest/XCTest.h>
-#import <objc/runtime.h>
 
 #import "GPBArray.h"
 #import "GPBArray_PackagePrivate.h"
@@ -2981,30 +2980,6 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
 
 #pragma mark - Array Growth Tests
 
-// Helper to observe synchronous deallocation of an object under MRC.
-@interface GPBArrayTestDeallocWatcher : NSObject {
-  BOOL *_deallocated;
-}
-- (instancetype)initWithFlag:(BOOL *)deallocated;
-@end
-
-@implementation GPBArrayTestDeallocWatcher
-
-- (instancetype)initWithFlag:(BOOL *)deallocated {
-  self = [super init];
-  if (self) {
-    _deallocated = deallocated;
-  }
-  return self;
-}
-
-- (void)dealloc {
-  *_deallocated = YES;
-  [super dealloc];
-}
-
-@end
-
 @interface GPBArrayGrowthTests : XCTestCase
 @end
 
@@ -3109,17 +3084,13 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
 }
 
 - (void)testAllocationOverflowThrowsWithoutLeaking {
-  static const char kWatcherKey = 0;
   const int32_t val = 71;
   const NSUInteger overflowingCount = (SIZE_MAX / sizeof(int32_t)) + 1;
 
   {
     BOOL deallocated = NO;
     GPBInt32Array *allocated = [GPBInt32Array alloc];
-    GPBArrayTestDeallocWatcher *watcher =
-        [[GPBArrayTestDeallocWatcher alloc] initWithFlag:&deallocated];
-    objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [watcher release];
+    [GPBTestDeallocWatcher attachToObject:allocated deallocatedFlag:&deallocated];
     XCTAssertThrowsSpecificNamed([allocated initWithValues:&val count:overflowingCount],
                                  NSException, NSMallocException);
     XCTAssertTrue(deallocated);
@@ -3128,10 +3099,7 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
   {
     BOOL deallocated = NO;
     GPBInt32Array *allocated = [GPBInt32Array alloc];
-    GPBArrayTestDeallocWatcher *watcher =
-        [[GPBArrayTestDeallocWatcher alloc] initWithFlag:&deallocated];
-    objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [watcher release];
+    [GPBTestDeallocWatcher attachToObject:allocated deallocatedFlag:&deallocated];
     XCTAssertThrowsSpecificNamed([allocated initWithCapacity:overflowingCount], NSException,
                                  NSMallocException);
     XCTAssertTrue(deallocated);
@@ -3140,10 +3108,7 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
   {
     BOOL deallocated = NO;
     GPBEnumArray *allocated = [GPBEnumArray alloc];
-    GPBArrayTestDeallocWatcher *watcher =
-        [[GPBArrayTestDeallocWatcher alloc] initWithFlag:&deallocated];
-    objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [watcher release];
+    [GPBTestDeallocWatcher attachToObject:allocated deallocatedFlag:&deallocated];
     XCTAssertThrowsSpecificNamed([allocated initWithValidationFunction:TestingEnum_IsValidValue
                                                              rawValues:&val
                                                                  count:overflowingCount],
@@ -3154,10 +3119,7 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
   {
     BOOL deallocated = NO;
     GPBEnumArray *allocated = [GPBEnumArray alloc];
-    GPBArrayTestDeallocWatcher *watcher =
-        [[GPBArrayTestDeallocWatcher alloc] initWithFlag:&deallocated];
-    objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [watcher release];
+    [GPBTestDeallocWatcher attachToObject:allocated deallocatedFlag:&deallocated];
     XCTAssertThrowsSpecificNamed([allocated initWithValidationFunction:TestingEnum_IsValidValue
                                                               capacity:overflowingCount],
                                  NSException, NSMallocException);

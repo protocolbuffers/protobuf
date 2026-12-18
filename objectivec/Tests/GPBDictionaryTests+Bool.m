@@ -2386,31 +2386,6 @@
 
 #pragma mark - Bool -> Object Self-Aliasing Tests
 
-@interface GPBTestBoolDictDeallocTracker : NSObject
-- (instancetype)initWithDeallocatedFlag:(BOOL *)flag;
-@end
-
-@implementation GPBTestBoolDictDeallocTracker {
-  BOOL *_flag;
-}
-
-- (instancetype)initWithDeallocatedFlag:(BOOL *)flag {
-  self = [super init];
-  if (self) {
-    _flag = flag;
-  }
-  return self;
-}
-
-- (void)dealloc {
-  if (_flag) {
-    *_flag = YES;
-  }
-  [super dealloc];
-}
-
-@end
-
 @interface GPBBoolObjectDictionarySelfAliasingTests : XCTestCase
 @end
 
@@ -2418,10 +2393,8 @@
 
 - (void)testAddEntriesFromSelfRetainsSoleOwnedObject {
   BOOL deallocated = NO;
-  GPBBoolObjectDictionary<GPBTestBoolDictDeallocTracker *> *dict =
-      [[GPBBoolObjectDictionary alloc] init];
-  GPBTestBoolDictDeallocTracker *obj =
-      [[GPBTestBoolDictDeallocTracker alloc] initWithDeallocatedFlag:&deallocated];
+  GPBBoolObjectDictionary<GPBTestDeallocWatcher *> *dict = [[GPBBoolObjectDictionary alloc] init];
+  GPBTestDeallocWatcher *obj = [[GPBTestDeallocWatcher alloc] initWithDeallocatedFlag:&deallocated];
   [dict setObject:obj forKey:YES];
   [obj release];
   XCTAssertFalse(deallocated);
@@ -2437,10 +2410,8 @@
 
 - (void)testSetSameObjectForKeyRetainsSoleOwnedObject {
   BOOL deallocated = NO;
-  GPBBoolObjectDictionary<GPBTestBoolDictDeallocTracker *> *dict =
-      [[GPBBoolObjectDictionary alloc] init];
-  GPBTestBoolDictDeallocTracker *obj =
-      [[GPBTestBoolDictDeallocTracker alloc] initWithDeallocatedFlag:&deallocated];
+  GPBBoolObjectDictionary<GPBTestDeallocWatcher *> *dict = [[GPBBoolObjectDictionary alloc] init];
+  GPBTestDeallocWatcher *obj = [[GPBTestDeallocWatcher alloc] initWithDeallocatedFlag:&deallocated];
   [dict setObject:obj forKey:YES];
   [obj release];
   XCTAssertFalse(deallocated);
@@ -2457,8 +2428,7 @@
 - (void)testSetGPBGenericValueSameObjectRetainsSoleOwnedObject {
   BOOL deallocated = NO;
   GPBBoolObjectDictionary *dict = [[GPBBoolObjectDictionary alloc] init];
-  GPBTestBoolDictDeallocTracker *obj =
-      [[GPBTestBoolDictDeallocTracker alloc] initWithDeallocatedFlag:&deallocated];
+  GPBTestDeallocWatcher *obj = [[GPBTestDeallocWatcher alloc] initWithDeallocatedFlag:&deallocated];
   [dict setObject:obj forKey:YES];
   [obj release];
   XCTAssertFalse(deallocated);

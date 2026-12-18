@@ -65,29 +65,6 @@
 
 @end
 
-// Helper to observe synchronous deallocation of an object under MRC.
-@interface GPBTestDeallocWatcher : NSObject {
-  BOOL *deallocated_;
-}
-- (instancetype)initWithFlag:(BOOL *)deallocated;
-@end
-
-@implementation GPBTestDeallocWatcher
-
-- (instancetype)initWithFlag:(BOOL *)deallocated {
-  if ((self = [super init])) {
-    deallocated_ = deallocated;
-  }
-  return self;
-}
-
-- (void)dealloc {
-  *deallocated_ = YES;
-  [super dealloc];
-}
-
-@end
-
 // Minimal NSCoder returning arbitrary values (or failing) for kGPBDataCoderKey ("GPBData").
 @interface GPBTestCorruptArchiveCoder : NSCoder {
   id value_;
@@ -600,16 +577,13 @@
   NSData *corruptBytes = DataFromBytes(0x08, 0xff, 0xff);
   // Stray end-group tag at top level (field 1, wire type 4).
   NSData *strayEndGroupBytes = DataFromBytes(0x0c);
-  static char kWatcherKey;
 
   // 1. Direct -initWithCoder: with SetErrorAndReturn semantics releases self and reports error.
   for (NSData *badData in @[ corruptBytes, strayEndGroupBytes ]) {
     BOOL deallocated = NO;
     @autoreleasepool {
       TestAllTypes *allocated = [TestAllTypes alloc];
-      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
-      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      [watcher release];
+      [GPBTestDeallocWatcher attachToObject:allocated deallocatedFlag:&deallocated];
 
       GPBTestCorruptArchiveCoder *coder = [[GPBTestCorruptArchiveCoder alloc] initWithValue:badData
                                                                                 throwOnFail:NO
@@ -629,9 +603,7 @@
     BOOL deallocated = NO;
     @autoreleasepool {
       TestAllTypes *allocated = [TestAllTypes alloc];
-      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
-      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      [watcher release];
+      [GPBTestDeallocWatcher attachToObject:allocated deallocatedFlag:&deallocated];
 
       GPBTestCorruptArchiveCoder *coder =
           [[GPBTestCorruptArchiveCoder alloc] initWithValue:corruptBytes
@@ -651,9 +623,7 @@
     BOOL deallocated = NO;
     @autoreleasepool {
       TestAllTypes *allocated = [TestAllTypes alloc];
-      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
-      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      [watcher release];
+      [GPBTestDeallocWatcher attachToObject:allocated deallocatedFlag:&deallocated];
 
       GPBTestCorruptArchiveCoder *coder = [[GPBTestCorruptArchiveCoder alloc] initWithValue:nil
                                                                                 throwOnFail:NO
@@ -670,9 +640,7 @@
     BOOL deallocated = NO;
     @autoreleasepool {
       TestAllTypes *allocated = [TestAllTypes alloc];
-      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
-      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      [watcher release];
+      [GPBTestDeallocWatcher attachToObject:allocated deallocatedFlag:&deallocated];
 
       GPBTestCorruptArchiveCoder *coder = [[GPBTestCorruptArchiveCoder alloc] initWithValue:nil
                                                                                 throwOnFail:NO
@@ -692,9 +660,7 @@
     BOOL deallocated = NO;
     @autoreleasepool {
       TestAllTypes *allocated = [TestAllTypes alloc];
-      GPBTestDeallocWatcher *watcher = [[GPBTestDeallocWatcher alloc] initWithFlag:&deallocated];
-      objc_setAssociatedObject(allocated, &kWatcherKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      [watcher release];
+      [GPBTestDeallocWatcher attachToObject:allocated deallocatedFlag:&deallocated];
 
       GPBTestCorruptArchiveCoder *coder =
           [[GPBTestCorruptArchiveCoder alloc] initWithValue:wrongTypeValue
