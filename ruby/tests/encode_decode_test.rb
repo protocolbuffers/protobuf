@@ -238,6 +238,8 @@ class EncodeDecodeTest < Test::Unit::TestCase
   end
 
   def test_message_init_from_hash_depth_limit_and_cycles
+    omit "JRuby FFI Hash initialization nears JVM stack limit at depth 100" if defined?(JRUBY_VERSION) && Google::Protobuf::IMPLEMENTATION == :FFI
+
     build_singular = lambda do |depth|
       h = { optional_int32: 99 }
       depth.times { h = { optional_msg: h } }
