@@ -27,7 +27,8 @@ PyObject* PyUpb_RepeatedContainer_NewStub(PyObject* parent,
 // must be on `arena`.  If an existing wrapper object exists, it will be
 // returned, otherwise a new object will be created.  The caller always owns a
 // ref on the returned value.
-PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(upb_Array* arr,
+PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(PyObject* parent,
+                                                     upb_Array* arr,
                                                      const upb_FieldDef* f,
                                                      PyObject* arena);
 
