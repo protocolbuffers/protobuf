@@ -1933,6 +1933,60 @@ TEST_P(JsonTest, DeeplyNestedGroupsRejected) {
   absl::Status s = BinaryToJsonString(
       resolver.get(), "type.googleapis.com/RecursiveGroup", payload, &out);
   EXPECT_THAT(s, StatusIs(absl::StatusCode::kInvalidArgument));
+
+  // An unterminated known group at EOF must also be rejected.
+  out.clear();
+  s = BinaryToJsonString(resolver.get(), "type.googleapis.com/RecursiveGroup",
+                         "\x0B", &out);
+  EXPECT_THAT(s, StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST_P(JsonTest, DeeplyNestedAndUnterminatedUnknownGroupsRejected) {
+  // Unknown field 999: START_GROUP = \xBB\x3E, END_GROUP = \xBC\x3E.
+  auto make_nested = [](int depth) {
+    std::string payload;
+    payload.reserve(depth * 4);
+    for (int i = 0; i < depth; ++i) {
+      payload.append("\xBB\x3E", 2);
+    }
+    for (int i = 0; i < depth; ++i) {
+      payload.append("\xBC\x3E", 2);
+    }
+    return payload;
+  };
+
+  std::string out;
+  // At the default CodedInputStream recursion limit (100), parsing succeeds.
+  EXPECT_OK(BinaryToJsonString(resolver_.get(),
+                               "type.googleapis.com/proto3.TestMessage",
+                               make_nested(100), &out));
+  EXPECT_EQ(out, "{}");
+
+  // Exceeding the recursion limit (101) must be rejected.
+  out.clear();
+  EXPECT_THAT(BinaryToJsonString(resolver_.get(),
+                                 "type.googleapis.com/proto3.TestMessage",
+                                 make_nested(101), &out),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  // Sequential (non-nested) unknown groups must decrement depth on END_GROUP
+  // and remain accepted well past the recursion limit.
+  std::string sequential;
+  for (int i = 0; i < 200; ++i) {
+    sequential.append("\xBB\x3E\xBC\x3E", 4);
+  }
+  out.clear();
+  EXPECT_OK(BinaryToJsonString(resolver_.get(),
+                               "type.googleapis.com/proto3.TestMessage",
+                               sequential, &out));
+  EXPECT_EQ(out, "{}");
+
+  // An unterminated unknown group at EOF must be rejected.
+  out.clear();
+  EXPECT_THAT(BinaryToJsonString(resolver_.get(),
+                                 "type.googleapis.com/proto3.TestMessage",
+                                 "\xBB\x3E", &out),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 // JSON values get special treatment when it comes to pre-existing values in
