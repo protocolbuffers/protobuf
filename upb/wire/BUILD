@@ -166,6 +166,7 @@ cc_test(
         "//upb/base",
         "//upb/mem",
         "//upb/message",
+        "//upb/message:copy",
         "//upb/message:internal",
         "//upb/message:message_cc",
         "//upb/message:message_unknowns",
