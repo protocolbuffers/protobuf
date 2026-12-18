@@ -16,13 +16,20 @@
 #ifndef GOOGLE_PROTOBUF_GENERATED_ENUM_REFLECTION_H__
 #define GOOGLE_PROTOBUF_GENERATED_ENUM_REFLECTION_H__
 
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <string>
 #include <type_traits>
+#include <utility>
 
+#include "absl/base/attributes.h"
+#include "absl/base/call_once.h"
+#include "absl/base/optimization.h"
 #include "absl/log/absl_check.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/port.h"
 
@@ -75,6 +82,81 @@ PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool ParseNamedEnum(
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD
 PROTOBUF_EXPORT const std::string& NameOfEnum(
     const EnumDescriptor* PROTOBUF_NONNULL descriptor, int value);
+
+// The chunk info format for storing enum name-to-value mapping used with
+// chunky enums.
+struct ChunkInfo {
+  int min_val;
+  int max_val;
+  uint32_t offset;
+  constexpr uint32_t size() const {
+    return static_cast<uint32_t>(max_val) - static_cast<uint32_t>(min_val) + 1u;
+  }
+  constexpr bool Contains(int v) const { return v >= min_val && v <= max_val; }
+  constexpr uint32_t ValueOffset(int v) const {
+    return offset + (static_cast<uint32_t>(v) - static_cast<uint32_t>(min_val));
+  }
+};
+
+struct FastEnumCache {
+  absl::once_flag loaded;
+  std::atomic<const std::string * PROTOBUF_NONNULL * PROTOBUF_NULLABLE>
+      flat_cache{nullptr};
+};
+
+ABSL_ATTRIBUTE_COLD PROTOBUF_EXPORT PROTOBUF_NOINLINE const std::string&
+NameOfChunkyEnumSlow(
+    FastEnumCache* PROTOBUF_NONNULL fast_enum_cache,
+    const EnumDescriptor* PROTOBUF_NONNULL (*PROTOBUF_NONNULL descriptor_fn)(),
+    absl::Span<const ChunkInfo> chunks, int v);
+
+// Similar to the routine NameOfEnum, this routine returns the name of an enum.
+// Unlike that routine, it allocates, on-demand, a block of pointers to the
+// std::string objects allocated by reflection to store the enum names. This
+// way, as long as the enum values are fairly dense, looking them up can be
+// very fast.
+template <size_t N, size_t... Is>
+PROTOBUF_ALWAYS_INLINE const std::string& NameOfChunkyEnumImpl(
+    int v, FastEnumCache* PROTOBUF_NONNULL fast_enum_cache,
+    const EnumDescriptor* PROTOBUF_NONNULL (*PROTOBUF_NONNULL descriptor_fn)(),
+    const ChunkInfo (&chunks)[N], std::index_sequence<Is...>) {
+  const std::string* PROTOBUF_NONNULL * PROTOBUF_NULLABLE cache =
+      fast_enum_cache->flat_cache.load(std::memory_order_acquire);
+  if (ABSL_PREDICT_FALSE(cache == nullptr)) {
+    return NameOfChunkyEnumSlow(fast_enum_cache, descriptor_fn, chunks, v);
+  }
+
+  const std::string* result = nullptr;
+  const auto check_chunk = [&](const ChunkInfo& chunk) -> bool {
+    if (chunk.Contains(v)) {
+      result = cache[chunk.ValueOffset(v)];
+      return true;
+    }
+    return false;
+  };
+
+  if (ABSL_PREDICT_TRUE((check_chunk(chunks[Is]) || ...))) {
+    return *result;
+  }
+
+  // Load the trailing sentinel slot so compilers cannot hoist a constant empty
+  // string address above the last branch.
+  constexpr uint32_t kMissOffset
+      = chunks[N - 1].offset + chunks[N - 1].size();
+  return *cache[kMissOffset];
+}
+
+template <const EnumDescriptor* PROTOBUF_NONNULL (*descriptor_fn)(), size_t N>
+PROTOBUF_ALWAYS_INLINE const std::string& NameOfChunkyEnum(
+    int v, const ChunkInfo (&chunks)[N]) {
+  ABSL_CONST_INIT static FastEnumCache fast_enum_cache = {
+      /* once_flag */ {}, /* atomic ptr */ nullptr};
+  // Theoretically, we could further optimize this by tailoring the
+  // index sequence to favor the most common values or biggest chunks,
+  // but that's a lot of code for a small potential gain.
+  return NameOfChunkyEnumImpl(v, &fast_enum_cache, descriptor_fn, chunks,
+                              std::make_index_sequence<N>{});
+}
 
 template <typename Enum>
 class EnumeratedEnumView {
