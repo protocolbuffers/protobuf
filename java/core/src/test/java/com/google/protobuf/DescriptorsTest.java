@@ -935,6 +935,698 @@ public class DescriptorsTest {
     }
 
     @Test
+    public void testEnumValueDescriptorProperties() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+      EnumValueDescriptor red = color.getValue(0);
+
+      assertThat(red.getName()).isEqualTo("RED");
+      String fullName = red.getFullName();
+      assertThat(fullName).isEqualTo("lazy.Color.RED");
+      assertThat(red.getFullName()).isSameInstanceAs(fullName);
+      assertThat(red.getIndex()).isEqualTo(0);
+      assertThat(red.getType()).isSameInstanceAs(color);
+      assertThat(red.getFile()).isSameInstanceAs(file);
+      assertThat(red.getFeatures()).isSameInstanceAs(color.getFeatures());
+      assertThat(color.getValues())
+          .containsExactly(red, color.getValue(1), color.getValue(2), color.getValue(3))
+          .inOrder();
+      assertThat(color.getValue(0)).isSameInstanceAs(red);
+    }
+
+    @Test
+    public void testUnknownEnumValueFullNameComputedLazily() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+
+      EnumValueDescriptor unknown = color.findValueByNumberCreatingIfUnknown(99);
+      String fullName = unknown.getFullName();
+
+      assertThat(fullName).isEqualTo("lazy.Color.UNKNOWN_ENUM_VALUE_Color_99");
+      assertThat(unknown.getFullName()).isSameInstanceAs(fullName);
+    }
+
+    @Test
+    public void testEnumValueDescriptorsNotCreatedAtFileLoad() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+      Descriptor paint = file.findMessageTypeByName("Paint");
+
+      // Building the file, cross-linking enum fields, and resolving features must not create the
+      // value descriptors, nor must non-value accessors.
+      assertThat(color.getValueCount()).isEqualTo(4);
+      assertThat(paint.findFieldByName("explicit_default").hasDefaultValue()).isTrue();
+      assertThat(paint.findFieldByName("repeated_color").getDefaultValue())
+          .isEqualTo(Collections.emptyList());
+      assertThat(color.hasCreatedValueDescriptors()).isFalse();
+    }
+
+    @Test
+    public void testGetValueTriggersLazyValueCreation() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+
+      EnumValueDescriptor red = color.getValue(0);
+
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+      assertThat(color.getValue(0)).isSameInstanceAs(red);
+    }
+
+    @Test
+    public void testImplicitEnumDefaultTriggersLazyValueCreation() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+      Descriptor paint = file.findMessageTypeByName("Paint");
+
+      Object defaultValue = paint.findFieldByName("implicit_default").getDefaultValue();
+
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+      assertThat(defaultValue).isSameInstanceAs(color.getValue(0));
+    }
+
+    @Test
+    public void testExplicitEnumDefaultTriggersLazyValueCreation() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+      Descriptor paint = file.findMessageTypeByName("Paint");
+
+      Object defaultValue = paint.findFieldByName("explicit_default").getDefaultValue();
+
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+      assertThat(defaultValue).isSameInstanceAs(color.getValue(3));
+    }
+
+    @Test
+    public void testGetValuesTriggersLazyValueCreation() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+
+      assertThat(color.getValues()).hasSize(4);
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+    }
+
+    @Test
+    public void testFindValueByNameTriggersLazyValueCreation() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+
+      assertThat(color.findValueByName("BLUE")).isNotNull();
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+    }
+
+    @Test
+    public void testFindValueByNumberTriggersLazyValueCreation() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+
+      assertThat(color.findValueByNumber(1)).isNotNull();
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+    }
+
+    @Test
+    public void testFindValueByNumberCreatingIfUnknownTriggersLazyValueCreation() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+
+      assertThat(color.findValueByNumberCreatingIfUnknown(99).getNumber()).isEqualTo(99);
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+    }
+
+    @Test
+    public void testFindValueByNameHitsAndMisses() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+
+      for (EnumValueDescriptor value : color.getValues()) {
+        assertThat(color.findValueByName(value.getName())).isSameInstanceAs(value);
+      }
+      assertThat(color.findValueByName("PURPLE")).isNull();
+      assertThat(color.findValueByName("Color.RED")).isNull();
+      assertThat(color.findValueByName("")).isNull();
+      assertThat(color.findValueByName(null)).isNull();
+    }
+
+    @Test
+    public void testFindValueByNumberFirstDefinedWinsForAliases() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+
+      assertThat(color.findValueByNumber(5)).isSameInstanceAs(color.getValue(0));
+      assertThat(color.findValueByNumber(1)).isSameInstanceAs(color.getValue(1));
+      assertThat(color.findValueByNumber(3)).isSameInstanceAs(color.getValue(3));
+      assertThat(color.findValueByNumber(2)).isNull();
+    }
+
+    @Test
+    public void testFindValueByNumberAdjacentAliasesFirstDefinedWins() throws Exception {
+      FileDescriptorProto proto =
+          FileDescriptorProto.newBuilder()
+              .setName("adjacent_alias.proto")
+              .setSyntax("proto2")
+              .addEnumType(
+                  EnumDescriptorProto.newBuilder()
+                      .setName("AliasEnum")
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("FIRST").setNumber(0))
+                      .addValue(
+                          EnumValueDescriptorProto.newBuilder().setName("SECOND").setNumber(0))
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("THIRD").setNumber(1)))
+              .build();
+      EnumDescriptor aliasEnum =
+          FileDescriptor.buildFrom(proto, new FileDescriptor[0]).findEnumTypeByName("AliasEnum");
+
+      assertThat(aliasEnum.findValueByNumber(0)).isSameInstanceAs(aliasEnum.getValue(0));
+      assertThat(aliasEnum.findValueByNumber(1)).isSameInstanceAs(aliasEnum.getValue(2));
+    }
+
+    @Test
+    public void testFindValueByNumberUnsortedDistinctNumbers() throws Exception {
+      FileDescriptorProto proto =
+          FileDescriptorProto.newBuilder()
+              .setName("unsorted_distinct.proto")
+              .setSyntax("proto2")
+              .addEnumType(
+                  EnumDescriptorProto.newBuilder()
+                      .setName("UnsortedEnum")
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("THREE").setNumber(3))
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("ONE").setNumber(1))
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("TWO").setNumber(2)))
+              .build();
+      EnumDescriptor unsorted =
+          FileDescriptor.buildFrom(proto, new FileDescriptor[0]).findEnumTypeByName("UnsortedEnum");
+
+      assertThat(unsorted.findValueByNumber(1)).isSameInstanceAs(unsorted.getValue(1));
+      assertThat(unsorted.findValueByNumber(2)).isSameInstanceAs(unsorted.getValue(2));
+      assertThat(unsorted.findValueByNumber(3)).isSameInstanceAs(unsorted.getValue(0));
+      assertThat(unsorted.findValueByNumber(4)).isNull();
+    }
+
+    @Test
+    public void testEnumValuesNotRegisteredAsFileSymbols() throws Exception {
+      FileDescriptor file = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+
+      assertThat(file.hasSymbolInTables("lazy.Color")).isTrue();
+      assertThat(file.hasSymbolInTables("lazy.Color.RED")).isFalse();
+    }
+
+    @Test
+    public void testEnumAtLinearScanLimitDoesNotAllocateByNameMap() throws Exception {
+      String[] names = new String[16];
+      for (int i = 0; i < names.length; i++) {
+        names[i] = "V_" + i;
+      }
+      EnumDescriptor atLimit = buildSingleEnum("AtLimit", names);
+      assertThat(atLimit.findValueByName("V_15")).isSameInstanceAs(atLimit.getValue(15));
+      assertThat(atLimit.findValueByName("MISSING")).isNull();
+      assertThat(atLimit.hasByNameMap()).isFalse();
+    }
+
+    @Test
+    public void testEnumAboveLinearScanLimitBuildsByNameMapLazily() throws Exception {
+      String[] names = new String[17];
+      for (int i = 0; i < names.length; i++) {
+        names[i] = "V_" + i;
+      }
+      EnumDescriptor aboveLimit = buildSingleEnum("AboveLimit", names);
+      assertThat(aboveLimit.hasCreatedValueDescriptors()).isFalse();
+      assertThat(aboveLimit.getValue(0).getName()).isEqualTo("V_0");
+      assertThat(aboveLimit.findValueByNumber(16)).isSameInstanceAs(aboveLimit.getValue(16));
+      assertThat(aboveLimit.hasCreatedValueDescriptors()).isTrue();
+      assertThat(aboveLimit.hasByNameMap()).isFalse();
+
+      assertThat(aboveLimit.findValueByName("V_16")).isSameInstanceAs(aboveLimit.getValue(16));
+      assertThat(aboveLimit.hasByNameMap()).isTrue();
+      assertThat(aboveLimit.findValueByName("MISSING")).isNull();
+    }
+
+    @Test
+    public void testSingleValueEnum() throws Exception {
+      EnumDescriptor single = buildSingleEnum("Single", "ONLY");
+      assertThat(single.getValueCount()).isEqualTo(1);
+      assertThat(single.hasCreatedValueDescriptors()).isFalse();
+      assertThat(single.findValueByName("ONLY")).isSameInstanceAs(single.getValue(0));
+      assertThat(single.findValueByNumber(0)).isSameInstanceAs(single.getValue(0));
+      assertThat(single.findValueByName("OTHER")).isNull();
+    }
+
+    @Test
+    public void testPlaceholderEnumValues() throws Exception {
+      FileDescriptorProto proto =
+          FileDescriptorProto.newBuilder()
+              .setName("placeholder_enum.proto")
+              .setSyntax("proto2")
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Holder")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("missing")
+                              .setNumber(1)
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                              .setTypeName(".unknown.Missing"))
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("missing_explicit")
+                              .setNumber(2)
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                              .setTypeName(".unknown.Missing")
+                              .setDefaultValue("FOO")))
+              .build();
+      FileDescriptor file =
+          FileDescriptor.buildFrom(
+              proto, new FileDescriptor[0], /* allowUnknownDependencies= */ true);
+      FieldDescriptor field = file.findMessageTypeByName("Holder").findFieldByName("missing");
+      FieldDescriptor explicitField =
+          file.findMessageTypeByName("Holder").findFieldByName("missing_explicit");
+      assertThat(explicitField.hasDefaultValue()).isTrue();
+      assertThat(explicitField.getDefaultValue()).isNull();
+      EnumDescriptor placeholder = field.getEnumType();
+      assertThat(placeholder.isPlaceholder()).isTrue();
+      assertThat(placeholder.getValueCount()).isEqualTo(1);
+      assertThat(field.getDefaultValue()).isSameInstanceAs(placeholder.getValue(0));
+      assertThat(placeholder.findValueByNumber(0)).isSameInstanceAs(placeholder.getValue(0));
+      // Placeholder values are synthesized, and were never findable by name.
+      assertThat(placeholder.getValue(0).getFullName())
+          .isEqualTo("unknown.Missing.UNKNOWN_ENUM_VALUE_Missing_0");
+      assertThat(placeholder.findValueByName(placeholder.getValue(0).getName())).isNull();
+      assertThat(placeholder.findValueByName("PLACEHOLDER_VALUE")).isNull();
+    }
+
+    @Test
+    public void testEnumValueDuplicateName() throws Exception {
+      FileDescriptorProto proto =
+          enumTestFileProto().toBuilder()
+              .setEnumType(
+                  0,
+                  EnumDescriptorProto.newBuilder()
+                      .setName("Color")
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(0))
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("BLUE").setNumber(1))
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(2)))
+              .build();
+      DescriptorValidationException e =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(proto, new FileDescriptor[0]));
+      assertThat(e.getProblemSymbolName()).isEqualTo("lazy.Color.RED");
+      assertThat(e.getProblemProto())
+          .isEqualTo(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(2).build());
+      assertThat(e.getDescription()).isEqualTo("\"RED\" is already defined in \"lazy.Color\".");
+    }
+
+    @Test
+    public void testEnumValueDuplicateNameInLargeEnum() throws Exception {
+      EnumDescriptorProto.Builder color = EnumDescriptorProto.newBuilder().setName("Color");
+      for (int i = 0; i < 20; i++) {
+        color.addValue(EnumValueDescriptorProto.newBuilder().setName("SHADE_" + i).setNumber(i));
+      }
+      color.addValue(EnumValueDescriptorProto.newBuilder().setName("SHADE_7").setNumber(20));
+      FileDescriptorProto proto = enumTestFileProto().toBuilder().setEnumType(0, color).build();
+      DescriptorValidationException e =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(proto, new FileDescriptor[0]));
+      assertThat(e.getProblemSymbolName()).isEqualTo("lazy.Color.SHADE_7");
+      assertThat(e.getProblemProto())
+          .isEqualTo(
+              EnumValueDescriptorProto.newBuilder().setName("SHADE_7").setNumber(20).build());
+      assertThat(e.getDescription()).isEqualTo("\"SHADE_7\" is already defined in \"lazy.Color\".");
+    }
+
+    @Test
+    public void testEnumValueInvalidIdentifier() throws Exception {
+      FileDescriptorProto proto =
+          enumTestFileProto().toBuilder()
+              .setEnumType(
+                  0,
+                  EnumDescriptorProto.newBuilder()
+                      .setName("Color")
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(0))
+                      .addValue(
+                          EnumValueDescriptorProto.newBuilder().setName("9LIVES").setNumber(1)))
+              .build();
+      DescriptorValidationException e =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(proto, new FileDescriptor[0]));
+      assertThat(e.getProblemSymbolName()).isEqualTo("lazy.Color.9LIVES");
+      assertThat(e.getDescription()).isEqualTo("\"9LIVES\" is not a valid identifier.");
+    }
+
+    @Test
+    public void testEnumValueEmptyNameRejected() throws Exception {
+      FileDescriptorProto emptyName =
+          enumTestFileProto().toBuilder()
+              .setEnumType(
+                  0,
+                  EnumDescriptorProto.newBuilder()
+                      .setName("Color")
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("").setNumber(0)))
+              .build();
+      DescriptorValidationException emptyEx =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(emptyName, new FileDescriptor[0]));
+      assertThat(emptyEx.getProblemSymbolName()).isEqualTo("lazy.Color.");
+      assertThat(emptyEx.getDescription()).isEqualTo("Missing name.");
+    }
+
+    @Test
+    public void testEnumValueInvalidIdentifierBeforeDuplicateReportsInvalidFirst()
+        throws Exception {
+      FileDescriptorProto invalidBeforeDup =
+          enumTestFileProto().toBuilder()
+              .setEnumType(
+                  0,
+                  EnumDescriptorProto.newBuilder()
+                      .setName("Color")
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(0))
+                      .addValue(
+                          EnumValueDescriptorProto.newBuilder().setName("9LIVES").setNumber(1))
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(2)))
+              .build();
+      DescriptorValidationException invalidFirst =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(invalidBeforeDup, new FileDescriptor[0]));
+      assertThat(invalidFirst.getProblemSymbolName()).isEqualTo("lazy.Color.9LIVES");
+    }
+
+    @Test
+    public void testEnumValueDuplicateBeforeInvalidIdentifierReportsDuplicateFirst()
+        throws Exception {
+      FileDescriptorProto dupBeforeInvalid =
+          enumTestFileProto().toBuilder()
+              .setEnumType(
+                  0,
+                  EnumDescriptorProto.newBuilder()
+                      .setName("Color")
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(0))
+                      .addValue(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(1))
+                      .addValue(
+                          EnumValueDescriptorProto.newBuilder().setName("9LIVES").setNumber(2)))
+              .build();
+      DescriptorValidationException dupFirst =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(dupBeforeInvalid, new FileDescriptor[0]));
+      assertThat(dupFirst.getProblemSymbolName()).isEqualTo("lazy.Color.RED");
+      assertThat(dupFirst.getProblemProto())
+          .isEqualTo(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(1).build());
+    }
+
+    @Test
+    public void testUnknownEnumDefaultValue() throws Exception {
+      FileDescriptorProto.Builder proto = enumTestFileProto().toBuilder();
+      proto.getMessageTypeBuilder(0).getFieldBuilder(1).setDefaultValue("PURPLE");
+      DescriptorValidationException e =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(proto.build(), new FileDescriptor[0]));
+      assertThat(e.getProblemSymbolName()).isEqualTo("lazy.Paint.explicit_default");
+      assertThat(e.getDescription()).isEqualTo("Unknown enum default value: \"PURPLE\"");
+    }
+
+    @Test
+    public void testExplicitEnumDefaultOnMaterializedDependencyEnum() throws Exception {
+      FileDescriptor depFile = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = depFile.findEnumTypeByName("Color");
+      // Materialize values before building the dependent file so crossLink() hits values != null.
+      EnumValueDescriptor blue = color.getValue(3);
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+
+      FileDescriptor dependent =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("dep_user.proto")
+                  .setPackage("lazy")
+                  .setSyntax("proto2")
+                  .addDependency("lazy_enum.proto")
+                  .addMessageType(
+                      DescriptorProto.newBuilder()
+                          .setName("User")
+                          .addField(
+                              FieldDescriptorProto.newBuilder()
+                                  .setName("fav")
+                                  .setNumber(1)
+                                  .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                  .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                                  .setTypeName(".lazy.Color")
+                                  .setDefaultValue("BLUE")))
+                  .build(),
+              new FileDescriptor[] {depFile});
+
+      assertThat(dependent.findMessageTypeByName("User").findFieldByName("fav").getDefaultValue())
+          .isSameInstanceAs(blue);
+    }
+
+    @Test
+    public void testUnknownExplicitEnumDefaultOnMaterializedDependencyEnum() throws Exception {
+      FileDescriptor depFile = FileDescriptor.buildFrom(enumTestFileProto(), new FileDescriptor[0]);
+      EnumDescriptor color = depFile.findEnumTypeByName("Color");
+      assertThat(color.getValue(0)).isNotNull();
+
+      FileDescriptorProto dependentProto =
+          FileDescriptorProto.newBuilder()
+              .setName("dep_bad_user.proto")
+              .setPackage("lazy")
+              .setSyntax("proto2")
+              .addDependency("lazy_enum.proto")
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("BadUser")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("fav")
+                              .setNumber(1)
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                              .setTypeName(".lazy.Color")
+                              .setDefaultValue("PURPLE")))
+              .build();
+
+      DescriptorValidationException e =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(dependentProto, new FileDescriptor[] {depFile}));
+      assertThat(e.getProblemSymbolName()).isEqualTo("lazy.BadUser.fav");
+      assertThat(e.getDescription()).isEqualTo("Unknown enum default value: \"PURPLE\"");
+    }
+
+    @Test
+    public void testEnumValueWithExplicitFeaturesCreatedEagerly() throws Exception {
+      FileDescriptorProto.Builder proto = enumTestFileProto().toBuilder();
+      proto
+          .getEnumTypeBuilder(0)
+          .getValueBuilder(1)
+          .getOptionsBuilder()
+          .setFeatures(DescriptorProtos.FeatureSet.getDefaultInstance());
+      FileDescriptor file = FileDescriptor.buildFrom(proto.build(), new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+      // Values whose feature resolution could fail are created and resolved at build time.
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+      for (EnumValueDescriptor value : color.getValues()) {
+        assertThat(value.getFeatures()).isNotNull();
+      }
+    }
+
+    @Test
+    public void testNestedEnumValueWithInvalidExplicitFeaturesFailsEagerly() throws Exception {
+      UnknownFieldSet badJavaFeature =
+          UnknownFieldSet.newBuilder()
+              .addField(
+                  JavaFeaturesProto.java_.getNumber(),
+                  UnknownFieldSet.Field.newBuilder()
+                      .addLengthDelimited(ByteString.copyFrom(new byte[] {0x08, (byte) 0x80}))
+                      .build())
+              .build();
+      FileDescriptorProto.Builder nestedInvalid = enumTestFileProto().toBuilder();
+      nestedInvalid
+          .getMessageTypeBuilder(0)
+          .addEnumType(
+              EnumDescriptorProto.newBuilder()
+                  .setName("NestedEnum")
+                  .addValue(
+                      EnumValueDescriptorProto.newBuilder()
+                          .setName("FIRST")
+                          .setNumber(0)
+                          .setOptions(
+                              DescriptorProtos.EnumValueOptions.newBuilder()
+                                  .setFeatures(
+                                      DescriptorProtos.FeatureSet.newBuilder()
+                                          .setUnknownFields(badJavaFeature)))));
+      assertThrows(
+          DescriptorValidationException.class,
+          () -> FileDescriptor.buildFrom(nestedInvalid.build(), new FileDescriptor[0]));
+    }
+
+    @Test
+    public void testEnumValueAccessedBeforeResolveAllFeaturesImmutableGetsFeatures()
+        throws Exception {
+      // Accessing enum values after internalBuildGeneratedFileFrom and before
+      // resolveAllFeaturesImmutable must populate values' features once resolved.
+      FileDescriptor unresolved =
+          FileDescriptor.internalBuildGeneratedFileFrom(
+              new String[] {
+                new String(enumTestFileProto().toByteArray(), StandardCharsets.ISO_8859_1)
+              },
+              new FileDescriptor[0]);
+      EnumDescriptor unresolvedColor = unresolved.findEnumTypeByName("Color");
+      EnumValueDescriptor first = unresolvedColor.getValue(0);
+      assertThat(unresolvedColor.hasCreatedValueDescriptors()).isTrue();
+      unresolved.resolveAllFeaturesImmutable();
+      assertThat(first.getFeatures()).isNotNull();
+    }
+
+    @Test
+    public void testEnumValueCustomOptions() throws Exception {
+      EnumDescriptor enumType =
+          UnittestCustomOptions.TestMessageWithCustomOptions.AnEnum.getDescriptor();
+      EnumValueDescriptor value = enumType.findValueByName("ANENUM_VAL2");
+      assertThat(value.getOptions().getExtension(UnittestCustomOptions.enumValueOpt1))
+          .isEqualTo(123);
+    }
+
+    @Test
+    public void testEnumValueCustomOptionsUpdatedAfterValuesCreated() throws Exception {
+      FileDescriptorProto.Builder proto = enumTestFileProto().toBuilder();
+      proto
+          .getEnumTypeBuilder(0)
+          .getValueBuilder(1)
+          .getOptionsBuilder()
+          .setExtension(UnittestCustomOptions.enumValueOpt1, 77);
+      // Parse without the extension registry, so the option starts out as an unknown field.
+      FileDescriptorProto unparsedOptions =
+          FileDescriptorProto.parseFrom(
+              proto.build().toByteString(), ExtensionRegistry.getEmptyRegistry());
+      FileDescriptor file = FileDescriptor.buildFrom(unparsedOptions, new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+      EnumValueDescriptor green = color.getValue(1);
+      assertThat(green.getOptions().hasExtension(UnittestCustomOptions.enumValueOpt1)).isFalse();
+
+      ExtensionRegistry registry = ExtensionRegistry.newInstance();
+      registry.add(UnittestCustomOptions.enumValueOpt1);
+      FileDescriptor.internalUpdateFileDescriptor(file, registry);
+
+      assertThat(color.getValue(1)).isSameInstanceAs(green);
+      assertThat(color.findValueByName("GREEN")).isSameInstanceAs(green);
+      assertThat(green.getFullName()).isEqualTo("lazy.Color.GREEN");
+      assertThat(green.getOptions().getExtension(UnittestCustomOptions.enumValueOpt1))
+          .isEqualTo(77);
+    }
+
+    @Test
+    public void testEnumValueCustomOptionsUpdatedBeforeValuesCreated() throws Exception {
+      FileDescriptorProto.Builder proto = enumTestFileProto().toBuilder();
+      proto
+          .getEnumTypeBuilder(0)
+          .getValueBuilder(1)
+          .getOptionsBuilder()
+          .setExtension(UnittestCustomOptions.enumValueOpt1, 77);
+      // Parse without the extension registry, so the option starts out as an unknown field.
+      FileDescriptorProto unparsedOptions =
+          FileDescriptorProto.parseFrom(
+              proto.build().toByteString(), ExtensionRegistry.getEmptyRegistry());
+      FileDescriptor file = FileDescriptor.buildFrom(unparsedOptions, new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+
+      ExtensionRegistry registry = ExtensionRegistry.newInstance();
+      registry.add(UnittestCustomOptions.enumValueOpt1);
+      FileDescriptor.internalUpdateFileDescriptor(file, registry);
+      assertThat(color.hasCreatedValueDescriptors()).isFalse();
+
+      assertThat(color.getValue(1).getOptions().getExtension(UnittestCustomOptions.enumValueOpt1))
+          .isEqualTo(77);
+    }
+
+    @Test
+    public void testInternalUpdateFileDescriptorUnresolvedExplicitValueFeatures() throws Exception {
+      FileDescriptorProto.Builder proto = enumTestFileProto().toBuilder();
+      proto
+          .getEnumTypeBuilder(0)
+          .getValueBuilder(1)
+          .getOptionsBuilder()
+          .setFeatures(DescriptorProtos.FeatureSet.getDefaultInstance())
+          .setExtension(UnittestCustomOptions.enumValueOpt1, 77);
+      FileDescriptor file =
+          FileDescriptor.internalBuildGeneratedFileFrom(
+              new String[] {
+                new String(proto.build().toByteArray(), StandardCharsets.ISO_8859_1)
+              },
+              new FileDescriptor[0]);
+      EnumDescriptor color = file.findEnumTypeByName("Color");
+      assertThat(color.hasCreatedValueDescriptors()).isFalse();
+
+      ExtensionRegistry registry = ExtensionRegistry.newInstance();
+      registry.add(UnittestCustomOptions.enumValueOpt1);
+      FileDescriptor.internalUpdateFileDescriptor(file, registry);
+
+      assertThat(color.hasCreatedValueDescriptors()).isTrue();
+      assertThat(color.getValue(1).getFeatures()).isNotNull();
+      assertThat(color.getValue(1).getOptions().getExtension(UnittestCustomOptions.enumValueOpt1))
+          .isEqualTo(77);
+    }
+
+    private static FileDescriptorProto enumTestFileProto() {
+      return FileDescriptorProto.newBuilder()
+          .setName("lazy_enum.proto")
+          .setPackage("lazy")
+          .setSyntax("proto2")
+          .addEnumType(
+              EnumDescriptorProto.newBuilder()
+                  .setName("Color")
+                  .addValue(EnumValueDescriptorProto.newBuilder().setName("RED").setNumber(5))
+                  .addValue(EnumValueDescriptorProto.newBuilder().setName("GREEN").setNumber(1))
+                  .addValue(EnumValueDescriptorProto.newBuilder().setName("CRIMSON").setNumber(5))
+                  .addValue(EnumValueDescriptorProto.newBuilder().setName("BLUE").setNumber(3)))
+          .addMessageType(
+              DescriptorProto.newBuilder()
+                  .setName("Paint")
+                  .addField(
+                      FieldDescriptorProto.newBuilder()
+                          .setName("implicit_default")
+                          .setNumber(1)
+                          .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                          .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                          .setTypeName(".lazy.Color"))
+                  .addField(
+                      FieldDescriptorProto.newBuilder()
+                          .setName("explicit_default")
+                          .setNumber(2)
+                          .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                          .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                          .setTypeName(".lazy.Color")
+                          .setDefaultValue("BLUE"))
+                  .addField(
+                      FieldDescriptorProto.newBuilder()
+                          .setName("repeated_color")
+                          .setNumber(3)
+                          .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
+                          .setType(FieldDescriptorProto.Type.TYPE_ENUM)
+                          .setTypeName(".lazy.Color")))
+          .build();
+    }
+
+    private static EnumDescriptor buildSingleEnum(String enumName, String... valueNames)
+        throws DescriptorValidationException {
+      EnumDescriptorProto.Builder enumProto = EnumDescriptorProto.newBuilder().setName(enumName);
+      for (int i = 0; i < valueNames.length; i++) {
+        enumProto.addValue(
+            EnumValueDescriptorProto.newBuilder().setName(valueNames[i]).setNumber(i));
+      }
+      FileDescriptor file =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName(enumName + ".proto")
+                  .setSyntax("proto2")
+                  .addEnumType(enumProto)
+                  .build(),
+              new FileDescriptor[0]);
+      return file.findEnumTypeByName(enumName);
+    }
+
+    @Test
     public void testCustomOptions() throws Exception {
       // Get the descriptor indirectly from a dependent proto class. This is to
       // ensure that when a proto class is loaded, custom options defined in its
