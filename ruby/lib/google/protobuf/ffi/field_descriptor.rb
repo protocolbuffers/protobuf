@@ -266,8 +266,7 @@ module Google
       # @param msg [::FFI::Pointer] Pointer the the upb_Message
       # @param arena [Arena] Arena of the message that owns msg
       # @param wrap [Boolean] Whether to wrap a primitive value in its well-known wrapper message
-      # @param depth [Integer] Current submessage nesting depth for Hash initialization
-      def set_value_on_message(value, msg, arena, wrap: false, depth: 0)
+      def set_value_on_message(value, msg, arena, wrap: false)
         message_to_alter = msg
         field_def_to_set = self
         if map?
@@ -306,7 +305,7 @@ module Google
             message_to_alter = Google::Protobuf::FFI.get_mutable_message(msg, self, arena)[:msg]
             field_def_to_set = value_field_def
           else
-            message_value = convert_ruby_to_upb(value, arena, c_type, subtype, depth: depth)
+            message_value = convert_ruby_to_upb(value, arena, c_type, subtype)
           end
         end
         Google::Protobuf::FFI.set_message_field message_to_alter, field_def_to_set, message_value, arena

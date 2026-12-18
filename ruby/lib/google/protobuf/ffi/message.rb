@@ -571,10 +571,9 @@ module Google
           # @param arena [Arena] Arena where this message will be allocated
           # @param msg [::FFI::Pointer] Optional existing upb_Message pointer
           # @param initial_value [Object] Optional Hash of initial field values
-          # @param depth [Integer] Current submessage nesting depth for Hash initialization
-          def self.private_constructor(arena, msg: nil, initial_value: nil, depth: 0)
+          def self.private_constructor(arena, msg: nil, initial_value: nil)
             instance = allocate
-            instance.send(:initialize, initial_value, arena, msg, depth)
+            instance.send(:initialize, initial_value, arena, msg)
             instance
           end
 
@@ -690,8 +689,7 @@ module Google
           # @param name [String, nil] Field name to look up when field_descriptor is nil
           # @param field_descriptor [FieldDescriptor, nil] Target field descriptor
           # @param wrap [Boolean] Whether to wrap a primitive value in its well-known wrapper message
-          # @param depth [Integer] Current submessage nesting depth for Hash initialization
-          def index_assign_internal(value, name: nil, field_descriptor: nil, wrap: false, depth: 0)
+          def index_assign_internal(value, name: nil, field_descriptor: nil, wrap: false)
             raise FrozenError.new "can't modify frozen #{self.class}" if frozen?
             if field_descriptor.nil?
               field_descriptor = self.class.descriptor.lookup(name)
@@ -699,7 +697,7 @@ module Google
                 raise ArgumentError.new "Unknown field: #{name}"
               end
             end
-            unless field_descriptor.send :set_value_on_message, value, @msg, @arena, wrap: wrap, depth: depth
+            unless field_descriptor.send :set_value_on_message, value, @msg, @arena, wrap: wrap
               raise RuntimeError.new "allocation failed"
             end
           end
@@ -709,39 +707,12 @@ module Google
           # @param arena [Arena] Optional; Arena where this message will be allocated
           # @param msg [::FFI::Pointer] Optional; Message to initialize; creates
           #   one if omitted or nil.
-          # @param depth [Integer] Optional; current submessage nesting depth for
-          #   Hash initialization.
-          def initialize(initial_value = nil, arena = nil, msg = nil, depth = 0)
+          def initialize(initial_value = nil, arena = nil, msg = nil)
             @arena = arena || Google::Protobuf::FFI.create_arena
             @msg = msg || Google::Protobuf::FFI.new_message_from_def(Google::Protobuf::FFI.get_mini_table(self.class.descriptor), @arena)
 
             unless initial_value.nil?
-              raise ArgumentError.new "Maximum recursion depth exceeded" if depth > Google::Protobuf::Internal::DEFAULT_RECURSION_LIMIT
-              raise ArgumentError.new "Expected hash arguments or message, not #{initial_value.class}" unless initial_value.respond_to? :each
-
-              field_def_ptr = ::FFI::MemoryPointer.new :pointer
-              oneof_def_ptr = ::FFI::MemoryPointer.new :pointer
-
-              initial_value.each do |key, value|
-                raise ArgumentError.new "Expected string or symbols as hash keys when initializing proto from hash." unless [String, Symbol].include? key.class
-
-                unless Google::Protobuf::FFI.find_msg_def_by_name self.class.descriptor, key.to_s, key.to_s.bytesize, field_def_ptr, oneof_def_ptr
-                  raise ArgumentError.new "Unknown field name '#{key}' in initialization map entry."
-                end
-                raise NotImplementedError.new "Haven't added oneofsupport yet" unless oneof_def_ptr.get_pointer(0).null?
-                raise NotImplementedError.new "Expected a field def" if field_def_ptr.get_pointer(0).null?
-
-                field_descriptor = FieldDescriptor.from_native field_def_ptr.get_pointer(0)
-
-                next if value.nil?
-                if field_descriptor.map?
-                  index_assign_internal(Google::Protobuf::Map.send(:construct_for_field, field_descriptor, arena: @arena, value: value, depth: depth), name: key.to_s)
-                elsif field_descriptor.repeated?
-                  index_assign_internal(RepeatedField.send(:construct_for_field, field_descriptor, arena: @arena, values: value, depth: depth), name: key.to_s)
-                else
-                  index_assign_internal(value, name: key.to_s, depth: depth)
-                end
-              end
+              Google::Protobuf::Internal::Convert.populate_message_from_hash(@msg, self.class.descriptor, @arena, initial_value)
             end
 
             # Should always be the last expression of the initializer to avoid
