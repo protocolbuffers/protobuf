@@ -47,6 +47,42 @@ TEST_F(PhpGeneratorTest, Basic) {
   ExpectNoErrors();
 }
 
+// Regression test: a bare "aggregate_metadata" option has no '=' and therefore
+// no value, so option_pair holds a single element and reading option_pair[1]
+// went past the end of the vector.  The empty prefix set it keeps now means
+// "aggregate every package", which NeedsUnwrapping() already handles.
+TEST_F(PhpGeneratorTest, AggregateMetadataWithoutValue) {
+  CreateTempFile("foo.proto",
+                 R"schema(
+    syntax = "proto3";
+    message Foo {
+      int32 bar = 1;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--php_out=aggregate_metadata:$tmpdir foo.proto");
+
+  ExpectNoErrors();
+}
+
+// Regression test: an option that consists only of '=' (here the whole
+// parameter, as in "--php_out==") splits into an empty vector, so
+// option_pair[0] was read past the end of it.
+TEST_F(PhpGeneratorTest, OptionWithNoNameAndNoValue) {
+  CreateTempFile("foo.proto",
+                 R"schema(
+    syntax = "proto3";
+    message Foo {
+      int32 bar = 1;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --php_out==:$tmpdir foo.proto");
+
+  ExpectNoErrors();
+}
+
 TEST_F(PhpGeneratorTest, Proto2File) {
   CreateTempFile("foo.proto",
                  R"schema(
