@@ -14,6 +14,7 @@
 // This is not self-contained: it must be after other Zend includes.
 #include <Zend/zend_exceptions.h>
 #include <Zend/zend_inheritance.h>
+#include <ext/json/php_json.h>
 
 #include "arena.h"
 #include "array.h"
@@ -864,6 +865,44 @@ PHP_METHOD(Message, mergeFromJsonString) {
 }
 
 /**
+ * Message_EncodeJson()
+ *
+ * Encodes |msg| as JSON. Returns NULL and raises a PHP exception on failure.
+ */
+static zend_string* Message_EncodeJson(const upb_Message* msg,
+                                       const upb_MessageDef* m, int options) {
+  char buf[1024];
+  upb_Status status;
+
+  upb_Status_Clear(&status);
+  size_t size = upb_JsonEncode(msg, m, DescriptorPool_GetSymbolTable(), options,
+                               buf, sizeof(buf), &status);
+
+  if (!upb_Status_IsOk(&status)) {
+    zend_throw_exception_ex(NULL, 0,
+                            "Error occurred during JSON serialization: %s",
+                            upb_Status_ErrorMessage(&status));
+    return NULL;
+  }
+
+  if (size < sizeof(buf)) {
+    return zend_string_init(buf, size, 0);
+  }
+
+  zend_string* str = zend_string_safe_alloc(1, size, 0, 0);
+  upb_JsonEncode(msg, m, DescriptorPool_GetSymbolTable(), options,
+                 ZSTR_VAL(str), size + 1, &status);
+  if (!upb_Status_IsOk(&status)) {
+    zend_string_release(str);
+    zend_throw_exception_ex(NULL, 0,
+                            "Error occurred during JSON serialization: %s",
+                            upb_Status_ErrorMessage(&status));
+    return NULL;
+  }
+  return str;
+}
+
+/**
  * Message::serializeToJsonString()
  *
  * Serializes this object to JSON.
@@ -871,11 +910,8 @@ PHP_METHOD(Message, mergeFromJsonString) {
  */
 PHP_METHOD(Message, serializeToJsonString) {
   Message* intern = (Message*)Z_OBJ_P(getThis());
-  size_t size;
   int options = 0;
-  char buf[1024];
   zval* flags = NULL;
-  upb_Status status;
 
   if (zend_parse_parameters(ZEND_NUM_ARGS(), "|z", &flags) == FAILURE) {
     return;
@@ -897,34 +933,119 @@ PHP_METHOD(Message, serializeToJsonString) {
     }
   }
 
-  upb_Status_Clear(&status);
-  size = upb_JsonEncode(intern->msg, intern->desc->msgdef,
-                        DescriptorPool_GetSymbolTable(), options, buf,
-                        sizeof(buf), &status);
+  zend_string* str =
+      Message_EncodeJson(intern->msg, intern->desc->msgdef, options);
+  if (str) {
+    RETURN_STR(str);
+  }
+}
 
-  if (!upb_Status_IsOk(&status)) {
-    zend_throw_exception_ex(NULL, 0,
-                            "Error occurred during JSON serialization: %s",
-                            upb_Status_ErrorMessage(&status));
+/**
+ * Message_JsonToPhp()
+ *
+ * Stores |msg| in |val| as the result of json_decode($json, true) on its JSON
+ * encoding. Returns false and raises a PHP exception on failure.
+ */
+static bool Message_JsonToPhp(zval* val, const upb_Message* msg,
+                              const upb_MessageDef* m) {
+  zend_string* str = Message_EncodeJson(msg, m, 0);
+  if (!str) {
+    ZVAL_NULL(val);
+    return false;
+  }
+  zend_result ret =
+      php_json_decode_ex(val, ZSTR_VAL(str), ZSTR_LEN(str),
+                         PHP_JSON_OBJECT_AS_ARRAY | PHP_JSON_THROW_ON_ERROR,
+                         PHP_JSON_PARSER_DEFAULT_DEPTH);
+  zend_string_release(str);
+  return ret == SUCCESS;
+}
+
+// These are documented in the header file.
+bool Message_GetDebugInfo(zval* val, const upb_Message* msg,
+                          const upb_MessageDef* m) {
+  switch (upb_MessageDef_WellKnownType(m)) {
+    case kUpb_WellKnown_Duration:
+    case kUpb_WellKnown_Timestamp:
+      // Their JSON form is a string; show the fields instead.
+      array_init(val);
+      for (int i = 0; i < upb_MessageDef_FieldCount(m); i++) {
+        const upb_FieldDef* f = upb_MessageDef_Field(m, i);
+        zval field;
+        Convert_UpbToPhp(upb_Message_GetFieldByDef(msg, f), &field,
+                         TypeInfo_Get(f), NULL);
+        add_assoc_zval(val, upb_FieldDef_JsonName(f), &field);
+      }
+      return true;
+    case kUpb_WellKnown_FieldMask: {
+      // Show the paths as they were set, not camel-cased as in JSON.
+      const upb_FieldDef* f = upb_MessageDef_FindFieldByName(m, "paths");
+      const upb_Array* arr = upb_Message_GetFieldByDef(msg, f).array_val;
+      size_t size = arr ? upb_Array_Size(arr) : 0;
+      zval paths;
+      array_init_size(&paths, size);
+      for (size_t i = 0; i < size; i++) {
+        upb_StringView path = upb_Array_Get(arr, i).str_val;
+        add_next_index_stringl(&paths, path.data, path.size);
+      }
+      array_init(val);
+      add_assoc_zval(val, "paths", &paths);
+      return true;
+    }
+    case kUpb_WellKnown_Value: {
+      const upb_OneofDef* o = upb_MessageDef_FindOneofByName(m, "kind");
+      const upb_FieldDef* f = upb_Message_WhichOneofByDef(msg, o);
+      zval kind;
+      array_init(val);
+      if (!f) return true;
+      upb_MessageValue v = upb_Message_GetFieldByDef(msg, f);
+      if (upb_FieldDef_IsSubMessage(f)) {
+        if (!Message_GetDebugInfo(&kind, v.msg_val,
+                                  upb_FieldDef_MessageSubDef(f))) {
+          zval_ptr_dtor(val);
+          ZVAL_NULL(val);
+          return false;
+        }
+      } else {
+        // null_value is shown as 0, like getNullValue() returns it.
+        Convert_UpbToPhp(v, &kind, TypeInfo_Get(f), NULL);
+      }
+      add_assoc_zval(val, upb_FieldDef_JsonName(f), &kind);
+      return true;
+    }
+    default:
+      break;
+  }
+
+  if (IsWrapper(m)) {
+    zval value;
+    if (!Message_JsonToPhp(&value, msg, m)) {
+      ZVAL_NULL(val);
+      return false;
+    }
+    array_init(val);
+    add_assoc_zval(val, "value", &value);
+    return true;
+  }
+
+  return Message_JsonToPhp(val, msg, m);
+}
+
+/**
+ * Message::__debugInfo()
+ *
+ * Returns the contents of this message as an array, for var_dump() and
+ * print_r(). This matches __debugInfo() in the PHP implementation.
+ * @return array Debug representation of this message.
+ */
+PHP_METHOD(Message, __debugInfo) {
+  Message* intern = (Message*)Z_OBJ_P(getThis());
+
+  if (zend_parse_parameters_none() == FAILURE) {
     return;
   }
 
-  if (size >= sizeof(buf)) {
-    zend_string* str = zend_string_safe_alloc(1, size, 0, 0);
-    upb_JsonEncode(intern->msg, intern->desc->msgdef,
-                   DescriptorPool_GetSymbolTable(), options, ZSTR_VAL(str),
-                   size + 1, &status);
-    if (!upb_Status_IsOk(&status)) {
-      zend_string_release(str);
-      zend_throw_exception_ex(NULL, 0,
-                              "Error occurred during JSON serialization: %s",
-                              upb_Status_ErrorMessage(&status));
-      return;
-    }
-    RETVAL_NEW_STR(str);
-  } else {
-    RETVAL_STRINGL(buf, size);
-  }
+  Message_GetDebugInfo(return_value, intern->msg, intern->desc->msgdef);
 }
 
 /**
@@ -1237,6 +1358,7 @@ static zend_function_entry Message_methods[] = {
   PHP_ME(Message, serializeToJsonString, arginfo_serializeToJsonString,      ZEND_ACC_PUBLIC)
   PHP_ME(Message, mergeFromJsonString,   arginfo_mergeFromWithArg, ZEND_ACC_PUBLIC)
   PHP_ME(Message, mergeFrom,             arginfo_mergeFrom, ZEND_ACC_PUBLIC)
+  PHP_ME(Message, __debugInfo,           arginfo_void,      ZEND_ACC_PUBLIC)
   PHP_ME(Message, readWrapperValue,      arginfo_read,      ZEND_ACC_PROTECTED)
   PHP_ME(Message, writeWrapperValue,     arginfo_write,     ZEND_ACC_PROTECTED)
   PHP_ME(Message, hasOneof,              arginfo_read,      ZEND_ACC_PROTECTED)

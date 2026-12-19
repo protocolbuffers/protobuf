@@ -443,6 +443,38 @@ PHP_METHOD(RepeatedField, getIterator) {
   RETURN_COPY_VALUE(&ret);
 }
 
+/**
+ * RepeatedField::__debugInfo()
+ *
+ * Returns the elements as an array, for var_dump() and print_r(). Message
+ * elements are shown as their own __debugInfo() arrays.
+ * @return array Debug representation of this repeated field.
+ */
+PHP_METHOD(RepeatedField, __debugInfo) {
+  RepeatedField* intern = (RepeatedField*)Z_OBJ_P(getThis());
+
+  if (zend_parse_parameters_none() == FAILURE) {
+    return;
+  }
+
+  size_t size = upb_Array_Size(intern->array);
+  array_init_size(return_value, size);
+  for (size_t i = 0; i < size; i++) {
+    upb_MessageValue msgval = upb_Array_Get(intern->array, i);
+    zval elem;
+    if (intern->type.type == kUpb_CType_Message) {
+      if (!Message_GetDebugInfo(&elem, msgval.msg_val,
+                                intern->type.desc->msgdef)) {
+        zval_ptr_dtor(return_value);
+        RETURN_NULL();
+      }
+    } else {
+      Convert_UpbToPhp(msgval, &elem, intern->type, &intern->arena);
+    }
+    add_next_index_zval(return_value, &elem);
+  }
+}
+
 // clang-format off
 ZEND_BEGIN_ARG_INFO_EX(arginfo_construct, 0, 0, 1)
   ZEND_ARG_INFO(0, type)
@@ -485,6 +517,7 @@ static zend_function_entry repeated_field_methods[] = {
   PHP_ME(RepeatedField, offsetUnset,  arginfo_offsetUnset,  ZEND_ACC_PUBLIC)
   PHP_ME(RepeatedField, count,        arginfo_count,        ZEND_ACC_PUBLIC)
   PHP_ME(RepeatedField, getIterator,  arginfo_getIterator,  ZEND_ACC_PUBLIC)
+  PHP_ME(RepeatedField, __debugInfo,  arginfo_void,         ZEND_ACC_PUBLIC)
   ZEND_FE_END
 };
 // clang-format on
