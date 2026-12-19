@@ -5064,12 +5064,13 @@ void internal::DescriptorBuilder::AllocateOptions(
     const typename DescriptorT::Proto& proto, DescriptorT* descriptor,
     int options_field_tag, absl::string_view option_name,
     internal::FlatAllocator& alloc) {
-  SourceCodePath options_path;
-  descriptor->GetLocationPath(&options_path);
-  options_path.push_back(options_field_tag);
-  auto options = AllocateOptionsImpl<DescriptorT>(
-      descriptor->full_name(), descriptor->full_name(), proto, options_path,
-      option_name, alloc);
+  const typename DescriptorT::OptionsType* options =
+      &DescriptorT::OptionsType::default_instance();
+  if (proto.has_options()) {
+    options = AllocateOptionsImpl<DescriptorT>(
+        descriptor->full_name(), descriptor->full_name(), proto, descriptor,
+        options_field_tag, option_name, alloc);
+  }
   descriptor->options_ = options;
   descriptor->proto_features_ = &FeatureSet::default_instance();
   descriptor->merged_features_ = &FeatureSet::default_instance();
@@ -5079,12 +5080,14 @@ void internal::DescriptorBuilder::AllocateOptions(
 void internal::DescriptorBuilder::AllocateOptions(
     const FileDescriptorProto& proto, FileDescriptor* descriptor,
     internal::FlatAllocator& alloc) {
-  SourceCodePath options_path;
-  options_path.push_back(FileDescriptorProto::kOptionsFieldNumber);
-  // We add the dummy token so that LookupSymbol does the right thing.
-  auto options = AllocateOptionsImpl<FileDescriptor>(
-      absl::StrCat(descriptor->package(), ".dummy"), descriptor->name(), proto,
-      options_path, "google.protobuf.FileOptions", alloc);
+  const FileOptions* options = &FileOptions::default_instance();
+  if (proto.has_options()) {
+    // We add the dummy token so that LookupSymbol does the right thing.
+    options = AllocateOptionsImpl<FileDescriptor>(
+        absl::StrCat(descriptor->package(), ".dummy"), descriptor->name(),
+        proto, descriptor, FileDescriptorProto::kOptionsFieldNumber,
+        "google.protobuf.FileOptions", alloc);
+  }
   descriptor->options_ = options;
   descriptor->proto_features_ = &FeatureSet::default_instance();
   descriptor->merged_features_ = &FeatureSet::default_instance();
@@ -5094,11 +5097,10 @@ template <class DescriptorT>
 const typename DescriptorT::OptionsType*
 internal::DescriptorBuilder::AllocateOptionsImpl(
     absl::string_view name_scope, absl::string_view element_name,
-    const typename DescriptorT::Proto& proto, SourceCodePath options_path,
-    absl::string_view option_name, internal::FlatAllocator& alloc) {
-  if (!proto.has_options()) {
-    return &DescriptorT::OptionsType::default_instance();
-  }
+    const typename DescriptorT::Proto& proto, const DescriptorT* descriptor,
+    int options_field_tag, absl::string_view option_name,
+    internal::FlatAllocator& alloc) {
+  ABSL_DCHECK(proto.has_options());
   const typename DescriptorT::OptionsType& orig_options = proto.options();
 
   auto* options = alloc.AllocateArray<typename DescriptorT::OptionsType>(1);
@@ -5136,8 +5138,14 @@ internal::DescriptorBuilder::AllocateOptionsImpl(
   // OptionsType::GetDescriptor() to be called which may then deadlock since
   // we're still trying to build it.
   if (options->uninterpreted_option_size() > 0) {
-    options_to_interpret_.push_back(OptionsToInterpret(
-        name_scope, element_name, options_path, &orig_options, options));
+    SourceCodePath options_path;
+    if constexpr (!std::is_same_v<DescriptorT, FileDescriptor>) {
+      descriptor->GetLocationPath(&options_path);
+    }
+    options_path.push_back(options_field_tag);
+    options_to_interpret_.push_back(OptionsToInterpret(name_scope, element_name,
+                                                       std::move(options_path),
+                                                       &orig_options, options));
   }
 
   // If the custom option is in unknown fields, no need to interpret it.
