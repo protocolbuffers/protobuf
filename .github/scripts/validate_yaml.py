@@ -5,13 +5,10 @@
 # license that can be found in the LICENSE file or at
 # https://developers.google.com/open-source/licenses/bsd
 
-"""Validate the YAML files for GitHub Actions workflows.
-
-TODO: b/359303016 - convert to use unittest
-"""
+"""Validate the YAML files for GitHub Actions workflows."""
 
 import os
-import re
+import unittest
 
 import yaml
 
@@ -33,70 +30,81 @@ def check_ctest(namein, jobin, filein, obj):
       check_ctest(namein, jobin, filein, obj[key])
 
 
-# Ensure every job is in the list of blocking jobs.
-with open(
-    os.path.join(os.path.dirname(__file__), '../workflows/test_runner.yml'), 'r'
-) as f:
-  data = yaml.safe_load(f)
+class ValidateYamlTest(unittest.TestCase):
 
-  # List of all YAML files that are used by jobs in the test_runner.yml file.
-  yaml_files = []
+  @classmethod
+  def setUpClass(cls):
+    with open(
+        os.path.join(os.path.dirname(__file__), '../workflows/test_runner.yml'), 'r'
+    ) as f:
+      cls.jobs = yaml.safe_load(f)['jobs']
 
-  # Get a list of all jobs in the test_runner, except for the blocking job and
-  # the tag removal job, which is not always run.
-  all_jobs = list(data['jobs'].keys())
-  all_jobs.remove('all-blocking-tests')
-  all_jobs.remove('remove-tag')
+  def test_blocking_jobs(self):
+    # Get a list of all jobs in the test_runner, except for the blocking job and
+    # the tag removal job, which is not always run.
+    all_jobs = list(self.jobs.keys())
+    all_jobs.remove('all-blocking-tests')
+    all_jobs.remove('remove-tag')
 
-  passed = True
-  blocking_jobs = data['jobs']['all-blocking-tests']['needs']
+    blocking_jobs = self.jobs['all-blocking-tests']['needs']
 
-  for job in all_jobs:
-    if 'uses' in data['jobs'][job]:
-      yaml_files.append(
-          os.path.join(
-              os.path.dirname(__file__),
-              '../workflows',
-              os.path.basename(data['jobs'][job]['uses']),
-          )
-      )
-    if job not in blocking_jobs:
-      passed = False
-      raise ValueError('Job %s is not in the list of blocking jobs.' % job)
+    for job in all_jobs:
+      with self.subTest(job=job):
+        self.assertIn(job, blocking_jobs)
 
-  print('PASSED: All jobs are in the list of blocking jobs.')
-
-# Ensure every job with a continuous prefix conditions every step on whether we
-# are in a continuous run.
-for file in yaml_files:
-  with open(file, 'r') as f:
-    data = yaml.safe_load(f)
-    jobs = data['jobs']
-    for job in jobs:
-      if 'steps' not in jobs[job]:
+  def test_workflow_steps(self):
+    for job in self.jobs.values():
+      if 'uses' not in job:
         continue
-      continuous_condition = 'inputs.continuous-prefix' in jobs[job]['name']
-      steps = jobs[job]['steps']
-      for step in steps:
-        if 'name' in step:
-          name = step['name']
-        elif 'with' in step and 'name' in step['with']:
-          name = step['with']['name']
-        else:
-          raise ValueError(
-              'Step in job %s from file %s does not have a name.' % (job, file)
-          )
-        if continuous_condition and 'continuous-run' not in step.get('if', ''):
-          raise ValueError(
-              'Step %s in job %s from file %s does not check the continuous-run'
-              ' condition' % (name, job, file)
-          )
-        if not continuous_condition and 'continuous-run' in step.get('if', ''):
-          raise ValueError(
-              'Step %s in job %s from file %s checks the continuous-run'
-              ' condition but the job does not contain the continuous-prefix'
-              % (name, job, file)
-          )
-        check_ctest(name, job, file, step)
+      file = os.path.join(
+          os.path.dirname(__file__),
+          '../workflows',
+          os.path.basename(job['uses']),
+      )
+      with self.subTest(file=file):
+        self.check_workflow_steps(file)
 
-print('PASSED: All steps in all jobs check the continuous-run condition.')
+  def check_workflow_steps(self, file):
+    with open(file, 'r') as f:
+      data = yaml.safe_load(f)
+      jobs = data['jobs']
+      for job in jobs:
+        if 'steps' not in jobs[job]:
+          continue
+        continuous_condition = 'inputs.continuous-prefix' in jobs[job]['name']
+        steps = jobs[job]['steps']
+        for step in steps:
+          if 'name' in step:
+            name = step['name']
+          elif 'with' in step and 'name' in step['with']:
+            name = step['with']['name']
+          else:
+            raise ValueError(
+                'Step in job %s from file %s does not have a name.' % (job, file)
+            )
+          if continuous_condition and 'continuous-run' not in step.get('if', ''):
+            raise ValueError(
+                'Step %s in job %s from file %s does not check the continuous-run'
+                ' condition' % (name, job, file)
+            )
+          if not continuous_condition and 'continuous-run' in step.get('if', ''):
+            raise ValueError(
+                'Step %s in job %s from file %s checks the continuous-run'
+                ' condition but the job does not contain the continuous-prefix'
+                % (name, job, file)
+            )
+          check_ctest(name, job, file, step)
+
+
+class CheckCtestTest(unittest.TestCase):
+
+  def test_missing_tests_must_fail(self):
+    with self.assertRaisesRegex(ValueError, 'missing tests to pass'):
+      check_ctest('test', 'cpp', 'test.yml', {'with': {'run': 'ctest -V'}})
+
+  def test_explicit_error_mode(self):
+    check_ctest('test', 'cpp', 'test.yml', {'run': 'ctest --no-tests=error'})
+
+
+if __name__ == '__main__':
+  unittest.main()
