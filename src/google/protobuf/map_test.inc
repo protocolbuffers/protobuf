@@ -2600,7 +2600,6 @@ TEST(GeneratedMapFieldTest, CopyAssignmentOperator) {
   MapTestUtil::ExpectMapFieldsSet(message2);
 }
 
-#if !defined(PROTOBUF_TEST_NO_DESCRIPTORS) || PROTOBUF_RTTI
 TEST(GeneratedMapFieldTest, UpcastCopyFrom) {
   // Test the CopyFrom method that takes in the generic const Message&
   // parameter.
@@ -2613,9 +2612,6 @@ TEST(GeneratedMapFieldTest, UpcastCopyFrom) {
 
   MapTestUtil::ExpectMapFieldsSet(message2);
 }
-#endif
-
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
 
 TEST(GeneratedMapFieldTest, CopyFromDynamicMessage) {
   // Test copying from a DynamicMessage, which must fall back to using
@@ -2722,8 +2718,6 @@ TEST(GeneratedMapFieldTest, SyncDynamicMapWithRepeatedField) {
   reflection_tester.ExpectMapFieldsSetViaReflectionIterator(message.get());
   reflection_tester.ExpectMapFieldsSetViaReflection(*message);
 }
-
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 
 TEST(GeneratedMapFieldTest, NonEmptyMergeFrom) {
   UNITTEST::TestMap message1, message2;

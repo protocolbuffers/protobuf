@@ -8,6 +8,7 @@
 #include "upb/wire/decode.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -52,8 +53,10 @@
 #include "upb/test/test.upb.h"
 #include "upb/test/test.upb_minitable.h"
 #include "upb/wire/decode_fast/combinations.h"
+#include "upb/wire/decode_test.upb.h"
 #include "upb/wire/decode_test.upb_minitable.h"
 #include "upb/wire/encode.h"
+#include "upb/wire/internal/constants.h"
 #include "upb/wire/test_util/field_types.h"
 #include "upb/wire/test_util/make_mini_table.h"
 #include "upb/wire/test_util/wire_message.h"
@@ -1467,6 +1470,206 @@ TEST(DecodeTest, MessageSetConsecutiveUnknowns) {
 
     // Check if the extension was successfully parsed.
     EXPECT_TRUE(upb_Message_HasExtension(msg, ext));
+  }
+}
+
+upb_ExtensionRegistry* MakeMessageSetRegistry(upb_Arena* arena) {
+  upb_ExtensionRegistry* reg = upb_ExtensionRegistry_New(arena);
+  ABSL_CHECK(reg != nullptr);
+  ABSL_CHECK_EQ(
+      upb_ExtensionRegistry_Add(reg, upb_decode_test_ext_message_set_ext),
+      kUpb_ExtensionRegistryStatus_Ok);
+  ABSL_CHECK_EQ(upb_ExtensionRegistry_Add(
+                    reg, upb_decode_test_ext_required_message_set_ext),
+                kUpb_ExtensionRegistryStatus_Ok);
+  return reg;
+}
+
+std::string MakeMessageSetItem(const upb_MiniTableExtension* ext,
+                               const wire_types::WireMessage& msg) {
+  return ToBinaryPayload(wire_types::WireMessage{{
+      kUpb_MsgSet_Item,
+      wire_types::Group{
+          {kUpb_MsgSet_TypeId,
+           wire_types::Varint{upb_MiniTableExtension_Number(ext)}},
+          {kUpb_MsgSet_Message, wire_types::Delimited{ToBinaryPayload(msg)}},
+      },
+  }});
+}
+
+std::string MakeDelimitedExtension(const upb_MiniTableExtension* ext,
+                                   const wire_types::WireMessage& msg) {
+  return ToBinaryPayload(wire_types::WireMessage{{
+      upb_MiniTableExtension_Number(ext),
+      wire_types::Delimited{ToBinaryPayload(msg)},
+  }});
+}
+
+TEST(DecodeTest, MessageSetMergesDuplicateItems) {
+  using wire_types::Delimited;
+  using wire_types::Group;
+  using wire_types::Varint;
+  using wire_types::WireMessage;
+
+  Arena mt_arena;
+  const upb_MiniTable* mset_mt = &upb_0decode_0test__TestMessageSet_msg_init;
+  const upb_MiniTableExtension* ext = upb_decode_test_ext_message_set_ext;
+  upb_ExtensionRegistry* reg = MakeMessageSetRegistry(mt_arena.ptr());
+
+  const std::string item_val1 = MakeMessageSetItem(ext, {{1, Varint{42}}});
+  const std::string item_val2 = MakeMessageSetItem(ext, {{2, Varint{99}}});
+  const std::string item_val1_overwrite =
+      MakeMessageSetItem(ext, {{1, Varint{77}}});
+  const std::string item_empty = MakeMessageSetItem(ext, {});
+  const std::string item_empty_out_of_order = ToBinaryPayload(WireMessage{{
+      kUpb_MsgSet_Item,
+      Group{
+          {kUpb_MsgSet_Message, Delimited{""}},
+          {kUpb_MsgSet_TypeId, Varint{upb_MiniTableExtension_Number(ext)}},
+      },
+  }});
+  const std::string ext_val1 = MakeDelimitedExtension(ext, {{1, Varint{42}}});
+  const std::string ext_val2 = MakeDelimitedExtension(ext, {{2, Varint{99}}});
+
+  struct MergeCase {
+    absl::string_view name;
+    std::vector<std::string> payloads;
+    int32_t expected_val;
+    int32_t expected_val2;
+  };
+  const MergeCase cases[] = {
+      {"duplicate_items",
+       {absl::StrCat(item_val1, item_val2, item_val1_overwrite, item_empty,
+                     item_empty_out_of_order)},
+       77,
+       99},
+      {"ext_then_item", {absl::StrCat(ext_val1, item_val2)}, 42, 99},
+      {"item_then_ext", {absl::StrCat(item_val1, ext_val2)}, 42, 99},
+      {"sequential_decodes", {item_val1, item_val2}, 42, 99},
+  };
+
+  for (int options : GetDecodeOptionsToTest()) {
+    SCOPED_TRACE(options);
+    for (const MergeCase& tc : cases) {
+      SCOPED_TRACE(tc.name);
+      Arena msg_arena;
+      upb_decode_test_TestMessageSet* msg =
+          upb_decode_test_TestMessageSet_new(msg_arena.ptr());
+      for (const std::string& payload : tc.payloads) {
+        ASSERT_EQ(upb_Decode(payload.data(), payload.size(), UPB_UPCAST(msg),
+                             mset_mt, reg, options, msg_arena.ptr()),
+                  kUpb_DecodeStatus_Ok);
+      }
+      const upb_decode_test_SubMessage* sub =
+          upb_decode_test_ext_message_set(msg);
+      ASSERT_NE(sub, nullptr);
+      EXPECT_EQ(upb_decode_test_SubMessage_val(sub), tc.expected_val);
+      EXPECT_EQ(upb_decode_test_SubMessage_val2(sub), tc.expected_val2);
+    }
+  }
+}
+
+TEST(DecodeTest, MessageSetMaxDepthExceeded) {
+  Arena mt_arena;
+  const upb_MiniTable* mset_mt = &upb_0decode_0test__TestMessageSet_msg_init;
+  upb_ExtensionRegistry* reg = MakeMessageSetRegistry(mt_arena.ptr());
+  const std::string item = MakeMessageSetItem(
+      upb_decode_test_ext_message_set_ext, {{1, wire_types::Varint{42}}});
+
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena msg_arena;
+    upb_decode_test_TestMessageSet* msg =
+        upb_decode_test_TestMessageSet_new(msg_arena.ptr());
+    EXPECT_EQ(
+        upb_Decode(item.data(), item.size(), UPB_UPCAST(msg), mset_mt, reg,
+                   upb_Decode_LimitDepth(options, 1), msg_arena.ptr()),
+        kUpb_DecodeStatus_MaxDepthExceeded);
+    EXPECT_FALSE(upb_decode_test_has_ext_message_set(msg));
+  }
+}
+
+TEST(DecodeTest, MessageSetDecodeOutOfMemory) {
+  Arena mt_arena;
+  const upb_MiniTable* mset_mt = &upb_0decode_0test__TestMessageSet_msg_init;
+  upb_ExtensionRegistry* reg = MakeMessageSetRegistry(mt_arena.ptr());
+  const std::string item = MakeMessageSetItem(
+      upb_decode_test_ext_message_set_ext, {{1, wire_types::Varint{42}}});
+
+  bool saw_oom = false;
+  bool saw_ok = false;
+  for (size_t buf_size = 0; buf_size <= 4096; buf_size += 8) {
+    char buf[4096];
+    upb_Arena* oom_arena = upb_Arena_Init(buf, buf_size, nullptr);
+    if (!oom_arena) continue;
+    Arena dst_arena;
+    upb_decode_test_TestMessageSet* msg =
+        upb_decode_test_TestMessageSet_new(dst_arena.ptr());
+
+    upb_DecodeStatus status = upb_Decode(
+        item.data(), item.size(), UPB_UPCAST(msg), mset_mt, reg, 0, oom_arena);
+    if (status == kUpb_DecodeStatus_OutOfMemory) {
+      saw_oom = true;
+      if (upb_decode_test_has_ext_message_set(msg)) {
+        EXPECT_NE(upb_decode_test_ext_message_set(msg), nullptr)
+            << "buf_size=" << buf_size;
+      }
+    } else {
+      EXPECT_EQ(status, kUpb_DecodeStatus_Ok) << "buf_size=" << buf_size;
+      saw_ok = true;
+    }
+
+    upb_Arena_Free(oom_arena);
+    if (saw_ok) break;
+  }
+
+  EXPECT_TRUE(saw_oom);
+  EXPECT_TRUE(saw_ok);
+}
+
+TEST(DecodeTest, MessageSetCheckRequiredMergesDuplicateItems) {
+  Arena mt_arena;
+  const upb_MiniTable* mset_mt = &upb_0decode_0test__TestMessageSet_msg_init;
+  const upb_MiniTableExtension* ext =
+      upb_decode_test_ext_required_message_set_ext;
+  upb_ExtensionRegistry* reg = MakeMessageSetRegistry(mt_arena.ptr());
+
+  const std::string req_item =
+      MakeMessageSetItem(ext, {{1, wire_types::Varint{7}}});
+  const std::string opt_item =
+      MakeMessageSetItem(ext, {{2, wire_types::Varint{42}}});
+
+  // Under kUpb_DecodeOption_CheckRequired:
+  // - req_then_opt: required field is already set when the second item merges.
+  // - opt_then_req: the first item records MissingRequired without aborting, so
+  //   the second item still merges and populates both fields.
+  struct RequiredCase {
+    absl::string_view name;
+    std::string payload;
+    upb_DecodeStatus expected_status;
+  };
+  const RequiredCase cases[] = {
+      {"req_then_opt", absl::StrCat(req_item, opt_item), kUpb_DecodeStatus_Ok},
+      {"opt_then_req", absl::StrCat(opt_item, req_item),
+       kUpb_DecodeStatus_MissingRequired},
+  };
+
+  for (int base_options : GetDecodeOptionsToTest()) {
+    int options = base_options | kUpb_DecodeOption_CheckRequired;
+    for (const RequiredCase& tc : cases) {
+      SCOPED_TRACE(tc.name);
+      Arena msg_arena;
+      upb_decode_test_TestMessageSet* msg =
+          upb_decode_test_TestMessageSet_new(msg_arena.ptr());
+      EXPECT_EQ(
+          upb_Decode(tc.payload.data(), tc.payload.size(), UPB_UPCAST(msg),
+                     mset_mt, reg, options, msg_arena.ptr()),
+          tc.expected_status);
+      const upb_decode_test_RequiredSubMessage* sub =
+          upb_decode_test_ext_required_message_set(msg);
+      ASSERT_NE(sub, nullptr);
+      EXPECT_EQ(upb_decode_test_RequiredSubMessage_req(sub), 7);
+      EXPECT_EQ(upb_decode_test_RequiredSubMessage_opt(sub), 42);
+    }
   }
 }
 

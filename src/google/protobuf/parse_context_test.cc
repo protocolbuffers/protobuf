@@ -8,6 +8,7 @@
 #include "google/protobuf/parse_context.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -55,6 +56,35 @@ TEST(ParseContextTest, NoOverflowMaxDepth) {
   const char* result = ctx.ParseMessage(&proto, kPayload);
 
   ASSERT_EQ(result, nullptr);
+}
+
+// The largest valid length is `kSlopBytes` (16) below INT_MAX.
+TEST(ParseContextTest, IsValidLengthDelimitedSizeAcceptsLargestLength) {
+  EXPECT_TRUE(ParseContext::IsValidLengthDelimitedSize(size_t{INT_MAX - 16}));
+}
+
+TEST(ParseContextTest, IsValidLengthDelimitedSizeRejectsLargerLength) {
+  EXPECT_FALSE(ParseContext::IsValidLengthDelimitedSize(size_t{INT_MAX - 15}));
+}
+
+TEST(ParseContextTest, ReadSizeAcceptsLargestLengthDelimitedSize) {
+  char buf[16] = {};
+  EXPECT_NE(io::CodedOutputStream::WriteVarint32ToArray(
+                uint32_t{INT_MAX - 16}, reinterpret_cast<uint8_t*>(buf)),
+            nullptr);
+  const char* ptr = buf;
+  EXPECT_EQ(ReadSize(&ptr), INT_MAX - 16);
+  EXPECT_NE(ptr, nullptr);
+}
+
+TEST(ParseContextTest, ReadSizeRejectsInvalidLengthDelimitedSize) {
+  char buf[16] = {};
+  EXPECT_NE(io::CodedOutputStream::WriteVarint32ToArray(
+                uint32_t{INT_MAX - 15}, reinterpret_cast<uint8_t*>(buf)),
+            nullptr);
+  const char* ptr = buf;
+  (void)ReadSize(&ptr);
+  EXPECT_EQ(ptr, nullptr);
 }
 
 TEST(ParseContextTest, VerifyUTF8) {

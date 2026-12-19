@@ -1399,7 +1399,7 @@ void Type::CopyFrom(const Type& from) {
 void Type::InternalSwap(Type* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.fields_.InternalSwap(&other->_impl_.fields_);
@@ -1851,7 +1851,7 @@ void Field::CopyFrom(const Field& from) {
 void Field::InternalSwap(Field* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.options_.InternalSwap(&other->_impl_.options_);
@@ -2228,7 +2228,7 @@ void Enum::CopyFrom(const Enum& from) {
 void Enum::InternalSwap(Enum* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.enumvalue_.InternalSwap(&other->_impl_.enumvalue_);
@@ -2492,7 +2492,7 @@ void EnumValue::CopyFrom(const EnumValue& from) {
 void EnumValue::InternalSwap(EnumValue* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.options_.InternalSwap(&other->_impl_.options_);
@@ -2728,7 +2728,7 @@ void Option::CopyFrom(const Option& from) {
 void Option::InternalSwap(Option* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);

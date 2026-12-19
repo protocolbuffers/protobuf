@@ -8,6 +8,7 @@
 #import "GPBUtilities.h"
 
 #import <objc/runtime.h>
+#import <stdatomic.h>
 
 #import "GPBArray.h"
 #import "GPBArray_PackagePrivate.h"
@@ -498,8 +499,8 @@ id GPBGetObjectIvarWithFieldNoAutocreate(GPBMessage *self, GPBFieldDescriptor *f
     return nil;
   }
   uint8_t *storage = (uint8_t *)self->messageStorage_;
-  id *typePtr = (id *)&storage[field->description_->offset];
-  return *typePtr;
+  _Atomic(id) *typePtr = (_Atomic(id) *)(void *)&storage[field->description_->offset];
+  return atomic_load_explicit(typePtr, memory_order_acquire);
 }
 
 // Only exists for public api, no core code should use this.

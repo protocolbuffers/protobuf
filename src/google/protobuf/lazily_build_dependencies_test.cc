@@ -8,18 +8,28 @@
 #include <limits.h>
 
 #include <memory>
+#include <string>
+#include <utility>
 
 #include "google/protobuf/any.pb.h"
 #include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/arena.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/cpp_features.pb.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor_database.h"
 #include "google/protobuf/dynamic_message.h"
+#include "google/protobuf/generated_message_reflection.h"
 #include "google/protobuf/io/coded_stream.h"
+#include "google/protobuf/message.h"
+#include "google/protobuf/port.h"
+#include "google/protobuf/private_access.h"
+#include "google/protobuf/test_protos/unloaded_descriptor_test.pb.h"
 #include "google/protobuf/text_format.h"
 #include "google/protobuf/unittest.pb.h"
 #include "google/protobuf/unittest_custom_options.pb.h"
@@ -542,6 +552,210 @@ TEST_F(LazilyBuildDependenciesTest, Dependency) {
   EXPECT_TRUE(bar_file != nullptr);
   EXPECT_TRUE(pool_.InternalIsFileLoaded("bar.proto"));
   EXPECT_FALSE(pool_.InternalIsFileLoaded("baz.proto"));
+}
+
+TEST(DescriptorInitializationTest, NonReflectionOpsDoNotLoadDescriptors) {
+  using protobuf_unloaded_descriptor_test::TestMessage;
+  using protobuf_unloaded_descriptor_test::TOP_LEVEL_ENUM_BAR;
+  using protobuf_unloaded_descriptor_test::TOP_LEVEL_ENUM_FOO;
+  using protobuf_unloaded_descriptor_test::TOP_LEVEL_ENUM_UNSPECIFIED;
+  using protobuf_unloaded_descriptor_test::TopLevelEnum_IsValid;
+  using protobuf_unloaded_descriptor_test::TopLevelEnum_MAX;
+  using protobuf_unloaded_descriptor_test::TopLevelEnum_MIN;
+
+  const internal::ClassDataPrefix* class_data =
+      internal::PrivateAccess::GetClassDataPrefix(
+          TestMessage::default_instance());
+  ASSERT_NE(class_data->descriptor_table(), nullptr);
+  const absl::string_view filename = class_data->descriptor_table()->filename;
+  ASSERT_TRUE(absl::EndsWith(filename, "unloaded_descriptor_test.proto"))
+      << filename;
+  ASSERT_EQ(class_data->descriptor(), nullptr);
+  ASSERT_FALSE(
+      DescriptorPool::generated_pool()->InternalIsFileLoaded(filename));
+
+  // Defaults and enum helpers.
+  TestMessage msg;
+  EXPECT_EQ(msg.default_int32(), 42);
+  EXPECT_EQ(msg.default_string(), "hello");
+  EXPECT_EQ(&msg.nested_message(),
+            &TestMessage::NestedMessage::default_instance());
+  EXPECT_TRUE(TopLevelEnum_IsValid(TOP_LEVEL_ENUM_FOO));
+  EXPECT_EQ(TopLevelEnum_MIN, TOP_LEVEL_ENUM_UNSPECIFIED);
+  EXPECT_EQ(TopLevelEnum_MAX, TOP_LEVEL_ENUM_BAR);
+  EXPECT_TRUE(TestMessage::NestedEnum_IsValid(TestMessage::NESTED_ENUM_ALPHA));
+
+  // Field setters, repeated fields, oneof, maps, and extensions.
+  msg.set_optional_int32(101);
+  msg.set_optional_int64(102);
+  msg.set_optional_bool(true);
+  msg.set_optional_double(3.5);
+  msg.set_optional_string("str");
+  msg.set_optional_bytes("bytes");
+  msg.set_top_level_enum(TOP_LEVEL_ENUM_BAR);
+  msg.set_nested_enum(TestMessage::NESTED_ENUM_BETA);
+  msg.mutable_nested_message()->set_value(7);
+  msg.mutable_nested_message()->set_label("nested");
+  msg.add_repeated_int32(1);
+  msg.add_repeated_int32(2);
+  msg.add_repeated_string("a");
+  msg.add_repeated_nested_message()->set_value(8);
+  msg.set_oneof_int32(9);
+  msg.set_oneof_string("oneof");
+  msg.mutable_oneof_message()->set_value(10);
+  (*msg.mutable_map_int32_string())[1] = "one";
+  (*msg.mutable_map_string_message())["k"].set_value(11);
+  msg.SetExtension(TestMessage::int32_ext, 12);
+  msg.MutableExtension(TestMessage::message_ext)->set_value(13);
+
+  // Serialization and parsing.
+  std::string serialized;
+  ASSERT_TRUE(msg.SerializeToString(&serialized));
+  EXPECT_EQ(serialized.size(), msg.ByteSizeLong());
+
+  TestMessage parsed;
+  ASSERT_TRUE(parsed.ParseFromString(serialized));
+  EXPECT_EQ(parsed.optional_int32(), 101);
+  EXPECT_EQ(parsed.optional_string(), "str");
+  EXPECT_EQ(parsed.nested_message().value(), 7);
+  EXPECT_EQ(parsed.oneof_message().value(), 10);
+  EXPECT_EQ(parsed.map_int32_string().at(1), "one");
+  EXPECT_EQ(parsed.map_string_message().at("k").value(), 11);
+  EXPECT_EQ(parsed.GetExtension(TestMessage::int32_ext), 12);
+  EXPECT_EQ(parsed.GetExtension(TestMessage::message_ext).value(), 13);
+
+  // Copy construction, move, merge, swap, and clear.
+  TestMessage copied(parsed);
+  TestMessage moved(std::move(copied));
+  TestMessage merged;
+  merged.set_optional_int32(1);
+  merged.MergeFrom(moved);
+  EXPECT_EQ(merged.optional_int32(), 101);
+  moved.set_optional_int32(202);
+  merged.Swap(&moved);
+  EXPECT_EQ(merged.optional_int32(), 202);
+  EXPECT_EQ(moved.optional_int32(), 101);
+  merged.Clear();
+  EXPECT_FALSE(merged.has_optional_int32());
+
+#ifdef NDEBUG
+  // In !NDEBUG builds, CopyFrom runs an IsDescendant debug check via
+  // reflection, and merging (or debug-hardened swapping) a parsed message whose
+  // lazy fields were const-accessed runs LazyField::VerifyConsistencyHeavy via
+  // reflection.
+  TestMessage copy_target;
+  copy_target.CopyFrom(msg);
+  EXPECT_EQ(copy_target.optional_int32(), 101);
+  TestMessage assigned;
+  assigned = msg;
+  EXPECT_EQ(assigned.optional_int32(), 101);
+  TestMessage upcast_target;
+  upcast_target.CopyFrom(static_cast<const Message&>(msg));
+  EXPECT_EQ(upcast_target.optional_int32(), 101);
+  copy_target.MergeFrom(parsed);
+  copy_target.Swap(&parsed);
+  EXPECT_EQ(copy_target.optional_int32(), 101);
+#endif  // NDEBUG
+
+  // Arena allocation, parse, merge, swap, release, set_allocated, and clear.
+  {
+    Arena arena;
+    auto* arena_msg = Arena::Create<TestMessage>(&arena);
+    ASSERT_TRUE(arena_msg->ParseFromString(serialized));
+    auto* arena_other = Arena::Create<TestMessage>(&arena);
+    arena_other->MergeFrom(*arena_msg);
+    arena_other->Swap(arena_msg);
+
+    TestMessage::NestedMessage* arena_released =
+        arena_msg->unsafe_arena_release_nested_message();
+    ASSERT_NE(arena_released, nullptr);
+    EXPECT_EQ(arena_released->value(), 7);
+    arena_msg->unsafe_arena_set_allocated_nested_message(arena_released);
+    EXPECT_EQ(arena_msg->nested_message().value(), 7);
+    arena_msg->clear_optional_int32();
+    EXPECT_FALSE(arena_msg->has_optional_int32());
+    arena_msg->clear_nested_message();
+    EXPECT_FALSE(arena_msg->has_nested_message());
+
+    if (!internal::DebugHardenClearOneofMessageOnArena() ||
+        !internal::HasMemoryPoisoning()) {
+      // Debug hardening with memory poisoning intentionally uses reflection
+      // when clearing a oneof message field on an arena.
+      arena_msg->Clear();
+    }
+  }
+
+  // Release, set_allocated, and single-field clear accessors.
+  {
+    TestMessage released_msg;
+    ASSERT_TRUE(released_msg.ParseFromString(serialized));
+
+    std::unique_ptr<TestMessage::NestedMessage> released_nested(
+        released_msg.release_nested_message());
+    ASSERT_NE(released_nested, nullptr);
+    EXPECT_EQ(released_nested->value(), 7);
+    EXPECT_FALSE(released_msg.has_nested_message());
+    released_msg.set_allocated_nested_message(released_nested.release());
+    EXPECT_EQ(released_msg.nested_message().value(), 7);
+    released_msg.set_allocated_nested_message(nullptr);
+    EXPECT_FALSE(released_msg.has_nested_message());
+
+    std::unique_ptr<TestMessage::NestedMessage> released_oneof(
+        released_msg.release_oneof_message());
+    ASSERT_NE(released_oneof, nullptr);
+    EXPECT_EQ(released_oneof->value(), 10);
+    EXPECT_FALSE(released_msg.has_oneof_message());
+    released_msg.set_allocated_oneof_message(released_oneof.release());
+    EXPECT_EQ(released_msg.oneof_message().value(), 10);
+    released_msg.clear_oneof_message();
+    EXPECT_FALSE(released_msg.has_oneof_message());
+
+    released_msg.set_oneof_string("oneof_str");
+    EXPECT_EQ(released_msg.oneof_string(), "oneof_str");
+    released_msg.clear_oneof_string();
+    EXPECT_FALSE(released_msg.has_oneof_string());
+
+    released_msg.set_oneof_int32(99);
+    released_msg.clear_choice();
+    EXPECT_EQ(released_msg.choice_case(), TestMessage::CHOICE_NOT_SET);
+
+    std::unique_ptr<TestMessage::NestedMessage> released_ext(
+        released_msg.ReleaseExtension(TestMessage::message_ext));
+    ASSERT_NE(released_ext, nullptr);
+    EXPECT_EQ(released_ext->value(), 13);
+    EXPECT_FALSE(released_msg.HasExtension(TestMessage::message_ext));
+    released_msg.SetAllocatedExtension(TestMessage::message_ext,
+                                       released_ext.release());
+    EXPECT_EQ(released_msg.GetExtension(TestMessage::message_ext).value(), 13);
+
+    released_msg.clear_optional_int32();
+    released_msg.clear_optional_string();
+    released_msg.clear_optional_bytes();
+    released_msg.clear_top_level_enum();
+    released_msg.clear_repeated_int32();
+    released_msg.clear_repeated_string();
+    released_msg.clear_repeated_nested_message();
+    released_msg.clear_map_int32_string();
+    released_msg.clear_map_string_message();
+    released_msg.ClearExtension(TestMessage::int32_ext);
+    released_msg.ClearExtension(TestMessage::message_ext);
+    EXPECT_FALSE(released_msg.has_optional_int32());
+    EXPECT_FALSE(released_msg.has_optional_string());
+    EXPECT_FALSE(released_msg.has_optional_bytes());
+    EXPECT_FALSE(released_msg.has_top_level_enum());
+    EXPECT_EQ(released_msg.repeated_int32_size(), 0);
+    EXPECT_EQ(released_msg.repeated_string_size(), 0);
+    EXPECT_EQ(released_msg.repeated_nested_message_size(), 0);
+    EXPECT_TRUE(released_msg.map_int32_string().empty());
+    EXPECT_TRUE(released_msg.map_string_message().empty());
+    EXPECT_FALSE(released_msg.HasExtension(TestMessage::int32_ext));
+    EXPECT_FALSE(released_msg.HasExtension(TestMessage::message_ext));
+  }
+
+  EXPECT_TRUE(msg.IsInitialized());
+  EXPECT_EQ(class_data->descriptor(), nullptr);
+  EXPECT_FALSE(
+      DescriptorPool::generated_pool()->InternalIsFileLoaded(filename));
 }
 
 }  // namespace protobuf

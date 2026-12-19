@@ -1060,7 +1060,7 @@ void Api::CopyFrom(const Api& from) {
 void Api::InternalSwap(Api* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.methods_.InternalSwap(&other->_impl_.methods_);
@@ -1475,7 +1475,7 @@ void Method::CopyFrom(const Method& from) {
 void Method::InternalSwap(Method* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.options_.InternalSwap(&other->_impl_.options_);
@@ -1707,7 +1707,7 @@ void Mixin::CopyFrom(const Mixin& from) {
 void Mixin::InternalSwap(Mixin* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);

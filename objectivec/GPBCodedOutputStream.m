@@ -295,10 +295,18 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 
 - (void)writeStringNoTag:(const NSString *)value {
   size_t length = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-  GPBWriteRawVarint32(&state_, (int32_t)length);
   if (length == 0) {
+    // lengthOfBytesUsingEncoding: returns 0 both for empty strings and when the string cannot be
+    // encoded as UTF-8 (e.g., unpaired UTF-16 surrogates created by slicing a non-BMP/emoji string
+    // with substringToIndex: or from raw UTF-16 code units).
+    if ([value length] != 0) {
+      [NSException raise:GPBCodedOutputStreamException_WriteFailed
+                  format:@"Unable to encode string as UTF-8"];
+    }
+    GPBWriteRawVarint32(&state_, 0);
     return;
   }
+  GPBWriteRawVarint32(&state_, (int32_t)length);
 
   const char *quickString = CFStringGetCStringPtr((CFStringRef)value, kCFStringEncodingUTF8);
 
@@ -321,19 +329,23 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
                          range:NSMakeRange(0, [value length])
                 remainingRange:NULL];
     }
-    if (result) {
-      NSAssert2((usedBufferLength == length), @"Our UTF8 calc was wrong? %tu vs %zd",
-                usedBufferLength, length);
-      state_.position += usedBufferLength;
-      return;
+    if (!result || usedBufferLength != length) {
+      [NSException raise:GPBCodedOutputStreamException_WriteFailed
+                  format:@"Unable to encode string as UTF-8 (wrote %tu of %zu bytes)",
+                         usedBufferLength, length];
     }
+    state_.position += usedBufferLength;
+    return;
   } else if (quickString != NULL) {
     [self writeRawPtr:quickString offset:0 length:length];
   } else {
     // Slow path: just get it as data and write it out.
     NSData *utf8Data = [value dataUsingEncoding:NSUTF8StringEncoding];
-    NSAssert2(([utf8Data length] == length), @"Strings UTF8 length was wrong? %tu vs %zd",
-              [utf8Data length], length);
+    if (utf8Data == nil || [utf8Data length] != length) {
+      [NSException raise:GPBCodedOutputStreamException_WriteFailed
+                  format:@"Unable to encode string as UTF-8 (got %tu of %zu bytes)",
+                         [utf8Data length], length];
+    }
     [self writeRawData:utf8Data];
   }
 }

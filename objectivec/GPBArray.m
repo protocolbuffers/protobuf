@@ -17,13 +17,43 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdirect-ivar-access"
 
-// Mutable arrays use an internal buffer that can always hold a multiple of this elements.
-#define kChunkSize 16
-#define CapacityFromCount(x) (((x / kChunkSize) + 1) * kChunkSize)
+#define GPB_NOINLINE __attribute__((noinline))
+
+// Initial minimum buffer capacity for incrementally grown arrays.
+static const NSUInteger kMinCapacity = 16;
+
+// Computes the next capacity for an array growing from `currentCapacity` to hold at least
+// `neededCount` elements. Doubles geometrically (from at least kMinCapacity) to amortize
+// reallocations to O(log N) while avoiding unsigned overflow.
+static NSUInteger GPBGrowCapacity(NSUInteger currentCapacity, NSUInteger neededCount) {
+  NSUInteger newCapacity = currentCapacity < kMinCapacity ? kMinCapacity : currentCapacity;
+  while (newCapacity < neededCount) {
+    if (newCapacity > (NSUIntegerMax / 2)) {
+      return neededCount;
+    }
+    newCapacity *= 2;
+  }
+  return newCapacity;
+}
+
+static BOOL GPBMultiplyOverflow(NSUInteger count, size_t elemSize, size_t *outBytes) {
+  if (count > (SIZE_MAX / elemSize)) {
+    return YES;
+  }
+  *outBytes = (size_t)count * elemSize;
+  return NO;
+}
 
 static BOOL ArrayDefault_IsValidValue(int32_t value) {
   // Anything but the bad value marker is allowed.
   return (value != kGPBUnrecognizedEnumeratorValue);
+}
+
+GPB_NOINLINE
+static void GPBArrayMutatedDuringEnumeration(id array) {
+  NSLog(@"%@ was mutated while being enumerated; mutating during enumeration is not "
+        @"supported and will raise an exception in a future release.",
+        [array class]);
 }
 
 // @@protoc_objc_exemplar: GPBArray.m:array_implementation(Int32)
@@ -33,7 +63,9 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
  @package
   int32_t *_values;
   NSUInteger _count;
-  NSUInteger _capacity;
+ @private
+  // Incremented on mutations to detect unsafe mutation during block enumeration.
+  NSUInteger _mutations;
 }
 
 @synthesize count = _count;
@@ -70,16 +102,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   self = [self init];
   if (self) {
     if (count && values) {
-      _values = reallocf(_values, count * sizeof(int32_t));
+      size_t byteSize = 0;
+      if (GPBMultiplyOverflow(count, sizeof(int32_t), &byteSize)) {
+        [self release];
+        [NSException raise:NSMallocException
+                    format:@"Failed to allocate %lu elements", (unsigned long)count];
+      }
+      _values = reallocf(_values, byteSize);
       if (_values != NULL) {
         _capacity = count;
-        memcpy(_values, values, count * sizeof(int32_t));
+        memcpy(_values, values, byteSize);
         _count = count;
       } else {
         [self release];
-        [NSException
-             raise:NSMallocException
-            format:@"Failed to allocate %lu bytes", (unsigned long)(count * sizeof(int32_t))];
+        [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
       }
     }
   }
@@ -89,7 +125,12 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (instancetype)initWithCapacity:(NSUInteger)count {
   self = [self initWithValues:NULL count:0];
   if (self && count) {
-    [self internalResizeToCapacity:count];
+    @try {
+      [self internalResizeToCapacity:count];
+    } @catch (...) {
+      [self release];
+      @throw;
+    }
   }
   return self;
 }
@@ -144,16 +185,25 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                         usingBlock:(void(NS_NOESCAPE ^)(int32_t value, NSUInteger idx, BOOL *stop))
                                        block {
   // NSEnumerationConcurrent isn't currently supported (and Apple's docs say that is ok).
+  NSUInteger mutations = _mutations;
   BOOL stop = NO;
   if ((opts & NSEnumerationReverse) == 0) {
     for (NSUInteger i = 0, count = _count; i < count; ++i) {
       block(_values[i], i, &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   } else if (_count > 0) {
     for (NSUInteger i = _count; i > 0; --i) {
       block(_values[i - 1], (i - 1), &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   }
 }
@@ -168,13 +218,17 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)internalResizeToCapacity:(NSUInteger)newCapacity {
-  _values = reallocf(_values, newCapacity * sizeof(int32_t));
+  size_t byteSize = 0;
+  if (GPBMultiplyOverflow(newCapacity, sizeof(int32_t), &byteSize)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)newCapacity];
+  }
+  _values = reallocf(_values, byteSize);
   if (_values == NULL) {
+    ++_mutations;
     _capacity = 0;
     _count = 0;
-    [NSException
-         raise:NSMallocException
-        format:@"Failed to allocate %lu bytes", (unsigned long)(newCapacity * sizeof(int32_t))];
+    [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
   }
   _capacity = newCapacity;
 }
@@ -186,10 +240,15 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (void)addValues:(const int32_t[])values count:(NSUInteger)count {
   if (values == NULL || count == 0) return;
   NSUInteger initialCount = _count;
+  if (count > (NSUIntegerMax - initialCount)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)count];
+  }
   NSUInteger newCount = initialCount + count;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   memcpy(&_values[initialCount], values, count * sizeof(int32_t));
   if (_autocreator) {
@@ -198,16 +257,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)insertValue:(int32_t)value atIndex:(NSUInteger)index {
-  if (index >= _count + 1) {
+  if (index > _count) {
     [NSException
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count + 1];
   }
   NSUInteger initialCount = _count;
+  if (initialCount == NSUIntegerMax) {
+    [NSException raise:NSMallocException format:@"Failed to allocate 1 element"];
+  }
   NSUInteger newCount = initialCount + 1;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   if (index != initialCount) {
     memmove(&_values[index + 1], &_values[index], (initialCount - index) * sizeof(int32_t));
@@ -224,10 +287,26 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count];
   }
+  ++_mutations;
   _values[index] = value;
 }
 
 - (void)addValuesFromArray:(GPBInt32Array *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -241,16 +320,18 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   if (index != newCount) {
     memmove(&_values[index], &_values[index + 1], (newCount - index) * sizeof(int32_t));
   }
+  ++_mutations;
   _count = newCount;
-  if ((newCount + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+  if ((_capacity > (2 * kMinCapacity)) && (newCount <= (_capacity / 4))) {
+    [self internalResizeToCapacity:(_capacity / 2)];
   }
 }
 
 - (void)removeAll {
+  ++_mutations;
   _count = 0;
-  if ((0 + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(0)];
+  if (_capacity > (2 * kMinCapacity)) {
+    [self internalResizeToCapacity:kMinCapacity];
   }
 }
 
@@ -265,6 +346,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)idx2, (unsigned long)_count];
   }
+  ++_mutations;
   int32_t temp = _values[idx1];
   _values[idx1] = _values[idx2];
   _values[idx2] = temp;
@@ -282,7 +364,9 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
  @package
   uint32_t *_values;
   NSUInteger _count;
-  NSUInteger _capacity;
+ @private
+  // Incremented on mutations to detect unsafe mutation during block enumeration.
+  NSUInteger _mutations;
 }
 
 @synthesize count = _count;
@@ -319,16 +403,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   self = [self init];
   if (self) {
     if (count && values) {
-      _values = reallocf(_values, count * sizeof(uint32_t));
+      size_t byteSize = 0;
+      if (GPBMultiplyOverflow(count, sizeof(uint32_t), &byteSize)) {
+        [self release];
+        [NSException raise:NSMallocException
+                    format:@"Failed to allocate %lu elements", (unsigned long)count];
+      }
+      _values = reallocf(_values, byteSize);
       if (_values != NULL) {
         _capacity = count;
-        memcpy(_values, values, count * sizeof(uint32_t));
+        memcpy(_values, values, byteSize);
         _count = count;
       } else {
         [self release];
-        [NSException
-             raise:NSMallocException
-            format:@"Failed to allocate %lu bytes", (unsigned long)(count * sizeof(uint32_t))];
+        [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
       }
     }
   }
@@ -338,7 +426,12 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (instancetype)initWithCapacity:(NSUInteger)count {
   self = [self initWithValues:NULL count:0];
   if (self && count) {
-    [self internalResizeToCapacity:count];
+    @try {
+      [self internalResizeToCapacity:count];
+    } @catch (...) {
+      [self release];
+      @throw;
+    }
   }
   return self;
 }
@@ -393,16 +486,25 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                         usingBlock:(void(NS_NOESCAPE ^)(uint32_t value, NSUInteger idx, BOOL *stop))
                                        block {
   // NSEnumerationConcurrent isn't currently supported (and Apple's docs say that is ok).
+  NSUInteger mutations = _mutations;
   BOOL stop = NO;
   if ((opts & NSEnumerationReverse) == 0) {
     for (NSUInteger i = 0, count = _count; i < count; ++i) {
       block(_values[i], i, &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   } else if (_count > 0) {
     for (NSUInteger i = _count; i > 0; --i) {
       block(_values[i - 1], (i - 1), &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   }
 }
@@ -417,13 +519,17 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)internalResizeToCapacity:(NSUInteger)newCapacity {
-  _values = reallocf(_values, newCapacity * sizeof(uint32_t));
+  size_t byteSize = 0;
+  if (GPBMultiplyOverflow(newCapacity, sizeof(uint32_t), &byteSize)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)newCapacity];
+  }
+  _values = reallocf(_values, byteSize);
   if (_values == NULL) {
+    ++_mutations;
     _capacity = 0;
     _count = 0;
-    [NSException
-         raise:NSMallocException
-        format:@"Failed to allocate %lu bytes", (unsigned long)(newCapacity * sizeof(uint32_t))];
+    [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
   }
   _capacity = newCapacity;
 }
@@ -435,10 +541,15 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (void)addValues:(const uint32_t[])values count:(NSUInteger)count {
   if (values == NULL || count == 0) return;
   NSUInteger initialCount = _count;
+  if (count > (NSUIntegerMax - initialCount)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)count];
+  }
   NSUInteger newCount = initialCount + count;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   memcpy(&_values[initialCount], values, count * sizeof(uint32_t));
   if (_autocreator) {
@@ -447,16 +558,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)insertValue:(uint32_t)value atIndex:(NSUInteger)index {
-  if (index >= _count + 1) {
+  if (index > _count) {
     [NSException
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count + 1];
   }
   NSUInteger initialCount = _count;
+  if (initialCount == NSUIntegerMax) {
+    [NSException raise:NSMallocException format:@"Failed to allocate 1 element"];
+  }
   NSUInteger newCount = initialCount + 1;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   if (index != initialCount) {
     memmove(&_values[index + 1], &_values[index], (initialCount - index) * sizeof(uint32_t));
@@ -473,10 +588,26 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count];
   }
+  ++_mutations;
   _values[index] = value;
 }
 
 - (void)addValuesFromArray:(GPBUInt32Array *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -490,16 +621,18 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   if (index != newCount) {
     memmove(&_values[index], &_values[index + 1], (newCount - index) * sizeof(uint32_t));
   }
+  ++_mutations;
   _count = newCount;
-  if ((newCount + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+  if ((_capacity > (2 * kMinCapacity)) && (newCount <= (_capacity / 4))) {
+    [self internalResizeToCapacity:(_capacity / 2)];
   }
 }
 
 - (void)removeAll {
+  ++_mutations;
   _count = 0;
-  if ((0 + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(0)];
+  if (_capacity > (2 * kMinCapacity)) {
+    [self internalResizeToCapacity:kMinCapacity];
   }
 }
 
@@ -514,6 +647,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)idx2, (unsigned long)_count];
   }
+  ++_mutations;
   uint32_t temp = _values[idx1];
   _values[idx1] = _values[idx2];
   _values[idx2] = temp;
@@ -527,7 +661,9 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
  @package
   int64_t *_values;
   NSUInteger _count;
-  NSUInteger _capacity;
+ @private
+  // Incremented on mutations to detect unsafe mutation during block enumeration.
+  NSUInteger _mutations;
 }
 
 @synthesize count = _count;
@@ -564,16 +700,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   self = [self init];
   if (self) {
     if (count && values) {
-      _values = reallocf(_values, count * sizeof(int64_t));
+      size_t byteSize = 0;
+      if (GPBMultiplyOverflow(count, sizeof(int64_t), &byteSize)) {
+        [self release];
+        [NSException raise:NSMallocException
+                    format:@"Failed to allocate %lu elements", (unsigned long)count];
+      }
+      _values = reallocf(_values, byteSize);
       if (_values != NULL) {
         _capacity = count;
-        memcpy(_values, values, count * sizeof(int64_t));
+        memcpy(_values, values, byteSize);
         _count = count;
       } else {
         [self release];
-        [NSException
-             raise:NSMallocException
-            format:@"Failed to allocate %lu bytes", (unsigned long)(count * sizeof(int64_t))];
+        [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
       }
     }
   }
@@ -583,7 +723,12 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (instancetype)initWithCapacity:(NSUInteger)count {
   self = [self initWithValues:NULL count:0];
   if (self && count) {
-    [self internalResizeToCapacity:count];
+    @try {
+      [self internalResizeToCapacity:count];
+    } @catch (...) {
+      [self release];
+      @throw;
+    }
   }
   return self;
 }
@@ -638,16 +783,25 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                         usingBlock:(void(NS_NOESCAPE ^)(int64_t value, NSUInteger idx, BOOL *stop))
                                        block {
   // NSEnumerationConcurrent isn't currently supported (and Apple's docs say that is ok).
+  NSUInteger mutations = _mutations;
   BOOL stop = NO;
   if ((opts & NSEnumerationReverse) == 0) {
     for (NSUInteger i = 0, count = _count; i < count; ++i) {
       block(_values[i], i, &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   } else if (_count > 0) {
     for (NSUInteger i = _count; i > 0; --i) {
       block(_values[i - 1], (i - 1), &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   }
 }
@@ -662,13 +816,17 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)internalResizeToCapacity:(NSUInteger)newCapacity {
-  _values = reallocf(_values, newCapacity * sizeof(int64_t));
+  size_t byteSize = 0;
+  if (GPBMultiplyOverflow(newCapacity, sizeof(int64_t), &byteSize)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)newCapacity];
+  }
+  _values = reallocf(_values, byteSize);
   if (_values == NULL) {
+    ++_mutations;
     _capacity = 0;
     _count = 0;
-    [NSException
-         raise:NSMallocException
-        format:@"Failed to allocate %lu bytes", (unsigned long)(newCapacity * sizeof(int64_t))];
+    [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
   }
   _capacity = newCapacity;
 }
@@ -680,10 +838,15 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (void)addValues:(const int64_t[])values count:(NSUInteger)count {
   if (values == NULL || count == 0) return;
   NSUInteger initialCount = _count;
+  if (count > (NSUIntegerMax - initialCount)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)count];
+  }
   NSUInteger newCount = initialCount + count;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   memcpy(&_values[initialCount], values, count * sizeof(int64_t));
   if (_autocreator) {
@@ -692,16 +855,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)insertValue:(int64_t)value atIndex:(NSUInteger)index {
-  if (index >= _count + 1) {
+  if (index > _count) {
     [NSException
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count + 1];
   }
   NSUInteger initialCount = _count;
+  if (initialCount == NSUIntegerMax) {
+    [NSException raise:NSMallocException format:@"Failed to allocate 1 element"];
+  }
   NSUInteger newCount = initialCount + 1;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   if (index != initialCount) {
     memmove(&_values[index + 1], &_values[index], (initialCount - index) * sizeof(int64_t));
@@ -718,10 +885,26 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count];
   }
+  ++_mutations;
   _values[index] = value;
 }
 
 - (void)addValuesFromArray:(GPBInt64Array *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -735,16 +918,18 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   if (index != newCount) {
     memmove(&_values[index], &_values[index + 1], (newCount - index) * sizeof(int64_t));
   }
+  ++_mutations;
   _count = newCount;
-  if ((newCount + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+  if ((_capacity > (2 * kMinCapacity)) && (newCount <= (_capacity / 4))) {
+    [self internalResizeToCapacity:(_capacity / 2)];
   }
 }
 
 - (void)removeAll {
+  ++_mutations;
   _count = 0;
-  if ((0 + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(0)];
+  if (_capacity > (2 * kMinCapacity)) {
+    [self internalResizeToCapacity:kMinCapacity];
   }
 }
 
@@ -759,6 +944,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)idx2, (unsigned long)_count];
   }
+  ++_mutations;
   int64_t temp = _values[idx1];
   _values[idx1] = _values[idx2];
   _values[idx2] = temp;
@@ -772,7 +958,9 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
  @package
   uint64_t *_values;
   NSUInteger _count;
-  NSUInteger _capacity;
+ @private
+  // Incremented on mutations to detect unsafe mutation during block enumeration.
+  NSUInteger _mutations;
 }
 
 @synthesize count = _count;
@@ -809,16 +997,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   self = [self init];
   if (self) {
     if (count && values) {
-      _values = reallocf(_values, count * sizeof(uint64_t));
+      size_t byteSize = 0;
+      if (GPBMultiplyOverflow(count, sizeof(uint64_t), &byteSize)) {
+        [self release];
+        [NSException raise:NSMallocException
+                    format:@"Failed to allocate %lu elements", (unsigned long)count];
+      }
+      _values = reallocf(_values, byteSize);
       if (_values != NULL) {
         _capacity = count;
-        memcpy(_values, values, count * sizeof(uint64_t));
+        memcpy(_values, values, byteSize);
         _count = count;
       } else {
         [self release];
-        [NSException
-             raise:NSMallocException
-            format:@"Failed to allocate %lu bytes", (unsigned long)(count * sizeof(uint64_t))];
+        [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
       }
     }
   }
@@ -828,7 +1020,12 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (instancetype)initWithCapacity:(NSUInteger)count {
   self = [self initWithValues:NULL count:0];
   if (self && count) {
-    [self internalResizeToCapacity:count];
+    @try {
+      [self internalResizeToCapacity:count];
+    } @catch (...) {
+      [self release];
+      @throw;
+    }
   }
   return self;
 }
@@ -883,16 +1080,25 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                         usingBlock:(void(NS_NOESCAPE ^)(uint64_t value, NSUInteger idx, BOOL *stop))
                                        block {
   // NSEnumerationConcurrent isn't currently supported (and Apple's docs say that is ok).
+  NSUInteger mutations = _mutations;
   BOOL stop = NO;
   if ((opts & NSEnumerationReverse) == 0) {
     for (NSUInteger i = 0, count = _count; i < count; ++i) {
       block(_values[i], i, &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   } else if (_count > 0) {
     for (NSUInteger i = _count; i > 0; --i) {
       block(_values[i - 1], (i - 1), &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   }
 }
@@ -907,13 +1113,17 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)internalResizeToCapacity:(NSUInteger)newCapacity {
-  _values = reallocf(_values, newCapacity * sizeof(uint64_t));
+  size_t byteSize = 0;
+  if (GPBMultiplyOverflow(newCapacity, sizeof(uint64_t), &byteSize)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)newCapacity];
+  }
+  _values = reallocf(_values, byteSize);
   if (_values == NULL) {
+    ++_mutations;
     _capacity = 0;
     _count = 0;
-    [NSException
-         raise:NSMallocException
-        format:@"Failed to allocate %lu bytes", (unsigned long)(newCapacity * sizeof(uint64_t))];
+    [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
   }
   _capacity = newCapacity;
 }
@@ -925,10 +1135,15 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (void)addValues:(const uint64_t[])values count:(NSUInteger)count {
   if (values == NULL || count == 0) return;
   NSUInteger initialCount = _count;
+  if (count > (NSUIntegerMax - initialCount)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)count];
+  }
   NSUInteger newCount = initialCount + count;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   memcpy(&_values[initialCount], values, count * sizeof(uint64_t));
   if (_autocreator) {
@@ -937,16 +1152,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)insertValue:(uint64_t)value atIndex:(NSUInteger)index {
-  if (index >= _count + 1) {
+  if (index > _count) {
     [NSException
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count + 1];
   }
   NSUInteger initialCount = _count;
+  if (initialCount == NSUIntegerMax) {
+    [NSException raise:NSMallocException format:@"Failed to allocate 1 element"];
+  }
   NSUInteger newCount = initialCount + 1;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   if (index != initialCount) {
     memmove(&_values[index + 1], &_values[index], (initialCount - index) * sizeof(uint64_t));
@@ -963,10 +1182,26 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count];
   }
+  ++_mutations;
   _values[index] = value;
 }
 
 - (void)addValuesFromArray:(GPBUInt64Array *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -980,16 +1215,18 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   if (index != newCount) {
     memmove(&_values[index], &_values[index + 1], (newCount - index) * sizeof(uint64_t));
   }
+  ++_mutations;
   _count = newCount;
-  if ((newCount + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+  if ((_capacity > (2 * kMinCapacity)) && (newCount <= (_capacity / 4))) {
+    [self internalResizeToCapacity:(_capacity / 2)];
   }
 }
 
 - (void)removeAll {
+  ++_mutations;
   _count = 0;
-  if ((0 + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(0)];
+  if (_capacity > (2 * kMinCapacity)) {
+    [self internalResizeToCapacity:kMinCapacity];
   }
 }
 
@@ -1004,6 +1241,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)idx2, (unsigned long)_count];
   }
+  ++_mutations;
   uint64_t temp = _values[idx1];
   _values[idx1] = _values[idx2];
   _values[idx2] = temp;
@@ -1017,7 +1255,9 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
  @package
   float *_values;
   NSUInteger _count;
-  NSUInteger _capacity;
+ @private
+  // Incremented on mutations to detect unsafe mutation during block enumeration.
+  NSUInteger _mutations;
 }
 
 @synthesize count = _count;
@@ -1054,15 +1294,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   self = [self init];
   if (self) {
     if (count && values) {
-      _values = reallocf(_values, count * sizeof(float));
+      size_t byteSize = 0;
+      if (GPBMultiplyOverflow(count, sizeof(float), &byteSize)) {
+        [self release];
+        [NSException raise:NSMallocException
+                    format:@"Failed to allocate %lu elements", (unsigned long)count];
+      }
+      _values = reallocf(_values, byteSize);
       if (_values != NULL) {
         _capacity = count;
-        memcpy(_values, values, count * sizeof(float));
+        memcpy(_values, values, byteSize);
         _count = count;
       } else {
         [self release];
-        [NSException raise:NSMallocException
-                    format:@"Failed to allocate %lu bytes", (unsigned long)(count * sizeof(float))];
+        [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
       }
     }
   }
@@ -1072,7 +1317,12 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (instancetype)initWithCapacity:(NSUInteger)count {
   self = [self initWithValues:NULL count:0];
   if (self && count) {
-    [self internalResizeToCapacity:count];
+    @try {
+      [self internalResizeToCapacity:count];
+    } @catch (...) {
+      [self release];
+      @throw;
+    }
   }
   return self;
 }
@@ -1127,16 +1377,25 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                         usingBlock:(void(NS_NOESCAPE ^)(float value, NSUInteger idx, BOOL *stop))
                                        block {
   // NSEnumerationConcurrent isn't currently supported (and Apple's docs say that is ok).
+  NSUInteger mutations = _mutations;
   BOOL stop = NO;
   if ((opts & NSEnumerationReverse) == 0) {
     for (NSUInteger i = 0, count = _count; i < count; ++i) {
       block(_values[i], i, &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   } else if (_count > 0) {
     for (NSUInteger i = _count; i > 0; --i) {
       block(_values[i - 1], (i - 1), &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   }
 }
@@ -1151,13 +1410,17 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)internalResizeToCapacity:(NSUInteger)newCapacity {
-  _values = reallocf(_values, newCapacity * sizeof(float));
+  size_t byteSize = 0;
+  if (GPBMultiplyOverflow(newCapacity, sizeof(float), &byteSize)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)newCapacity];
+  }
+  _values = reallocf(_values, byteSize);
   if (_values == NULL) {
+    ++_mutations;
     _capacity = 0;
     _count = 0;
-    [NSException
-         raise:NSMallocException
-        format:@"Failed to allocate %lu bytes", (unsigned long)(newCapacity * sizeof(float))];
+    [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
   }
   _capacity = newCapacity;
 }
@@ -1169,10 +1432,15 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (void)addValues:(const float[])values count:(NSUInteger)count {
   if (values == NULL || count == 0) return;
   NSUInteger initialCount = _count;
+  if (count > (NSUIntegerMax - initialCount)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)count];
+  }
   NSUInteger newCount = initialCount + count;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   memcpy(&_values[initialCount], values, count * sizeof(float));
   if (_autocreator) {
@@ -1181,16 +1449,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)insertValue:(float)value atIndex:(NSUInteger)index {
-  if (index >= _count + 1) {
+  if (index > _count) {
     [NSException
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count + 1];
   }
   NSUInteger initialCount = _count;
+  if (initialCount == NSUIntegerMax) {
+    [NSException raise:NSMallocException format:@"Failed to allocate 1 element"];
+  }
   NSUInteger newCount = initialCount + 1;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   if (index != initialCount) {
     memmove(&_values[index + 1], &_values[index], (initialCount - index) * sizeof(float));
@@ -1207,10 +1479,26 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count];
   }
+  ++_mutations;
   _values[index] = value;
 }
 
 - (void)addValuesFromArray:(GPBFloatArray *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -1224,16 +1512,18 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   if (index != newCount) {
     memmove(&_values[index], &_values[index + 1], (newCount - index) * sizeof(float));
   }
+  ++_mutations;
   _count = newCount;
-  if ((newCount + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+  if ((_capacity > (2 * kMinCapacity)) && (newCount <= (_capacity / 4))) {
+    [self internalResizeToCapacity:(_capacity / 2)];
   }
 }
 
 - (void)removeAll {
+  ++_mutations;
   _count = 0;
-  if ((0 + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(0)];
+  if (_capacity > (2 * kMinCapacity)) {
+    [self internalResizeToCapacity:kMinCapacity];
   }
 }
 
@@ -1248,6 +1538,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)idx2, (unsigned long)_count];
   }
+  ++_mutations;
   float temp = _values[idx1];
   _values[idx1] = _values[idx2];
   _values[idx2] = temp;
@@ -1261,7 +1552,9 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
  @package
   double *_values;
   NSUInteger _count;
-  NSUInteger _capacity;
+ @private
+  // Incremented on mutations to detect unsafe mutation during block enumeration.
+  NSUInteger _mutations;
 }
 
 @synthesize count = _count;
@@ -1298,16 +1591,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   self = [self init];
   if (self) {
     if (count && values) {
-      _values = reallocf(_values, count * sizeof(double));
+      size_t byteSize = 0;
+      if (GPBMultiplyOverflow(count, sizeof(double), &byteSize)) {
+        [self release];
+        [NSException raise:NSMallocException
+                    format:@"Failed to allocate %lu elements", (unsigned long)count];
+      }
+      _values = reallocf(_values, byteSize);
       if (_values != NULL) {
         _capacity = count;
-        memcpy(_values, values, count * sizeof(double));
+        memcpy(_values, values, byteSize);
         _count = count;
       } else {
         [self release];
-        [NSException
-             raise:NSMallocException
-            format:@"Failed to allocate %lu bytes", (unsigned long)(count * sizeof(double))];
+        [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
       }
     }
   }
@@ -1317,7 +1614,12 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (instancetype)initWithCapacity:(NSUInteger)count {
   self = [self initWithValues:NULL count:0];
   if (self && count) {
-    [self internalResizeToCapacity:count];
+    @try {
+      [self internalResizeToCapacity:count];
+    } @catch (...) {
+      [self release];
+      @throw;
+    }
   }
   return self;
 }
@@ -1372,16 +1674,25 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                         usingBlock:(void(NS_NOESCAPE ^)(double value, NSUInteger idx, BOOL *stop))
                                        block {
   // NSEnumerationConcurrent isn't currently supported (and Apple's docs say that is ok).
+  NSUInteger mutations = _mutations;
   BOOL stop = NO;
   if ((opts & NSEnumerationReverse) == 0) {
     for (NSUInteger i = 0, count = _count; i < count; ++i) {
       block(_values[i], i, &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   } else if (_count > 0) {
     for (NSUInteger i = _count; i > 0; --i) {
       block(_values[i - 1], (i - 1), &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   }
 }
@@ -1396,13 +1707,17 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)internalResizeToCapacity:(NSUInteger)newCapacity {
-  _values = reallocf(_values, newCapacity * sizeof(double));
+  size_t byteSize = 0;
+  if (GPBMultiplyOverflow(newCapacity, sizeof(double), &byteSize)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)newCapacity];
+  }
+  _values = reallocf(_values, byteSize);
   if (_values == NULL) {
+    ++_mutations;
     _capacity = 0;
     _count = 0;
-    [NSException
-         raise:NSMallocException
-        format:@"Failed to allocate %lu bytes", (unsigned long)(newCapacity * sizeof(double))];
+    [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
   }
   _capacity = newCapacity;
 }
@@ -1414,10 +1729,15 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (void)addValues:(const double[])values count:(NSUInteger)count {
   if (values == NULL || count == 0) return;
   NSUInteger initialCount = _count;
+  if (count > (NSUIntegerMax - initialCount)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)count];
+  }
   NSUInteger newCount = initialCount + count;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   memcpy(&_values[initialCount], values, count * sizeof(double));
   if (_autocreator) {
@@ -1426,16 +1746,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)insertValue:(double)value atIndex:(NSUInteger)index {
-  if (index >= _count + 1) {
+  if (index > _count) {
     [NSException
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count + 1];
   }
   NSUInteger initialCount = _count;
+  if (initialCount == NSUIntegerMax) {
+    [NSException raise:NSMallocException format:@"Failed to allocate 1 element"];
+  }
   NSUInteger newCount = initialCount + 1;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   if (index != initialCount) {
     memmove(&_values[index + 1], &_values[index], (initialCount - index) * sizeof(double));
@@ -1452,10 +1776,26 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count];
   }
+  ++_mutations;
   _values[index] = value;
 }
 
 - (void)addValuesFromArray:(GPBDoubleArray *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -1469,16 +1809,18 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   if (index != newCount) {
     memmove(&_values[index], &_values[index + 1], (newCount - index) * sizeof(double));
   }
+  ++_mutations;
   _count = newCount;
-  if ((newCount + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+  if ((_capacity > (2 * kMinCapacity)) && (newCount <= (_capacity / 4))) {
+    [self internalResizeToCapacity:(_capacity / 2)];
   }
 }
 
 - (void)removeAll {
+  ++_mutations;
   _count = 0;
-  if ((0 + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(0)];
+  if (_capacity > (2 * kMinCapacity)) {
+    [self internalResizeToCapacity:kMinCapacity];
   }
 }
 
@@ -1493,6 +1835,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)idx2, (unsigned long)_count];
   }
+  ++_mutations;
   double temp = _values[idx1];
   _values[idx1] = _values[idx2];
   _values[idx2] = temp;
@@ -1506,7 +1849,9 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
  @package
   BOOL *_values;
   NSUInteger _count;
-  NSUInteger _capacity;
+ @private
+  // Incremented on mutations to detect unsafe mutation during block enumeration.
+  NSUInteger _mutations;
 }
 
 @synthesize count = _count;
@@ -1543,15 +1888,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   self = [self init];
   if (self) {
     if (count && values) {
-      _values = reallocf(_values, count * sizeof(BOOL));
+      size_t byteSize = 0;
+      if (GPBMultiplyOverflow(count, sizeof(BOOL), &byteSize)) {
+        [self release];
+        [NSException raise:NSMallocException
+                    format:@"Failed to allocate %lu elements", (unsigned long)count];
+      }
+      _values = reallocf(_values, byteSize);
       if (_values != NULL) {
         _capacity = count;
-        memcpy(_values, values, count * sizeof(BOOL));
+        memcpy(_values, values, byteSize);
         _count = count;
       } else {
         [self release];
-        [NSException raise:NSMallocException
-                    format:@"Failed to allocate %lu bytes", (unsigned long)(count * sizeof(BOOL))];
+        [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
       }
     }
   }
@@ -1561,7 +1911,12 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (instancetype)initWithCapacity:(NSUInteger)count {
   self = [self initWithValues:NULL count:0];
   if (self && count) {
-    [self internalResizeToCapacity:count];
+    @try {
+      [self internalResizeToCapacity:count];
+    } @catch (...) {
+      [self release];
+      @throw;
+    }
   }
   return self;
 }
@@ -1616,16 +1971,25 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                         usingBlock:(void(NS_NOESCAPE ^)(BOOL value, NSUInteger idx, BOOL *stop))
                                        block {
   // NSEnumerationConcurrent isn't currently supported (and Apple's docs say that is ok).
+  NSUInteger mutations = _mutations;
   BOOL stop = NO;
   if ((opts & NSEnumerationReverse) == 0) {
     for (NSUInteger i = 0, count = _count; i < count; ++i) {
       block(_values[i], i, &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   } else if (_count > 0) {
     for (NSUInteger i = _count; i > 0; --i) {
       block(_values[i - 1], (i - 1), &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   }
 }
@@ -1640,13 +2004,17 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)internalResizeToCapacity:(NSUInteger)newCapacity {
-  _values = reallocf(_values, newCapacity * sizeof(BOOL));
+  size_t byteSize = 0;
+  if (GPBMultiplyOverflow(newCapacity, sizeof(BOOL), &byteSize)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)newCapacity];
+  }
+  _values = reallocf(_values, byteSize);
   if (_values == NULL) {
+    ++_mutations;
     _capacity = 0;
     _count = 0;
-    [NSException
-         raise:NSMallocException
-        format:@"Failed to allocate %lu bytes", (unsigned long)(newCapacity * sizeof(BOOL))];
+    [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
   }
   _capacity = newCapacity;
 }
@@ -1658,10 +2026,15 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (void)addValues:(const BOOL[])values count:(NSUInteger)count {
   if (values == NULL || count == 0) return;
   NSUInteger initialCount = _count;
+  if (count > (NSUIntegerMax - initialCount)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)count];
+  }
   NSUInteger newCount = initialCount + count;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   memcpy(&_values[initialCount], values, count * sizeof(BOOL));
   if (_autocreator) {
@@ -1670,16 +2043,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)insertValue:(BOOL)value atIndex:(NSUInteger)index {
-  if (index >= _count + 1) {
+  if (index > _count) {
     [NSException
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count + 1];
   }
   NSUInteger initialCount = _count;
+  if (initialCount == NSUIntegerMax) {
+    [NSException raise:NSMallocException format:@"Failed to allocate 1 element"];
+  }
   NSUInteger newCount = initialCount + 1;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   if (index != initialCount) {
     memmove(&_values[index + 1], &_values[index], (initialCount - index) * sizeof(BOOL));
@@ -1696,10 +2073,26 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count];
   }
+  ++_mutations;
   _values[index] = value;
 }
 
 - (void)addValuesFromArray:(GPBBoolArray *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addValues:array->_values count:array->_count];
 }
 
@@ -1713,16 +2106,18 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   if (index != newCount) {
     memmove(&_values[index], &_values[index + 1], (newCount - index) * sizeof(BOOL));
   }
+  ++_mutations;
   _count = newCount;
-  if ((newCount + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+  if ((_capacity > (2 * kMinCapacity)) && (newCount <= (_capacity / 4))) {
+    [self internalResizeToCapacity:(_capacity / 2)];
   }
 }
 
 - (void)removeAll {
+  ++_mutations;
   _count = 0;
-  if ((0 + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(0)];
+  if (_capacity > (2 * kMinCapacity)) {
+    [self internalResizeToCapacity:kMinCapacity];
   }
 }
 
@@ -1737,6 +2132,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)idx2, (unsigned long)_count];
   }
+  ++_mutations;
   BOOL temp = _values[idx1];
   _values[idx1] = _values[idx2];
   _values[idx2] = temp;
@@ -1752,7 +2148,9 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   GPBEnumValidationFunc _validationFunc;
   int32_t *_values;
   NSUInteger _count;
-  NSUInteger _capacity;
+ @private
+  // Incremented on mutations to detect unsafe mutation during block enumeration.
+  NSUInteger _mutations;
 }
 
 @synthesize count = _count;
@@ -1802,16 +2200,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   self = [self initWithValidationFunction:func];
   if (self) {
     if (count && values) {
-      _values = reallocf(_values, count * sizeof(int32_t));
+      size_t byteSize = 0;
+      if (GPBMultiplyOverflow(count, sizeof(int32_t), &byteSize)) {
+        [self release];
+        [NSException raise:NSMallocException
+                    format:@"Failed to allocate %lu elements", (unsigned long)count];
+      }
+      _values = reallocf(_values, byteSize);
       if (_values != NULL) {
         _capacity = count;
-        memcpy(_values, values, count * sizeof(int32_t));
+        memcpy(_values, values, byteSize);
         _count = count;
       } else {
         [self release];
-        [NSException
-             raise:NSMallocException
-            format:@"Failed to allocate %lu bytes", (unsigned long)(count * sizeof(int32_t))];
+        [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
       }
     }
   }
@@ -1821,7 +2223,12 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (instancetype)initWithValidationFunction:(GPBEnumValidationFunc)func capacity:(NSUInteger)count {
   self = [self initWithValidationFunction:func];
   if (self && count) {
-    [self internalResizeToCapacity:count];
+    @try {
+      [self internalResizeToCapacity:count];
+    } @catch (...) {
+      [self release];
+      @throw;
+    }
   }
   return self;
 }
@@ -1878,16 +2285,25 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                            usingBlock:(void(NS_NOESCAPE ^)(int32_t value, NSUInteger idx,
                                                            BOOL *stop))block {
   // NSEnumerationConcurrent isn't currently supported (and Apple's docs say that is ok).
+  NSUInteger mutations = _mutations;
   BOOL stop = NO;
   if ((opts & NSEnumerationReverse) == 0) {
     for (NSUInteger i = 0, count = _count; i < count; ++i) {
       block(_values[i], i, &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   } else if (_count > 0) {
     for (NSUInteger i = _count; i > 0; --i) {
       block(_values[i - 1], (i - 1), &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   }
 }
@@ -1923,44 +2339,50 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                         usingBlock:(void(NS_NOESCAPE ^)(int32_t value, NSUInteger idx, BOOL *stop))
                                        block {
   // NSEnumerationConcurrent isn't currently supported (and Apple's docs say that is ok).
-  if (!_values || _count == 0) {
-    return;
-  }
+  NSUInteger mutations = _mutations;
   BOOL stop = NO;
   GPBEnumValidationFunc func = _validationFunc;
   if ((opts & NSEnumerationReverse) == 0) {
-    int32_t *scan = _values;
-    int32_t *end = scan + _count;
-    for (NSUInteger i = 0; scan < end; ++i, ++scan) {
-      int32_t value = *scan;
+    for (NSUInteger i = 0, count = _count; i < count; ++i) {
+      int32_t value = _values[i];
       if (!func(value)) {
         value = kGPBUnrecognizedEnumeratorValue;
       }
       block(value, i, &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   } else if (_count > 0) {
-    int32_t *end = _values;
-    int32_t *scan = end + (_count - 1);
-    for (NSUInteger i = (_count - 1); scan >= end; --i, --scan) {
-      int32_t value = *scan;
+    for (NSUInteger i = _count; i > 0; --i) {
+      int32_t value = _values[i - 1];
       if (!func(value)) {
         value = kGPBUnrecognizedEnumeratorValue;
       }
-      block(value, i, &stop);
+      block(value, (i - 1), &stop);
       if (stop) break;
+      if (mutations != _mutations) {
+        GPBArrayMutatedDuringEnumeration(self);
+        mutations = _mutations;
+      }
     }
   }
 }
 
 - (void)internalResizeToCapacity:(NSUInteger)newCapacity {
-  _values = reallocf(_values, newCapacity * sizeof(int32_t));
+  size_t byteSize = 0;
+  if (GPBMultiplyOverflow(newCapacity, sizeof(int32_t), &byteSize)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)newCapacity];
+  }
+  _values = reallocf(_values, byteSize);
   if (_values == NULL) {
+    ++_mutations;
     _capacity = 0;
     _count = 0;
-    [NSException
-         raise:NSMallocException
-        format:@"Failed to allocate %lu bytes", (unsigned long)(newCapacity * sizeof(int32_t))];
+    [NSException raise:NSMallocException format:@"Failed to allocate %zu bytes", byteSize];
   }
   _capacity = newCapacity;
 }
@@ -1972,10 +2394,15 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 - (void)addRawValues:(const int32_t[])values count:(NSUInteger)count {
   if (values == NULL || count == 0) return;
   NSUInteger initialCount = _count;
+  if (count > (NSUIntegerMax - initialCount)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)count];
+  }
   NSUInteger newCount = initialCount + count;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   memcpy(&_values[initialCount], values, count * sizeof(int32_t));
   if (_autocreator) {
@@ -1984,16 +2411,20 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)insertRawValue:(int32_t)value atIndex:(NSUInteger)index {
-  if (index >= _count + 1) {
+  if (index > _count) {
     [NSException
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count + 1];
   }
   NSUInteger initialCount = _count;
+  if (initialCount == NSUIntegerMax) {
+    [NSException raise:NSMallocException format:@"Failed to allocate 1 element"];
+  }
   NSUInteger newCount = initialCount + 1;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   if (index != initialCount) {
     memmove(&_values[index + 1], &_values[index], (initialCount - index) * sizeof(int32_t));
@@ -2010,10 +2441,26 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count];
   }
+  ++_mutations;
   _values[index] = value;
 }
 
 - (void)addRawValuesFromArray:(GPBEnumArray *)array {
+  if (array == nil) return;
+  if (array == self) {
+    // Support self-append (matching NSMutableArray -addObjectsFromArray:): ensure capacity before
+    // calling addRawValues:count: so _values cannot be reallocated out from under array->_values.
+    NSUInteger count = _count;
+    if (count == 0) return;
+    if (count > (NSUIntegerMax - count)) {
+      [NSException raise:NSMallocException
+                  format:@"Failed to allocate %lu elements", (unsigned long)count];
+    }
+    NSUInteger newCount = count * 2;
+    if (newCount > _capacity) {
+      [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
+    }
+  }
   [self addRawValues:array->_values count:array->_count];
 }
 
@@ -2027,16 +2474,18 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
   if (index != newCount) {
     memmove(&_values[index], &_values[index + 1], (newCount - index) * sizeof(int32_t));
   }
+  ++_mutations;
   _count = newCount;
-  if ((newCount + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+  if ((_capacity > (2 * kMinCapacity)) && (newCount <= (_capacity / 4))) {
+    [self internalResizeToCapacity:(_capacity / 2)];
   }
 }
 
 - (void)removeAll {
+  ++_mutations;
   _count = 0;
-  if ((0 + (2 * kChunkSize)) < _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(0)];
+  if (_capacity > (2 * kMinCapacity)) {
+    [self internalResizeToCapacity:kMinCapacity];
   }
 }
 
@@ -2051,6 +2500,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)idx2, (unsigned long)_count];
   }
+  ++_mutations;
   int32_t temp = _values[idx1];
   _values[idx1] = _values[idx2];
   _values[idx2] = temp;
@@ -2062,6 +2512,13 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 
 - (void)addValues:(const int32_t[])values count:(NSUInteger)count {
   if (values == NULL || count == 0) return;
+  NSUInteger initialCount = _count;
+  size_t unusedByteSize = 0;
+  if ((count > (NSUIntegerMax - initialCount)) ||
+      GPBMultiplyOverflow(count, sizeof(int32_t), &unusedByteSize)) {
+    [NSException raise:NSMallocException
+                format:@"Failed to allocate %lu elements", (unsigned long)count];
+  }
   GPBEnumValidationFunc func = _validationFunc;
   for (NSUInteger i = 0; i < count; ++i) {
     if (!func(values[i])) {
@@ -2069,11 +2526,11 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                   format:@"%@: Attempt to set an unknown enum value (%d)", [self class], values[i]];
     }
   }
-  NSUInteger initialCount = _count;
   NSUInteger newCount = initialCount + count;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   memcpy(&_values[initialCount], values, count * sizeof(int32_t));
   if (_autocreator) {
@@ -2082,7 +2539,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
 }
 
 - (void)insertValue:(int32_t)value atIndex:(NSUInteger)index {
-  if (index >= _count + 1) {
+  if (index > _count) {
     [NSException
          raise:NSRangeException
         format:@"Index (%lu) beyond bounds (%lu)", (unsigned long)index, (unsigned long)_count + 1];
@@ -2092,10 +2549,14 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
                 format:@"%@: Attempt to set an unknown enum value (%d)", [self class], value];
   }
   NSUInteger initialCount = _count;
+  if (initialCount == NSUIntegerMax) {
+    [NSException raise:NSMallocException format:@"Failed to allocate 1 element"];
+  }
   NSUInteger newCount = initialCount + 1;
   if (newCount > _capacity) {
-    [self internalResizeToCapacity:CapacityFromCount(newCount)];
+    [self internalResizeToCapacity:GPBGrowCapacity(_capacity, newCount)];
   }
+  ++_mutations;
   _count = newCount;
   if (index != initialCount) {
     memmove(&_values[index + 1], &_values[index], (initialCount - index) * sizeof(int32_t));
@@ -2116,6 +2577,7 @@ static BOOL ArrayDefault_IsValidValue(int32_t value) {
     [NSException raise:NSInvalidArgumentException
                 format:@"%@: Attempt to set an unknown enum value (%d)", [self class], value];
   }
+  ++_mutations;
   _values[index] = value;
 }
 

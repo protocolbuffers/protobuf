@@ -9189,12 +9189,13 @@ static void* _upb_Arena_AllocBlockInternal(upb_alloc* alloc, size_t* size) {
 
 void* UPB_PRIVATE(_upb_Arena_AllocBlock)(upb_Arena* a, size_t* size) {
   upb_ArenaInternal* ai = upb_Arena_Internal(a);
+  upb_alloc* alloc = _upb_ArenaInternal_BlockAlloc(ai);
+  if (UPB_UNLIKELY(!alloc)) return NULL;
 #if UPB_HWASAN
   if (UPB_UNLIKELY(*size > SIZE_MAX - (UPB_MALLOC_ALIGN - 1))) return NULL;
   *size = UPB_ALIGN_UP(*size, UPB_MALLOC_ALIGN);
 #endif
-  void* ret =
-      _upb_Arena_AllocBlockInternal(_upb_ArenaInternal_BlockAlloc(ai), size);
+  void* ret = _upb_Arena_AllocBlockInternal(alloc, size);
 #if UPB_HWASAN
   if (ret) *size = UPB_ALIGN_DOWN(*size, UPB_MALLOC_ALIGN);
 #endif
@@ -20456,24 +20457,36 @@ enum {
 static void upb_Decoder_AddKnownMessageSetItem(
     upb_Decoder* d, upb_Message* msg, const upb_MiniTableExtension* item_mt,
     const char* data, uint32_t size) {
-  upb_AuxField* ext =
-      UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(msg, item_mt, &d->arena);
-  if (UPB_UNLIKELY(!ext)) {
-    upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
-  }
-  upb_Message* submsg = upb_Extension_GetMutableMessage(ext);
-  submsg = _upb_Decoder_NewSubMessage2(
-      d, upb_MiniTableExtension_GetSubMessage(item_mt),
-      &item_mt->UPB_PRIVATE(field), &submsg);
-  upb_Extension_SetMessage(ext, submsg);
   // upb_Decode_LimitDepth() takes uint32_t, d->depth - 1 can not be negative.
   if (d->depth <= 1) {
     upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_MaxDepthExceeded);
   }
-  upb_DecodeStatus status = upb_Decode(
-      data, size, submsg, upb_MiniTableExtension_GetSubMessage(item_mt),
-      d->extreg, upb_Decode_LimitDepth(d->options, d->depth - 1), &d->arena);
-  if (status != kUpb_DecodeStatus_Ok) {
+  const upb_MiniTable* sub_mt = upb_MiniTableExtension_GetSubMessage(item_mt);
+  UPB_ASSERT(sub_mt);
+  upb_AuxField* ext =
+      (upb_AuxField*)UPB_PRIVATE(_upb_Message_Getext)(msg, item_mt);
+  upb_Message* submsg = ext ? upb_Extension_GetMutableMessage(ext) : NULL;
+  if (!submsg) {
+    // Allocate the submessage before attaching a new extension entry.
+    submsg = _upb_Message_New(sub_mt, &d->arena);
+    if (UPB_UNLIKELY(!submsg)) {
+      upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
+    }
+    if (!ext) {
+      ext = UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(msg, item_mt,
+                                                           &d->arena);
+      if (UPB_UNLIKELY(!ext)) {
+        upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
+      }
+    }
+    upb_Extension_SetMessage(ext, submsg);
+  }
+  upb_DecodeStatus status =
+      upb_Decode(data, size, submsg, sub_mt, d->extreg,
+                 upb_Decode_LimitDepth(d->options, d->depth - 1), &d->arena);
+  if (status == kUpb_DecodeStatus_MissingRequired) {
+    d->missing_required = true;
+  } else if (status != kUpb_DecodeStatus_Ok) {
     upb_ErrorHandler_ThrowError(d->err, status);
   }
 }

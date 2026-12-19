@@ -846,7 +846,7 @@ static void ExtensionMergeFromInputStream(GPBExtensionDescriptor *extension, BOO
 #if defined(DEBUG) && DEBUG && !defined(NS_BLOCK_ASSERTIONS)
     NSCAssert(GPBExtensionIsRepeated(description), @"How was it packed if it isn't repeated?");
 #endif
-    int32_t length = GPBCodedInputStreamReadInt32(state);
+    size_t length = [input readLengthDelimitedSize];
     size_t limit = GPBCodedInputStreamPushLimit(state, length);
     while (GPBCodedInputStreamBytesUntilLimit(state) > 0) {
       DecodeSingleValueFromInputStream(extension, message, input, extensionRegistry,
@@ -1120,12 +1120,33 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
 - (void)copyFieldsInto:(GPBMessage *)message
                   zone:(NSZone *)zone
             descriptor:(GPBDescriptor *)descriptor {
-  // Copy all the storage...
-  memcpy(message->messageStorage_, messageStorage_, descriptor->storageSize_);
+  // Copy all the storage. Read pointer-sized words with relaxed atomic loads so
+  // concurrent read-only lazy autocreation (which writes object slots via
+  // atomic CAS) does not data-race with a non-atomic memcpy. Every object slot
+  // in |message| is cleared and re-populated below using acquire loads.
+  size_t storageSize = descriptor->storageSize_;
+  const _Atomic(uintptr_t) *srcWords = (const _Atomic(uintptr_t) *)(void *)messageStorage_;
+  uint8_t *dstStorage = (uint8_t *)message->messageStorage_;
+  size_t wordCount = storageSize / sizeof(uintptr_t);
+  for (size_t i = 0; i < wordCount; ++i) {
+    uintptr_t word = atomic_load_explicit(&srcWords[i], memory_order_relaxed);
+    memcpy(dstStorage + i * sizeof(uintptr_t), &word, sizeof(word));
+  }
+  size_t copiedBytes = wordCount * sizeof(uintptr_t);
+  if (copiedBytes < storageSize) {
+    memcpy(dstStorage + copiedBytes, (const uint8_t *)messageStorage_ + copiedBytes,
+           storageSize - copiedBytes);
+  }
 
   // Loop over the fields doing fixup...
   for (GPBFieldDescriptor *field in descriptor->fields_) {
     if (GPBFieldIsMapOrArray(field)) {
+      // Clear any pointer copied from messageStorage_ so SetRetainedObject...
+      // won't release a pointer we never retained, and to avoid a TOCTOU leak
+      // if a concurrent reader lazily autocreated the container after the copy
+      // loop above.
+      id *dstTypePtr = (id *)(void *)&dstStorage[field->description_->offset];
+      *dstTypePtr = NULL;
       id value = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
       if (value) {
         // We need to copy the array/map, but the catch is for message fields,
@@ -1184,37 +1205,30 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
             }
           }
         }
-        // We retain here because the memcpy picked up the pointer value and
-        // the next call to SetRetainedObject... will release the current value.
-        [value retain];
         GPBSetRetainedObjectIvarWithFieldPrivate(message, field, newValue);
       }
     } else if (GPBFieldDataTypeIsMessage(field)) {
-      // For object types, if we have a value, copy it.  If we don't,
-      // zero it to remove the pointer to something that was autocreated
-      // (and the ptr just got memcpyed).
+      // Clear any pointer copied from messageStorage_ (whether set or
+      // autocreated). If the field is set, deep-copy it.
+      id *dstTypePtr = (id *)(void *)&dstStorage[field->description_->offset];
+      *dstTypePtr = NULL;
       if (GPBGetHasIvarField(self, field)) {
         GPBMessage *value = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         GPBMessage *newValue = [value copyWithZone:zone];
-        // We retain here because the memcpy picked up the pointer value and
-        // the next call to SetRetainedObject... will release the current value.
-        [value retain];
         GPBSetRetainedObjectIvarWithFieldPrivate(message, field, newValue);
-      } else {
-        uint8_t *storage = (uint8_t *)message->messageStorage_;
-        id *typePtr = (id *)&storage[field->description_->offset];
-        *typePtr = NULL;
       }
-    } else if (GPBFieldDataTypeIsObject(field) && GPBGetHasIvarField(self, field)) {
-      // A set string/data value (message picked off above), copy it.
-      id value = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-      id newValue = [value copyWithZone:zone];
-      // We retain here because the memcpy picked up the pointer value and
-      // the next call to SetRetainedObject... will release the current value.
-      [value retain];
-      GPBSetRetainedObjectIvarWithFieldPrivate(message, field, newValue);
+    } else if (GPBFieldDataTypeIsObject(field)) {
+      // Clear any pointer copied from messageStorage_; if set, copy the
+      // string/data value.
+      id *dstTypePtr = (id *)(void *)&dstStorage[field->description_->offset];
+      *dstTypePtr = NULL;
+      if (GPBGetHasIvarField(self, field)) {
+        id value = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        id newValue = [value copyWithZone:zone];
+        GPBSetRetainedObjectIvarWithFieldPrivate(message, field, newValue);
+      }
     } else {
-      // memcpy took care of the rest of the primitive fields if they were set.
+      // The storage copy above took care of the rest of the primitive fields if they were set.
     }
   }  // for (field in descriptor->fields_)
 }
@@ -1419,10 +1433,11 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
     [stream flush];
   } @catch (NSException *exception) {
     // This really shouldn't happen. Normally, this could mean there was a bug in the library and it
-    // failed to match between computing the size and writing out the bytes. However, the more
-    // common cause is while one thread was writing out the data, some other thread had a reference
-    // to this message or a message used as a nested field, and that other thread mutated that
-    // message, causing the pre computed serializedSize to no longer match the final size after
+    // failed to match between computing the size and writing out the bytes, or a string field
+    // contained unencodable UTF-16 data (such as unpaired surrogates). However, the more common
+    // cause is while one thread was writing out the data, some other thread had a reference to this
+    // message or a message used as a nested field, and that other thread mutated that message,
+    // causing the pre computed serializedSize to no longer match the final size after
     // serialization. It is not safe to mutate a message while accessing it from another thread.
 #if defined(DEBUG) && DEBUG
     NSLog(@"%@: Internal exception while building message data: %@", [self class], exception);
@@ -1446,10 +1461,11 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
     [stream flush];
   } @catch (NSException *exception) {
     // This really shouldn't happen. Normally, this could mean there was a bug in the library and it
-    // failed to match between computing the size and writing out the bytes. However, the more
-    // common cause is while one thread was writing out the data, some other thread had a reference
-    // to this message or a message used as a nested field, and that other thread mutated that
-    // message, causing the pre computed serializedSize to no longer match the final size after
+    // failed to match between computing the size and writing out the bytes, or a string field
+    // contained unencodable UTF-16 data (such as unpaired surrogates). However, the more common
+    // cause is while one thread was writing out the data, some other thread had a reference to this
+    // message or a message used as a nested field, and that other thread mutated that message,
+    // causing the pre computed serializedSize to no longer match the final size after
     // serialization. It is not safe to mutate a message while accessing it from another thread.
 #if defined(DEBUG) && DEBUG
     NSLog(@"%@: Internal exception while building message delimitedData: %@", [self class],
@@ -2240,7 +2256,7 @@ static void MergeRepeatedPackedFieldFromCodedInputStream(GPBMessage *self,
   GPBDataType fieldDataType = GPBGetFieldDataType(field);
   GPBCodedInputStreamState *state = &input->state_;
   id genericArray = GetOrCreateArrayIvarWithField(self, field);
-  int32_t length = GPBCodedInputStreamReadInt32(state);
+  size_t length = [input readLengthDelimitedSize];
   size_t limit = GPBCodedInputStreamPushLimit(state, length);
   while (GPBCodedInputStreamBytesUntilLimit(state) > 0) {
     switch (fieldDataType) {
@@ -2491,6 +2507,15 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
 #pragma mark - MergeFrom Support
 
 - (void)mergeFrom:(GPBMessage *)other {
+  if (other == self) {
+    // Merging a message into itself is not supported (matching C++ Message::MergeFrom):
+    // self-merging aliases repeated fields, maps, extensions, and nested submessages while
+    // mutating them. This can also trigger recursively if two distinct outer messages share
+    // the same nested submessage instance. Pass a copy (e.g. [other copy]) if you need to
+    // merge from an aliased source.
+    [NSException raise:NSInvalidArgumentException
+                format:@"Cannot merge a %@ into itself", [self class]];
+  }
   Class selfClass = [self class];
   Class otherClass = [other class];
   if (!([selfClass isSubclassOfClass:otherClass] || [otherClass isSubclassOfClass:selfClass])) {
@@ -2565,16 +2590,23 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
       // In the case of a list, they need to be appended, and there is no
       // _hasIvar to worry about setting.
       id otherArray = GPBGetObjectIvarWithFieldNoAutocreate(other, field);
-      if (otherArray) {
+      if (otherArray && [(NSArray *)otherArray count]) {
         GPBDataType fieldDataType = field->description_->dataType;
-        if (GPBDataTypeIsObject(fieldDataType)) {
+        if (GPBDataTypeIsMessage(fieldDataType)) {
+          NSMutableArray *resultArray = GetOrCreateArrayIvarWithField(self, field);
+          for (GPBMessage *otherMsg in (NSArray *)otherArray) {
+            GPBMessage *copiedMsg = [otherMsg copy];
+            [resultArray addObject:copiedMsg];
+            [copiedMsg release];
+          }
+        } else if (GPBDataTypeIsObject(fieldDataType)) {
           NSMutableArray *resultArray = GetOrCreateArrayIvarWithField(self, field);
           [resultArray addObjectsFromArray:otherArray];
         } else if (fieldDataType == GPBDataTypeEnum) {
           GPBEnumArray *resultArray = GetOrCreateArrayIvarWithField(self, field);
           [resultArray addRawValuesFromArray:otherArray];
         } else {
-          // The array type doesn't matter, that all implement
+          // The array type doesn't matter, they all implement
           // -addValuesFromArray:.
           GPBInt32Array *resultArray = GetOrCreateArrayIvarWithField(self, field);
           [resultArray addValuesFromArray:otherArray];
@@ -2584,16 +2616,38 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
       // In the case of a map, they need to be merged, and there is no
       // _hasIvar to worry about setting.
       id otherDict = GPBGetObjectIvarWithFieldNoAutocreate(other, field);
-      if (otherDict) {
+      if (otherDict && [(NSDictionary *)otherDict count]) {
         GPBDataType valueDataType = field->description_->dataType;
         if (FieldMapKeyIsString(field) && GPBDataTypeIsObject(valueDataType)) {
           NSMutableDictionary *resultDict = GetOrCreateMapIvarWithField(self, field);
-          [resultDict addEntriesFromDictionary:otherDict];
+          if (GPBDataTypeIsMessage(valueDataType)) {
+            [(NSDictionary *)otherDict
+                enumerateKeysAndObjectsUsingBlock:^(id key, GPBMessage *msg, __unused BOOL *stop) {
+                  GPBMessage *copiedMsg = [msg copy];
+                  [resultDict setObject:copiedMsg forKey:key];
+                  [copiedMsg release];
+                }];
+          } else {
+            [resultDict addEntriesFromDictionary:otherDict];
+          }
         } else if (valueDataType == GPBDataTypeEnum) {
           // The exact type doesn't matter, just need to know it is a
           // GPB*EnumDictionary.
           GPBInt32EnumDictionary *resultDict = GetOrCreateMapIvarWithField(self, field);
           [resultDict addRawEntriesFromDictionary:otherDict];
+        } else if (GPBDataTypeIsMessage(valueDataType)) {
+          // Is one of the GPB*ObjectDictionary classes.  Type doesn't matter,
+          // just need one to invoke the selectors.
+          GPBInt32ObjectDictionary *existingDict =
+              GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+          GPBInt32ObjectDictionary *copiedDict =
+              [(GPBInt32ObjectDictionary *)otherDict deepCopyWithZone:NULL];
+          if (existingDict) {
+            [existingDict addEntriesFromDictionary:copiedDict];
+            [copiedDict release];
+          } else {
+            GPBSetRetainedObjectIvarWithFieldPrivate(self, field, copiedDict);
+          }
         } else {
           // The exact type doesn't matter, they all implement
           // -addEntriesFromDictionary:.

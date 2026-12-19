@@ -18,6 +18,28 @@ module Google
       end
 
       def to_json(options = {})
+        unless options.is_a?(Hash)
+          if options.respond_to?(:to_h)
+            options = options.to_h
+          end
+          unless options.is_a?(Hash)
+            raise ArgumentError, "Expected hash arguments."
+          end
+        end
+
+        max_nesting = options.fetch(:max_nesting, nil)
+        unless max_nesting.nil?
+          unless options.fetch(:recursion_limit, nil).nil?
+            raise ArgumentError, "Cannot specify both max_nesting and recursion_limit."
+          end
+          if max_nesting
+            unless max_nesting.is_a?(Integer) && max_nesting >= 0
+              raise ArgumentError, "Expected non-negative integer for max_nesting."
+            end
+            options = options.merge(recursion_limit: max_nesting) if max_nesting > 0
+          end
+        end
+
         self.class.encode_json(self, options)
       end
 

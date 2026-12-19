@@ -30,20 +30,14 @@ def _get_output_files(actions, proto_info, suffixes):
     return result
 
 def _get_strip_include_prefix(ctx, proto_info):
-    proto_root = proto_info.proto_source_root
+    proto_root = proto_info.internal_do_not_use.root_relative_proto_source_root
     if proto_root == "." or proto_root == ctx.label.workspace_root:
         return ""
-    strip_include_prefix = ""
-    if proto_root.startswith(ctx.bin_dir.path):
-        proto_root = proto_root[len(ctx.bin_dir.path) + 1:]
-    elif proto_root.startswith(ctx.genfiles_dir.path):
-        proto_root = proto_root[len(ctx.genfiles_dir.path) + 1:]
 
     if proto_root.startswith(ctx.label.workspace_root):
         proto_root = proto_root[len(ctx.label.workspace_root):]
 
-    strip_include_prefix = "//" + proto_root
-    return strip_include_prefix
+    return "//" + proto_root
 
 def _aspect_impl(target, ctx):
     proto_info = target[ProtoInfo]

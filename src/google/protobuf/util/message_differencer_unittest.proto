@@ -27,6 +27,7 @@ message TestField {
   repeated int32 rc = 2;
   optional TestField m = 5;
   repeated TestField rm = 6;
+  optional google.protobuf.Any any_value = 7;
 
   extend TestDiffMessage {
     optional TestField tf = 100;
@@ -53,5 +54,6 @@ message TestDiffMessage {
   repeated TestField rm = 12 [deprecated = true];  // Test for combinations
   repeated google.protobuf.Any rany =
       16;  // Test for repeated Any type resolution
+  map<string, google.protobuf.Any> any_map = 17;
   extensions 100 to 199;
 }

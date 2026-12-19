@@ -425,16 +425,6 @@ bool IsCrossFileMaybeMap(const FieldDescriptor* field) {
   return IsCrossFileMessage(field);
 }
 
-bool HasNonSplitOptionalString(const Descriptor* desc, const Options& options) {
-  for (const auto* field : internal::FieldRange(desc)) {
-    if (IsString(field) && !field->is_repeated() &&
-        !field->real_containing_oneof() && !ShouldSplit(field, options)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 
 using Sub = ::google::protobuf::io::Printer::Sub;
 std::vector<Sub> ClassVars(const Descriptor* desc, Options opts) {
@@ -3433,17 +3423,14 @@ void MessageGenerator::GenerateSwap(io::Printer* p) {
     return;
   }
 
+  // If possible, we swap several fields at once, including padding.
+  const RunMap runs = FindRuns(
+      field_layout_.optimized_order(), [this](const FieldDescriptor* field) {
+        return !ShouldSplit(field, options_) && HasTrivialSwap(field, options_);
+      });
+
   p->Emit(
-      {{"dcheck_arena",
-        [&] {
-          if (HasNonSplitOptionalString(descriptor_, options_)) {
-            p->Emit(R"cc(
-              auto* arena = GetArena();
-              ABSL_DCHECK_EQ(arena, other->GetArena());
-            )cc");
-          }
-        }},
-       {"swap_extensions",
+      {{"swap_extensions",
         [&] {
           if (descriptor_->extension_range_count() == 0) return;
           p->Emit(R"cc(
@@ -3463,13 +3450,6 @@ void MessageGenerator::GenerateSwap(io::Printer* p) {
         }},
        {"swap_fields",
         [&] {
-          // If possible, we swap several fields at once, including padding.
-          const RunMap runs = FindRuns(field_layout_.optimized_order(),
-                                       [this](const FieldDescriptor* field) {
-                                         return !ShouldSplit(field, options_) &&
-                                                HasTrivialSwap(field, options_);
-                                       });
-
           const auto optimized_order = field_layout_.optimized_order();
           for (size_t i = 0; i < optimized_order.size(); ++i) {
             const FieldDescriptor* field = optimized_order[i];
@@ -3531,7 +3511,8 @@ void MessageGenerator::GenerateSwap(io::Printer* p) {
         void $Msg$::InternalSwap($Msg$* PROTOBUF_RESTRICT $nonnull$ other) {
           using ::std::swap;
           $WeakDescriptorSelfPin$;
-          $dcheck_arena$;
+          auto* arena = GetArena();
+          $CHK$_EQ(arena, other->GetArena());
           $swap_extensions$;
           _internal_metadata_.InternalSwap(&other->_internal_metadata_);
           $swap_hasbits$;

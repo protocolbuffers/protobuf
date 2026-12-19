@@ -17864,27 +17864,32 @@ class DatabaseBackedPoolTest : public testing::Test {
 
     DescriptorDatabase* wrapped_db_;
 
-    int call_count_;
+    std::atomic<int> call_count_{0};
 
-    void Clear() { call_count_ = 0; }
+    void Clear() { call_count_.store(0, std::memory_order_relaxed); }
 
     // implements DescriptorDatabase ---------------------------------
     bool FindFileByName(absl::string_view filename,
                         FileDescriptorProto* output) override {
-      ++call_count_;
+      call_count_.fetch_add(1, std::memory_order_relaxed);
       return wrapped_db_->FindFileByName(filename, output);
     }
     bool FindFileContainingSymbol(absl::string_view symbol_name,
                                   FileDescriptorProto* output) override {
-      ++call_count_;
+      call_count_.fetch_add(1, std::memory_order_relaxed);
       return wrapped_db_->FindFileContainingSymbol(symbol_name, output);
     }
     bool FindFileContainingExtension(absl::string_view containing_type,
                                      int field_number,
                                      FileDescriptorProto* output) override {
-      ++call_count_;
+      call_count_.fetch_add(1, std::memory_order_relaxed);
       return wrapped_db_->FindFileContainingExtension(containing_type,
                                                       field_number, output);
+    }
+    bool FindAllExtensionNumbers(absl::string_view extendee_type,
+                                 std::vector<int>* output) override {
+      call_count_.fetch_add(1, std::memory_order_relaxed);
+      return wrapped_db_->FindAllExtensionNumbers(extendee_type, output);
     }
   };
 
@@ -18017,6 +18022,37 @@ TEST_F(DatabaseBackedPoolTest, FindAllExtensions) {
     ASSERT_EQ(1, extensions.size());
     EXPECT_EQ(5, extensions[0]->number());
   }
+}
+
+TEST_F(DatabaseBackedPoolTest, FindAllExtensionsConcurrentAndNonExtendable) {
+  CallCountingDatabase call_counter(&database_);
+  DescriptorPool pool(&call_counter);
+
+  const Descriptor* foo = pool.FindMessageTypeByName("Foo");
+  ASSERT_THAT(foo, NotNull());
+  call_counter.Clear();
+
+  // Race threads on initial fallback load and subsequent reader-lock reads.
+  RunConcurrently(8, [&](int) {
+    for (int i = 0; i < 10; ++i) {
+      std::vector<const FieldDescriptor*> extensions;
+      pool.FindAllExtensions(foo, &extensions);
+      ASSERT_THAT(extensions, SizeIs(1));
+      EXPECT_EQ(extensions[0]->number(), 5);
+    }
+  });
+  // Only one thread loads from the fallback DB (FindAllExtensionNumbers +
+  // FindFileContainingExtension); all remaining calls hit the reader-lock path.
+  EXPECT_EQ(call_counter.call_count_, 2);
+
+  // Non-extendable messages skip the fallback database entirely.
+  const Descriptor* bar = pool.FindMessageTypeByName("Bar");
+  ASSERT_THAT(bar, NotNull());
+  call_counter.Clear();
+  std::vector<const FieldDescriptor*> bar_extensions;
+  pool.FindAllExtensions(bar, &bar_extensions);
+  EXPECT_TRUE(bar_extensions.empty());
+  EXPECT_EQ(call_counter.call_count_, 0);
 }
 
 TEST_F(DatabaseBackedPoolTest, ErrorWithoutErrorCollector) {

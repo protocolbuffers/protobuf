@@ -129,10 +129,10 @@ static int PyUpb_DescriptorPool_Clear(PyUpb_DescriptorPool* self) {
 }
 
 static void PyUpb_DescriptorPool_Dealloc(PyUpb_DescriptorPool* self) {
+  PyObject_GC_UnTrack(self);
 #if PYUPB_MIN_PY_VERSION_HEX >= 0x030C0000
   PyObject_ClearWeakRefs((PyObject*)self);
 #endif
-  PyObject_GC_UnTrack(self);
   PyUpb_DescriptorPool_Clear(self);
   // `symtab` may be NULL if creation failed on OOM before inserting into
   // `obj_cache`.

@@ -36,15 +36,10 @@ def output_dir(ctx, proto_info):
     Returns:
       A string specifying the output directory
     """
-    proto_root = proto_info.proto_source_root
-    if proto_root.startswith(ctx.bin_dir.path):
-        path = proto_root
-    else:
-        path = ctx.bin_dir.path + "/" + proto_root
-
-    if proto_root == ".":
-        path = ctx.bin_dir.path
-    return path
+    proto_root = proto_info.internal_do_not_use.root_relative_proto_source_root
+    if proto_root == "" or proto_root == ".":
+        return ctx.bin_dir.path
+    return ctx.bin_dir.path + "/" + proto_root
 
 def _concat_lists(lists):
     ret = []

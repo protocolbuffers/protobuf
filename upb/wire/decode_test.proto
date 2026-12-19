@@ -17,8 +17,15 @@ message TestMessageSet {
 
 message SubMessage {
   optional int32 val = 1;
+  optional int32 val2 = 2;
+}
+
+message RequiredSubMessage {
+  required int32 req = 1;
+  optional int32 opt = 2;
 }
 
 extend TestMessageSet {
   optional SubMessage ext_message_set = 2000;
+  optional RequiredSubMessage ext_required_message_set = 2001;
 }

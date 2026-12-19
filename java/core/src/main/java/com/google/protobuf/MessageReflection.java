@@ -700,7 +700,10 @@ class MessageReflection {
         return WireFormat.Utf8Validation.STRICT;
       }
       // TODO: support lazy strings for repeated fields.
-      if (!descriptor.isRepeated() && builder instanceof GeneratedMessage.Builder) {
+      // TODO: support lazy strings for extensions.
+      if (!descriptor.isRepeated()
+          && !descriptor.isExtension()
+          && builder instanceof GeneratedMessage.Builder) {
         return WireFormat.Utf8Validation.LAZY;
       }
       return WireFormat.Utf8Validation.LOOSE;
@@ -1280,7 +1283,7 @@ class MessageReflection {
     }
 
     if (packed) {
-      final int length = input.readRawVarint32();
+      final int length = input.readSize();
       final int limit = input.pushLimit(length);
       if (field.getLiteType() == WireFormat.FieldType.ENUM) {
         while (input.getBytesUntilLimit() > 0) {

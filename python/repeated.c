@@ -1382,7 +1382,7 @@ char* GetDefaultDTypeStr(upb_CType cpp_type) {
   return NULL;
 }
 
-PyObject* CreateArrayFromView(PyObject* _self, PyObject* np_module) {
+PyObject* CreateArrayFromView(PyObject* _self, PyObject* np_module, bool copy) {
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)(_self);
   upb_Array* arr = PyUpb_RepeatedContainer_GetIfReified(self);
   size_t size = arr ? upb_Array_Size(arr) : 0;
@@ -1435,11 +1435,37 @@ PyObject* CreateArrayFromView(PyObject* _self, PyObject* np_module) {
     return PyObject_CallMethod(np_module, "empty", "is", 0, out_dtype);
   }
   const void* out_ptr = upb_Array_DataPtr(arr);
+#if PyUpb_SUPPORT_BUFFER_VIEW
+  if (copy) {
+    PyObject* nparray = PyObject_CallMethod(np_module, "empty", "ns",
+                                            (Py_ssize_t)size, out_dtype);
+    if (nparray == NULL) return NULL;
+    Py_buffer view;
+    if (PyObject_GetBuffer(nparray, &view, PyBUF_WRITABLE) != 0) {
+      Py_DECREF(nparray);
+      return NULL;
+    }
+    if (view.len != out_buffer_size_bytes) {
+      PyBuffer_Release(&view);
+      Py_DECREF(nparray);
+      PyErr_SetString(PyExc_SystemError, "Unexpected numpy buffer size.");
+      return NULL;
+    }
+    memcpy(view.buf, out_ptr, out_buffer_size_bytes);
+    PyBuffer_Release(&view);
+    return nparray;
+  }
+#endif  // PyUpb_SUPPORT_BUFFER_VIEW
   PyObject* view = PyMemoryView_FromMemory(
       (char*)(const char*)out_ptr, out_buffer_size_bytes, 0x100 /*PyBUF_READ*/);
   PyObject* return_value =
       PyObject_CallMethod(np_module, "frombuffer", "Os", view, out_dtype);
   Py_DECREF(view);
+  if (copy && return_value != NULL) {
+    PyObject* copied = PyObject_CallMethod(return_value, "copy", NULL);
+    Py_DECREF(return_value);
+    return copied;
+  }
   return return_value;
 }
 
@@ -1515,17 +1541,13 @@ static PyObject* PyUpb_RepeatedScalarContainer_AsNpArray(PyObject* _self,
   }
 
   // non-string scalar repeated
-  nparray = CreateArrayFromView(_self, np_module);
+  nparray = CreateArrayFromView(_self, np_module, dtype_requested == NULL);
   if (nparray == NULL) {
     goto ret;
   }
   if (dtype_requested == NULL) {
-    if (PyUpb_RepeatedContainer_Length(_self) == 0) {
-      return_value = nparray;
-      nparray = NULL;
-    } else {
-      return_value = PyObject_CallMethod(nparray, "copy", NULL);
-    }
+    return_value = nparray;
+    nparray = NULL;
     goto ret;
   }
 

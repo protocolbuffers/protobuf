@@ -524,6 +524,35 @@ cc_test(
     ],
 )
 
+cc_library(
+    name = "numeric",
+    hdrs = ["numeric.h"],
+    copts = COPTS,
+    strip_include_prefix = "/src",
+    visibility = [
+        "//:__subpackages__",
+        "//src/google/protobuf:__subpackages__",
+    ],
+    deps = [
+        ":port",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/numeric:bits",
+        "@abseil-cpp//absl/numeric:int128",
+    ],
+)
+
+cc_test(
+    name = "numeric_test",
+    srcs = ["numeric_test.cc"],
+    deps = [
+        ":numeric",
+        ":port",
+        "@abseil-cpp//absl/numeric:int128",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_test(
     name = "port_test",
     srcs = ["port_test.cc"],
@@ -842,6 +871,7 @@ cc_library(
         ":internal_visibility",
         ":memory_align",
         ":message_traits",
+        ":numeric",
         ":port",
         ":string_block",
         ":type_id",
@@ -2209,15 +2239,19 @@ cc_test(
     copts = COPTS,
     deps = [
         ":any_cc_proto",
+        ":arena",
         ":cc_test_protos",
+        ":class_data",
         ":descriptor_legacy",
         ":port",
+        ":private_access",
         ":protobuf",
         ":test_textproto",
         ":unittest_proto3_arena_cc_proto",
         "//src/google/protobuf/io",
         "//src/google/protobuf/io:tokenizer",
         "//src/google/protobuf/stubs",
+        "//src/google/protobuf/test_protos:test_cc_protos",
         "//src/google/protobuf/testing",
         "//src/google/protobuf/testing:file",
         "@abseil-cpp//absl/strings",
@@ -3086,6 +3120,7 @@ cc_test(
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/flags:marshalling",
         "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/types:span",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

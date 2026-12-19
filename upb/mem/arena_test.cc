@@ -412,6 +412,18 @@ TEST(ArenaTest, FixedInitialBlockNoAlloc) {
   upb_Arena_Free(arena);
 }
 
+TEST(ArenaTest, FixedInitialBlockAllocBlockReturnsNull) {
+  char buf[1024];
+  upb_Arena* arena = upb_Arena_Init(buf, sizeof(buf), nullptr);
+  ASSERT_NE(arena, nullptr);
+
+  size_t size = 64;
+  EXPECT_EQ(UPB_PRIVATE(_upb_Arena_AllocBlock)(arena, &size), nullptr);
+  EXPECT_EQ(size, 64u);
+
+  upb_Arena_Free(arena);
+}
+
 TEST(ArenaTest, InitialBlockIsTreatedAsFreshMemory) {
   // upb takes ownership of the initial block, so whatever the caller left in it
   // must not count as initialized, and unallocated space must be poisoned.

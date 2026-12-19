@@ -7,10 +7,12 @@
 
 #include "google/protobuf/json/json.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "google/protobuf/duration.pb.h"
 #include "google/protobuf/field_mask.pb.h"
@@ -140,6 +142,34 @@ class JsonTest : public testing::TestWithParam<Codec> {
     return result;
   }
 
+  absl::Status ToProto(Message& proto, io::ZeroCopyInputStream& input,
+                       ParseOptions options = {}) {
+    if (GetParam() == Codec::kReflective) {
+      return JsonStreamToMessage(&input, &proto, options);
+    }
+
+    std::string result;
+    io::StringOutputStream out(&result);
+
+    RETURN_IF_ERROR(JsonToBinaryStream(
+        resolver_.get(),
+        absl::StrCat("type.googleapis.com/", proto.GetTypeName()), &input, &out,
+        options));
+
+    if (!proto.ParseFromString(result)) {
+      return absl::InternalError("wire format parse failed");
+    }
+    return absl::OkStatus();
+  }
+
+  template <typename Proto>
+  absl::StatusOr<Proto> ToProto(io::ZeroCopyInputStream& input,
+                                ParseOptions options = {}) {
+    Proto proto;
+    RETURN_IF_ERROR(ToProto(proto, input, options));
+    return proto;
+  }
+
   // The out parameter comes first since `json` tends to be a very long string,
   // and clang-format does a poor job if it is not the last parameter.
   absl::Status ToProto(Message& proto, absl::string_view json,
@@ -148,19 +178,7 @@ class JsonTest : public testing::TestWithParam<Codec> {
       return JsonStringToMessage(json, &proto, options);
     }
     io::ArrayInputStream in(json.data(), json.size());
-
-    std::string result;
-    io::StringOutputStream out(&result);
-
-    RETURN_IF_ERROR(JsonToBinaryStream(
-        resolver_.get(),
-        absl::StrCat("type.googleapis.com/", proto.GetTypeName()), &in, &out,
-        options));
-
-    if (!proto.ParseFromString(result)) {
-      return absl::InternalError("wire format parse failed");
-    }
-    return absl::OkStatus();
+    return ToProto(proto, in, options);
   }
 
   template <typename Proto>
@@ -1115,6 +1133,115 @@ TEST_P(JsonTest, TestParsingBrokenAny) {
       ToJson(m2),
       IsOkAndHolds(
           R"({"value":{"@type":"type.googleapis.com/proto3.TestMessage"}})"));
+}
+
+TEST_P(JsonTest, TestParsingChunkedAny) {
+  // Sweep chunk boundaries with TestZeroCopyInputStream so
+  // ZeroCopyBufferedStream enters buffered mode (`using_buf_ == true`) and
+  // hands off BufferingGuard ownership to AnyReparseState across every split
+  // point and multi-chunk buffer growth.
+  const auto for_each_chunk_split = [](absl::string_view json, auto fn) {
+    for (size_t split = 0; split <= json.size(); ++split) {
+      SCOPED_TRACE(absl::StrCat("2-way split at ", split));
+      io::internal::TestZeroCopyInputStream input(
+          {std::string(json.substr(0, split)),
+           std::string(json.substr(split))});
+      fn(input);
+      if (HasFailure()) return;
+    }
+    for (size_t chunk_size : {1, 3, 7}) {
+      SCOPED_TRACE(absl::StrCat("chunk size ", chunk_size));
+      std::vector<std::string> chunks;
+      for (size_t pos = 0; pos < json.size(); pos += chunk_size) {
+        chunks.emplace_back(json.substr(pos, chunk_size));
+      }
+      io::internal::TestZeroCopyInputStream input(chunks);
+      fn(input);
+      if (HasFailure()) return;
+    }
+  };
+
+  for_each_chunk_split(
+      R"json(
+        {
+          "value": {
+            "value": {
+              "int32_value": 5,
+              "string_value": "expected_value",
+              "@type": "type.googleapis.com/proto3.TestMessage"
+            },
+            "@type": "type.googleapis.com/google.protobuf.Any"
+          },
+          "repeatedValue": [
+            {
+              "int32_value": 7,
+              "@type": "type.googleapis.com/proto3.TestMessage"
+            }
+          ]
+        }
+      )json",
+      [this](io::ZeroCopyInputStream& input) {
+        auto m = ToProto<TestAny>(input);
+        ASSERT_OK(m);
+
+        google::protobuf::Any inner;
+        ASSERT_TRUE(m->value().UnpackTo(&inner));
+        TestMessage t;
+        ASSERT_TRUE(inner.UnpackTo(&t));
+        EXPECT_EQ(t.int32_value(), 5);
+        EXPECT_EQ(t.string_value(), "expected_value");
+
+        ASSERT_EQ(m->repeated_value_size(), 1);
+        TestMessage t2;
+        ASSERT_TRUE(m->repeated_value(0).UnpackTo(&t2));
+        EXPECT_EQ(t2.int32_value(), 7);
+      });
+
+  // Empty `{}` in legacy mode, followed by another field to verify buffer
+  // cleanup after PrepareAnyReparse returns early.
+  ParseOptions legacy_options;
+  legacy_options.allow_legacy_nonconformant_behavior = true;
+  for_each_chunk_split(
+      R"json(
+        {
+          "value": { },
+          "repeatedValue": [
+            {
+              "@type": "type.googleapis.com/proto3.TestMessage",
+              "int32_value": 9
+            }
+          ]
+        }
+      )json",
+      [this, legacy_options](io::ZeroCopyInputStream& input) {
+        auto m = ToProto<TestAny>(input, legacy_options);
+        ASSERT_OK(m);
+        EXPECT_TRUE(m->has_value());
+        EXPECT_EQ(m->value().type_url(), "");
+        EXPECT_EQ(m->value().value(), "");
+        ASSERT_EQ(m->repeated_value_size(), 1);
+        TestMessage t;
+        ASSERT_TRUE(m->repeated_value(0).UnpackTo(&t));
+        EXPECT_EQ(t.int32_value(), 9);
+      });
+
+  // Non-empty object without `@type` fails in legacy mode.
+  for_each_chunk_split(R"json({"value":{"int32_value":5}})json",
+                       [this, legacy_options](io::ZeroCopyInputStream& input) {
+                         EXPECT_THAT(
+                             ToProto<TestAny>(input, legacy_options),
+                             StatusIs(absl::StatusCode::kInvalidArgument));
+                       });
+
+  // Empty `{}` fails when legacy mode is disabled.
+  ParseOptions strict_options;
+  strict_options.allow_legacy_nonconformant_behavior = false;
+  for_each_chunk_split(R"json({"value":{}})json",
+                       [this, strict_options](io::ZeroCopyInputStream& input) {
+                         EXPECT_THAT(
+                             ToProto<TestAny>(input, strict_options),
+                             StatusIs(absl::StatusCode::kInvalidArgument));
+                       });
 }
 
 TEST_P(JsonTest, TestFlatList) {

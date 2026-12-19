@@ -346,6 +346,8 @@ void CSharpFeatures::CopyFrom(const CSharpFeatures& from) {
 
 void CSharpFeatures::InternalSwap(CSharpFeatures* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
   swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   swap(_impl_.nullable_reference_types_, other->_impl_.nullable_reference_types_);

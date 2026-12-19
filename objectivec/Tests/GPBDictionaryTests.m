@@ -159,4 +159,28 @@
   }
 }
 
+- (void)testKeyEnumeratorOnEmptyDictionary {
+  GPBAutocreatedDictionary *dict = [[GPBAutocreatedDictionary alloc] init];
+
+  NSEnumerator *keys = [dict keyEnumerator];
+  XCTAssertNotNil(keys);
+  XCTAssertNil([keys nextObject]);
+
+  NSEnumerator *objects = [dict objectEnumerator];
+  XCTAssertNotNil(objects);
+  XCTAssertNil([objects nextObject]);
+
+  XCTAssertEqualObjects([dict allKeys], @[]);
+  XCTAssertEqualObjects([dict allValues], @[]);
+  for (__unused id key in dict) {
+    XCTFail(@"Empty dictionary should not yield any keys");
+  }
+
+  dict[@"foo"] = @"bar";
+  XCTAssertEqualObjects([[dict keyEnumerator] allObjects], @[ @"foo" ]);
+  XCTAssertEqualObjects([[dict objectEnumerator] allObjects], @[ @"bar" ]);
+
+  [dict release];
+}
+
 @end

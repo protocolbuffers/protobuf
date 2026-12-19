@@ -35,6 +35,10 @@ pub unsafe trait Enum:
     /// The name of the enum.
     const NAME: &'static str;
 
+    /// The fully-qualified name of the enum as written in the .proto file
+    /// (e.g. `"my_package.Color"`).
+    const FULL_NAME: &'static str;
+
     /// Returns `true` if the given numeric value matches one of the `Self`'s
     /// defined values.
     ///

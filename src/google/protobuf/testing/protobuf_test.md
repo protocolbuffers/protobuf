@@ -48,7 +48,8 @@ individually filterable GoogleTest case with human-readable names.
 
 ## API Synopsis
 
-Include the header and depend on `//third_party/protobuf/testing:protobuf_test`:
+Include the header and depend on `//third_party/protobuf/testing:protobuf_test`
+(and `//src/google/protobuf/testing:protobuf_test` in `BUILD.bazel`):
 
 ```c++
 #include "third_party/protobuf/testing/protobuf_test.h"
@@ -172,7 +173,9 @@ ordered by the lexical order of the `PB_TEST_CHOOSE_*` calls (if a test has no
 
 1.  **Values (`PB_TEST_CHOOSE_VALUE` / `PB_TEST_CHOOSE_CONSTEXPR`)**:
     *   Uses explicit names `{"name1", ...}` or `printer(value, index)` if
-        provided.
+        provided. Omit explicit name lists when parenthesized inputs already
+        have self-describing names (such as `(Foo::kBar, Foo::kBaz)` or member
+        accesses), since those are derived automatically as described below.
     *   Otherwise, if the value expression does not capture local state, formats
         the value directly (supporting booleans, integers, floats, `char`,
         strings, generated Protobuf enums, and non-message `AbslStringify`
@@ -599,3 +602,17 @@ In C++17 (which applies to OSS-exported `third_party/protobuf` code), nested
 type names on a dependent type `T` may also require `typename` in contexts where
 C++20's Down with `typename` (P0634R3) does not apply (though `using Sub =
 typename T::Sub;` or `using Sub = T::Sub;` in C++20 works directly).
+
+### 6. Avoid Unnecessary Parameterization
+
+Only use `PB_TEST` and `PB_TEST_CHOOSE_*` when they genuinely simplify the test
+(such as replacing `TEST_P`, `TYPED_TEST`, or `for` loops over parameter
+values). Do not force parameterization when it adds complexity:
+
+*   Avoid introducing `enum class` + `switch` scaffolding just to parameterize a
+    small fixed set of distinct operations or codepaths.
+*   Avoid custom wrapper structs or per-field lambda tables just to unify
+    heterogeneous fields.
+
+For distinct operations, prefer flat sequential blocks, a concise local helper
+lambda, or separate small tests.

@@ -209,26 +209,16 @@ class FieldMaskTree {
     MergeMessage(&root_, source, options, destination);
   }
 
-  // Add required field path of the message to this tree based on current tree
-  // structure. If a message is present in the tree, add the path of its
-  // required field to the tree. This is to make sure that after trimming a
-  // message with required fields are set, check IsInitialized() will not fail.
-  void AddRequiredFieldPath(const Descriptor* descriptor) {
-    // Do nothing if the tree is empty.
-    if (root_.children.empty()) {
-      return;
-    }
-    AddRequiredFieldPath(&root_, descriptor);
-  }
-
   // Trims all fields not specified by this tree from the given message.
+  // When `keep_required_fields` is true, required fields on visited messages
+  // are preserved so trimming does not break IsInitialized().
   // Returns true if the message is modified.
-  bool TrimMessage(Message* message) {
+  bool TrimMessage(Message* message, bool keep_required_fields = false) {
     // Do nothing if the tree is empty.
     if (root_.children.empty()) {
       return false;
     }
-    return TrimMessage(&root_, message);
+    return TrimMessage(&root_, message, keep_required_fields);
   }
 
   struct Node {
@@ -275,15 +265,12 @@ class FieldMaskTree {
                     const FieldMaskUtil::MergeOptions& options,
                     Message* destination);
 
-  // Add required field path of the message to this tree based on current tree
-  // structure. If a message is present in the tree, add the path of its
-  // required field to the tree. This is to make sure that after trimming a
-  // message with required fields are set, check IsInitialized() will not fail.
-  void AddRequiredFieldPath(Node* node, const Descriptor* descriptor);
-
   // Trims all fields not specified by this sub-tree from the given message.
-  // Returns true if the message is actually modified
-  bool TrimMessage(const Node* node, Message* message);
+  // When `node` is nullptr (for a required sub-message not present in the
+  // mask), keeps only required fields.
+  // Returns true if the message is actually modified.
+  bool TrimMessage(const Node* node, Message* message,
+                   bool keep_required_fields);
 
   Node root_;
 };
@@ -486,6 +473,13 @@ void FieldMaskTree::MergeMessage(const Node* node, const Message& source,
                         << "have sub-fields.";
         continue;
       }
+      if (!options.materialize_even_if_unset_on_source() &&
+          !source_reflection->HasField(source, field) &&
+          !destination_reflection->HasField(*destination, field)) {
+        // If the message field is not present in both source and destination,
+        // skip recursing so we don't create unnecessary empty messages.
+        continue;
+      }
       MergeMessage(child, source_reflection->GetMessage(source, field), options,
                    destination_reflection->MutableMessage(destination, field));
       continue;
@@ -562,50 +556,43 @@ void FieldMaskTree::MergeMessage(const Node* node, const Message& source,
   }
 }
 
-void FieldMaskTree::AddRequiredFieldPath(Node* node,
-                                         const Descriptor* descriptor) {
-  const int32_t field_count = descriptor->field_count();
-  for (int index = 0; index < field_count; ++index) {
-    const FieldDescriptor* field = descriptor->field(index);
-    if (field->is_required()) {
-      absl::string_view node_name = field->name();
-      std::unique_ptr<Node>& child = node->children[node_name];
-      if (child == nullptr) {
-        // Add required field path to the tree
-        child = std::make_unique<Node>();
-      } else if (child->children.empty()) {
-        // If the required field is in the tree and does not have any children,
-        // do nothing.
-        continue;
-      }
-      // Add required field in the children to the tree if the field is message.
-      if (field->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
-        AddRequiredFieldPath(child.get(), field->message_type());
-      }
-    } else if (field->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
-      auto it = node->children.find(field->name());
-      if (it != node->children.end()) {
-        // Add required fields in the children to the
-        // tree if the field is a message and present in the tree.
-        Node* child = it->second.get();
-        if (!child->children.empty()) {
-          AddRequiredFieldPath(child, field->message_type());
-        }
-      }
+bool HasDirectRequiredField(const Descriptor* descriptor) {
+  for (int i = 0; i < descriptor->field_count(); ++i) {
+    if (descriptor->field(i)->is_required()) {
+      return true;
     }
   }
+  return false;
 }
 
-bool FieldMaskTree::TrimMessage(const Node* node, Message* message) {
-  ABSL_DCHECK(!node->children.empty());
+bool FieldMaskTree::TrimMessage(const Node* node, Message* message,
+                                bool keep_required_fields) {
+  ABSL_DCHECK(node == nullptr || !node->children.empty());
   const Reflection* reflection = message->GetReflection();
   const Descriptor* descriptor = message->GetDescriptor();
   const int32_t field_count = descriptor->field_count();
   bool modified = false;
   for (int index = 0; index < field_count; ++index) {
     const FieldDescriptor* field = descriptor->field(index);
-    auto it = node->children.find(field->name());
-    if (it == node->children.end()) {
+    const Node* child = nullptr;
+    if (node != nullptr) {
+      auto it = node->children.find(field->name());
+      if (it != node->children.end()) {
+        child = it->second.get();
+      }
+    }
+    if (child == nullptr) {
+      if (keep_required_fields && field->is_required()) {
+        if (field->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE &&
+            reflection->HasField(*message, field) &&
+            HasDirectRequiredField(field->message_type())) {
+          bool nested_message_changed = TrimMessage(
+              /*node=*/nullptr, reflection->MutableMessage(message, field),
+              /*keep_required_fields=*/true);
+          modified = nested_message_changed || modified;
+        }
+        continue;
+      }
       if (field->is_repeated()) {
         if (reflection->FieldSize(*message, field) != 0) {
           modified = true;
@@ -616,22 +603,21 @@ bool FieldMaskTree::TrimMessage(const Node* node, Message* message) {
         }
       }
       reflection->ClearField(message, field);
-    } else {
-      if (field->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
-        Node* child = it->second.get();
-        if (!child->children.empty() && reflection->HasField(*message, field)) {
-          if (field->is_repeated()) {
-            for (int i = 0; i < reflection->FieldSize(*message, field); ++i) {
-              bool nestedMessageChanged = TrimMessage(
-                  child, reflection->MutableRepeatedMessage(message, field, i));
-              modified = nestedMessageChanged || modified;
-            }
-          } else {
-            bool nestedMessageChanged =
-                TrimMessage(child, reflection->MutableMessage(message, field));
-            modified = nestedMessageChanged || modified;
-          }
+    } else if (field->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE &&
+               !child->children.empty() &&
+               reflection->HasField(*message, field)) {
+      if (field->is_repeated()) {
+        for (int i = 0; i < reflection->FieldSize(*message, field); ++i) {
+          bool nested_message_changed = TrimMessage(
+              child, reflection->MutableRepeatedMessage(message, field, i),
+              keep_required_fields);
+          modified = nested_message_changed || modified;
         }
+      } else {
+        bool nested_message_changed =
+            TrimMessage(child, reflection->MutableMessage(message, field),
+                        keep_required_fields);
+        modified = nested_message_changed || modified;
       }
     }
   }
@@ -724,12 +710,8 @@ bool FieldMaskUtil::TrimMessage(const FieldMask& mask, Message* message,
   // fields.
   FieldMaskTree tree;
   tree.MergeFromFieldMask(mask);
-  // If keep_required_fields is true, implicitly add required fields of
-  // a message present in the tree to prevent from trimming.
-  if (options.keep_required_fields()) {
-    tree.AddRequiredFieldPath(ABSL_DIE_IF_NULL(message->GetDescriptor()));
-  }
-  return tree.TrimMessage(ABSL_DIE_IF_NULL(message));
+  return tree.TrimMessage(ABSL_DIE_IF_NULL(message),
+                          options.keep_required_fields());
 }
 
 }  // namespace util

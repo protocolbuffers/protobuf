@@ -9,6 +9,7 @@
 #import <XCTest/XCTest.h>
 
 #import "GPBDictionary.h"
+#import "GPBDictionary_PackagePrivate.h"
 #import "GPBTestUtilities.h"
 #import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 
@@ -2382,3 +2383,65 @@
 
 @end
 // @@protoc_objc_autogen_end
+
+#pragma mark - Bool -> Object Self-Aliasing Tests
+
+@interface GPBBoolObjectDictionarySelfAliasingTests : XCTestCase
+@end
+
+@implementation GPBBoolObjectDictionarySelfAliasingTests
+
+- (void)testAddEntriesFromSelfRetainsSoleOwnedObject {
+  BOOL deallocated = NO;
+  GPBBoolObjectDictionary<GPBTestDeallocWatcher *> *dict = [[GPBBoolObjectDictionary alloc] init];
+  GPBTestDeallocWatcher *obj = [[GPBTestDeallocWatcher alloc] initWithDeallocatedFlag:&deallocated];
+  [dict setObject:obj forKey:YES];
+  [obj release];
+  XCTAssertFalse(deallocated);
+
+  [dict addEntriesFromDictionary:dict];
+  XCTAssertFalse(deallocated);
+  XCTAssertEqual(dict.count, (NSUInteger)1);
+  XCTAssertEqual([dict objectForKey:YES], obj);
+
+  [dict release];
+  XCTAssertTrue(deallocated);
+}
+
+- (void)testSetSameObjectForKeyRetainsSoleOwnedObject {
+  BOOL deallocated = NO;
+  GPBBoolObjectDictionary<GPBTestDeallocWatcher *> *dict = [[GPBBoolObjectDictionary alloc] init];
+  GPBTestDeallocWatcher *obj = [[GPBTestDeallocWatcher alloc] initWithDeallocatedFlag:&deallocated];
+  [dict setObject:obj forKey:YES];
+  [obj release];
+  XCTAssertFalse(deallocated);
+
+  [dict setObject:obj forKey:YES];
+  XCTAssertFalse(deallocated);
+  XCTAssertEqual(dict.count, (NSUInteger)1);
+  XCTAssertEqual([dict objectForKey:YES], obj);
+
+  [dict release];
+  XCTAssertTrue(deallocated);
+}
+
+- (void)testSetGPBGenericValueSameObjectRetainsSoleOwnedObject {
+  BOOL deallocated = NO;
+  GPBBoolObjectDictionary *dict = [[GPBBoolObjectDictionary alloc] init];
+  GPBTestDeallocWatcher *obj = [[GPBTestDeallocWatcher alloc] initWithDeallocatedFlag:&deallocated];
+  [dict setObject:obj forKey:YES];
+  [obj release];
+  XCTAssertFalse(deallocated);
+
+  GPBGenericValue key = {.valueBool = YES};
+  GPBGenericValue value = {.valueString = (id)obj};
+  [dict setGPBGenericValue:&value forGPBGenericValueKey:&key];
+  XCTAssertFalse(deallocated);
+  XCTAssertEqual(dict.count, (NSUInteger)1);
+  XCTAssertEqual([dict objectForKey:YES], obj);
+
+  [dict release];
+  XCTAssertTrue(deallocated);
+}
+
+@end

@@ -270,8 +270,9 @@ static void ReadValue(GPBCodedInputStream *stream, GPBGenericValue *valueToFill,
       valueToFill->valueString = GPBCodedInputStreamReadRetainedString(&stream->state_);
       break;
     case GPBDataTypeMessage: {
-      [valueToFill->valueMessage release];
-      valueToFill->valueMessage = [[field.msgClass alloc] init];
+      if (valueToFill->valueMessage == nil) {
+        valueToFill->valueMessage = [[field.msgClass alloc] init];
+      }
       [stream readMessage:valueToFill->valueMessage extensionRegistry:registry];
       break;
     }
@@ -348,18 +349,19 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
       if ((keyDataType == GPBDataTypeString) && GPBDataTypeIsObject(valueDataType)) {
         // mapDictionary is an NSMutableDictionary
         [(NSMutableDictionary *)mapDictionary setObject:value.valueString forKey:key.valueString];
+      } else if (valueDataType == GPBDataTypeEnum &&
+                 ![field.enumDescriptor isOpenOrValidValue:value.valueEnum]) {
+        NSData *data = [mapDictionary serializedDataForUnknownValue:value.valueEnum
+                                                             forKey:&key
+                                                        keyDataType:keyDataType];
+        [parentMessage addUnknownMapEntry:GPBFieldNumber(field) value:data];
       } else {
-        if (valueDataType == GPBDataTypeEnum) {
-          if ([field.enumDescriptor isOpenOrValidValue:value.valueEnum]) {
-            [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
-          } else {
-            NSData *data = [mapDictionary serializedDataForUnknownValue:value.valueEnum
-                                                                 forKey:&key
-                                                            keyDataType:keyDataType];
-            [parentMessage addUnknownMapEntry:GPBFieldNumber(field) value:data];
-          }
-        } else {
-          [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
+        [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
+        // All typed GPB*Dictionary classes share _autocreator as their first ivar (matching
+        // GPBMessage.m's GetMapIvarWithField / GPBAutocreatedDictionaryModified).
+        GPBInt32Int32Dictionary *gpbDict = mapDictionary;
+        if (gpbDict->_autocreator) {
+          GPBAutocreatedDictionaryModified(gpbDict->_autocreator, mapDictionary);
         }
       }
     }
@@ -10234,8 +10236,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                     format:@"Attempting to add nil object to a Dictionary"];
       }
       int idx = keys[i] ? 1 : 0;
-      [_values[idx] release];
+      id oldValue = _values[idx];
       _values[idx] = (id)[objects[i] retain];
+      [oldValue release];
     }
   }
   return self;
@@ -10313,8 +10316,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)setGPBGenericValue:(GPBGenericValue *)value forGPBGenericValueKey:(GPBGenericValue *)key {
   int idx = (key->valueBool ? 1 : 0);
-  [_values[idx] release];
+  id oldValue = _values[idx];
   _values[idx] = [value->valueString retain];
+  [oldValue release];
 }
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
@@ -10397,8 +10401,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   if (otherDictionary) {
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_values[i] != nil) {
-        [_values[i] release];
+        id oldValue = _values[i];
         _values[i] = [otherDictionary->_values[i] retain];
+        [oldValue release];
       }
     }
     if (_autocreator) {
@@ -10413,8 +10418,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                 format:@"Attempting to add nil object to a Dictionary"];
   }
   int idx = (key ? 1 : 0);
-  [_values[idx] release];
+  id oldValue = _values[idx];
   _values[idx] = [object retain];
+  [oldValue release];
   if (_autocreator) {
     GPBAutocreatedDictionaryModified(_autocreator, self);
   }
@@ -10748,7 +10754,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (NSEnumerator *)keyEnumerator {
   if (_dictionary == nil) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    return [@{} keyEnumerator];
   }
   return [_dictionary keyEnumerator];
 }

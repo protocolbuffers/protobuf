@@ -261,7 +261,11 @@ CF_EXTERN_C_END
  * Merges the fields from another message (of the same type) into this
  * message.
  *
- * @param other Message to merge into this message.
+ * @param other Message to merge into this message. Must not be the receiver
+ *              itself (nor share a nested submessage instance with it).
+ *
+ * @note Raises NSInvalidArgumentException if @c other is the same instance as
+ *       the receiver or has an incompatible class.
  **/
 - (void)mergeFrom:(GPBMessage *)other;
 
@@ -337,7 +341,9 @@ CF_EXTERN_C_END
  * @note The most common cause of this failing is from one thread calling this
  *       while another thread has a reference to this message or a message used
  *       within a field and that other thread mutating the message while this
- *       serialization is taking place.
+ *       serialization is taking place. It can also fail if a string field
+ *       contains invalid UTF-16 (such as unpaired surrogates) that cannot be
+ *       encoded as UTF-8.
  *
  * @return The binary representation of the message.
  **/
@@ -353,7 +359,9 @@ CF_EXTERN_C_END
  * @note The most common cause of this failing is from one thread calling this
  *       while another thread has a reference to this message or a message used
  *       within a field and that other thread mutating the message while this
- *       serialization is taking place.
+ *       serialization is taking place. It can also fail if a string field
+ *       contains invalid UTF-16 (such as unpaired surrogates) that cannot be
+ *       encoded as UTF-8.
  *
  * @return The binary representation of the size along with the message.
  **/

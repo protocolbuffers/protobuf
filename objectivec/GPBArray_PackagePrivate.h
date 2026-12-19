@@ -15,6 +15,7 @@
 @interface GPBInt32Array () {
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
+  NSUInteger _capacity;
 }
 @end
 // @@protoc_objc_exemplar_end
@@ -27,6 +28,7 @@
 @interface GPBUInt32Array () {
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
+  NSUInteger _capacity;
 }
 @end
 
@@ -35,6 +37,7 @@
 @interface GPBInt64Array () {
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
+  NSUInteger _capacity;
 }
 @end
 
@@ -43,6 +46,7 @@
 @interface GPBUInt64Array () {
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
+  NSUInteger _capacity;
 }
 @end
 
@@ -51,6 +55,7 @@
 @interface GPBFloatArray () {
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
+  NSUInteger _capacity;
 }
 @end
 
@@ -59,6 +64,7 @@
 @interface GPBDoubleArray () {
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
+  NSUInteger _capacity;
 }
 @end
 
@@ -67,6 +73,7 @@
 @interface GPBBoolArray () {
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
+  NSUInteger _capacity;
 }
 @end
 
@@ -75,6 +82,7 @@
 @interface GPBEnumArray () {
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
+  NSUInteger _capacity;
 }
 @end
 // @@protoc_objc_autogen_end

@@ -708,7 +708,7 @@ public abstract class GeneratedMessageLite<
       FieldSet<ExtensionDescriptor> unused = ensureExtensionsAreMutable();
 
       if (packed) {
-        int length = input.readRawVarint32();
+        int length = input.readSize();
         int limit = input.pushLimit(length);
         if (extension.descriptor.getLiteType() == WireFormat.FieldType.ENUM) {
           while (input.getBytesUntilLimit() > 0) {
@@ -1863,7 +1863,7 @@ public abstract class GeneratedMessageLite<
       if (firstByte == -1) {
         return null;
       }
-      size = CodedInputStream.readRawVarint32(firstByte, input);
+      size = CodedInputStream.readSize(firstByte, input);
     } catch (InvalidProtocolBufferException e) {
       if (e.getThrownFromInputStream()) {
         e = new InvalidProtocolBufferException(e);

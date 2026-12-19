@@ -1,4 +1,4 @@
-﻿#region Copyright notice and license
+#region Copyright notice and license
 // Protocol Buffers - Google's data interchange format
 // Copyright 2008 Google Inc.  All rights reserved.
 //
@@ -812,7 +812,8 @@ namespace Google.Protobuf
         public void Any_NoTypeUrl()
         {
             string json = "{ \"foo\": \"bar\" }";
-            Assert.Throws<InvalidProtocolBufferException>(() => Any.Parser.ParseJson(json));
+            // In 3.0.0, parsing an Any with no @type threw InvalidProtocolBufferException but this was fixed as of v3.32.0
+            Assert.AreEqual(new Any(), Any.Parser.ParseJson(json));
         }
 
         [Test]
