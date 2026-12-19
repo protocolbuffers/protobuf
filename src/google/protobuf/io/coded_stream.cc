@@ -261,6 +261,13 @@ bool CodedInputStream::ReadRaw(void* buffer, int size) {
 bool CodedInputStream::ReadString(std::string* buffer, int size) {
   if (size < 0) return false;  // security: size is often user-supplied
 
+  // buffer_ is null when the stream has no data, and memcpy() rejects a null
+  // source even for 0 bytes.
+  if (size == 0) {
+    buffer->clear();
+    return true;
+  }
+
   if (BufferSize() >= size) {
     absl::strings_internal::STLStringResizeUninitialized(buffer, size);
     std::pair<char*, bool> z = as_string_data(buffer);
