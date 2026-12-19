@@ -97,9 +97,10 @@ class MessageCreator {
       const MessageLite* PROTOBUF_NONNULL prototype_for_copy,
       void* PROTOBUF_NONNULL mem, Arena* PROTOBUF_NULLABLE arena) const;
 
-  // Defined in arena.h
-  MessageAllocationResult AllocateMessage(Arena* PROTOBUF_NULLABLE arena) const;
-  MessageAllocationResult AllocateMessage(
+  // Defined in message_lite.h
+  inline MessageAllocationResult AllocateMessage(
+      Arena* PROTOBUF_NULLABLE arena) const;
+  inline MessageAllocationResult AllocateMessage(
       SerialArena* PROTOBUF_NULLABLE arena) const;
 
   Tag tag() const { return tag_; }
@@ -109,6 +110,10 @@ class MessageCreator {
   uint8_t alignment() const { return alignment_; }
 
  private:
+  // The size to allocate for the message on an arena: `allocation_size_`,
+  // aligned up to the default arena alignment. Defined in message_lite.h.
+  inline size_t ArenaAllocationSize() const;
+
   uint32_t allocation_size_;
   Tag tag_;
   uint8_t alignment_;

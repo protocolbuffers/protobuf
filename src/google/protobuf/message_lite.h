@@ -1085,6 +1085,37 @@ class PROTOBUF_EXPORT MessageLite {
 
 namespace internal {
 
+inline size_t MessageCreator::ArenaAllocationSize() const {
+  // `allocation_size_` is a multiple of the message's alignment, which is at
+  // least `alignof(MessageLite)`, so it only needs aligning up when
+  // `MessageLite` is less aligned than the default arena alignment.
+  if constexpr (alignof(MessageLite) >= ArenaAlignDefault::kAlign) {
+    ABSL_DCHECK(ArenaAlignDefault{}.IsAligned(allocation_size_));
+    return allocation_size_;
+  } else {
+    return ArenaAlignDefault{}.Ceil(allocation_size_);
+  }
+}
+
+inline MessageAllocationResult MessageCreator::AllocateMessage(
+    Arena* arena) const {
+  if (arena != nullptr) {
+    return arena->AllocateMessageImpl(ArenaAllocationSize());
+  } else {
+    return {Allocate(allocation_size_)};
+  }
+}
+
+inline MessageAllocationResult MessageCreator::AllocateMessage(
+    SerialArena* arena) const {
+  if (arena != nullptr) {
+    return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
+        ArenaAllocationSize());
+  } else {
+    return {Allocate(allocation_size_)};
+  }
+}
+
 template <bool alias>
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool MergeFromImpl(
     absl::string_view input, MessageLite* msg,
