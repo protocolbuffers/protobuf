@@ -3269,6 +3269,31 @@ TEST(TextFormatUnknownFieldTest, TestUnknownExtension) {
   EXPECT_FALSE(parser.ParseFromString("unknown_field: 1", &proto));
 }
 
+TEST(TextFormatUnknownFieldTest, TestUnknownExtensionByNumber) {
+  proto2_unittest::TestAllExtensions proto;
+  TextFormat::Parser parser;
+  parser.AllowFieldNumber(true);
+  // 9999 is in the extension range of TestAllExtensions, but no extension
+  // with that number is defined.
+  const std::string message_with_ext = "9999: 7";
+  // Unknown extensions are not permitted by default.
+  EXPECT_FALSE(parser.ParseFromString(message_with_ext, &proto));
+  // AllowUnknownField implies AllowUnknownExtension.
+  parser.AllowUnknownField(true);
+  EXPECT_TRUE(parser.ParseFromString(message_with_ext, &proto));
+
+  parser.AllowUnknownField(false);
+  EXPECT_FALSE(parser.ParseFromString(message_with_ext, &proto));
+  parser.AllowUnknownExtension(true);
+  EXPECT_TRUE(parser.ParseFromString(message_with_ext, &proto));
+  EXPECT_TRUE(parser.ParseFromString("9999 { a: 1 }", &proto));
+
+  // A number outside the extension ranges is an unknown field, not an
+  // unknown extension, so it is still rejected.
+  proto2_unittest::TestAllTypes all_types;
+  EXPECT_FALSE(parser.ParseFromString("9999: 7", &all_types));
+}
+
 TEST(AbslStringifyTest, DebugStringIsTheSame) {
   unittest::TestAllTypes proto;
   proto.set_optional_int32(1);
