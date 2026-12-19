@@ -821,6 +821,26 @@ TEST_F(RustGeneratorTest, EmitsNonGenericMiniTableInitHelpers) {
   EXPECT_THAT(rs, Not(HasSubstr("MINI_TABLE.get_or_init(")));
 }
 
+TEST_F(RustGeneratorTest, CppIntoProxiedUsesMergeFrom) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto2";
+    package foo;
+    message Message {
+      optional int32 x = 1;
+    })schema");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--rust_out=$tmpdir "
+      "--rust_opt=experimental-codegen=enabled,kernel=cpp "
+      "foo.proto");
+  ExpectNoErrors();
+
+  std::string rs = FileContents("foo.c.pb.rs");
+  EXPECT_THAT(rs, HasSubstr("proto2_rust_Message_merge_from(dst.inner.raw(), "
+                            "self.inner.raw())"));
+  EXPECT_THAT(rs, Not(HasSubstr("proto2_rust_Message_copy_from")));
+}
+
 }  // namespace
 }  // namespace rust
 }  // namespace compiler
