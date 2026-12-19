@@ -19,7 +19,7 @@ toolchain(
     exec_compatible_with = [],
     target_compatible_with = [],
     toolchain = "//:cc_toolchain",
-    toolchain_type = "//bazel/private:cc_toolchain_type",
+    toolchain_type = "//:cc_toolchain_type",
 )
 
 toolchain(
@@ -27,7 +27,7 @@ toolchain(
     exec_compatible_with = [],
     target_compatible_with = [],
     toolchain = "//java/core:toolchain",
-    toolchain_type = "//bazel/private:java_toolchain_type",
+    toolchain_type = "//:java_toolchain_type",
 )
 
 toolchain(
@@ -35,7 +35,7 @@ toolchain(
     exec_compatible_with = [],
     target_compatible_with = [],
     toolchain = "//java/lite:toolchain",
-    toolchain_type = "//bazel/private:javalite_toolchain_type",
+    toolchain_type = "//:javalite_toolchain_type",
 )
 
 toolchain(
@@ -43,7 +43,7 @@ toolchain(
     exec_compatible_with = [],
     target_compatible_with = [],
     toolchain = "//python:python_toolchain",
-    toolchain_type = "//bazel/private:python_toolchain_type",
+    toolchain_type = "//:python_toolchain_type",
 )
 
 filegroup(

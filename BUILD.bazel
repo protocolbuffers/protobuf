@@ -355,6 +355,12 @@ filegroup(
 ################################################################################
 
 alias(
+    name = "proto_toolchain_type",
+    actual = "//bazel/private:proto_toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
+alias(
     name = "protoc_lib",
     actual = "//src/google/protobuf/compiler:protoc_lib",
     visibility = ["//visibility:public"],
@@ -541,8 +547,20 @@ alias(
 )
 
 alias(
+    name = "java_toolchain_type",
+    actual = "//bazel/private:java_toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
+alias(
     name = "java_toolchain",
     actual = "//java/core:toolchain",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "javalite_toolchain_type",
+    actual = "//bazel/private:javalite_toolchain_type",
     visibility = ["//visibility:public"],
 )
 
@@ -581,6 +599,12 @@ alias(
 )
 
 alias(
+    name = "python_toolchain_type",
+    actual = "//bazel/private:python_toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
+alias(
     name = "well_known_types_py_pb2",
     actual = "//python:well_known_types_py_pb2",
     visibility = ["//visibility:public"],
@@ -595,6 +619,12 @@ alias(
 alias(
     name = "python_specific_test_protos",
     actual = "//python:python_specific_test_protos",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "cc_toolchain_type",
+    actual = "//bazel/private:cc_toolchain_type",
     visibility = ["//visibility:public"],
 )
 
