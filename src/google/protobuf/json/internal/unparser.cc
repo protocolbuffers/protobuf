@@ -813,8 +813,7 @@ absl::Status WriteAny(JsonWriter& writer, const Msg<Traits>& msg,
     first = false;
 
     return Traits::WithDynamicType(
-        desc, std::string(*type_url),
-        [&](const Desc<Traits>& any_desc) -> absl::Status {
+        desc, *type_url, [&](const Desc<Traits>& any_desc) -> absl::Status {
           absl::string_view any_bytes;
           if (has_value) {
             absl::StatusOr<absl::string_view> bytes =
