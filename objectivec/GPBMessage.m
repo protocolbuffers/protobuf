@@ -2590,16 +2590,23 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
       // In the case of a list, they need to be appended, and there is no
       // _hasIvar to worry about setting.
       id otherArray = GPBGetObjectIvarWithFieldNoAutocreate(other, field);
-      if (otherArray) {
+      if (otherArray && [(NSArray *)otherArray count]) {
         GPBDataType fieldDataType = field->description_->dataType;
-        if (GPBDataTypeIsObject(fieldDataType)) {
+        if (GPBDataTypeIsMessage(fieldDataType)) {
+          NSMutableArray *resultArray = GetOrCreateArrayIvarWithField(self, field);
+          for (GPBMessage *otherMsg in (NSArray *)otherArray) {
+            GPBMessage *copiedMsg = [otherMsg copy];
+            [resultArray addObject:copiedMsg];
+            [copiedMsg release];
+          }
+        } else if (GPBDataTypeIsObject(fieldDataType)) {
           NSMutableArray *resultArray = GetOrCreateArrayIvarWithField(self, field);
           [resultArray addObjectsFromArray:otherArray];
         } else if (fieldDataType == GPBDataTypeEnum) {
           GPBEnumArray *resultArray = GetOrCreateArrayIvarWithField(self, field);
           [resultArray addRawValuesFromArray:otherArray];
         } else {
-          // The array type doesn't matter, that all implement
+          // The array type doesn't matter, they all implement
           // -addValuesFromArray:.
           GPBInt32Array *resultArray = GetOrCreateArrayIvarWithField(self, field);
           [resultArray addValuesFromArray:otherArray];
@@ -2609,16 +2616,38 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
       // In the case of a map, they need to be merged, and there is no
       // _hasIvar to worry about setting.
       id otherDict = GPBGetObjectIvarWithFieldNoAutocreate(other, field);
-      if (otherDict) {
+      if (otherDict && [(NSDictionary *)otherDict count]) {
         GPBDataType valueDataType = field->description_->dataType;
         if (FieldMapKeyIsString(field) && GPBDataTypeIsObject(valueDataType)) {
           NSMutableDictionary *resultDict = GetOrCreateMapIvarWithField(self, field);
-          [resultDict addEntriesFromDictionary:otherDict];
+          if (GPBDataTypeIsMessage(valueDataType)) {
+            [(NSDictionary *)otherDict
+                enumerateKeysAndObjectsUsingBlock:^(id key, GPBMessage *msg, __unused BOOL *stop) {
+                  GPBMessage *copiedMsg = [msg copy];
+                  [resultDict setObject:copiedMsg forKey:key];
+                  [copiedMsg release];
+                }];
+          } else {
+            [resultDict addEntriesFromDictionary:otherDict];
+          }
         } else if (valueDataType == GPBDataTypeEnum) {
           // The exact type doesn't matter, just need to know it is a
           // GPB*EnumDictionary.
           GPBInt32EnumDictionary *resultDict = GetOrCreateMapIvarWithField(self, field);
           [resultDict addRawEntriesFromDictionary:otherDict];
+        } else if (GPBDataTypeIsMessage(valueDataType)) {
+          // Is one of the GPB*ObjectDictionary classes.  Type doesn't matter,
+          // just need one to invoke the selectors.
+          GPBInt32ObjectDictionary *existingDict =
+              GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+          GPBInt32ObjectDictionary *copiedDict =
+              [(GPBInt32ObjectDictionary *)otherDict deepCopyWithZone:NULL];
+          if (existingDict) {
+            [existingDict addEntriesFromDictionary:copiedDict];
+            [copiedDict release];
+          } else {
+            GPBSetRetainedObjectIvarWithFieldPrivate(self, field, copiedDict);
+          }
         } else {
           // The exact type doesn't matter, they all implement
           // -addEntriesFromDictionary:.
