@@ -1274,7 +1274,7 @@ inline MessageAllocationResult MessageCreator::AllocateMessage(
     return arena->AllocateMessageImpl(
         internal::ArenaAlignDefault{}.Ceil(allocation_size_));
   } else {
-    return {Allocate(allocation_size_)};
+    return {Allocate(allocation_size_), EncodedArenaAlignment::NoArena()};
   }
 }
 
@@ -1284,7 +1284,7 @@ inline MessageAllocationResult MessageCreator::AllocateMessage(
     return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
         ArenaAlignDefault{}.Ceil(allocation_size_));
   } else {
-    return {Allocate(allocation_size_)};
+    return {Allocate(allocation_size_), EncodedArenaAlignment::NoArena()};
   }
 }
 

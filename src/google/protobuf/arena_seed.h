@@ -10,11 +10,13 @@
 #ifndef GOOGLE_PROTOBUF_ARENA_SEED_H__
 #define GOOGLE_PROTOBUF_ARENA_SEED_H__
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <new>
 
 #include "absl/log/absl_check.h"
+#include "absl/numeric/bits.h"
 #include "google/protobuf/memory_align.h"
 
 // Must be included last:
@@ -65,15 +67,86 @@ class EncodedArenaAlignment {
     ptr |= kMaxAlignment;
     return static_cast<uint32_t>(ptr & -ptr);
   }
+
+  static constexpr EncodedArenaAlignment NoArena() {
+    return EncodedArenaAlignment(NoArenaTag{});
+  }
+
+  static constexpr EncodedArenaAlignment ArenaPrefix() {
+    return EncodedArenaAlignment(ArenaAlignDefault{}.align());
+  }
+
+  static constexpr EncodedArenaAlignment FromAlignment(
+      std::align_val_t alignment) {
+    const uintptr_t align_val = static_cast<uintptr_t>(alignment);
+    ABSL_DCHECK_LE(align_val, kMaxAlignment);
+    ABSL_DCHECK(absl::has_single_bit(align_val));
+    return EncodedArenaAlignment(align_val);
+  }
+
+  bool has_arena() const { return align_mask_ != 0; }
+
+  bool is_unseeded() const {
+    return align_mask_ == ArenaPrefix().encoded_alignment();
+  }
+
+  uintptr_t encoded_alignment() const {
+    return static_cast<uintptr_t>(align_mask_);
+  }
+
+  uintptr_t alignment() const {
+    ABSL_DCHECK(has_arena());
+    return uintptr_t{1} << align_mask_;
+  }
+
+  Arena* FindArena(const void* start_ptr) const {
+    ABSL_DCHECK(has_arena());
+    const void* ptr = static_cast<const char*>(start_ptr) - 1;
+    const void* arena_ptr_ptr = MemoryAlign{alignment()}.Floor(ptr);
+    Arena* arena;
+    std::memcpy(&arena, arena_ptr_ptr, sizeof(arena));
+    PROTOBUF_ASSUME(arena != nullptr);
+    return arena;
+  }
+
+ private:
+  static constexpr uint8_t CountTrailingZeros(size_t n) {
+    // `absl::countr_zero` checks for `n == 0` and returns
+    // `std::numeric_limits<size_t>::digits` in that case. We don't want to pay
+    // for this branch, we know `n` is at least `ArenaAlignDefault::align`.
+    PROTOBUF_ASSUME(n != 0);
+    return static_cast<uint8_t>(absl::countr_zero(n));
+  }
+
+  explicit constexpr EncodedArenaAlignment(size_t align)
+      : align_mask_(CountTrailingZeros(align)) {
+    // `align` can't be 1, since `align_mask_ == 0` is a special value meaning
+    // no arena.
+    ABSL_DCHECK_GE(align, ArenaAlignDefault{}.align());
+  }
+
+  struct NoArenaTag {};
+  explicit constexpr EncodedArenaAlignment(NoArenaTag) : align_mask_(0) {}
+
+  uint8_t align_mask_;
 };
 #else
 class EncodedArenaAlignment {
  public:
+  static constexpr EncodedArenaAlignment NoArena() { return {}; }
+
   static constexpr uint32_t AddressAlignment(uintptr_t ptr) {
     ABSL_DCHECK(ptr && !ptr)
         << "Should not be called when arena seeding is disabled.";
     return 0;
   }
+
+  uintptr_t alignment() const { return 0; }
+
+  Arena* FindArena(const void* start_ptr) const { return nullptr; }
+
+ private:
+  constexpr EncodedArenaAlignment() = default;
 };
 #endif
 
