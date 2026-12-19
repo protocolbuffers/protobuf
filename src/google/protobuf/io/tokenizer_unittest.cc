@@ -13,7 +13,9 @@
 
 #include <math.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
@@ -21,8 +23,10 @@
 #include <gmock/gmock.h>
 #include "absl/base/macros.h"
 #include "absl/strings/escaping.h"
+#include "absl/strings/string_view.h"
 #include "absl/strings/substitute.h"
 #include "google/protobuf/io/zero_copy_stream_impl.h"
+#include "google/protobuf/port.h"
 #include "google/protobuf/testing/googletest.h"
 #include <gtest/gtest.h>
 
@@ -1369,6 +1373,79 @@ TEST_1D(TokenizerTest, BackUpOnDestruction, kBlockSizes) {
 
   // Only "foo" should have been read.
   EXPECT_EQ(strlen("foo"), input.ByteCount());
+}
+
+// -------------------------------------------------------------------
+
+class RepeatingCharInputStream : public ZeroCopyInputStream {
+ public:
+  RepeatingCharInputStream(char repeat_char, int64_t repeat_count,
+                           absl::string_view suffix)
+      : chunk_(65536, repeat_char), remaining_(repeat_count), suffix_(suffix) {}
+
+  bool Next(const void** data, int* size) override {
+    if (remaining_ > 0) {
+      const int n =
+          static_cast<int>(std::min<int64_t>(remaining_, chunk_.size()));
+      *data = chunk_.data();
+      *size = n;
+      remaining_ -= n;
+      byte_count_ += n;
+      return true;
+    }
+    if (!suffix_.empty()) {
+      *data = suffix_.data();
+      *size = static_cast<int>(suffix_.size());
+      byte_count_ += static_cast<int64_t>(suffix_.size());
+      suffix_ = {};
+      return true;
+    }
+    return false;
+  }
+
+  void BackUp(int count) override { byte_count_ -= count; }
+  bool Skip(int count) override { return false; }
+  int64_t ByteCount() const override { return byte_count_; }
+
+ private:
+  std::string chunk_;
+  int64_t remaining_;
+  absl::string_view suffix_;
+  int64_t byte_count_ = 0;
+};
+
+TEST_F(TokenizerTest, LineSaturatesAtIntMax) {
+#ifndef NDEBUG
+  GTEST_SKIP() << "Test is too slow in non-opt builds.";
+#else
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Skipping large test.";
+  }
+  constexpr int kMaxInt = std::numeric_limits<int>::max();
+  RepeatingCharInputStream input('\n', kMaxInt, "\n\nfoo");
+  TestErrorCollector error_collector;
+  Tokenizer tokenizer(&input, &error_collector);
+
+  ExpectNextToken(tokenizer,
+                  {Tokenizer::TYPE_IDENTIFIER, "foo", kMaxInt, 0, 3});
+  ExpectNextToken(tokenizer, {Tokenizer::TYPE_END, "", kMaxInt, 3, 3});
+  EXPECT_EQ("", error_collector.text_);
+#endif  // !NDEBUG
+}
+
+TEST_F(TokenizerTest, ColumnSaturatesAtIntMax) {
+  constexpr int kMaxInt = std::numeric_limits<int>::max();
+  // kMaxInt / 8 tabs reach kMaxInt - 7; the suffix then exercises partial-tab
+  // overflow, single-char and tab saturation at kMaxInt, and newline reset.
+  RepeatingCharInputStream input('\t', kMaxInt / 8, " \t \tfoo\nbar");
+  TestErrorCollector error_collector;
+  Tokenizer tokenizer(&input, &error_collector);
+
+  ExpectNextToken(tokenizer,
+                  {Tokenizer::TYPE_IDENTIFIER, "foo", 0, kMaxInt, kMaxInt});
+  ExpectNextToken(tokenizer, {Tokenizer::TYPE_IDENTIFIER, "bar", 1, 0, 3});
+  ExpectNextToken(tokenizer, {Tokenizer::TYPE_END, "", 1, 3, 3});
+  EXPECT_EQ("", error_collector.text_);
 }
 
 

@@ -68,6 +68,7 @@
 #include "google/protobuf/io/tokenizer.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <string>
 
@@ -237,14 +238,18 @@ void Tokenizer::set_report_url_chars(bool report) {
 
 void Tokenizer::NextChar() {
   // Update our line and column counters based on the character being
-  // consumed.
+  // consumed, saturating at INT_MAX to avoid signed overflow.
+  const auto clamp_int = [](int64_t v) {
+    return static_cast<int>(
+        std::clamp<int64_t>(v, 0, std::numeric_limits<int>::max()));
+  };
   if (current_char_ == '\n') {
-    ++line_;
+    line_ = clamp_int(int64_t{line_} + 1);
     column_ = 0;
   } else if (current_char_ == '\t') {
-    column_ += kTabWidth - column_ % kTabWidth;
+    column_ = clamp_int(int64_t{column_} + kTabWidth - column_ % kTabWidth);
   } else {
-    ++column_;
+    column_ = clamp_int(int64_t{column_} + 1);
   }
 
   // Advance to the next character.
