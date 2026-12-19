@@ -362,6 +362,9 @@ using internal::MessageGlobalsBase;
 struct DynamicMessageGlobalsInternalType : MessageGlobalsBase {
   explicit DynamicMessageGlobalsInternalType(internal::ClassData data)
       : MessageGlobalsBase(data) {}
+  // The union's member has a non-trivial destructor, so the implicit one is
+  // deleted; saying so keeps MSVC from warning C4624 about it.
+  ~DynamicMessageGlobalsInternalType() = delete;
   union {
     alignas(internal::kMaxMessageAlignment) DynamicMessage _default;  // NOLINT
   };
