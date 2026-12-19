@@ -20,6 +20,7 @@ import calendar
 import collections.abc
 import datetime
 import math
+import re
 from typing import Union
 import warnings
 from google.protobuf.internal import field_mask
@@ -27,6 +28,10 @@ from google.protobuf.internal import field_mask
 FieldMask = field_mask.FieldMask
 
 _TIMESTAMPFORMAT = '%Y-%m-%dT%H:%M:%S'
+# int() and float() also accept '_' separators, surrounding whitespace and
+# non-ASCII digits, none of which are part of the JSON mapping.
+_ASCII_DIGITS = re.compile(r'[0-9]+')
+_DURATION_NUMBER = re.compile(r'-?[0-9]+(\.[0-9]*)?')
 _NANOS_PER_SECOND = 1000000000
 _NANOS_PER_MILLISECOND = 1000000
 _NANOS_PER_MICROSECOND = 1000
@@ -154,6 +159,10 @@ class Timestamp(object):
           '9 fractional digits.'.format(nano_value)
       )
     if nano_value:
+      if not _ASCII_DIGITS.fullmatch(nano_value):
+        raise ValueError(
+            'Failed to parse Timestamp: invalid nanos {0}.'.format(nano_value)
+        )
       nanos = round(float('0.' + nano_value) * 1e9)
     else:
       nanos = 0
@@ -169,6 +178,11 @@ class Timestamp(object):
       timezone = value[timezone_offset:]
       pos = timezone.find(':')
       if pos == -1:
+        raise ValueError('Invalid timezone offset value: {0}.'.format(timezone))
+      if not (
+          _ASCII_DIGITS.fullmatch(timezone[1:pos])
+          and _ASCII_DIGITS.fullmatch(timezone[pos + 1 :])
+      ):
         raise ValueError('Invalid timezone offset value: {0}.'.format(timezone))
       if timezone[0] == '+':
         seconds -= (int(timezone[1:pos]) * 60 + int(timezone[pos + 1 :])) * 60
@@ -385,6 +399,10 @@ class Duration(object):
       raise ValueError('Duration JSON value not a string: {!r}'.format(value))
     if len(value) < 1 or value[-1] != 's':
       raise ValueError('Duration must end with letter "s": {0}.'.format(value))
+    if not _DURATION_NUMBER.fullmatch(value[:-1]):
+      raise ValueError(
+          "Couldn't parse duration: {0} : invalid number.".format(value)
+      )
     try:
       pos = value.find('.')
       if pos == -1:
