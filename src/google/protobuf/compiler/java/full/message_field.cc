@@ -668,6 +668,7 @@ void ImmutableMessageOneofFieldGenerator::GenerateBuilderSetMethod(
   WriteFieldDocComment(printer, descriptor_, context_->options());
   PrintNestedBuilderFunction(
       printer,
+      "@SuppressWarnings(\"fallthrough\")\n"
       "$deprecation$public Builder ${$set$capitalized_name$$}$($type$ value)",
 
       "java.util.Objects.requireNonNull(value);\n"
@@ -708,6 +709,7 @@ void ImmutableMessageOneofFieldGenerator::GenerateBuilderMergeMethod(
   WriteFieldDocComment(printer, descriptor_, context_->options());
   PrintNestedBuilderFunction(
       printer,
+      "@SuppressWarnings(\"fallthrough\")\n"
       "$deprecation$public Builder ${$merge$capitalized_name$$}$($type$ value)",
 
       "if ($has_oneof_case_message$ &&\n"
@@ -801,6 +803,7 @@ void ImmutableMessageOneofFieldGenerator::
   WriteFieldDocComment(printer, descriptor_, context_->options());
   printer->Print(
       variables_,
+      "@SuppressWarnings(\"fallthrough\")\n"
       "private com.google.protobuf.SingleFieldBuilder<\n"
       "    $type$, $type$.Builder, $type$OrBuilder> \n"
       "    ${$internalGet$capitalized_name$FieldBuilder$}$() {\n"
@@ -885,6 +888,7 @@ void ImmutableMessageOneofFieldGenerator::GenerateBuilderParseMethod(
     io::Printer* printer) const {
   printer->Print(
       variables_,
+      "@SuppressWarnings(\"fallthrough\")\n"
       "private void parse$capitalized_name$(\n"
       "    com.google.protobuf.CodedInputStream input,\n"
       "    com.google.protobuf.ExtensionRegistryLite extensionRegistry)\n"
@@ -1085,6 +1089,7 @@ void RepeatedImmutableMessageFieldGenerator::GenerateMembers(
     io::Printer* printer) const {
   printer->Print(
       variables_,
+      "@SuppressWarnings(\"serial\")\n"
       "private com.google.protobuf.Internal.ProtobufList<$type$> $name$_ =\n"
       "    $empty_list$;\n");
   PrintExtraFieldInfo(variables_, printer);
