@@ -41,6 +41,7 @@ from google.protobuf.internal import decoder
 from google.protobuf.internal import type_checkers
 from google.protobuf import descriptor
 
+from google.protobuf import message as message_mod
 from google.protobuf import text_encoding
 from google.protobuf import unknown_fields
 
@@ -436,7 +437,13 @@ class _Printer(object):
         message.TypeName(), self.descriptor_pool
     )
     if packed_message is not None:
-      packed_message.MergeFromString(message.value)
+      try:
+        packed_message.MergeFromString(message.value)
+      except (message_mod.DecodeError, UnicodeDecodeError):
+        # The payload does not decode as the type named by type_url, so print
+        # the Any as a regular message instead. Invalid UTF-8 in a string field
+        # surfaces as UnicodeDecodeError in the pure-Python runtime.
+        return False
       colon = ':' if self.force_colon else ''
       self.out.write('%s[%s]%s ' % (self.indent * ' ', message.type_url, colon))
       self._PrintMessageFieldValue(packed_message)
