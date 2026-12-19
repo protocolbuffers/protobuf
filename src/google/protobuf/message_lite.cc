@@ -265,6 +265,11 @@ template <bool aliasing>
 bool MergeFromImpl(BoundedZCIS input, MessageLite* msg,
                    const internal::TcParseTableBase* tc_table,
                    MessageLite::ParseFlags parse_flags) {
+  if (ABSL_PREDICT_FALSE(input.limit < 0 ||
+                         !internal::ParseContext::IsValidLengthDelimitedSize(
+                             static_cast<size_t>(input.limit)))) {
+    return false;
+  }
   const char* ptr;
   internal::ParseContext ctx(io::CodedInputStream::GetDefaultRecursionLimit(),
                              aliasing, &ptr, input.zcis, input.limit);
@@ -457,8 +462,11 @@ struct SourceWrapper<absl::Cord> {
     if (flat && flat->size() <= ParseContext::kMaxCordBytesToCopy) {
       return MergeFromImpl<alias>(*flat, msg, tc_table, parse_flags);
     } else {
+      ABSL_DCHECK(ParseContext::IsValidLengthDelimitedSize(cord->size()));
       io::CordInputStream input(cord);
-      return MergeFromImpl<alias>(&input, msg, tc_table, parse_flags);
+      return MergeFromImpl<alias>(
+          BoundedZCIS{&input, static_cast<int>(cord->size())}, msg, tc_table,
+          parse_flags);
     }
   }
 
@@ -468,22 +476,34 @@ struct SourceWrapper<absl::Cord> {
 }  // namespace internal
 
 bool MessageLite::MergeFromString(const absl::Cord& data) {
-  if (ABSL_PREDICT_FALSE(data.size() > INT_MAX)) return false;
+  if (ABSL_PREDICT_FALSE(
+          !internal::ParseContext::IsValidLengthDelimitedSize(data.size()))) {
+    return false;
+  }
   return ParseFrom<kMerge>(internal::SourceWrapper<absl::Cord>(&data));
 }
 
 bool MessageLite::MergePartialFromString(const absl::Cord& data) {
-  if (ABSL_PREDICT_FALSE(data.size() > INT_MAX)) return false;
+  if (ABSL_PREDICT_FALSE(
+          !internal::ParseContext::IsValidLengthDelimitedSize(data.size()))) {
+    return false;
+  }
   return ParseFrom<kMergePartial>(internal::SourceWrapper<absl::Cord>(&data));
 }
 
 bool MessageLite::ParseFromString(const absl::Cord& data) {
-  if (ABSL_PREDICT_FALSE(data.size() > INT_MAX)) return false;
+  if (ABSL_PREDICT_FALSE(
+          !internal::ParseContext::IsValidLengthDelimitedSize(data.size()))) {
+    return false;
+  }
   return ParseFrom<kParse>(internal::SourceWrapper<absl::Cord>(&data));
 }
 
 bool MessageLite::ParsePartialFromString(const absl::Cord& data) {
-  if (ABSL_PREDICT_FALSE(data.size() > INT_MAX)) return false;
+  if (ABSL_PREDICT_FALSE(
+          !internal::ParseContext::IsValidLengthDelimitedSize(data.size()))) {
+    return false;
+  }
   return ParseFrom<kParsePartial>(internal::SourceWrapper<absl::Cord>(&data));
 }
 
@@ -694,7 +714,6 @@ bool MessageLite::AppendPartialToString(absl::Cord* output) const {
     return false;
   }
   const size_t total_size = size + output_size;
-
 
   // Allocate a CordBuffer (which may utilize private capacity in 'output').
   absl::CordBuffer buffer = output->GetAppendBuffer(size);

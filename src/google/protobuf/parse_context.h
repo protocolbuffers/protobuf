@@ -538,6 +538,8 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
 
   const char* InitFrom(io::ZeroCopyInputStream* zcis, int limit) {
     if (limit == -1) return InitFrom(zcis);
+    ABSL_DCHECK(limit >= 0 &&
+                IsValidLengthDelimitedSize(static_cast<size_t>(limit)));
     overall_limit_ = limit;
     auto res = InitFrom(zcis);
     limit_ = limit - static_cast<int>(buffer_end_ - res);
