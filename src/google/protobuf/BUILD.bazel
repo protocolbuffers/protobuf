@@ -989,6 +989,7 @@ cc_library(
         ":memory_align",
         ":message_traits",
         ":micro_string",
+        ":numeric",
         ":port",
         ":protobuf_lite",
         ":repeated_field_proxy",
