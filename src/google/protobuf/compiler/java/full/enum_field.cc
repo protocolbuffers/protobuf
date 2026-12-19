@@ -1191,7 +1191,7 @@ void RepeatedImmutableEnumFieldGenerator::GenerateBuilderParsingCodeFromPacked(
                      "}\n");
     } else {
       printer->Print(variables_,
-                     "int length = input.readRawVarint32();\n"
+                     "int length = input.readSize();\n"
                      "int limit = input.pushLimit(length);\n"
                      "int count = input.countPackedVarints(length);\n"
                      "ensure$capitalized_name$IsMutable(count);\n"
@@ -1202,7 +1202,7 @@ void RepeatedImmutableEnumFieldGenerator::GenerateBuilderParsingCodeFromPacked(
     }
   } else {
     printer->Print(variables_,
-                   "int length = input.readRawVarint32();\n"
+                   "int length = input.readSize();\n"
                    "int limit = input.pushLimit(length);\n"
                    "int count = input.countPackedVarints(length);\n"
                    "ensure$capitalized_name$IsMutable(count);\n"

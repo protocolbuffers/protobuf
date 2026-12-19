@@ -464,6 +464,59 @@ public abstract class CodedInputStream {
   /** Read a raw Varint from the stream. If larger than 32 bits, discard the upper bits. */
   public abstract int readRawVarint32() throws IOException;
 
+  /**
+   * Read a non-negative 32-bit length-delimited size varint (at most 5 bytes, up to {@link
+   * Integer#MAX_VALUE}). Intended for internal and generated-code parsing of length-delimited wire
+   * fields.
+   */
+  public int readSize() throws IOException {
+    final int startBytesRead = getTotalBytesRead();
+    final long value = readRawVarint64();
+    final int numBytes = getTotalBytesRead() - startBytesRead;
+    if (numBytes > 5) {
+      throw InvalidProtocolBufferException.malformedVarint();
+    }
+    if (value > Integer.MAX_VALUE) {
+      throw ((int) value) < 0
+          ? InvalidProtocolBufferException.negativeSize()
+          : InvalidProtocolBufferException.malformedVarint();
+    }
+    return (int) value;
+  }
+
+  /**
+   * Like {@link #readRawVarint32(int, InputStream)}, but reads a non-negative length-delimited
+   * size varint of at most 5 bytes ({@code 0 <= size <= Integer.MAX_VALUE}).
+   */
+  static int readSize(final int firstByte, final InputStream input) throws IOException {
+    if ((firstByte & 0x80) == 0) {
+      return firstByte;
+    }
+
+    int result = firstByte & 0x7f;
+    for (int offset = 7; offset < 28; offset += 7) {
+      final int b = input.read();
+      if (b == -1) {
+        throw InvalidProtocolBufferException.truncatedMessage();
+      }
+      result |= (b & 0x7f) << offset;
+      if ((b & 0x80) == 0) {
+        return result;
+      }
+    }
+    final int b5 = input.read();
+    if (b5 == -1) {
+      throw InvalidProtocolBufferException.truncatedMessage();
+    }
+    if ((b5 & ~0x07) != 0) {
+      throw (b5 & 0x08) != 0
+          ? InvalidProtocolBufferException.negativeSize()
+          : InvalidProtocolBufferException.malformedVarint();
+    }
+    result |= (b5 << 28);
+    return result;
+  }
+
   /** Read a raw Varint from the stream. */
   public abstract long readRawVarint64() throws IOException;
 
@@ -611,7 +664,7 @@ public abstract class CodedInputStream {
   public abstract int pushLimit(int byteLimit) throws InvalidProtocolBufferException;
 
   public final int pushLimitBeforeMessage() throws IOException {
-    final int length = readRawVarint32();
+    final int length = readSize();
     checkRecursionLimit();
     final int oldLimit = pushLimit(length);
     ++messageDepth;
@@ -894,7 +947,7 @@ public abstract class CodedInputStream {
           skipRawBytes(FIXED64_SIZE);
           return true;
         case WireFormat.WIRETYPE_LENGTH_DELIMITED:
-          skipRawBytes(readRawVarint32());
+          skipRawBytes(readSize());
           return true;
         case WireFormat.WIRETYPE_START_GROUP:
           skipMessage();
@@ -1008,7 +1061,7 @@ public abstract class CodedInputStream {
 
     @Override
     public String readString() throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       if (size > 0 && size <= (limit - pos)) {
         // Fast path:  We already have the bytes in a contiguous buffer, so
         //   just copy directly from it.
@@ -1028,7 +1081,7 @@ public abstract class CodedInputStream {
 
     @Override
     public String readStringRequireUtf8() throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       if (size > 0 && size <= (limit - pos)) {
         String result = Utf8.decodeUtf8(buffer, pos, size);
         pos += size;
@@ -1097,7 +1150,7 @@ public abstract class CodedInputStream {
     }
 
     private ByteString readBytesInternal(boolean requireUtf8) throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       if (size > 0 && size <= (limit - pos)) {
         // Fast path:  We already have the bytes in a contiguous buffer, so
         //   just copy directly from it.
@@ -1122,13 +1175,13 @@ public abstract class CodedInputStream {
 
     @Override
     public byte[] readByteArray() throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       return readRawBytes(size);
     }
 
     @Override
     public ByteBuffer readByteBuffer() throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       if (size > 0 && size <= (limit - pos)) {
         // Fast path: We already have the bytes in a contiguous buffer.
         // When aliasing is enabled, we can return a ByteBuffer pointing directly
@@ -1680,7 +1733,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.IntList readPackedInt32() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return IntArrayList.emptyList();
       }
@@ -1690,7 +1743,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.LongList readPackedInt64() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return LongArrayList.emptyList();
       }
@@ -1700,7 +1753,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.BooleanList readPackedBool() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return BooleanArrayList.emptyList();
       }
@@ -1732,7 +1785,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.FloatList readPackedFloat() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return FloatArrayList.emptyList();
       }
@@ -1755,7 +1808,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.DoubleList readPackedDouble() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return DoubleArrayList.emptyList();
       }
@@ -1948,7 +2001,7 @@ public abstract class CodedInputStream {
           skipRawBytes(FIXED64_SIZE);
           return true;
         case WireFormat.WIRETYPE_LENGTH_DELIMITED:
-          skipRawBytes(readRawVarint32());
+          skipRawBytes(readSize());
           return true;
         case WireFormat.WIRETYPE_START_GROUP:
           skipMessage();
@@ -2062,7 +2115,7 @@ public abstract class CodedInputStream {
 
     @Override
     public String readString() throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       if (size > 0 && size <= (bufferSize - pos)) {
         // Fast path:  We already have the bytes in a contiguous buffer, so
         //   just copy directly from it.
@@ -2088,7 +2141,7 @@ public abstract class CodedInputStream {
 
     @Override
     public String readStringRequireUtf8() throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       final byte[] bytes;
       final int oldPos = pos;
       final int tempPos;
@@ -2168,7 +2221,7 @@ public abstract class CodedInputStream {
     }
 
     private ByteString readBytesInternal(boolean requireUtf8) throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       if (size <= (bufferSize - pos) && size > 0) {
         // Fast path:  We already have the bytes in a contiguous buffer, so
         //   just copy directly from it.
@@ -2192,7 +2245,7 @@ public abstract class CodedInputStream {
 
     @Override
     public byte[] readByteArray() throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       if (size <= (bufferSize - pos) && size > 0) {
         // Fast path: We already have the bytes in a contiguous buffer, so
         // just copy directly from it.
@@ -2210,7 +2263,7 @@ public abstract class CodedInputStream {
 
     @Override
     public ByteBuffer readByteBuffer() throws IOException {
-      final int size = readRawVarint32();
+      final int size = readSize();
       if (size <= (bufferSize - pos) && size > 0) {
         // Fast path: We already have the bytes in a contiguous buffer.
         ByteBuffer result = ByteBuffer.wrap(Arrays.copyOfRange(buffer, pos, pos + size));
@@ -2556,7 +2609,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.IntList readPackedInt32() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return IntArrayList.emptyList();
       }
@@ -2574,7 +2627,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.LongList readPackedInt64() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return LongArrayList.emptyList();
       }
@@ -2590,7 +2643,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.BooleanList readPackedBool() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return BooleanArrayList.emptyList();
       }
@@ -2606,7 +2659,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.FloatList readPackedFloat() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return FloatArrayList.emptyList();
       }
@@ -2622,7 +2675,7 @@ public abstract class CodedInputStream {
 
     @Override
     Internal.DoubleList readPackedDouble() throws IOException {
-      final int length = readRawVarint32();
+      final int length = readSize();
       if (length == 0) {
         return DoubleArrayList.emptyList();
       }

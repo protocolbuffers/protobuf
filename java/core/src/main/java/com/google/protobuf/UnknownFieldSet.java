@@ -583,7 +583,7 @@ public final class UnknownFieldSet implements MessageLite {
       if (firstByte == -1) {
         return false;
       }
-      int size = CodedInputStream.readRawVarint32(firstByte, input);
+      int size = CodedInputStream.readSize(firstByte, input);
       InputStream limitedInput = new LimitedInputStream(input, size);
       mergeFrom(limitedInput);
       return true;

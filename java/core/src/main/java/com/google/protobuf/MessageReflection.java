@@ -1283,7 +1283,7 @@ class MessageReflection {
     }
 
     if (packed) {
-      final int length = input.readRawVarint32();
+      final int length = input.readSize();
       final int limit = input.pushLimit(length);
       if (field.getLiteType() == WireFormat.FieldType.ENUM) {
         while (input.getBytesUntilLimit() > 0) {
