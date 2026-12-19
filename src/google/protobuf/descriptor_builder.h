@@ -114,6 +114,9 @@ class DescriptorBuilder {
   // can later (after cross-linking) interpret those options.
   std::vector<OptionsToInterpret> options_to_interpret_;
 
+  // Deduplicated non-file-default merged FeatureSets for the current file.
+  std::vector<const FeatureSet*> file_feature_sets_;
+
   size_t error_count_ = 0;
   size_t warning_count_ = 0;
   std::string filename_;
@@ -330,6 +333,12 @@ class DescriptorBuilder {
       internal::FlatAllocator& alloc,
       DescriptorPool::ErrorCollector::ErrorLocation error_location,
       bool force_merge = false);
+
+  template <class DescriptorT>
+  void SetProtoFeatures(DescriptorT* descriptor, const FeatureSet* features);
+  template <class DescriptorT>
+  void SetMergedFeatures(DescriptorT* descriptor, const FeatureSet* features);
+  void FinalizeFileFeatures();
 
   void PostProcessFieldFeatures(FieldDescriptor& field,
                                 const FieldDescriptorProto& proto);
