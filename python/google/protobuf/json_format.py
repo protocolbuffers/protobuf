@@ -49,6 +49,10 @@ _INFINITY = 'Infinity'
 _NEG_INFINITY = '-Infinity'
 _NAN = 'NaN'
 
+# Standard or URL-safe base64 alphabet, optional trailing padding. Anything
+# else (whitespace, stray characters, padding in the middle) is rejected, as
+# the other implementations do; base64.urlsafe_b64decode silently drops it.
+_BASE64_PATTERN = re.compile(r'[A-Za-z0-9+/_-]*={0,2}')
 _UNPAIRED_SURROGATE_PATTERN = re.compile(
     '[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]'
 )
@@ -1123,6 +1127,9 @@ def _ConvertScalarFieldValue(
           encoded = value.encode('utf-8')
         else:
           encoded = value
+        if isinstance(value, str):
+          if not _BASE64_PATTERN.fullmatch(value):
+            raise ParseError('Invalid base64 data')
         # Add extra padding '='
         padded_value = encoded + b'=' * (4 - len(encoded) % 4)
         return base64.urlsafe_b64decode(padded_value)
