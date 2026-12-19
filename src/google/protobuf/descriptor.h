@@ -2784,10 +2784,14 @@ class PROTOBUF_EXPORT DescriptorPool {
     InternalDontEnforceDependencies();
   }
 
+#if !defined(PROTOBUF_FUTURE_DELETE_INTERNAL_SET_UNDERLAY)
+#ifndef SWIG
   // For internal use only.
   void internal_set_underlay(const DescriptorPool* underlay) {
     underlay_ = underlay;
   }
+#endif  // !SWIG
+#endif
 
   // For internal (unit test) use only:  Returns true if a FileDescriptor has
   // been constructed for the given file, false otherwise.  Useful for testing
