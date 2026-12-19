@@ -700,6 +700,57 @@ TEST(RepeatedField, ReserveGrowth) {
   }
 }
 
+TEST(RepeatedField, ReserveGrowthHeapLarge) {
+  constexpr int kHeader = 8;
+  constexpr int kIntThreshold =
+      static_cast<int>((4096 - kHeader) / sizeof(int));
+
+  // Below the 4 KiB threshold, heap growth matches arena byte-doubling.
+  EXPECT_EQ((internal::CalculateReserveSize<int, kHeader>(
+                kIntThreshold - 1, kIntThreshold, /*is_heap=*/true)),
+            (internal::CalculateReserveSize<int, kHeader>(
+                kIntThreshold - 1, kIntThreshold, /*is_heap=*/false)));
+
+  // At and above the 4 KiB threshold, heap growth uses 4/3x while arena stays
+  // 2x.
+  EXPECT_EQ((internal::CalculateReserveSize<int, kHeader>(
+                kIntThreshold, kIntThreshold + 1, /*is_heap=*/true)),
+            kIntThreshold + kIntThreshold / 3);
+  EXPECT_EQ((internal::CalculateReserveSize<int, kHeader>(
+                kIntThreshold, kIntThreshold + 1, /*is_heap=*/false)),
+            2 * kIntThreshold + static_cast<int>(kHeader / sizeof(int)));
+
+  // Explicit large reserve requests are honored directly.
+  const int large_req = kIntThreshold * 3 + 1;
+  EXPECT_EQ((internal::CalculateReserveSize<int, kHeader>(
+                kIntThreshold, large_req, /*is_heap=*/true)),
+            large_req);
+
+  // Upper clamp still applies on the heap path.
+  constexpr int kMinClampingSize = std::numeric_limits<int>::max() / 2 + 1;
+  EXPECT_EQ((internal::CalculateReserveSize<int, kHeader>(
+                kMinClampingSize, kMinClampingSize + 1, /*is_heap=*/true)),
+            std::numeric_limits<int>::max());
+
+  // End-to-end heap growth avoids 2x power-of-two overshoot when the allocator
+  // provides intermediate size classes, while preserving all elements.
+  RepeatedField<int64_t> field;
+  constexpr int kCount = 1100;
+  for (int i = 0; i < kCount; ++i) {
+    field.Add(static_cast<int64_t>(i) * 3 - 7);
+  }
+  ASSERT_EQ(field.size(), kCount);
+  const internal::SizedPtr probe = internal::AllocateAtLeast(5456);
+  const bool has_intermediate_size_class = probe.n < 8192;
+  internal::SizedDelete(probe.p, probe.n);
+  if (has_intermediate_size_class) {
+    EXPECT_LT(field.Capacity(), 1800);
+  }
+  for (int i = 0; i < kCount; ++i) {
+    EXPECT_EQ(field.Get(i), static_cast<int64_t>(i) * 3 - 7);
+  }
+}
+
 TEST(RepeatedField, ReserveLarge) {
   const int old_size = 10;
   // This is a size we won't get by doubling:

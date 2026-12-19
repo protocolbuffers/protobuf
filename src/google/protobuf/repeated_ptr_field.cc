@@ -63,7 +63,8 @@ void** RepeatedPtrFieldBase::InternalExtend(int extend_amount,
   Rep* new_rep = nullptr;
 
   int new_capacity = internal::CalculateReserveSize<void*, kRepHeaderSize>(
-      old_capacity, internal::CheckedAdd(old_capacity, extend_amount));
+      old_capacity, internal::CheckedAdd(old_capacity, extend_amount),
+      /*is_heap=*/arena == nullptr);
   {
     ABSL_DCHECK_LE(new_capacity, kMaxCapacity)
         << "New capacity is too large to fit into internal representation";

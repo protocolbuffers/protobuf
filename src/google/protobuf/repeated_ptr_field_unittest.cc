@@ -593,6 +593,25 @@ TEST_F(RepeatedPtrFieldTest, TryShrinkToFitRespectsMinimumCapacityWhenEmpty) {
   EXPECT_GE(emptied_field->Capacity(), 20);
 }
 
+TEST_F(RepeatedPtrFieldTest, LargeHeapGrowthAvoidsPowerOfTwoOvershoot) {
+  RepeatedPtrField<std::string> field;
+  constexpr int kCount = 1100;
+  for (int i = 0; i < kCount; ++i) {
+    field.Add(absl::StrCat("v", i));
+  }
+  ASSERT_EQ(field.size(), kCount);
+  // With 2x doubling, capacity would jump to 2046 (32-bit) or 2047 (64-bit).
+  const internal::SizedPtr probe = internal::AllocateAtLeast(5456);
+  const bool has_intermediate_size_class = probe.n < 8192;
+  internal::SizedDelete(probe.p, probe.n);
+  if (has_intermediate_size_class) {
+    EXPECT_LT(field.Capacity(), 1800);
+  }
+  for (int i = 0; i < kCount; ++i) {
+    EXPECT_EQ(field.Get(i), absl::StrCat("v", i));
+  }
+}
+
 TEST_F(RepeatedPtrFieldTest, AddAndAssignRanges) {
   RepeatedPtrField<std::string> field;
 

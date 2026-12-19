@@ -652,7 +652,8 @@ class ABSL_ATTRIBUTE_WARN_UNUSED PROTOBUF_DECLSPEC_EMPTY_BASES
   void AddInputIterator(ArenaProvider arena_provider, Iter begin, Iter end);
 
   // Reserves space to expand the field to at least the given size.
-  // If the array is grown, it will always be at least doubled in size.
+  // If the array is grown, it grows geometrically (doubling for arenas and
+  // small heap allocations, and 4/3x for large heap allocations >= 4 KiB).
   // If `annotate_size` is true (the default), then this function will annotate
   // the old container from `old_size` to `Capacity()` (unpoison memory)
   // directly before it is being released, and annotate the new container from
@@ -1493,7 +1494,8 @@ namespace internal {
 //    std::numeric_limits<int>::max()]
 // Requires: new_size > capacity
 template <typename T, int kHeapRepHeaderSize>
-inline int CalculateReserveSize(int capacity, int new_size) {
+inline int CalculateReserveSize(int capacity, int new_size,
+                                bool is_heap = false) {
   constexpr int lower_limit =
       RepeatedFieldLowerClampLimit<T, kHeapRepHeaderSize>();
   if (new_size < lower_limit) {
@@ -1514,11 +1516,29 @@ inline int CalculateReserveSize(int capacity, int new_size) {
     ABSL_DCHECK(capacity == 0 || capacity >= lower_limit)
         << capacity << " " << lower_limit;
   }
-  // We want to double the number of bytes, not the number of elements, to try
-  // to stay within power-of-two allocations.
-  // The allocation has kHeapRepHeaderSize + sizeof(T) * capacity.
-  int doubled_size = 2 * capacity + kHeapRepHeaderSize / sizeof(T);
-  return std::max(doubled_size, new_size);
+  // For large heap allocations (>= 4 KiB), grow by 4/3x instead of 2x so
+  // AllocateAtLeast lands on intermediate allocator size classes rather than
+  // skipping straight to powers of two. Arena allocations stay power-of-two
+  // for free-list reuse.
+  constexpr size_t kLargeHeapThresholdBytes = 4096;
+  constexpr int kLargeHeapThreshold =
+      kLargeHeapThresholdBytes > static_cast<size_t>(kHeapRepHeaderSize)
+          ? std::max<int>(
+                3, static_cast<int>((kLargeHeapThresholdBytes -
+                                     static_cast<size_t>(kHeapRepHeaderSize)) /
+                                    sizeof(T)))
+          : 3;
+  int grown_size;
+  if (is_heap && capacity >= kLargeHeapThreshold) {
+    grown_size = capacity + capacity / 3;
+  } else {
+    // We want to double the number of bytes, not the number of elements, to try
+    // to stay within power-of-two allocations.
+    // The allocation has kHeapRepHeaderSize + sizeof(T) * capacity.
+    grown_size =
+        2 * capacity + static_cast<int>(kHeapRepHeaderSize / sizeof(T));
+  }
+  return std::max(grown_size, new_size);
 }
 }  // namespace internal
 
@@ -1573,8 +1593,9 @@ PROTOBUF_NOINLINE void RepeatedField<Element>::GrowNoAnnotate(
   ABSL_DCHECK_GT(new_size, old_capacity);
   internal::HeapRep* new_rep;
 
+  internal::SerialArena* arena = ResolveArena(arena_provider);
   new_size = internal::CalculateReserveSize<Element, kHeapRepHeaderSize>(
-      old_capacity, new_size);
+      old_capacity, new_size, /*is_heap=*/arena == nullptr);
 
   ABSL_DCHECK_LE(static_cast<size_t>(new_size),
                  (std::numeric_limits<size_t>::max() - kHeapRepHeaderSize) /
@@ -1582,7 +1603,6 @@ PROTOBUF_NOINLINE void RepeatedField<Element>::GrowNoAnnotate(
       << "Requested size is too large to fit into size_t.";
   size_t bytes =
       kHeapRepHeaderSize + sizeof(Element) * static_cast<size_t>(new_size);
-  internal::SerialArena* arena = ResolveArena(arena_provider);
   if (arena == nullptr) {
     ABSL_DCHECK_LE((bytes - kHeapRepHeaderSize) / sizeof(Element),
                    static_cast<size_t>(std::numeric_limits<int>::max()))
