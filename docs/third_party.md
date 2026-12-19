@@ -285,3 +285,4 @@ developer.
     Protocol Buffers](https://github.com/mercari/grpc-federation)
 *   [Proto Boiler - A plugin to generate boilerplate code from .proto files
     using templates](https://github.com/in4lio/protoboiler)
+*   [ProtoCross- A language to transpile methods, tests, and factories from a single source into C++ and C#](https://github.com/IsaacSherman/ProtoCross)
