@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -4374,6 +4375,40 @@ TEST(Anytest, TreatAsSet_DifferentType) {
   util::MessageDifferencer message_differencer;
   message_differencer.TreatAsSet(GetFieldDescriptor(m1, "repeated_any_value"));
   EXPECT_TRUE(message_differencer.Compare(m1, m2));
+}
+
+// Returns `depth` nested Any layers packing TestField with raw wire `leaf`.
+google::protobuf::Any MakeNestedAny(absl::string_view leaf, int depth) {
+  google::protobuf::Any current;
+  current.set_type_url("type.googleapis.com/proto2_unittest.TestField");
+  current.set_value(leaf);
+  for (int i = 1; i < depth; ++i) {
+    google::protobuf::Any outer;
+    ABSL_CHECK(outer.PackFrom(current));
+    current = std::move(outer);
+  }
+  return current;
+}
+
+// Equivalent encodings of TestField{c: 1}; equal iff unpacked.
+constexpr absl::string_view kAnyLeaf1("\x08\x01", 2);
+constexpr absl::string_view kAnyLeaf2("\x08\x00\x08\x01", 4);
+
+TEST(AnyTest, DefaultRecursionLimit) {
+  EXPECT_TRUE(util::MessageDifferencer::Equals(MakeNestedAny(kAnyLeaf1, 100),
+                                               MakeNestedAny(kAnyLeaf2, 100)));
+  EXPECT_FALSE(util::MessageDifferencer::Equals(MakeNestedAny(kAnyLeaf1, 101),
+                                                MakeNestedAny(kAnyLeaf2, 101)));
+  EXPECT_TRUE(util::MessageDifferencer::Equals(MakeNestedAny(kAnyLeaf1, 101),
+                                               MakeNestedAny(kAnyLeaf1, 101)));
+
+  proto2_unittest::TestAny m1, m2;
+  *m1.mutable_any_value() = MakeNestedAny(kAnyLeaf1, 99);
+  *m2.mutable_any_value() = MakeNestedAny(kAnyLeaf2, 99);
+  EXPECT_TRUE(util::MessageDifferencer::Equals(m1, m2));
+  *m1.mutable_any_value() = MakeNestedAny(kAnyLeaf1, 100);
+  *m2.mutable_any_value() = MakeNestedAny(kAnyLeaf2, 100);
+  EXPECT_FALSE(util::MessageDifferencer::Equals(m1, m2));
 }
 
 

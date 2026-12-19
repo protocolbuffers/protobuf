@@ -21,7 +21,6 @@
 #define GOOGLE_PROTOBUF_UTIL_MESSAGE_DIFFERENCER_H__
 
 #include <functional>
-#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -982,7 +981,7 @@ class PROTOBUF_EXPORT MessageDifferencer {
   bool report_ignores_;
   bool force_compare_no_presence_ = false;
   bool unpack_any_ = true;
-  static constexpr int kDefaultRecursionLimit = std::numeric_limits<int>::max();
+  static constexpr int kDefaultRecursionLimit = 100;
   int recursion_limit_ = kDefaultRecursionLimit;
   int current_recursion_budget_ = 0;
   int compare_depth_ = 0;
