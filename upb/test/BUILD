@@ -11,6 +11,7 @@ load("//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("//bazel:proto_library.bzl", "proto_library")
 load(
     "//upb/bazel:copts.bzl",
+    "UPB_DEFAULT_COPTS",
     "UPB_DEFAULT_CPPOPTS",
     "UPB_DEFAULT_FEATURES",
 )
@@ -419,6 +420,29 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
+)
+
+config_setting(
+    name = "compilation_mode_dbg",
+    values = {"compilation_mode": "dbg"},
+)
+
+config_setting(
+    name = "compilation_mode_opt",
+    values = {"compilation_mode": "opt"},
+)
+
+cc_test(
+    name = "c_version_test",
+    srcs = ["c_version_test.c"],
+    copts = UPB_DEFAULT_COPTS,
+    features = UPB_DEFAULT_FEATURES,
+    local_defines = select({
+        ":compilation_mode_dbg": ["UPB_VERSION_TEST_COMPILATION_MODE_DBG=1"],
+        ":compilation_mode_opt": ["UPB_VERSION_TEST_COMPILATION_MODE_OPT=1"],
+        "//conditions:default": [],
+    }),
+    tags = ["no-cache"],
 )
 
 filegroup(

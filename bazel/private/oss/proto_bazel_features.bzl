@@ -8,6 +8,7 @@
 """Vendored version of bazel_features for protobuf, to keep a one-step setup"""
 
 _PROTO_BAZEL_FEATURES = """bazel_features = struct(
+  bazel_version = {bazel_version},
   cc = struct(
     builtin_cc_shared_library = {builtin_cc_shared_library},
     cc_runtimes_toolchain_type = {cc_runtimes_toolchain_type},
@@ -88,6 +89,7 @@ exports_files(["features.bzl", "cc_shared_library_propagate_info.bzl"])
         ),
     )
     rctx.file("features.bzl", _PROTO_BAZEL_FEATURES.format(
+        bazel_version = repr(native.bazel_version),
         starlark_proto_info = repr(starlark_proto_info),
         PackageSpecificationInfo = "PackageSpecificationInfo" if PackageSpecificationInfo else "None",
         protobuf_on_allowlist = repr(protobuf_on_allowlist),

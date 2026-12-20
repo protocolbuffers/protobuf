@@ -27,11 +27,11 @@ jobs:
       matrix:
         config:
           - { name: "Bzlmod and Workspace", flags: --enable_bzlmod --enable_workspace }
-          - { name: Optimized, flags: --config=opt }
-          - { name: ASAN, flags: --config=asan }
+          - { name: Optimized, flags: --config=opt, test_env: "--test_env=KOKORO_CPP_CONFIG=opt" }
+          - { name: ASAN, flags: --config=asan, test_env: "--test_env=KOKORO_CPP_CONFIG=asan,dbg" }
 
         include:
-          - targets: "//rust/... //src/google/protobuf/compiler/rust/..."
+          - targets: "//rust/... //src/google/protobuf/compiler/rust/... //bazel/tests:bazel_version_test //src/google/protobuf/testing:cpp_version_test"
           - image: "us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.2.0-4d8e80ef93b0219fb907af9dd4596b92946995d8"
           - bazel_cmd: "test"
 
@@ -48,6 +48,18 @@ jobs:
         uses: protocolbuffers/protobuf-ci/checkout@v7
         with:
           ref: ${{ inputs.safe-checkout }}
+      - name: Verify toolchain versions
+        if: ${{ matrix.bazel_cmd == 'run' }}
+        uses: protocolbuffers/protobuf-ci/bazel-docker@v7
+        with:
+          image: ${{ matrix.image }}
+          credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
+          bazel-cache: rust_linux
+          bazel: >-
+            test --crosstool_top=//toolchain:clang_suite --@rules_rust//rust/settings:experimental_use_cc_common_link=True
+            --test_env=KOKORO_BAZEL_VERSION=9.2.0
+            --test_env=KOKORO_CPP_VERSION=clang:18.0.0
+            //bazel/tests:bazel_version_test //src/google/protobuf/testing:cpp_version_test
       - name: Run tests
         uses: protocolbuffers/protobuf-ci/bazel-docker@v7
         with:
@@ -56,7 +68,8 @@ jobs:
           bazel-cache: rust_linux
           bazel: >-
             ${{ matrix.bazel_cmd }} --crosstool_top=//toolchain:clang_suite --@rules_rust//rust/settings:experimental_use_cc_common_link=True
-            --test_env=KOKORO_RUST_VERSION=1.92.0
+            ${{ matrix.bazel_cmd == 'test' && '--test_env=KOKORO_RUST_VERSION=1.92.0 --test_env=KOKORO_BAZEL_VERSION=9.2.0 --test_env=KOKORO_CPP_VERSION=clang:18.0.0' || '' }}
+            ${{ matrix.config.test_env }}
             ${{ matrix.targets }} ${{ matrix.config.flags }}
 
   windows:
@@ -101,6 +114,7 @@ jobs:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazel: >-
             test --test_env=KOKORO_RUST_VERSION=1.92.0
-            //rust/... //src/google/protobuf/compiler/rust/...
+            --test_env=KOKORO_BAZEL_VERSION=9.2.0
+            //rust/... //src/google/protobuf/compiler/rust/... //bazel/tests:bazel_version_test
           bazel-cache: rust_macos
           version: 9.2.0

@@ -6,6 +6,8 @@
 # https://developers.google.com/open-source/licenses/bsd
 
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@proto_bazel_features//:features.bzl", "bazel_features")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("//bazel:proto_descriptor_set.bzl", "proto_descriptor_set")
 load("//bazel:proto_library.bzl", "proto_library")
@@ -88,6 +90,28 @@ cc_test(
     deps = [
         "//:protobuf",
         "@bazel_tools//tools/cpp/runfiles",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+write_file(
+    name = "bazel_version_h",
+    out = "bazel_version.h",
+    content = [
+        '#define PROTOBUF_BAZEL_VERSION "%s"' % bazel_features.bazel_version,
+        "",
+    ],
+)
+
+cc_test(
+    name = "bazel_version_test",
+    srcs = [
+        "bazel_version_test.cc",
+        ":bazel_version_h",
+    ],
+    tags = ["no-cache"],
+    deps = [
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
