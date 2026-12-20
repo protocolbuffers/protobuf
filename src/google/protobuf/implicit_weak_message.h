@@ -45,7 +45,7 @@ extern ImplicitWeakMessageDefaultType implicit_weak_message_globals alignas(
 // message type does not get linked into the binary.
 class PROTOBUF_EXPORT ImplicitWeakMessage final : public MessageLite {
  public:
-  ImplicitWeakMessage() : ImplicitWeakMessage(nullptr) {}
+  ImplicitWeakMessage() : ImplicitWeakMessage(/*arena=*/nullptr) {}
   explicit constexpr ImplicitWeakMessage(ConstantInitialized);
   ImplicitWeakMessage(const ImplicitWeakMessage&) = delete;
   ImplicitWeakMessage& operator=(const ImplicitWeakMessage&) = delete;

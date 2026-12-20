@@ -650,7 +650,7 @@ class PROTOBUF_EXPORT
                     internal::HasDeprecatedArenaConstructor<T>()) {
         return new T();
       } else {
-        return new T(nullptr);
+        return new T(/*arena=*/nullptr);
       }
     }
 
@@ -733,7 +733,7 @@ class PROTOBUF_EXPORT
                     internal::HasDeprecatedArenaConstructor<T>()) {
         return new T(static_cast<Args&&>(args)...);
       } else {
-        return new T(nullptr, static_cast<Args&&>(args)...);
+        return new T(/*arena=*/nullptr, static_cast<Args&&>(args)...);
       }
     } else if constexpr (std::is_base_of_v<MessageLite, T>) {
       return arena->DoCreateMessage<T>(static_cast<Args&&>(args)...);
