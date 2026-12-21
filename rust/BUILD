@@ -436,7 +436,7 @@ pkg_filegroup(
         "//rust/upb:src",
     ],
     prefix = "src",
-    visibility = ["//rust/release_crates:__subpackages__"],
+    visibility = ["//visibility:private"],
 )
 
 pkg_files(
