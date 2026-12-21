@@ -589,6 +589,24 @@ class MapFieldTest extends TestBase {
         $this->assertSame($map[0], $map2[0]);
     }
 
+    public function testConstructorMissingArgumentThrows()
+    {
+        // The C extension runs free_obj even when the constructor throws, so
+        // freeing an uninitialized container must be safe.
+        $this->expectException(ArgumentCountError::class);
+        new MapField();
+    }
+
+    public function testIteratorWithMaterializedProperties()
+    {
+        // get_object_vars() materializes the object's property table; the C
+        // extension must release it exactly once when the object is freed.
+        $arr = new MapField(GPBType::INT32, GPBType::INT32);
+        $iter = $arr->getIterator();
+        $this->assertSame([], get_object_vars($iter));
+        unset($iter);
+    }
+
     #########################################################
     # Test memory leak
     #########################################################

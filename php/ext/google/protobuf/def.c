@@ -108,6 +108,7 @@ static zend_object_handlers EnumDescriptor_object_handlers;
 static void EnumDescriptor_destructor(zend_object* obj) {
   EnumDescriptor* intern = (EnumDescriptor*)obj;
   ObjCache_Delete(intern->cache_key);
+  zend_object_std_dtor(&intern->std);
 }
 
 // Caller owns a ref on the returned zval.
@@ -225,6 +226,7 @@ static zend_object_handlers OneofDescriptor_object_handlers;
 static void OneofDescriptor_destructor(zend_object* obj) {
   OneofDescriptor* intern = (OneofDescriptor*)obj;
   ObjCache_Delete(intern->oneofdef);
+  zend_object_std_dtor(&intern->std);
 }
 
 static void OneofDescriptor_FromOneofDef(zval* val, const upb_OneofDef* o) {
@@ -313,6 +315,7 @@ static zend_object_handlers FieldDescriptor_object_handlers;
 static void FieldDescriptor_destructor(zend_object* obj) {
   FieldDescriptor* intern = (FieldDescriptor*)obj;
   ObjCache_Delete(intern->fielddef);
+  zend_object_std_dtor(&intern->std);
 }
 
 // Caller owns a ref on the returned zval.
@@ -544,11 +547,6 @@ static zend_function_entry FieldDescriptor_methods[] = {
 zend_class_entry* Descriptor_class_entry;
 static zend_object_handlers Descriptor_object_handlers;
 
-static void Descriptor_destructor(zend_object* obj) {
-  // We don't really need to do anything here, we don't allow this to be
-  // collected before the end of the request.
-}
-
 static zend_class_entry* Descriptor_GetGeneratedClass(const upb_MessageDef* m) {
   for (int i = 0; i < 2; ++i) {
     zend_string* str = GetPhpClassname(upb_MessageDef_File(m),
@@ -763,19 +761,6 @@ static zend_object_handlers DescriptorPool_object_handlers;
 
 static DescriptorPool* GetPool(const zval* this_ptr) {
   return (DescriptorPool*)Z_OBJ_P(this_ptr);
-}
-
-/**
- * Object handler to free an DescriptorPool.
- */
-static void DescriptorPool_destructor(zend_object* obj) {
-  DescriptorPool* intern = (DescriptorPool*)obj;
-
-  // We can't free our underlying symtab here, because user code may create
-  // messages from destructors that will refer to it. The symtab will be freed
-  // by our RSHUTDOWN() handler in protobuf.c
-
-  zend_object_std_dtor(&intern->std);
 }
 
 void DescriptorPool_CreateWithSymbolTable(zval* zv, upb_DefPool* symtab) {
@@ -1118,7 +1103,7 @@ void Def_ModuleInit() {
   OneofDescriptor_class_entry->create_object = CreateHandler_ReturnNull;
   h = &OneofDescriptor_object_handlers;
   memcpy(h, &std_object_handlers, sizeof(zend_object_handlers));
-  h->dtor_obj = &OneofDescriptor_destructor;
+  h->free_obj = &OneofDescriptor_destructor;
 
   INIT_CLASS_ENTRY(tmp_ce, "Google\\Protobuf\\EnumValueDescriptor",
                    EnumValueDescriptor_methods);
@@ -1135,16 +1120,17 @@ void Def_ModuleInit() {
   EnumDescriptor_class_entry->create_object = CreateHandler_ReturnNull;
   h = &EnumDescriptor_object_handlers;
   memcpy(h, &std_object_handlers, sizeof(zend_object_handlers));
-  h->dtor_obj = &EnumDescriptor_destructor;
+  h->free_obj = &EnumDescriptor_destructor;
 
   INIT_CLASS_ENTRY(tmp_ce, "Google\\Protobuf\\Descriptor", Descriptor_methods);
 
   Descriptor_class_entry = zend_register_internal_class(&tmp_ce);
   Descriptor_class_entry->ce_flags |= ZEND_ACC_FINAL;
   Descriptor_class_entry->create_object = CreateHandler_ReturnNull;
+  // Descriptor inherits std_object_handlers.free_obj; instances are kept alive
+  // in PROTOBUF_G(descriptors) until RSHUTDOWN.
   h = &Descriptor_object_handlers;
   memcpy(h, &std_object_handlers, sizeof(zend_object_handlers));
-  h->dtor_obj = Descriptor_destructor;
 
   INIT_CLASS_ENTRY(tmp_ce, "Google\\Protobuf\\FieldDescriptor",
                    FieldDescriptor_methods);
@@ -1153,16 +1139,19 @@ void Def_ModuleInit() {
   FieldDescriptor_class_entry->create_object = CreateHandler_ReturnNull;
   h = &FieldDescriptor_object_handlers;
   memcpy(h, &std_object_handlers, sizeof(zend_object_handlers));
-  h->dtor_obj = &FieldDescriptor_destructor;
+  h->free_obj = &FieldDescriptor_destructor;
 
   INIT_CLASS_ENTRY(tmp_ce, "Google\\Protobuf\\DescriptorPool",
                    DescriptorPool_methods);
   DescriptorPool_class_entry = zend_register_internal_class(&tmp_ce);
   DescriptorPool_class_entry->ce_flags |= ZEND_ACC_FINAL;
   DescriptorPool_class_entry->create_object = CreateHandler_ReturnNull;
+  // DescriptorPool inherits std_object_handlers.free_obj: we can't free our
+  // underlying symtab when a DescriptorPool object is freed, because user code
+  // may create messages from destructors that still refer to it. The symtab is
+  // freed by our RSHUTDOWN() handler in protobuf.c.
   h = &DescriptorPool_object_handlers;
   memcpy(h, &std_object_handlers, sizeof(zend_object_handlers));
-  h->dtor_obj = DescriptorPool_destructor;
 
   INIT_CLASS_ENTRY(tmp_ce, "Google\\Protobuf\\Internal\\DescriptorPool",
                    InternalDescriptorPool_methods);

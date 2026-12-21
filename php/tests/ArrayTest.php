@@ -757,4 +757,22 @@ class ArrayTest extends TestBase
             $this->assertStringContainsString("1", $triggeredErrstr);
         }
     }
+
+    public function testConstructorMissingArgumentThrows()
+    {
+        // The C extension runs free_obj even when the constructor throws, so
+        // freeing an uninitialized container must be safe.
+        $this->expectException(ArgumentCountError::class);
+        new RepeatedField();
+    }
+
+    public function testIteratorWithMaterializedProperties()
+    {
+        // get_object_vars() materializes the object's property table; the C
+        // extension must release it exactly once when the object is freed.
+        $arr = new RepeatedField(GPBType::INT32);
+        $it = $arr->getIterator();
+        $this->assertSame([], get_object_vars($it));
+        unset($it);
+    }
 }
