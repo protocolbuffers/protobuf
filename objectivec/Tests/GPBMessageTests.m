@@ -1996,10 +1996,7 @@
   [self setAllExtensions:message repeatedCount:kGPBDefaultRepeatCount];
   [self modifyRepeatedExtensions:message];
 
-  message = [TestAllExtensions message];
-  [self setAllExtensions:message repeatedCount:kGPBDefaultRepeatCount];
   TestAllExtensions *message2 = [TestAllExtensions message];
-  [self modifyRepeatedExtensions:message2];
   [message2 mergeFrom:message];
 
   XCTAssertEqualObjects(message, message2);

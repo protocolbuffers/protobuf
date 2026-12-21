@@ -353,6 +353,39 @@ static void CheckExtensionValue(GPBExtensionDescriptor *extension, id value) {
 }
 #endif
 
+static BOOL IsEmptyRepeatedExtension(GPBExtensionDescriptor *extension, id value) {
+  return extension.isRepeated && [(NSArray *)value count] == 0;
+}
+
+static BOOL ExtensionMapsAreEqual(NSDictionary *map1, NSDictionary *map2) {
+  if (map1.count == 0 && map2.count == 0) {
+    return YES;
+  }
+  if ([map1 isEqual:map2]) {
+    return YES;
+  }
+  for (GPBExtensionDescriptor *extension in map1) {
+    id value1 = [map1 objectForKey:extension];
+    id value2 = [map2 objectForKey:extension];
+    if (IsEmptyRepeatedExtension(extension, value1)) {
+      if (value2 != nil && !IsEmptyRepeatedExtension(extension, value2)) {
+        return NO;
+      }
+    } else if (value2 == nil || ![value1 isEqual:value2]) {
+      return NO;
+    }
+  }
+  for (GPBExtensionDescriptor *extension in map2) {
+    if ([map1 objectForKey:extension] == nil) {
+      id value2 = [map2 objectForKey:extension];
+      if (!IsEmptyRepeatedExtension(extension, value2)) {
+        return NO;
+      }
+    }
+  }
+  return YES;
+}
+
 static NSMutableDictionary *CloneExtensionMap(NSDictionary *extensionMap, NSZone *zone) {
   if (extensionMap.count == 0) {
     return nil;
@@ -365,6 +398,9 @@ static NSMutableDictionary *CloneExtensionMap(NSDictionary *extensionMap, NSZone
     BOOL isMessageExtension = GPBExtensionIsMessage(extension);
 
     if (extension.repeated) {
+      if ([value count] == 0) {
+        continue;
+      }
       if (isMessageExtension) {
         NSMutableArray *list = [[NSMutableArray alloc] initWithCapacity:[value count]];
         for (GPBMessage *listValue in value) {
@@ -390,6 +426,10 @@ static NSMutableDictionary *CloneExtensionMap(NSDictionary *extensionMap, NSZone
     }
   }
 
+  if (result.count == 0) {
+    [result release];
+    return nil;
+  }
   return result;
 }
 
@@ -1866,11 +1906,34 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
 #if defined(DEBUG) && DEBUG
   CheckExtension(self, extension);
 #endif  // DEBUG
-  return nil != [extensionMap_ objectForKey:extension];
+  id value = [extensionMap_ objectForKey:extension];
+  if (value == nil) {
+    return NO;
+  }
+  return !IsEmptyRepeatedExtension(extension, value);
 }
 
 - (NSArray *)extensionsCurrentlySet {
-  return [extensionMap_ allKeys];
+  if (extensionMap_.count == 0) {
+    return [extensionMap_ allKeys];
+  }
+  BOOL hasEmpty = NO;
+  for (GPBExtensionDescriptor *extension in extensionMap_) {
+    if (IsEmptyRepeatedExtension(extension, [extensionMap_ objectForKey:extension])) {
+      hasEmpty = YES;
+      break;
+    }
+  }
+  if (!hasEmpty) {
+    return [extensionMap_ allKeys];
+  }
+  NSMutableArray *result = [NSMutableArray arrayWithCapacity:extensionMap_.count];
+  for (GPBExtensionDescriptor *extension in extensionMap_) {
+    if (!IsEmptyRepeatedExtension(extension, [extensionMap_ objectForKey:extension])) {
+      [result addObject:extension];
+    }
+  }
+  return result;
 }
 
 - (void)writeExtensionsToCodedOutputStream:(GPBCodedOutputStream *)output
@@ -1967,11 +2030,11 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
                 format:@"Must call setExtension() for singular types."];
   }
 
-  if (extensionMap_ == nil) {
-    extensionMap_ = [[NSMutableDictionary alloc] init];
-  }
-
   NSMutableArray *list = [extensionMap_ objectForKey:extension];
+  if (list == nil) {
+    [NSException raise:NSRangeException
+                format:@"Index (%lu) beyond bounds (0)", (unsigned long)idx];
+  }
 
   [list replaceObjectAtIndex:idx withObject:value];
   GPBBecomeVisibleToAutocreator(self);
@@ -2682,6 +2745,9 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
       BOOL isMessageExtension = GPBExtensionIsMessage(extension);
 
       if (extension.repeated) {
+        if ([otherValue count] == 0) {
+          continue;
+        }
         NSMutableArray *list = value;
         if (list == nil) {
           list = [[NSMutableArray alloc] init];
@@ -2830,10 +2896,8 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
   }  // for(fields)
 
   // nil and empty are equal
-  if (extensionMap_.count != 0 || otherMsg->extensionMap_.count != 0) {
-    if (![extensionMap_ isEqual:otherMsg->extensionMap_]) {
-      return NO;
-    }
+  if (!ExtensionMapsAreEqual(extensionMap_, otherMsg->extensionMap_)) {
+    return NO;
   }
 
   BOOL selfHas = unknownFieldData_ != nil;
