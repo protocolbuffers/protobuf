@@ -2458,8 +2458,6 @@ PyObject* PyUpb_MessageMeta_DoCreateClass(PyObject* py_descriptor,
   assert(msgdef);
   PyObject* pool = PyUpb_AnyDescriptor_GetPool(py_descriptor);
   PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(pool);
-  assert(
-      !PyUpb_DescriptorPool_CacheGet(pool, upb_MessageDef_MiniTable(msgdef)));
 
   PyObject* slots = PyTuple_New(0);
   if (!slots) return NULL;
@@ -2491,10 +2489,8 @@ PyObject* PyUpb_MessageMeta_DoCreateClass(PyObject* py_descriptor,
   meta->py_message_descriptor = py_descriptor;
   meta->layout = upb_MessageDef_MiniTable(msgdef);
   Py_INCREF(meta->py_message_descriptor);
-  PyUpb_Descriptor_SetClass(py_descriptor, ret);
 
-  if (!PyUpb_DescriptorPool_CacheAdd(pool, meta->layout, &ret)) {
-    PyUpb_Descriptor_SetClass(py_descriptor, NULL);
+  if (!PyUpb_DescriptorPool_AddClass(pool, meta->layout, &ret)) {
     Py_DECREF(ret);
     return NULL;
   }
