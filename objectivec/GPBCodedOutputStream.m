@@ -879,7 +879,7 @@ size_t GPBComputeInt32SizeNoTag(int32_t value) {
 }
 
 size_t GPBComputeSizeTSizeAsInt32NoTag(size_t value) {
-  return GPBComputeInt32SizeNoTag((int32_t)value);
+  return GPBComputeRawVarint32Size((int32_t)value);
 }
 
 size_t GPBComputeFixed64SizeNoTag(__unused uint64_t value) { return LITTLE_ENDIAN_64_SIZE; }

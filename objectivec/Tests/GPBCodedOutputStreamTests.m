@@ -201,6 +201,7 @@
 
     // Also try computing size.
     XCTAssertEqual(GPBComputeRawVarint32Size((int32_t)value), (size_t)data.length);
+    XCTAssertEqual(GPBComputeSizeTSizeAsInt32NoTag((size_t)value), (size_t)data.length);
   }
 
   {
