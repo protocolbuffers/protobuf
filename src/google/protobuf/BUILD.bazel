@@ -591,7 +591,9 @@ cc_library(
     hdrs = ["arena_alloc_result.h"],
     strip_include_prefix = "/src",
     deps = [
+        ":arena_seed",
         ":port",
+        "@abseil-cpp//absl/base:core_headers",
     ],
 )
 
@@ -603,6 +605,7 @@ cc_library(
         ":memory_align",
         ":port",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/numeric:bits",
     ],
 )
 
@@ -1934,6 +1937,7 @@ cc_library(
     visibility = ["//:__subpackages__"],
     deps = [
         ":arena",
+        ":arena_alloc_result",
         ":arena_seed",
         ":cc_lite_test_protos",
         ":port",

@@ -15,6 +15,7 @@
 #include "absl/log/absl_check.h"
 #include "absl/numeric/bits.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/arena_seed.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
@@ -69,6 +70,9 @@ struct ArenaTestPeer {
     return Arena::GetConstructType<T, U...>();
   }
   using ConstructType = Arena::ConstructType;
+  static MessageAllocationResult AllocateMessage(Arena& arena, size_t n) {
+    return arena.AllocateMessageImpl(n);
+  }
 };
 
 struct CleanupGrowthInfo {

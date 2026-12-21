@@ -78,7 +78,9 @@ using proto2_unittest::TestRepeatedString;
 using ::testing::AnyOf;
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
+using ::testing::Ge;
 using ::testing::HasSubstr;
+using ::testing::IsEmpty;
 using ::testing::Optional;
 using ::testing::Pointee;
 
@@ -1848,6 +1850,11 @@ TEST(EncodedArenaAlignmentTest, AddressAlignment) {
 }
 #endif  // PROTOBUF_SMALLER_MESSAGE_LITE
 
+static_assert(internal::ArenaSeedPolicy::kEnableArenaSeeding ==
+                  !std::is_empty_v<internal::EncodedArenaAlignment>,
+              "internal::EncodedArenaAlignment should be an empty class when "
+              "Arena seeding is disabled.");
+
 namespace {
 
 constexpr size_t kMinArenaSeedAlignment =
@@ -1860,6 +1867,11 @@ bool IsSeededWith(const void* block, const Arena& arena) {
   const void* seed;
   std::memcpy(&seed, block, sizeof(seed));
   return seed == &arena;
+}
+
+// Returns the arena found from the message allocated by `res`.
+Arena* FindArena(const internal::MessageAllocationResult& res) {
+  return res.encoded_arena_alignment.FindArena(res.ptr);
 }
 
 }  // namespace
@@ -1890,6 +1902,10 @@ class ArenaSeedInitialBlockTest : public testing::Test {
            offset_ == kAlignedOffset;
   }
 
+  internal::MessageAllocationResult AllocateMessage(size_t allocation_size) {
+    return internal::ArenaTestPeer::AllocateMessage(arena_, allocation_size);
+  }
+
   const size_t offset_ = PB_TEST_CHOOSE_VALUE(
       (kAlignedOffset, kUnderalignedOffset), {"aligned", "underaligned"});
   const bool reset_ =
@@ -1915,6 +1931,33 @@ PB_TEST_F(ArenaSeedInitialBlockTest, FirstAllocationFollowsSeedAndHeader) {
 
 PB_TEST_F(ArenaSeedInitialBlockTest, SpaceAllocatedIncludesSeed) {
   EXPECT_EQ(arena_.SpaceAllocated(), kBlockSize);
+}
+
+PB_TEST_F(ArenaSeedInitialBlockTest, MessageFindsArena) {
+  if (!internal::ArenaSeedPolicy::kEnableArenaSeeding) {
+    GTEST_SKIP() << "Requires arena seeding.";
+  }
+  EXPECT_EQ(FindArena(AllocateMessage(/*allocation_size=*/64)), &arena_);
+}
+
+PB_TEST_F(ArenaSeedInitialBlockTest, MessageArenaAlignment) {
+  if (!internal::ArenaSeedPolicy::kEnableArenaSeeding) {
+    GTEST_SKIP() << "Requires arena seeding.";
+  }
+  const auto res = AllocateMessage(/*allocation_size=*/64);
+  if (ExpectSeeded()) {
+    // The message is covered by the seed at the start of the block.
+    EXPECT_EQ(res.encoded_arena_alignment.alignment(),
+              internal::EncodedArenaAlignment::AddressAlignment(
+                  reinterpret_cast<uintptr_t>(block_)));
+  } else {
+    // The block has no seed, so the message gets a seed directly before it.
+    EXPECT_EQ(res.encoded_arena_alignment.alignment(),
+              internal::ArenaAlignDefault::kAlign);
+    EXPECT_TRUE(IsSeededWith(
+        static_cast<char*>(res.ptr) - internal::ArenaSeedPolicy::kArenaPtrSize,
+        arena_));
+  }
 }
 
 namespace {
@@ -2006,8 +2049,225 @@ PB_TEST_F(ArenaSeedBlockAllocTest, SpaceAllocatedIncludesSeeds) {
 PB_TEST_F(ArenaSeedBlockAllocTest, FreesBlocksWithAllocatedSize) {
   // `SeedTestBlockAllocator::Dealloc` checks the size of each freed block.
   arena_.reset();
-  EXPECT_THAT(live_blocks_, testing::IsEmpty());
+  EXPECT_THAT(live_blocks_, IsEmpty());
 }
+
+namespace {
+
+// Tests message and non-message allocations around the end of the region
+// covered by the seed of an arena's initial block. The block has an address
+// alignment of exactly `kMinArenaSeedAlignment`, so its seed covers
+// allocations starting up to `boundary()`, `kMinArenaSeedAlignment` bytes into
+// it. Past that, the arena is unseeded until its next block.
+class ArenaSeedBoundaryTest : public testing::Test {
+ protected:
+  static constexpr size_t kBlockSize = 1024;
+  // The offset into the block of its first allocation, after the seed and the
+  // block header.
+  static constexpr size_t kFirstAllocOffset =
+      internal::ArenaSeedPolicy::kArenaPtrSize +
+      internal::SerialArena::kBlockHeaderSize;
+
+  void SetUp() override {
+    if (!internal::ArenaSeedPolicy::kEnableArenaSeeding) {
+      GTEST_SKIP() << "Requires arena seeding.";
+    }
+  }
+
+  char* boundary() { return block_ + kMinArenaSeedAlignment; }
+
+  // Allocates non-message memory from the start of the block up to `end`, so
+  // that the next allocation starts at `end`. Must be the first allocation.
+  void FillTo(char* end) {
+    ASSERT_NE(arena_.AllocateAligned(end - (block_ + kFirstAllocOffset)),
+              nullptr);
+  }
+
+  internal::MessageAllocationResult AllocateMessage(size_t allocation_size) {
+    return internal::ArenaTestPeer::AllocateMessage(arena_, allocation_size);
+  }
+
+  internal::SerialArena& serial() { return *internal::GetSerialArena(&arena_); }
+
+  // Expects `res` to be at `ptr` and covered by the block's seed.
+  void ExpectCoveredByBlockSeed(const internal::MessageAllocationResult& res,
+                                const char* ptr) {
+    EXPECT_EQ(res.ptr, ptr);
+    EXPECT_EQ(res.encoded_arena_alignment.alignment(), kMinArenaSeedAlignment);
+    EXPECT_EQ(FindArena(res), &arena_);
+  }
+
+  // Expects `res` to have its own seed at `prefix`, directly before it.
+  void ExpectPrefixed(const internal::MessageAllocationResult& res,
+                      const char* prefix) {
+    EXPECT_TRUE(IsSeededWith(prefix, arena_));
+    EXPECT_EQ(res.ptr, prefix + internal::ArenaSeedPolicy::kArenaPtrSize);
+    EXPECT_EQ(res.encoded_arena_alignment.alignment(),
+              internal::ArenaAlignDefault::kAlign);
+    EXPECT_EQ(FindArena(res), &arena_);
+  }
+
+  // Aligned to `2 * kMinArenaSeedAlignment`, so that `block_` has an address
+  // alignment of exactly `kMinArenaSeedAlignment`.
+  alignas(2 * kMinArenaSeedAlignment) char storage_[kMinArenaSeedAlignment +
+                                                    kBlockSize];
+  char* const block_ = storage_ + kMinArenaSeedAlignment;
+  Arena arena_{block_, kBlockSize};
+};
+
+PB_TEST_F(ArenaSeedBoundaryTest, MessageEndingAtBoundaryUsesBlockSeed) {
+  constexpr size_t kMessageSize = 64;
+  FillTo(boundary() - kMessageSize);
+  ExpectCoveredByBlockSeed(AllocateMessage(kMessageSize),
+                           boundary() - kMessageSize);
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest, MessageCrossingBoundaryUsesBlockSeed) {
+  FillTo(boundary() - 16);
+  ExpectCoveredByBlockSeed(AllocateMessage(/*allocation_size=*/64),
+                           boundary() - 16);
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest, MessageStartingAtBoundaryUsesBlockSeed) {
+  FillTo(boundary());
+  ExpectCoveredByBlockSeed(AllocateMessage(/*allocation_size=*/64), boundary());
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest,
+          MessageAfterMessageCrossingBoundaryIsPrefixed) {
+  FillTo(boundary() - 16);
+  AllocateMessage(/*allocation_size=*/64);
+  ExpectPrefixed(AllocateMessage(/*allocation_size=*/64), boundary() + 48);
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest,
+          MessageAfterNonMessageCrossingBoundaryIsPrefixed) {
+  FillTo(boundary() - 16);
+  ASSERT_EQ(arena_.AllocateAligned(64), boundary() - 16);
+  ExpectPrefixed(AllocateMessage(/*allocation_size=*/64), boundary() + 48);
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest,
+          MessageAfterOverAlignedAllocCrossingBoundaryIsPrefixed) {
+  FillTo(boundary() - 16);
+  // The allocation is padded up to `boundary()`, which is 64-byte aligned.
+  ASSERT_EQ(arena_.AllocateAligned(64, 64), boundary());
+  ExpectPrefixed(AllocateMessage(/*allocation_size=*/64), boundary() + 64);
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest, MessageAfterTailGrownToBoundaryUsesBlockSeed) {
+  FillTo(boundary() - 16);
+  ASSERT_TRUE(serial().TryGrowTail(boundary() - 16, 16));
+  ExpectCoveredByBlockSeed(AllocateMessage(/*allocation_size=*/64), boundary());
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest,
+          MessageAfterTailGrownAcrossBoundaryIsPrefixed) {
+  FillTo(boundary() - 16);
+  ASSERT_TRUE(serial().TryGrowTail(boundary() - 16, 64));
+  ExpectPrefixed(AllocateMessage(/*allocation_size=*/64), boundary() + 48);
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest,
+          MessageAfterTailTrimmedBackAcrossBoundaryIsPrefixed) {
+  FillTo(boundary() - 16);
+  ASSERT_TRUE(serial().TryGrowTail(boundary() - 16, 64));
+  ASSERT_TRUE(serial().TryTrimTail(boundary() + 48, boundary() - 16));
+  // The arena stays unseeded until its next block, even though the tail is
+  // back in range of the block's seed.
+  ExpectPrefixed(AllocateMessage(/*allocation_size=*/64), boundary() - 16);
+}
+
+// Tests a message allocation that doesn't fit in the arena's (user-provided)
+// initial block, and so falls back to a new block from
+// `SeedTestBlockAllocator`. The initial block is either seeded or unseeded, and
+// the new block either aligned or misaligned for an arena seed.
+class ArenaSeedNewBlockTest : public testing::Test {
+ protected:
+  static constexpr size_t kInitialBlockSize = 512;
+  // Too large to fit in the initial block.
+  static constexpr size_t kMessageSize = 1024;
+  static_assert(kMessageSize > kInitialBlockSize);
+
+  void SetUp() override {
+    if (!internal::ArenaSeedPolicy::kEnableArenaSeeding) {
+      GTEST_SKIP() << "Requires arena seeding.";
+    }
+    res_ = internal::ArenaTestPeer::AllocateMessage(*arena_, kMessageSize);
+    ASSERT_EQ(live_blocks_.size(), 1);
+    new_block_ = static_cast<char*>(live_blocks_.front().first);
+  }
+
+  ~ArenaSeedNewBlockTest() override {
+    arena_.reset();
+    SeedTestBlockAllocator::live_blocks = nullptr;
+  }
+
+  const size_t initial_offset_ = PB_TEST_CHOOSE_VALUE(
+      (kAlignedOffset, kUnderalignedOffset), "initial", {"seeded", "unseeded"});
+  const size_t new_block_offset_ =
+      PB_TEST_CHOOSE_VALUE((kAlignedOffset, kUnderalignedOffset), "new_block",
+                           {"aligned", "misaligned"});
+  alignas(kMinArenaSeedAlignment) char storage_[kUnderalignedOffset +
+                                                kInitialBlockSize];
+  std::vector<std::pair<void*, size_t>> live_blocks_;
+  const ArenaOptions options_ = InstallAllocator();
+  std::optional<Arena> arena_{std::in_place, options_};
+  internal::MessageAllocationResult res_ = {
+      nullptr, internal::EncodedArenaAlignment::NoArena()};
+  char* new_block_ = nullptr;
+
+ private:
+  ArenaOptions InstallAllocator() {
+    SeedTestBlockAllocator::offset = new_block_offset_;
+    SeedTestBlockAllocator::live_blocks = &live_blocks_;
+    ArenaOptions options;
+    options.initial_block = storage_ + initial_offset_;
+    options.initial_block_size = kInitialBlockSize;
+    options.block_alloc = &SeedTestBlockAllocator::Alloc;
+    options.block_dealloc = &SeedTestBlockAllocator::Dealloc;
+    return options;
+  }
+};
+
+PB_TEST_F(ArenaSeedNewBlockTest, MessageFindsArena) {
+  EXPECT_EQ(FindArena(res_), &*arena_);
+}
+
+PB_TEST_F(ArenaSeedNewBlockTest, MessageUsesNewBlockSeedOrPrefix) {
+  if (new_block_offset_ == kAlignedOffset) {
+    // The message is covered by the seed at the start of the new block.
+    EXPECT_TRUE(IsSeededWith(new_block_, *arena_));
+    EXPECT_EQ(res_.ptr, new_block_ + internal::ArenaSeedPolicy::kArenaPtrSize +
+                            internal::SerialArena::kBlockHeaderSize);
+    EXPECT_EQ(res_.encoded_arena_alignment.alignment(),
+              internal::EncodedArenaAlignment::AddressAlignment(
+                  reinterpret_cast<uintptr_t>(new_block_)));
+  } else {
+    // The new block has no seed, so the message gets a seed directly before it.
+    char* prefix = new_block_ + internal::SerialArena::kBlockHeaderSize;
+    EXPECT_TRUE(IsSeededWith(prefix, *arena_));
+    EXPECT_EQ(res_.ptr, prefix + internal::ArenaSeedPolicy::kArenaPtrSize);
+    EXPECT_EQ(res_.encoded_arena_alignment.alignment(),
+              internal::ArenaAlignDefault::kAlign);
+  }
+}
+
+TEST(ArenaSeedTest, FirstMessageInArenaWithoutInitialBlockFindsArena) {
+  if (!internal::ArenaSeedPolicy::kEnableArenaSeeding) {
+    GTEST_SKIP() << "Requires arena seeding.";
+  }
+  // The arena starts on the sentry block, so the message is allocated in a new
+  // block, whose alignment (and so whether it is seeded) depends on `malloc`.
+  Arena arena;
+  const auto res = internal::ArenaTestPeer::AllocateMessage(arena, 64);
+  EXPECT_EQ(FindArena(res), &arena);
+  EXPECT_THAT(
+      res.encoded_arena_alignment.alignment(),
+      AnyOf(internal::ArenaAlignDefault::kAlign, Ge(kMinArenaSeedAlignment)));
+}
+
+}  // namespace
 
 
 TEST_F(ArenaTest, StartingBlockSize) {
