@@ -201,6 +201,7 @@ cc_test(
         ":io",
         ":io_win32",
         ":printer",
+        ":test_zero_copy_stream",
         ":tokenizer",
         "//:protobuf",
         "//src/google/protobuf",

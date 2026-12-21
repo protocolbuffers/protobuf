@@ -15,7 +15,6 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <string>
 #include <utility>
@@ -55,8 +54,9 @@ ArrayInputStream::ArrayInputStream(const void* data, int size, int block_size)
 
 bool ArrayInputStream::Next(const void** data, int* size) {
   if (position_ < size_) {
-    last_returned_size_ = std::min(block_size_, size_ - position_);
-    *data = data_ + position_;
+    auto block = absl::MakeSpan(data_, size_).subspan(position_, block_size_);
+    last_returned_size_ = static_cast<int>(block.size());
+    *data = block.data();
     *size = last_returned_size_;
     position_ += last_returned_size_;
     return true;
@@ -102,8 +102,9 @@ ArrayOutputStream::ArrayOutputStream(void* data, int size, int block_size)
 
 bool ArrayOutputStream::Next(void** data, int* size) {
   if (position_ < size_) {
-    last_returned_size_ = std::min(block_size_, size_ - position_);
-    *data = data_ + position_;
+    auto block = absl::MakeSpan(data_, size_).subspan(position_, block_size_);
+    last_returned_size_ = static_cast<int>(block.size());
+    *data = block.data();
     *size = last_returned_size_;
     position_ += last_returned_size_;
     return true;
@@ -150,8 +151,9 @@ bool StringOutputStream::Next(void** data, int* size) {
       std::max(new_size,
                kMinimumSize + 0));  // "+ 0" works around GCC4 weirdness.
 
-  *data = mutable_string_data(target_) + old_size;
-  *size = target_->size() - old_size;
+  absl::Span<char> tail = absl::MakeSpan(*target_).subspan(old_size);
+  *data = tail.data();
+  *size = static_cast<int>(tail.size());
   return true;
 }
 
@@ -210,8 +212,10 @@ bool CopyingInputStreamAdaptor::Next(const void** data, int* size) {
 
   if (backup_bytes_ > 0) {
     // We have data left over from a previous BackUp(), so just return that.
-    *data = buffer_.get() + buffer_used_ - backup_bytes_;
-    *size = backup_bytes_;
+    const auto buffer = absl::MakeConstSpan(buffer_.get(), buffer_size_);
+    const auto backup = buffer.first(buffer_used_).last(backup_bytes_);
+    *data = backup.data();
+    *size = static_cast<int>(backup.size());
     backup_bytes_ = 0;
     return true;
   }
@@ -311,8 +315,9 @@ bool CopyingOutputStreamAdaptor::Next(void** data, int* size) {
 
   AllocateBufferIfNeeded();
 
-  *data = buffer_.get() + buffer_used_;
-  *size = buffer_size_ - buffer_used_;
+  auto tail = absl::MakeSpan(buffer_.get(), buffer_size_).subspan(buffer_used_);
+  *data = tail.data();
+  *size = static_cast<int>(tail.size());
   buffer_used_ = buffer_size_;
   return true;
 }
@@ -347,24 +352,20 @@ bool CopyingOutputStreamAdaptor::WriteAliasedRaw(const void* data, int size) {
     return true;
   }
 
-  void* out;
-  int out_size;
+  if (size < 0) return false;
+  absl::string_view remaining(static_cast<const char*>(data), size);
   while (true) {
-    if (!Next(&out, &out_size)) {
-      return false;
-    }
+    void* out;
+    int out_size;
+    if (!Next(&out, &out_size)) return false;
 
-    if (size <= out_size) {
-      std::memcpy(out, data, size);
-      BackUp(out_size - size);
-      break;
+    const size_t n = remaining.copy(static_cast<char*>(out), out_size);
+    if (n == remaining.size()) {
+      BackUp(out_size - static_cast<int>(n));
+      return true;
     }
-
-    std::memcpy(out, data, out_size);
-    data = static_cast<const char*>(data) + out_size;
-    size -= out_size;
+    remaining.remove_prefix(n);
   }
-  return true;
 }
 
 bool CopyingOutputStreamAdaptor::WriteCord(const absl::Cord& cord) {
@@ -513,12 +514,13 @@ bool CordInputStream::NextChunk(size_t skip) {
 
 bool CordInputStream::Next(const void** data, int* size) {
   if (available_ > 0 || NextChunk(0)) {
-    *data = data_ + size_ - available_;
-    size_t consumed =
-        std::min(available_, size_t{std::numeric_limits<int>::max()});
-    *size = consumed;
-    bytes_remaining_ -= consumed;
-    available_ -= consumed;
+    const auto chunk =
+        absl::MakeConstSpan(data_, size_)
+            .subspan(size_ - available_, std::numeric_limits<int>::max());
+    *data = chunk.data();
+    *size = static_cast<int>(chunk.size());
+    bytes_remaining_ -= chunk.size();
+    available_ -= chunk.size();
     return true;
   }
   return false;
