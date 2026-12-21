@@ -10,6 +10,8 @@
 __author__ = 'robinson@google.com (Will Robinson)'
 
 import gc
+import importlib.machinery
+import sys
 import unittest
 import warnings
 
@@ -130,6 +132,79 @@ class DescriptorTest(unittest.TestCase):
     gc.collect()
 
     self.assertEqual(0, pool._obj_cache_count)
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Exercises upb PyUpb_LazyPtr_LazyInit re-entrancy via descriptor_pb2'
+      ' import.',
+  )
+  def testReentrantGetOptions(self):
+    mod_name = 'google.protobuf.descriptor_pb2'
+    saved_mod = sys.modules[mod_name]
+    saved_spec = saved_mod.__spec__
+    saved_loader = getattr(saved_mod, '__loader__', None)
+
+    def RunReentrantCase(fail_outer):
+      pool = descriptor_pool.DescriptorPool()
+      file_proto = descriptor_pb2.FileDescriptorProto(
+          name='reentrant_opts.proto'
+      )
+      msg_proto = file_proto.message_type.add(name='M')
+      msg_proto.options.deprecated = True
+      pool.Add(file_proto)
+      desc = pool.FindMessageTypeByName('M')
+      inner_opts = []
+
+      class ReentrantLoader:
+
+        def create_module(self, spec):
+          del spec
+          return saved_mod
+
+        def exec_module(self, module):
+          del module
+
+      class ReentrantFinder:
+
+        def find_spec(self, fullname, path, target=None):
+          del path, target
+          if fullname != mod_name:
+            return None
+          sys.modules[mod_name] = saved_mod
+          sys.meta_path.remove(self)
+          inner_opts.append(desc.GetOptions())
+          if fail_outer:
+            raise RuntimeError('simulated import failure')
+          return importlib.machinery.ModuleSpec(fullname, ReentrantLoader())
+
+      finder = ReentrantFinder()
+      try:
+        sys.meta_path.insert(0, finder)
+        del sys.modules[mod_name]
+        if fail_outer:
+          with self.assertRaisesRegex(RuntimeError, 'simulated import failure'):
+            desc.GetOptions()
+          after_opts = desc.GetOptions()
+          self.assertEqual(len(inner_opts), 1)
+          self.assertTrue(inner_opts[0].deprecated)
+          self.assertIs(after_opts, inner_opts[0])
+        else:
+          outer_opts = desc.GetOptions()
+          self.assertEqual(len(inner_opts), 1)
+          self.assertTrue(inner_opts[0].deprecated)
+          self.assertIs(outer_opts, inner_opts[0])
+          self.assertIs(desc.GetOptions(), inner_opts[0])
+      finally:
+        sys.modules[mod_name] = saved_mod
+        saved_mod.__spec__ = saved_spec
+        saved_mod.__loader__ = saved_loader
+        if finder in sys.meta_path:
+          sys.meta_path.remove(finder)
+
+    with self.subTest('reentrant_success'):
+      RunReentrantCase(fail_outer=False)
+    with self.subTest('reentrant_failure'):
+      RunReentrantCase(fail_outer=True)
 
   def testMissingPackage(self):
     file_proto = descriptor_pb2.FileDescriptorProto(
