@@ -251,7 +251,7 @@ NSString *GPBCodedInputStreamReadRetainedString(GPBCodedInputStreamState *state)
                                     encoding:NSUTF8StringEncoding];
     state->bufferPos += size;
     if (!result) {
-#ifdef DEBUG
+#if defined(DEBUG) && DEBUG
       // https://developers.google.com/protocol-buffers/docs/proto#scalar
       NSLog(@"UTF-8 failure, is some field type 'string' when it should be "
             @"'bytes'?");
@@ -369,7 +369,7 @@ void GPBCodedInputStreamCheckLastTagWas(GPBCodedInputStreamState *state, int32_t
 
 - (instancetype)initWithData:(NSData *)data {
   if ((self = [super init])) {
-#ifdef DEBUG
+#if defined(DEBUG) && DEBUG
     NSCAssert([self class] == [GPBCodedInputStream class],
               @"Subclassing of GPBCodedInputStream is not allowed.");
 #endif
