@@ -52,7 +52,12 @@ typedef struct {
   const void* def;  // Type depends on the class. Kept alive by "pool".
   PYUPB_LAZYPTR(PyObject) options;   // NULL if not present or not cached.
   PYUPB_LAZYPTR(PyObject) features;  // NULL if not present or not cached.
+  PyObject* message_meta;            // We own a ref.
 } PyUpb_DescriptorBase;
+
+static PyObject* PyUpb_DescriptorBase_AsPyObj(PyUpb_DescriptorBase* base) {
+  return &base->ob_base;
+}
 
 PyObject* PyUpb_AnyDescriptor_GetPool(PyObject* desc) {
   PyUpb_DescriptorBase* base = (void*)desc;
@@ -79,6 +84,7 @@ static PyUpb_DescriptorBase* PyUpb_DescriptorBase_DoCreate(
   base->def = def;
   base->options = NULL;
   base->features = NULL;
+  base->message_meta = NULL;
 
   return base;
 }
@@ -309,35 +315,45 @@ static PyObject* PyUpb_DescriptorBase_CopyToProto(PyObject* _self,
 }
 
 static void PyUpb_DescriptorBase_Dealloc(PyUpb_DescriptorBase* base) {
-  // All descriptor types are GC types (Py_TPFLAGS_HAVE_GC), so we must stop GC
-  // from tracking instances before destructing them.
-  PyObject_GC_UnTrack(base);
+  // This deallocator can be called on different types (which, despite
+  // 'Base' in the name of one of them, do not inherit from each other).
+  // Some of these types are GC types (they have Py_TPFLAGS_HAVE_GC set),
+  // which means Python's GC can visit them (via tp_visit and/or tp_clear
+  // methods) at any time. This also means we *must* stop GC from tracking
+  // instances of them before we start destructing the object. In Python
+  // 3.11, failing to do so would raise a runtime warning.
+  if (PyType_HasFeature(Py_TYPE(PyUpb_DescriptorBase_AsPyObj(base)),
+                        Py_TPFLAGS_HAVE_GC)) {
+    PyObject_GC_UnTrack(base);
+  }
   PyUpb_DescriptorPool_CacheEraseIfEqual(base->pool, base->def,
                                          (PyObject*)base);
-  // Destructors can execute arbitrary code, so any struct members we DECREF
-  // should be set to NULL before calling Py_DECREF on them.
+  // In addition to being visited by GC, instances can also (potentially) be
+  // accessed whenever arbitrary code is executed. Destructors can execute
+  // arbitrary code, so any struct members we DECREF should be set to NULL
+  // or a new value *before* calling Py_DECREF on them. The Py_CLEAR macro
+  // (and Py_SETREF in Python 3.8+) takes care to do this safely.
+  Py_CLEAR(base->message_meta);
   Py_CLEAR(base->pool);
   PyUpb_LazyPtr_Clear(&base->options);
   PyUpb_LazyPtr_Clear(&base->features);
   PyUpb_Dealloc(base);
 }
 
-static int PyUpb_DescriptorBase_Traverse(PyUpb_DescriptorBase* base,
-                                         visitproc visit, void* arg) {
-  Py_VISIT(Py_TYPE(&base->ob_base));
-  // We deliberately don't clear `pool` in tp_clear
-  // (PyUpb_DescriptorBase_Dealloc needs it to erase itself from
-  // pool->obj_cache), but we report the edge so GC can see cycles through
-  // DescriptorPool -> classes -> MessageMeta -> descriptor -> DescriptorPool
-  // and break them via DescriptorPool/MessageMeta.
-  Py_VISIT(base->pool);
+static int PyUpb_Descriptor_Traverse(PyUpb_DescriptorBase* base,
+                                     visitproc visit, void* arg) {
+  Py_VISIT(base->message_meta);
   return 0;
 }
 
-#define DESCRIPTOR_BASE_SLOTS                                  \
-  {Py_tp_new, (void*)&PyUpb_Forbidden_New},                    \
-      {Py_tp_dealloc, (void*)&PyUpb_DescriptorBase_Dealloc}, { \
-    Py_tp_traverse, (void*)&PyUpb_DescriptorBase_Traverse      \
+static int PyUpb_Descriptor_Clear(PyUpb_DescriptorBase* base) {
+  Py_CLEAR(base->message_meta);
+  return 0;
+}
+
+#define DESCRIPTOR_BASE_SLOTS                           \
+  {Py_tp_new, (void*)&PyUpb_Forbidden_New}, {           \
+    Py_tp_dealloc, (void*)&PyUpb_DescriptorBase_Dealloc \
   }
 
 // -----------------------------------------------------------------------------
@@ -356,8 +372,11 @@ PyObject* PyUpb_Descriptor_GetClass(PyObject* pool, const upb_MessageDef* m) {
       PyUpb_DescriptorPool_CacheGet(pool, upb_MessageDef_MiniTable(m));
   if (ret) return ret;
 
-  // On demand create the class if it does not exist. The class is strongly
-  // owned by `pool` for the pool's lifetime.
+  // On demand create the class if it does not exist. However, if users
+  // repeatedly create and destroy a class, it could trigger a loop. This is not
+  // an issue now, but if we see CPU waste for repeatedly create and destroy
+  // in the future, we could make PyUpb_Descriptor_Get() append the descriptor
+  // to an internal list in DescriptorPool, let the pool keep descriptors alive.
   PyObject* py_descriptor = PyUpb_Descriptor_Get(pool, m);
   PyObject* name = PyUnicode_FromString(upb_MessageDef_Name(m));
   PyObject* dict = PyDict_New();
@@ -370,6 +389,14 @@ err:
   Py_XDECREF(name);
   Py_XDECREF(dict);
   return ret;
+}
+
+void PyUpb_Descriptor_SetClass(PyObject* py_descriptor, PyObject* meta) {
+  PyUpb_DescriptorBase* base = (PyUpb_DescriptorBase*)py_descriptor;
+  Py_XINCREF(meta);
+  PyObject* tmp = base->message_meta;
+  base->message_meta = meta;
+  Py_XDECREF(tmp);
 }
 
 // The LookupNested*() functions provide name lookup for entities nested inside
@@ -789,6 +816,8 @@ static PyType_Slot PyUpb_Descriptor_Slots[] = {
     DESCRIPTOR_BASE_SLOTS,
     {Py_tp_methods, PyUpb_Descriptor_Methods},
     {Py_tp_getset, PyUpb_Descriptor_Getters},
+    {Py_tp_traverse, PyUpb_Descriptor_Traverse},
+    {Py_tp_clear, PyUpb_Descriptor_Clear},
     {0, NULL}};
 
 static PyType_Spec PyUpb_Descriptor_Spec = {
@@ -952,10 +981,10 @@ static PyType_Slot PyUpb_EnumDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_EnumDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".EnumDescriptor",      // tp_name
-    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
-    0,                                        // tp_itemsize
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
+    PYUPB_MODULE_NAME ".EnumDescriptor",  // tp_name
+    sizeof(PyUpb_DescriptorBase),         // tp_basicsize
+    0,                                    // tp_itemsize
+    Py_TPFLAGS_DEFAULT,                   // tp_flags
     PyUpb_EnumDescriptor_Slots,
 };
 
@@ -1046,7 +1075,7 @@ static PyType_Spec PyUpb_EnumValueDescriptor_Spec = {
     PYUPB_MODULE_NAME ".EnumValueDescriptor",  // tp_name
     sizeof(PyUpb_DescriptorBase),              // tp_basicsize
     0,                                         // tp_itemsize
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,   // tp_flags
+    Py_TPFLAGS_DEFAULT,                        // tp_flags
     PyUpb_EnumValueDescriptor_Slots,
 };
 
@@ -1316,7 +1345,7 @@ static PyType_Spec PyUpb_FieldDescriptor_Spec = {
     PYUPB_MODULE_NAME ".FieldDescriptor",
     sizeof(PyUpb_DescriptorBase),
     0,  // tp_itemsize
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
+    Py_TPFLAGS_DEFAULT,
     PyUpb_FieldDescriptor_Slots,
 };
 
@@ -1552,10 +1581,10 @@ static PyType_Slot PyUpb_FileDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_FileDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".FileDescriptor",      // tp_name
-    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
-    0,                                        // tp_itemsize
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
+    PYUPB_MODULE_NAME ".FileDescriptor",  // tp_name
+    sizeof(PyUpb_DescriptorBase),         // tp_basicsize
+    0,                                    // tp_itemsize
+    Py_TPFLAGS_DEFAULT,                   // tp_flags
     PyUpb_FileDescriptor_Slots,
 };
 
@@ -1690,10 +1719,10 @@ static PyType_Slot PyUpb_MethodDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_MethodDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".MethodDescriptor",    // tp_name
-    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
-    0,                                        // tp_itemsize
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
+    PYUPB_MODULE_NAME ".MethodDescriptor",  // tp_name
+    sizeof(PyUpb_DescriptorBase),           // tp_basicsize
+    0,                                      // tp_itemsize
+    Py_TPFLAGS_DEFAULT,                     // tp_flags
     PyUpb_MethodDescriptor_Slots,
 };
 
@@ -1791,10 +1820,10 @@ static PyType_Slot PyUpb_OneofDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_OneofDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".OneofDescriptor",     // tp_name
-    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
-    0,                                        // tp_itemsize
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
+    PYUPB_MODULE_NAME ".OneofDescriptor",  // tp_name
+    sizeof(PyUpb_DescriptorBase),          // tp_basicsize
+    0,                                     // tp_itemsize
+    Py_TPFLAGS_DEFAULT,                    // tp_flags
     PyUpb_OneofDescriptor_Slots,
 };
 
@@ -1931,10 +1960,10 @@ static PyType_Slot PyUpb_ServiceDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_ServiceDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".ServiceDescriptor",   // tp_name
-    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
-    0,                                        // tp_itemsize
-    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
+    PYUPB_MODULE_NAME ".ServiceDescriptor",  // tp_name
+    sizeof(PyUpb_DescriptorBase),            // tp_basicsize
+    0,                                       // tp_itemsize
+    Py_TPFLAGS_DEFAULT,                      // tp_flags
     PyUpb_ServiceDescriptor_Slots,
 };
 

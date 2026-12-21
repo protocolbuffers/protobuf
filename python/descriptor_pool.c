@@ -40,10 +40,6 @@ typedef struct {
   // clang-format on
   PyObject* db;  // The DescriptorDatabase underlying this pool.  May be NULL.
   PyUpb_WeakMap* obj_cache;
-  // Strong references to all MessageMeta classes created in this pool (a
-  // PySet). Keeping classes alive for the lifetime of the pool prevents
-  // cyclic-GC teardown of a class while its pool is still live.
-  PyObject* classes;
   // The module that created this pool, and its state. We own a ref on `module`,
   // which keeps `state` alive for the lifetime of the pool.
   PyObject* module;
@@ -82,8 +78,6 @@ static PyObject* PyUpb_DescriptorPool_DoCreateWithCache(
     PyErr_SetNone(PyExc_MemoryError);
     goto err;
   }
-  pool->classes = PySet_New(NULL);
-  if (!pool->classes) goto err;
   PyObject* self_obj = &pool->ob_base;
   if (obj_cache) {
     if (!PyUpb_WeakMap_Add(obj_cache, pool->symtab, &self_obj)) {
@@ -121,7 +115,6 @@ static int PyUpb_DescriptorPool_Traverse(PyUpb_DescriptorPool* self,
                                          visitproc visit, void* arg) {
   Py_VISIT(Py_TYPE(&self->ob_base));
   Py_VISIT(self->db);
-  Py_VISIT(self->classes);
   // We deliberately don't clear `module` in tp_clear (it must stay valid until
   // dealloc, because `state` points into it), but we report the edge so that
   // the GC can see the cycle module -> module dict -> default_pool -> module
@@ -132,7 +125,6 @@ static int PyUpb_DescriptorPool_Traverse(PyUpb_DescriptorPool* self,
 
 static int PyUpb_DescriptorPool_Clear(PyUpb_DescriptorPool* self) {
   Py_CLEAR(self->db);
-  Py_CLEAR(self->classes);
   return 0;
 }
 
@@ -160,42 +152,6 @@ bool PyUpb_DescriptorPool_CacheAdd(PyObject* pool, const void* key,
                                    PyObject** py_obj) {
   PyUpb_DescriptorPool* pool_obj = (PyUpb_DescriptorPool*)pool;
   return PyUpb_WeakMap_Add(pool_obj->obj_cache, key, py_obj);
-}
-
-bool PyUpb_DescriptorPool_AddClass(PyObject* pool, const void* key,
-                                   PyObject** py_obj) {
-  PyUpb_DescriptorPool* pool_obj = (PyUpb_DescriptorPool*)pool;
-  if (!pool_obj->classes) {
-    PyErr_SetString(PyExc_RuntimeError, "DescriptorPool has been cleared");
-    return false;
-  }
-  // Pin `*py_obj` in `pool->classes` before publishing to `pool->obj_cache` so
-  // no other thread can observe an unpinned class from `obj_cache`.
-  PyObject* candidate = *py_obj;
-  Py_INCREF(candidate);
-  if (PySet_Add(pool_obj->classes, candidate) < 0) {
-    Py_DECREF(candidate);
-    return false;
-  }
-  if (!PyUpb_WeakMap_Add(pool_obj->obj_cache, key, py_obj)) {
-    PyObject *exc_type, *exc_val, *exc_tb;
-    PyErr_Fetch(&exc_type, &exc_val, &exc_tb);
-    if (PySet_Discard(pool_obj->classes, candidate) < 0) {
-      PyErr_Clear();
-    }
-    PyErr_Restore(exc_type, exc_val, exc_tb);
-    Py_DECREF(candidate);
-    return false;
-  }
-  if (*py_obj != candidate) {
-    // Another thread won the race and already pinned `*py_obj`; unpin our
-    // losing duplicate.
-    if (PySet_Discard(pool_obj->classes, candidate) < 0) {
-      PyErr_Clear();
-    }
-  }
-  Py_DECREF(candidate);
-  return true;
 }
 
 PyObject* PyUpb_DescriptorPool_CacheGet(PyObject* pool, const void* key) {
