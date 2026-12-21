@@ -1933,11 +1933,13 @@ cc_library(
     visibility = ["//:__subpackages__"],
     deps = [
         ":arena",
+        ":arena_seed",
         ":cc_lite_test_protos",
         ":port",
         "//src/google/protobuf/io",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/numeric:bits",
         "@abseil-cpp//absl/strings",
         "@googletest//:gtest",
     ],

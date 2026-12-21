@@ -513,16 +513,23 @@ TEST_F(ArenaTest, CreateDestroy) {
 }
 
 TEST_F(ArenaTest, MoveCtorOnArena) {
-  ASSERT_EQ(arena()->SpaceUsed(), 0);
+  // Allocate everything from one initial block aligned to its own size. With
+  // arena seeding, the block's seed then covers the whole block, so no message
+  // needs an `Arena*` seed of its own.
+  internal::SelfAlignedBlock<64 * 1024> block;
+  Arena arena(block.data(), block.size());
+  ASSERT_EQ(arena.SpaceUsed(), 0);
 
-  auto* original = Arena::Create<NestedTestAllTypes>(arena());
+  auto* original = Arena::Create<NestedTestAllTypes>(&arena);
   TestUtil::SetAllFields(original->mutable_payload());
   TestUtil::ExpectAllFieldsSet(original->payload());
 
-  auto usage_original = arena()->SpaceUsed();
-  auto* moved =
-      Arena::Create<NestedTestAllTypes>(arena(), std::move(*original));
-  auto usage_by_move = arena()->SpaceUsed() - usage_original;
+  auto usage_original = arena.SpaceUsed();
+  auto* moved = Arena::Create<NestedTestAllTypes>(&arena, std::move(*original));
+  auto usage_by_move = arena.SpaceUsed() - usage_original;
+  // The moved message fit in the initial block.
+  ASSERT_GE(reinterpret_cast<char*>(moved), block.data());
+  ASSERT_LT(reinterpret_cast<char*>(moved), block.data() + block.size());
 
   TestUtil::ExpectAllFieldsSet(moved->payload());
 
