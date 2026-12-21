@@ -1409,9 +1409,8 @@ __attribute__((objc_subclassing_restricted))
                                                            BOOL *stop))block;
 
 // If value is not a valid enumerator as defined by validationFunc, these
-// methods will assert in debug, and will log in release and assign the value
-// to the default value. Use the rawValue methods below to assign non enumerator
-// values.
+// methods will raise NSInvalidArgumentException. Use the rawValue methods below
+// to assign non-enumerator values.
 
 /**
  * Adds a value to this array.
