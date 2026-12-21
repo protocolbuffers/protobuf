@@ -5448,9 +5448,18 @@ static void PlanAllocationSize(
   }
 }
 
-static void PlanAllocationSize(
+// Plans allocations for `messages` and their nested declarations. Returns false
+// and appends the offending message path (innermost first) to `error_path` if
+// nesting reaches `MaxMessageDeclarationNestingDepth()`.
+[[nodiscard]] static bool PlanAllocationSize(
     const RepeatedPtrField<DescriptorProto>& messages, size_t parent_scope_size,
-    internal::FlatAllocator& alloc) {
+    int recursion_depth, internal::FlatAllocator& alloc,
+    std::vector<const DescriptorProto*>& error_path) {
+  if (messages.empty()) return true;
+  if (recursion_depth <= 1) {
+    error_path.push_back(&messages[0]);
+    return false;
+  }
   alloc.PlanArray<Descriptor>(messages.size());
 
   for (const auto& message : messages) {
@@ -5460,7 +5469,11 @@ static void PlanAllocationSize(
     alloc.PlanEntityNames(full_name_size);
 
     if (message.has_options()) alloc.PlanArray<MessageOptions>(1);
-    PlanAllocationSize(message.nested_type(), full_name_size, alloc);
+    if (!PlanAllocationSize(message.nested_type(), full_name_size,
+                            recursion_depth - 1, alloc, error_path)) {
+      error_path.push_back(&message);
+      return false;
+    }
     PlanAllocationSize(message.field(), full_name_size, alloc);
     PlanAllocationSize(message.extension(), full_name_size, alloc);
     PlanAllocationSize(message.extension_range(), alloc);
@@ -5470,6 +5483,7 @@ static void PlanAllocationSize(
     PlanAllocationSize(message.enum_type(), full_name_size, alloc);
     PlanAllocationSize(message.oneof_decl(), full_name_size, alloc);
   }
+  return true;
 }
 
 static void PlanAllocationSize(
@@ -5496,8 +5510,9 @@ static void PlanAllocationSize(
   }
 }
 
-static void PlanAllocationSize(const FileDescriptorProto& proto,
-                               internal::FlatAllocator& alloc) {
+[[nodiscard]] static bool PlanAllocationSize(
+    const FileDescriptorProto& proto, internal::FlatAllocator& alloc,
+    std::vector<const DescriptorProto*>& error_path) {
   alloc.PlanArray<FileDescriptor>(1);
   alloc.PlanArray<FileDescriptorTables>(1);
   alloc.PlanArray<std::string>(2);  // name + package
@@ -5505,7 +5520,11 @@ static void PlanAllocationSize(const FileDescriptorProto& proto,
   if (proto.has_source_code_info()) alloc.PlanArray<SourceCodeInfo>(1);
 
   PlanAllocationSize(proto.service(), proto.package().size(), alloc);
-  PlanAllocationSize(proto.message_type(), proto.package().size(), alloc);
+  if (!PlanAllocationSize(proto.message_type(), proto.package().size(),
+                          internal::cpp::MaxMessageDeclarationNestingDepth(),
+                          alloc, error_path)) {
+    return false;
+  }
   PlanAllocationSize(proto.enum_type(), proto.package().size(), alloc);
   PlanAllocationSize(proto.extension(), proto.package().size(), alloc);
 
@@ -5516,6 +5535,7 @@ static void PlanAllocationSize(const FileDescriptorProto& proto,
   for (int i = 0; i < proto.option_dependency_size(); i++) {
     alloc.PlanArray<char>(proto.option_dependency(i).size());
   }
+  return true;
 }
 
 template <typename OptionT>
@@ -5613,9 +5633,18 @@ const FileDescriptor* internal::DescriptorBuilder::BuildFile(
   tables_->AddCheckpoint();
 
   auto alloc = std::make_unique<internal::FlatAllocator>();
-  PlanAllocationSize(proto, *alloc);
+  std::vector<const DescriptorProto*> recursion_error_path;
   FileDescriptor* result = nullptr;
-  if (!alloc->FinalizePlanning(tables_)) {
+  if (!PlanAllocationSize(proto, *alloc, recursion_error_path)) {
+    absl::c_reverse(recursion_error_path);
+    std::string full_name = proto.package();
+    for (const DescriptorProto* msg : recursion_error_path) {
+      absl::StrAppend(&full_name, full_name.empty() ? "" : ".", msg->name());
+    }
+    AddError(full_name, *recursion_error_path.back(),
+             DescriptorPool::ErrorCollector::OTHER,
+             "Reached maximum recursion limit for nested messages.");
+  } else if (!alloc->FinalizePlanning(tables_)) {
     AddError(proto.name(), proto, DescriptorPool::ErrorCollector::OTHER,
              "The file is too large.");
   } else {
@@ -6073,16 +6102,6 @@ auto internal::DescriptorBuilder::AllocateNameStrings(
 }
 
 namespace {
-
-// Helper for BuildMessage below.
-struct IncrementWhenDestroyed {
-  ~IncrementWhenDestroyed() { ++to_increment; }
-  int& to_increment;
-};
-
-}  // namespace
-
-namespace {
 bool IsNonMessageType(absl::string_view type) {
   static const auto* non_message_types =
       new absl::flat_hash_set<absl::string_view>(
@@ -6139,15 +6158,7 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
   AllocateOptions(proto, result, DescriptorProto::kOptionsFieldNumber,
                   "google.protobuf.MessageOptions", alloc);
 
-  // Before building submessages, check recursion limit.
-  --recursion_depth_;
-  IncrementWhenDestroyed revert{recursion_depth_};
-  if (recursion_depth_ <= 0) {
-    AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::OTHER,
-             "Reached maximum recursion limit for nested messages.");
-    result->nested_type_count_ = 0;
-    return;
-  }
+  // Nesting depth is enforced earlier by PlanAllocationSize.
   BUILD_ARRAY(proto, result, nested_type, BuildMessage, result);
 
   // Copy reserved names.
