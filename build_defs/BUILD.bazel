@@ -4,6 +4,7 @@ load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("//bazel:cc_proto_library.bzl", starlark_cc_proto_library = "cc_proto_library")
 load("//build_defs:platforms.bzl", "PLATFORMS")
+load(":cc_blacklisted_protos.bzl", "CC_BLACKLISTED_PROTOS")
 load(":cc_proto_blacklist_test.bzl", "cc_proto_blacklist_test")
 load(":compiler_config_setting.bzl", "create_compiler_config_setting")
 
@@ -148,93 +149,17 @@ config_setting(
 )
 
 # Internal testing:
+[
+    starlark_cc_proto_library(
+        name = proto.split(":")[-1],
+        visibility = ["//visibility:private"],
+        deps = [proto],
+    )
+    for proto in CC_BLACKLISTED_PROTOS
+]
 
-starlark_cc_proto_library(
-    name = "any_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:any_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "api_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:api_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "compiler_plugin_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:compiler_plugin_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "descriptor_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:descriptor_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "duration_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:duration_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "empty_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:empty_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "field_mask_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:field_mask_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "source_context_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:source_context_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "struct_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:struct_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "timestamp_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:timestamp_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "type_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:type_proto"],
-)
-
-starlark_cc_proto_library(
-    name = "wrappers_cc_proto",
-    visibility = ["//visibility:private"],
-    deps = ["//:wrappers_proto"],
-)
-
+# Covers every proto in the blacklisted_protos of //:cc_toolchain.
 cc_proto_blacklist_test(
     name = "cc_proto_blacklist_test",
-    deps = [
-        ":any_cc_proto",
-        ":api_cc_proto",
-        ":compiler_plugin_cc_proto",
-        ":descriptor_cc_proto",
-        ":duration_cc_proto",
-        ":empty_cc_proto",
-        ":field_mask_cc_proto",
-        ":source_context_cc_proto",
-        ":struct_cc_proto",
-        ":timestamp_cc_proto",
-        ":type_cc_proto",
-        ":wrappers_cc_proto",
-    ],
+    deps = [":" + proto.split(":")[-1] for proto in CC_BLACKLISTED_PROTOS],
 )
