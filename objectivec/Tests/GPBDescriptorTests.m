@@ -5,6 +5,7 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
+#import <locale.h>
 #import <objc/runtime.h>
 
 #import "GPBDescriptor.h"
@@ -576,6 +577,32 @@
   XCTAssertEqual([ext1 compareByFieldNumber:ext2], NSOrderedAscending);
   XCTAssertEqual([ext2 compareByFieldNumber:ext1], NSOrderedDescending);
   XCTAssertEqual([ext1 compareByFieldNumber:ext1], NSOrderedSame);
+}
+
+- (void)testEnumTextFormatNameFallbackLocaleIndependentASCII {
+  // Foo_EnumDescriptor() uses the fallback camelCase -> UPPER_SNAKE_CASE path
+  // (extraTextFormatInfo_ == NULL) and contains lowercase 'i' in SerializedSize and Size.
+  GPBEnumDescriptor *descriptor = Foo_EnumDescriptor();
+  XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_SerializedSize], @"SERIALIZED_SIZE");
+  XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_Size], @"SIZE");
+  XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_Other], @"OTHER");
+
+  char *savedLocale = setlocale(LC_CTYPE, NULL);
+  NSString *savedLocaleCopy = savedLocale ? [NSString stringWithUTF8String:savedLocale] : nil;
+  @try {
+    if (setlocale(LC_CTYPE, "tr_TR.ISO8859-9") == NULL &&
+        setlocale(LC_CTYPE, "tr_TR.UTF-8") == NULL) {
+      XCTSkip(@"Turkish LC_CTYPE locale is unavailable on this runner.");
+    }
+    XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_SerializedSize],
+                          @"SERIALIZED_SIZE");
+    XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_Size], @"SIZE");
+    XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_Other], @"OTHER");
+  } @finally {
+    if (savedLocaleCopy) {
+      setlocale(LC_CTYPE, [savedLocaleCopy UTF8String]);
+    }
+  }
 }
 
 @end
