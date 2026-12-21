@@ -1272,9 +1272,9 @@ inline MessageAllocationResult MessageCreator::AllocateMessage(
     Arena* PROTOBUF_NULLABLE arena) const {
   if (arena != nullptr) {
     return arena->AllocateMessageImpl(
-        internal::ArenaAlignDefault{}.Ceil(allocation_size_));
+        internal::ArenaAlignDefault{}.Ceil(allocation_size()));
   } else {
-    return {Allocate(allocation_size_)};
+    return {Allocate(allocation_size())};
   }
 }
 
@@ -1282,9 +1282,9 @@ inline MessageAllocationResult MessageCreator::AllocateMessage(
     SerialArena* PROTOBUF_NULLABLE arena) const {
   if (arena != nullptr) {
     return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
-        ArenaAlignDefault{}.Ceil(allocation_size_));
+        ArenaAlignDefault{}.Ceil(allocation_size()));
   } else {
-    return {Allocate(allocation_size_)};
+    return {Allocate(allocation_size())};
   }
 }
 
