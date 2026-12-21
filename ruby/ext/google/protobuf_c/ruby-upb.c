@@ -18698,7 +18698,7 @@ static upb_StringView printf_dup(upb_ToProto_Context* ctx, const char* fmt,
   return (upb_StringView){.data = p, .size = n};
 }
 
-static bool upb_isprint(char ch) { return ch >= 0x20 && ch <= 0x7f; }
+static bool upb_isprint(char ch) { return ch >= 0x20 && ch < 0x7f; }
 
 static int special_escape(char ch) {
   switch (ch) {
