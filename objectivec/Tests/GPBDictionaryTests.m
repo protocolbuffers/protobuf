@@ -7,10 +7,13 @@
 
 #import <Foundation/Foundation.h>
 #import <XCTest/XCTest.h>
+#import <math.h>
 
 #import "GPBDictionary.h"
 #import "GPBDictionary_PackagePrivate.h"
 #import "GPBTestUtilities.h"
+#import "objectivec/Tests/UnittestMapAllTypes.pbobjc.h"
+#import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 
 #pragma mark - GPBAutocreatedDictionary Tests
 
@@ -68,13 +71,16 @@
     NSDictionary *cpy = [dict copy];
     XCTAssertTrue(cpy != dict);  // Ptr compare
     XCTAssertTrue([cpy isKindOfClass:[NSDictionary class]]);
+    XCTAssertFalse([cpy isKindOfClass:[NSMutableDictionary class]]);
     XCTAssertFalse([cpy isKindOfClass:[GPBAutocreatedDictionary class]]);
     XCTAssertEqual(cpy.count, (NSUInteger)0);
 
     NSDictionary *cpy2 = [dict copy];
     XCTAssertTrue(cpy2 != dict);  // Ptr compare
-    XCTAssertTrue(cpy2 != cpy);   // Ptr compare
+    // Can't compare cpy and cpy2 because NSDictionary has a singleton empty
+    // dictionary it uses, so the ptrs are the same.
     XCTAssertTrue([cpy2 isKindOfClass:[NSDictionary class]]);
+    XCTAssertFalse([cpy2 isKindOfClass:[NSMutableDictionary class]]);
     XCTAssertFalse([cpy2 isKindOfClass:[GPBAutocreatedDictionary class]]);
     XCTAssertEqual(cpy2.count, (NSUInteger)0);
 
@@ -181,6 +187,217 @@
   XCTAssertEqualObjects([[dict objectEnumerator] allObjects], @[ @"bar" ]);
 
   [dict release];
+}
+
+- (void)testNilSubscriptDoesNotPromoteAutocreator {
+  Message2 *parent = [Message2 message];
+  NSMutableDictionary *autoDict = parent.optionalMessage.mapStringString;
+  XCTAssertFalse(parent.hasOptionalMessage);
+
+  // Setting nil via keyed subscript with a nil key must still raise NSInvalidArgumentException
+  // without promoting the parent message's has* flag.
+  id nilKey = nil;
+  XCTAssertThrowsSpecificNamed(autoDict[nilKey] = nil, NSException, NSInvalidArgumentException);
+  XCTAssertFalse(parent.hasOptionalMessage);
+
+  // Setting nil via keyed subscript on an unallocated autocreated dictionary is a removal no-op
+  // and must not promote the parent message's has* flag.
+  autoDict[@"missing"] = nil;
+  XCTAssertEqual(autoDict.count, (NSUInteger)0);
+  XCTAssertFalse(parent.hasOptionalMessage);
+
+  // Adding an empty dictionary also must not promote the parent has* flag.
+  [autoDict addEntriesFromDictionary:@{}];
+  XCTAssertFalse(parent.hasOptionalMessage);
+
+  // Setting a real value still promotes the parent, and nil subscript removes it after allocation.
+  autoDict[@"k"] = @"v";
+  XCTAssertTrue(parent.hasOptionalMessage);
+  XCTAssertEqualObjects(parent.optionalMessage.mapStringString[@"k"], @"v");
+  autoDict[@"k"] = nil;
+  XCTAssertEqual(autoDict.count, (NSUInteger)0);
+  XCTAssertNil(parent.optionalMessage.mapStringString[@"k"]);
+}
+
+- (void)testAddEmptyEntriesDoesNotPromoteAutocreator {
+  id nilDict = nil;
+  // NSDictionary-backed typed map (GPBInt32Int32Dictionary).
+  {
+    Message2 *parent = [Message2 message];
+    GPBInt32Int32Dictionary *empty = [[[GPBInt32Int32Dictionary alloc] init] autorelease];
+    [parent.optionalMessage.mapInt32Int32 addEntriesFromDictionary:nilDict];
+    XCTAssertFalse(parent.hasOptionalMessage);
+    [parent.optionalMessage.mapInt32Int32 addEntriesFromDictionary:empty];
+    XCTAssertFalse(parent.hasOptionalMessage);
+
+    GPBInt32Int32Dictionary *nonEmpty =
+        [[[GPBInt32Int32Dictionary alloc] initWithInt32s:(const int32_t[]){42}
+                                                 forKeys:(const int32_t[]){1}
+                                                   count:1] autorelease];
+    [parent.optionalMessage.mapInt32Int32 addEntriesFromDictionary:nonEmpty];
+    XCTAssertTrue(parent.hasOptionalMessage);
+    int32_t outVal = 0;
+    XCTAssertTrue([parent.optionalMessage.mapInt32Int32 getInt32:&outVal forKey:1]);
+    XCTAssertEqual(outVal, 42);
+  }
+  // Bool-keyed primitive map (GPBBoolBoolDictionary).
+  {
+    Message2 *parent = [Message2 message];
+    GPBBoolBoolDictionary *empty = [[[GPBBoolBoolDictionary alloc] init] autorelease];
+    [parent.optionalMessage.mapBoolBool addEntriesFromDictionary:nilDict];
+    XCTAssertFalse(parent.hasOptionalMessage);
+    [parent.optionalMessage.mapBoolBool addEntriesFromDictionary:empty];
+    XCTAssertFalse(parent.hasOptionalMessage);
+
+    GPBBoolBoolDictionary *nonEmpty = [[[GPBBoolBoolDictionary alloc] init] autorelease];
+    [nonEmpty setBool:YES forKey:NO];
+    [parent.optionalMessage.mapBoolBool addEntriesFromDictionary:nonEmpty];
+    XCTAssertTrue(parent.hasOptionalMessage);
+    BOOL outVal = NO;
+    XCTAssertTrue([parent.optionalMessage.mapBoolBool getBool:&outVal forKey:NO]);
+    XCTAssertTrue(outVal);
+  }
+  // Bool-keyed object map (GPBBoolObjectDictionary).
+  {
+    TestMapAllTypes *msg = [TestMapAllTypes message];
+    GPBBoolObjectDictionary *dict = msg.mapBoolString;
+    XCTAssertEqual(dict->_autocreator, msg);
+    GPBBoolObjectDictionary *empty = [[[GPBBoolObjectDictionary alloc] init] autorelease];
+    [dict addEntriesFromDictionary:nilDict];
+    XCTAssertEqual(dict->_autocreator, msg);
+    [dict addEntriesFromDictionary:empty];
+    XCTAssertEqual(dict->_autocreator, msg);
+
+    GPBBoolObjectDictionary *nonEmpty = [[[GPBBoolObjectDictionary alloc] init] autorelease];
+    [nonEmpty setObject:@"v" forKey:YES];
+    [dict addEntriesFromDictionary:nonEmpty];
+    XCTAssertNil(dict->_autocreator);
+    XCTAssertEqualObjects([dict objectForKey:YES], @"v");
+  }
+  // Bool-keyed enum map (GPBBoolEnumDictionary).
+  {
+    Message2 *parent = [Message2 message];
+    GPBBoolEnumDictionary *empty = [[[GPBBoolEnumDictionary alloc] init] autorelease];
+    [parent.optionalMessage.mapBoolEnum addRawEntriesFromDictionary:nilDict];
+    XCTAssertFalse(parent.hasOptionalMessage);
+    [parent.optionalMessage.mapBoolEnum addRawEntriesFromDictionary:empty];
+    XCTAssertFalse(parent.hasOptionalMessage);
+
+    GPBBoolEnumDictionary *nonEmpty = [[[GPBBoolEnumDictionary alloc] init] autorelease];
+    [nonEmpty setRawValue:2 forKey:YES];
+    [parent.optionalMessage.mapBoolEnum addRawEntriesFromDictionary:nonEmpty];
+    XCTAssertTrue(parent.hasOptionalMessage);
+    int32_t outVal = 0;
+    XCTAssertTrue([parent.optionalMessage.mapBoolEnum getRawValue:&outVal forKey:YES]);
+    XCTAssertEqual(outVal, 2);
+  }
+}
+
+- (void)testBoolFloatAndDoubleDictionaryBitwiseEquality {
+  // GPBBoolFloatDictionary: NaN == NaN (same bit pattern), -0.0 != +0.0 on both NO and YES slots.
+  BOOL boolKeys[2] = {NO, YES};
+  for (size_t i = 0; i < 2; ++i) {
+    BOOL key = boolKeys[i];
+    GPBBoolFloatDictionary *nanDict = [[[GPBBoolFloatDictionary alloc] init] autorelease];
+    [nanDict setFloat:NAN forKey:key];
+    GPBBoolFloatDictionary *nanCopy = [[nanDict copy] autorelease];
+    XCTAssertEqualObjects(nanDict, nanCopy);
+
+    GPBBoolFloatDictionary *posZero = [[[GPBBoolFloatDictionary alloc] init] autorelease];
+    [posZero setFloat:0.0f forKey:key];
+    GPBBoolFloatDictionary *negZero = [[[GPBBoolFloatDictionary alloc] init] autorelease];
+    [negZero setFloat:-0.0f forKey:key];
+    XCTAssertNotEqualObjects(posZero, negZero);
+
+    GPBBoolFloatDictionary *negZeroCopy = [[negZero copy] autorelease];
+    XCTAssertEqualObjects(negZero, negZeroCopy);
+  }
+  // GPBBoolDoubleDictionary: NaN == NaN (same bit pattern), -0.0 != +0.0 on both NO and YES slots.
+  for (size_t i = 0; i < 2; ++i) {
+    BOOL key = boolKeys[i];
+    GPBBoolDoubleDictionary *nanDict = [[[GPBBoolDoubleDictionary alloc] init] autorelease];
+    [nanDict setDouble:NAN forKey:key];
+    GPBBoolDoubleDictionary *nanCopy = [[nanDict copy] autorelease];
+    XCTAssertEqualObjects(nanDict, nanCopy);
+
+    GPBBoolDoubleDictionary *posZero = [[[GPBBoolDoubleDictionary alloc] init] autorelease];
+    [posZero setDouble:0.0 forKey:key];
+    GPBBoolDoubleDictionary *negZero = [[[GPBBoolDoubleDictionary alloc] init] autorelease];
+    [negZero setDouble:-0.0 forKey:key];
+    XCTAssertNotEqualObjects(posZero, negZero);
+
+    GPBBoolDoubleDictionary *negZeroCopy = [[negZero copy] autorelease];
+    XCTAssertEqualObjects(negZero, negZeroCopy);
+  }
+}
+
+- (void)testBoolDictionaryDescriptionsIncludeSeparator {
+  // Verify empty, single-key (no stray comma), and two-key (", "-separated) formatting.
+  {
+    GPBBoolUInt32Dictionary *d = [[[GPBBoolUInt32Dictionary alloc] init] autorelease];
+    XCTAssertTrue([d.description hasSuffix:@"{ }"], @"%@", d.description);
+    [d setUInt32:10 forKey:NO];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: 10 }"], @"%@", d.description);
+    [d removeUInt32ForKey:NO];
+    [d setUInt32:20 forKey:YES];
+    XCTAssertTrue([d.description hasSuffix:@"{ YES: 20 }"], @"%@", d.description);
+    [d setUInt32:10 forKey:NO];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: 10, YES: 20 }"], @"%@", d.description);
+  }
+  {
+    GPBBoolInt32Dictionary *d = [[[GPBBoolInt32Dictionary alloc] init] autorelease];
+    [d setInt32:-10 forKey:NO];
+    [d setInt32:20 forKey:YES];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: -10, YES: 20 }"], @"%@", d.description);
+  }
+  {
+    GPBBoolUInt64Dictionary *d = [[[GPBBoolUInt64Dictionary alloc] init] autorelease];
+    [d setUInt64:10 forKey:NO];
+    [d setUInt64:20 forKey:YES];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: 10, YES: 20 }"], @"%@", d.description);
+  }
+  {
+    GPBBoolInt64Dictionary *d = [[[GPBBoolInt64Dictionary alloc] init] autorelease];
+    [d setInt64:-10 forKey:NO];
+    [d setInt64:20 forKey:YES];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: -10, YES: 20 }"], @"%@", d.description);
+  }
+  {
+    GPBBoolBoolDictionary *d = [[[GPBBoolBoolDictionary alloc] init] autorelease];
+    [d setBool:NO forKey:NO];
+    [d setBool:YES forKey:YES];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: 0, YES: 1 }"], @"%@", d.description);
+  }
+  {
+    GPBBoolFloatDictionary *d = [[[GPBBoolFloatDictionary alloc] init] autorelease];
+    [d setFloat:1.5f forKey:NO];
+    [d setFloat:2.5f forKey:YES];
+    XCTAssertTrue([d.description containsString:@"NO: 1.5"], @"%@", d.description);
+    XCTAssertTrue([d.description containsString:@", YES: 2.5"], @"%@", d.description);
+  }
+  {
+    GPBBoolDoubleDictionary *d = [[[GPBBoolDoubleDictionary alloc] init] autorelease];
+    [d setDouble:1.5 forKey:NO];
+    [d setDouble:2.5 forKey:YES];
+    XCTAssertTrue([d.description containsString:@"NO: 1.5"], @"%@", d.description);
+    XCTAssertTrue([d.description containsString:@", YES: 2.5"], @"%@", d.description);
+  }
+  {
+    GPBBoolObjectDictionary *d = [[[GPBBoolObjectDictionary alloc] init] autorelease];
+    XCTAssertTrue([d.description hasSuffix:@"{ }"], @"%@", d.description);
+    [d setObject:@"a" forKey:NO];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: a }"], @"%@", d.description);
+    [d setObject:@"b" forKey:YES];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: a, YES: b }"], @"%@", d.description);
+  }
+  {
+    GPBBoolEnumDictionary *d = [[[GPBBoolEnumDictionary alloc] init] autorelease];
+    XCTAssertTrue([d.description hasSuffix:@"{ }"], @"%@", d.description);
+    [d setRawValue:1 forKey:NO];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: 1 }"], @"%@", d.description);
+    [d setRawValue:2 forKey:YES];
+    XCTAssertTrue([d.description hasSuffix:@"{ NO: 1, YES: 2 }"], @"%@", d.description);
+  }
 }
 
 @end
