@@ -1464,6 +1464,10 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
 #endif
   size_t expectedSize = [self serializedSize];
   if (expectedSize > kMaximumMessageSize) {
+#if defined(DEBUG) && DEBUG
+    NSLog(@"%@: Message data would have been %zu bytes, exceeding maximum size (%zu)", [self class],
+          expectedSize, kMaximumMessageSize);
+#endif
     return nil;
   }
   NSMutableData *data = [NSMutableData dataWithLength:expectedSize];
@@ -1493,11 +1497,19 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
 
 - (NSData *)delimitedData {
   size_t serializedSize = [self serializedSize];
+  if (serializedSize > kMaximumMessageSize) {
+#if defined(DEBUG) && DEBUG
+    NSLog(@"%@: Message delimitedData would have been %zu bytes, exceeding maximum size (%zu)",
+          [self class], serializedSize, kMaximumMessageSize);
+#endif
+    return [NSData data];
+  }
   size_t varintSize = GPBComputeRawVarint32SizeForInteger(serializedSize);
   NSMutableData *data = [NSMutableData dataWithLength:(serializedSize + varintSize)];
   GPBCodedOutputStream *stream = [[GPBCodedOutputStream alloc] initWithData:data];
   @try {
-    [self writeDelimitedToCodedOutputStream:stream];
+    [stream writeRawVarintSizeTAs32:serializedSize];
+    [self writeToCodedOutputStream:stream];
     [stream flush];
   } @catch (NSException *exception) {
     // This really shouldn't happen. Normally, this could mean there was a bug in the library and it
@@ -1515,6 +1527,10 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
     [stream release];
     return [NSData data];
   }
+#if defined(DEBUG) && DEBUG
+  NSAssert([stream bytesWritten] == (serializedSize + varintSize),
+           @"Internal error within the library");
+#endif
   [stream release];
   return data;
 }

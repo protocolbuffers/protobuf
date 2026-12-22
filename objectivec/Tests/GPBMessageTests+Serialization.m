@@ -2085,4 +2085,68 @@
   }
 }
 
+- (void)testDelimitedData {
+  // Empty message.
+  TestAllTypes *emptyMsg = [TestAllTypes message];
+  // Message with empty autocreated repeated POD and object arrays.
+  TestAllTypes *emptyRepeatedMsg = [TestAllTypes message];
+  (void)emptyRepeatedMsg.repeatedInt32Array;
+  (void)emptyRepeatedMsg.repeatedFixed64Array;
+  (void)emptyRepeatedMsg.repeatedBoolArray;
+  (void)emptyRepeatedMsg.repeatedStringArray;
+  (void)emptyRepeatedMsg.repeatedBytesArray;
+  (void)emptyRepeatedMsg.repeatedNestedMessageArray;
+  XCTAssertEqual([emptyRepeatedMsg data].length, (NSUInteger)0);
+
+  // Message with empty autocreated packed repeated arrays.
+  TestPackedTypes *emptyPackedMsg = [TestPackedTypes message];
+  (void)emptyPackedMsg.packedInt32Array;
+  (void)emptyPackedMsg.packedFixed64Array;
+  (void)emptyPackedMsg.packedEnumArray;
+  XCTAssertEqual([emptyPackedMsg data].length, (NSUInteger)0);
+
+  // Populated messages with unpacked and packed repeated fields.
+  TestAllTypes *populatedMsg = [TestAllTypes message];
+  [self setAllFields:populatedMsg repeatedCount:2];
+  TestPackedTypes *populatedPackedMsg = [TestPackedTypes message];
+  [self setPackedFields:populatedPackedMsg repeatedCount:3];
+
+  NSArray<GPBMessage *> *messages =
+      @[ emptyMsg, emptyRepeatedMsg, emptyPackedMsg, populatedMsg, populatedPackedMsg ];
+  for (GPBMessage *msg in messages) {
+    NSData *delimited = [msg delimitedData];
+    XCTAssertNotNil(delimited);
+
+    NSOutputStream *rawStream = [NSOutputStream outputStreamToMemory];
+    [rawStream open];
+    [msg writeDelimitedToOutputStream:rawStream];
+    [rawStream close];
+    NSData *streamData = [rawStream propertyForKey:NSStreamDataWrittenToMemoryStreamKey];
+    XCTAssertEqualObjects(delimited, streamData);
+
+    GPBCodedInputStream *input = [GPBCodedInputStream streamWithData:delimited];
+    NSError *error = nil;
+    GPBMessage *parsed = [[msg class] parseDelimitedFromCodedInputStream:input
+                                                       extensionRegistry:nil
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertEqualObjects(parsed, msg);
+  }
+}
+
+- (void)testDelimitedDataOverMaximumMessageSize {
+  // Reuse a single 1 MiB buffer 2048 times so serializedSize exceeds INT32_MAX (~2 GiB)
+  // while using only ~1 MiB of memory.
+  NSData *chunk = [NSMutableData dataWithLength:(1024 * 1024)];
+  TestAllTypes *msg = [TestAllTypes message];
+  for (NSUInteger i = 0; i < 2048; ++i) {
+    [msg.repeatedBytesArray addObject:chunk];
+  }
+  XCTAssertGreaterThan([msg serializedSize], (size_t)INT32_MAX);
+  XCTAssertNil([msg data]);
+  NSData *delimited = [msg delimitedData];
+  XCTAssertNotNil(delimited);
+  XCTAssertEqual(delimited.length, (NSUInteger)0);
+}
+
 @end
