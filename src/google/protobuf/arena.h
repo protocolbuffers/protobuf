@@ -1268,26 +1268,6 @@ constexpr ThreadSafeArena& PrivateAccess::GetThreadSafeArena(Arena& arena) {
   return arena.impl_;
 }
 
-inline MessageAllocationResult MessageCreator::AllocateMessage(
-    Arena* PROTOBUF_NULLABLE arena) const {
-  if (arena != nullptr) {
-    return arena->AllocateMessageImpl(
-        internal::ArenaAlignDefault{}.Ceil(allocation_size()));
-  } else {
-    return {Allocate(allocation_size()), EncodedArenaAlignment::NoArena()};
-  }
-}
-
-inline MessageAllocationResult MessageCreator::AllocateMessage(
-    SerialArena* PROTOBUF_NULLABLE arena) const {
-  if (arena != nullptr) {
-    return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
-        ArenaAlignDefault{}.Ceil(allocation_size()));
-  } else {
-    return {Allocate(allocation_size()), EncodedArenaAlignment::NoArena()};
-  }
-}
-
 // This class is used to define `DestructorSkippable_` for some containing type
 // if and only if `T` is destructor-skippable.
 template <typename T,

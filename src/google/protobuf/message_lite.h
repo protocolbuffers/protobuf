@@ -43,6 +43,8 @@
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/io/coded_stream.h"
@@ -1084,6 +1086,36 @@ class PROTOBUF_EXPORT MessageLite {
 };
 
 namespace internal {
+
+inline size_t MessageCreator::ArenaAllocationSize() const {
+  // `allocation_size()` is a multiple of the message's alignment, which is at
+  // least `alignof(MessageLite)`, so it only needs aligning up when
+  // `MessageLite` is less aligned than the default arena alignment.
+  if constexpr (alignof(MessageLite) >= ArenaAlignDefault::kAlign) {
+    return allocation_size();
+  } else {
+    return ArenaAlignDefault{}.Ceil(allocation_size());
+  }
+}
+
+inline MessageAllocationResult MessageCreator::AllocateMessage(
+    Arena* arena) const {
+  if (arena != nullptr) {
+    return arena->AllocateMessageImpl(ArenaAllocationSize());
+  } else {
+    return {Allocate(allocation_size()), EncodedArenaAlignment::NoArena()};
+  }
+}
+
+inline MessageAllocationResult MessageCreator::AllocateMessage(
+    SerialArena* arena) const {
+  if (arena != nullptr) {
+    return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
+        ArenaAllocationSize());
+  } else {
+    return {Allocate(allocation_size()), EncodedArenaAlignment::NoArena()};
+  }
+}
 
 template <bool alias>
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool MergeFromImpl(
