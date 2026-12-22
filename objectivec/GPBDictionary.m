@@ -1423,8 +1423,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(uint32_t key, float value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%u", key],
-          [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block([NSString stringWithFormat:@"%u", key], @(value));
   }];
 }
 
@@ -1602,8 +1601,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(uint32_t key, double value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%u", key],
-          [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block([NSString stringWithFormat:@"%u", key], @(value));
   }];
 }
 
@@ -3133,8 +3131,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(int32_t key, float value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%d", key],
-          [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block([NSString stringWithFormat:@"%d", key], @(value));
   }];
 }
 
@@ -3311,8 +3308,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(int32_t key, double value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%d", key],
-          [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block([NSString stringWithFormat:@"%d", key], @(value));
   }];
 }
 
@@ -4845,8 +4841,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(uint64_t key, float value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%llu", key],
-          [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block([NSString stringWithFormat:@"%llu", key], @(value));
   }];
 }
 
@@ -5024,8 +5019,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(uint64_t key, double value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%llu", key],
-          [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block([NSString stringWithFormat:@"%llu", key], @(value));
   }];
 }
 
@@ -6561,8 +6555,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(int64_t key, float value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%lld", key],
-          [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block([NSString stringWithFormat:@"%lld", key], @(value));
   }];
 }
 
@@ -6740,8 +6733,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(int64_t key, double value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%lld", key],
-          [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block([NSString stringWithFormat:@"%lld", key], @(value));
   }];
 }
 
@@ -8302,7 +8294,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(NSString *key, float value, __unused BOOL *stop) {
-    block(key, [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block(key, @(value));
   }];
 }
 
@@ -8485,7 +8477,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(NSString *key, double value, __unused BOOL *stop) {
-    block(key, [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block(key, @(value));
   }];
 }
 
@@ -9952,10 +9944,10 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   if (_valueSet[0]) {
-    block(@"false", [NSString stringWithFormat:@"%.*g", FLT_DIG, _values[0]]);
+    block(@"false", @(_values[0]));
   }
   if (_valueSet[1]) {
-    block(@"true", [NSString stringWithFormat:@"%.*g", FLT_DIG, _values[1]]);
+    block(@"true", @(_values[1]));
   }
 }
 
@@ -10164,10 +10156,10 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   if (_valueSet[0]) {
-    block(@"false", [NSString stringWithFormat:@"%.*lg", DBL_DIG, _values[0]]);
+    block(@"false", @(_values[0]));
   }
   if (_valueSet[1]) {
-    block(@"true", [NSString stringWithFormat:@"%.*lg", DBL_DIG, _values[1]]);
+    block(@"true", @(_values[1]));
   }
 }
 

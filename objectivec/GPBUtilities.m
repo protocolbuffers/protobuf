@@ -1445,6 +1445,14 @@ static void AppendTextFormatForMapMessageField(id map, GPBFieldDescriptor *field
           [toStr appendFormat:@"%@  }", lineIndent];
           break;
 
+        case GPBDataTypeFloat:
+          AppendFloatValue([valueObj floatValue], toStr);
+          break;
+
+        case GPBDataTypeDouble:
+          AppendDoubleValue([valueObj doubleValue], toStr);
+          break;
+
         case GPBDataTypeEnum: {
           int32_t enumValue = [valueObj intValue];
           NSString *valueStr = nil;

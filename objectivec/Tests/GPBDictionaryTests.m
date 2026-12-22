@@ -7,11 +7,15 @@
 
 #import <Foundation/Foundation.h>
 #import <XCTest/XCTest.h>
+#import <locale.h>
 #import <math.h>
+#import <stdlib.h>
+#import <xlocale.h>
 
 #import "GPBDictionary.h"
 #import "GPBDictionary_PackagePrivate.h"
 #import "GPBTestUtilities.h"
+#import "GPBUtilities.h"
 #import "objectivec/Tests/UnittestMapAllTypes.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 
@@ -397,6 +401,168 @@
     XCTAssertTrue([d.description hasSuffix:@"{ NO: 1 }"], @"%@", d.description);
     [d setRawValue:2 forKey:YES];
     XCTAssertTrue([d.description hasSuffix:@"{ NO: 1, YES: 2 }"], @"%@", d.description);
+  }
+}
+
+- (void)testFloatAndDoubleMapTextFormatRoundTrip {
+  const float kLossyFloat = 1234567.0f;
+  const float kNextAfterFloat = nextafterf(1.0f, 2.0f);
+  const double kLossyDouble = nextafter(1.0, 2.0);
+  const double kPreciseDouble = 1234567890123456.0;
+
+  // NSDictionary-backed float/double maps (int32 and string keys).
+  {
+    TestMapAllTypes *msg = [TestMapAllTypes message];
+    [msg.mapInt32Float setFloat:0.1f forKey:1];
+    [msg.mapInt32Float setFloat:kLossyFloat forKey:2];
+    [msg.mapStringFloat setFloat:kNextAfterFloat forKey:@"next"];
+    [msg.mapInt32Double setDouble:0.2 forKey:1];
+    [msg.mapInt32Double setDouble:kLossyDouble forKey:2];
+    [msg.mapStringDouble setDouble:kPreciseDouble forKey:@"precise"];
+
+    NSString *text = GPBTextFormatForMessage(msg, nil);
+    XCTAssertTrue([text containsString:@"  key: 1\n  value: 0.1\n"], @"%@", text);
+    XCTAssertTrue([text containsString:@"  key: 1\n  value: 0.2\n"], @"%@", text);
+
+    BOOL sawLossyFloat = NO;
+    BOOL sawNextAfterFloat = NO;
+    BOOL sawLossyDouble = NO;
+    BOOL sawPreciseDouble = NO;
+    NSArray<NSString *> *lines = [text componentsSeparatedByString:@"\n"];
+    for (NSUInteger i = 0; i + 2 < lines.count; ++i) {
+      if ([lines[i] isEqualToString:@"map_int32_float {"] &&
+          [lines[i + 1] isEqualToString:@"  key: 2"]) {
+        NSString *valStr = [lines[i + 2] substringFromIndex:[@"  value: " length]];
+        XCTAssertEqual(strtof_l([valStr UTF8String], NULL, NULL), kLossyFloat, @"%@", lines[i + 2]);
+        sawLossyFloat = YES;
+      } else if ([lines[i] isEqualToString:@"map_string_float {"] &&
+                 [lines[i + 1] isEqualToString:@"  key: \"next\""]) {
+        NSString *valStr = [lines[i + 2] substringFromIndex:[@"  value: " length]];
+        XCTAssertEqual(strtof_l([valStr UTF8String], NULL, NULL), kNextAfterFloat, @"%@",
+                       lines[i + 2]);
+        sawNextAfterFloat = YES;
+      } else if ([lines[i] isEqualToString:@"map_int32_double {"] &&
+                 [lines[i + 1] isEqualToString:@"  key: 2"]) {
+        NSString *valStr = [lines[i + 2] substringFromIndex:[@"  value: " length]];
+        XCTAssertEqual(strtod_l([valStr UTF8String], NULL, NULL), kLossyDouble, @"%@",
+                       lines[i + 2]);
+        sawLossyDouble = YES;
+      } else if ([lines[i] isEqualToString:@"map_string_double {"] &&
+                 [lines[i + 1] isEqualToString:@"  key: \"precise\""]) {
+        NSString *valStr = [lines[i + 2] substringFromIndex:[@"  value: " length]];
+        XCTAssertEqual(strtod_l([valStr UTF8String], NULL, NULL), kPreciseDouble, @"%@",
+                       lines[i + 2]);
+        sawPreciseDouble = YES;
+      }
+    }
+    XCTAssertTrue(sawLossyFloat, @"%@", text);
+    XCTAssertTrue(sawNextAfterFloat, @"%@", text);
+    XCTAssertTrue(sawLossyDouble, @"%@", text);
+    XCTAssertTrue(sawPreciseDouble, @"%@", text);
+  }
+
+  // Bool-keyed float/double maps (GPBBoolFloatDictionary / GPBBoolDoubleDictionary).
+  {
+    TestMapAllTypes *msg = [TestMapAllTypes message];
+    [msg.mapBoolFloat setFloat:0.1f forKey:NO];
+    [msg.mapBoolFloat setFloat:kNextAfterFloat forKey:YES];
+    [msg.mapBoolDouble setDouble:0.2 forKey:NO];
+    [msg.mapBoolDouble setDouble:kLossyDouble forKey:YES];
+
+    NSString *text = GPBTextFormatForMessage(msg, nil);
+    XCTAssertTrue([text containsString:@"  key: false\n  value: 0.1\n"], @"%@", text);
+    XCTAssertTrue([text containsString:@"  key: false\n  value: 0.2\n"], @"%@", text);
+
+    BOOL sawBoolFloat = NO;
+    BOOL sawBoolDouble = NO;
+    NSArray<NSString *> *lines = [text componentsSeparatedByString:@"\n"];
+    for (NSUInteger i = 0; i + 2 < lines.count; ++i) {
+      if ([lines[i] isEqualToString:@"map_bool_float {"] &&
+          [lines[i + 1] isEqualToString:@"  key: true"]) {
+        NSString *valStr = [lines[i + 2] substringFromIndex:[@"  value: " length]];
+        XCTAssertEqual(strtof_l([valStr UTF8String], NULL, NULL), kNextAfterFloat, @"%@",
+                       lines[i + 2]);
+        sawBoolFloat = YES;
+      } else if ([lines[i] isEqualToString:@"map_bool_double {"] &&
+                 [lines[i + 1] isEqualToString:@"  key: true"]) {
+        NSString *valStr = [lines[i + 2] substringFromIndex:[@"  value: " length]];
+        XCTAssertEqual(strtod_l([valStr UTF8String], NULL, NULL), kLossyDouble, @"%@",
+                       lines[i + 2]);
+        sawBoolDouble = YES;
+      }
+    }
+    XCTAssertTrue(sawBoolFloat, @"%@", text);
+    XCTAssertTrue(sawBoolDouble, @"%@", text);
+  }
+
+  // Non-finite float/double map values format cleanly.
+  {
+    TestMapAllTypes *msg = [TestMapAllTypes message];
+    [msg.mapInt32Float setFloat:INFINITY forKey:1];
+    [msg.mapInt32Double setDouble:-INFINITY forKey:2];
+    [msg.mapBoolFloat setFloat:NAN forKey:NO];
+    [msg.mapBoolDouble setDouble:INFINITY forKey:YES];
+
+    NSString *text = GPBTextFormatForMessage(msg, nil);
+    XCTAssertTrue([text containsString:@"map_int32_float {\n  key: 1\n  value: inf\n}"], @"%@",
+                  text);
+    XCTAssertTrue([text containsString:@"map_int32_double {\n  key: 2\n  value: -inf\n}"], @"%@",
+                  text);
+    XCTAssertTrue([text containsString:@"map_bool_float {\n  key: false\n  value: nan\n}"], @"%@",
+                  text);
+    XCTAssertTrue([text containsString:@"map_bool_double {\n  key: true\n  value: inf\n}"], @"%@",
+                  text);
+  }
+}
+
+- (void)testFloatAndDoubleMapTextFormatLocaleIndependence {
+  char *savedLocale = setlocale(LC_NUMERIC, NULL);
+  NSString *savedLocaleCopy = savedLocale ? [NSString stringWithUTF8String:savedLocale] : nil;
+  @try {
+    if (setlocale(LC_NUMERIC, "de_DE.UTF-8") == NULL &&
+        setlocale(LC_NUMERIC, "fr_FR.UTF-8") == NULL) {
+      XCTSkip(@"No comma-decimal LC_NUMERIC locale available on host");
+    }
+    const float kNextAfterFloat = nextafterf(1.0f, 2.0f);
+    const double kLossyDouble = nextafter(1.0, 2.0);
+
+    TestMapAllTypes *msg = [TestMapAllTypes message];
+    [msg.mapInt32Float setFloat:0.1f forKey:1];
+    [msg.mapStringDouble setDouble:kLossyDouble forKey:@"d"];
+    [msg.mapBoolFloat setFloat:kNextAfterFloat forKey:YES];
+    [msg.mapBoolDouble setDouble:0.2 forKey:NO];
+
+    NSString *text = GPBTextFormatForMessage(msg, nil);
+    XCTAssertFalse([text containsString:@","], @"%@", text);
+    XCTAssertTrue([text containsString:@"map_int32_float {\n  key: 1\n  value: 0.1\n}"], @"%@",
+                  text);
+    XCTAssertTrue([text containsString:@"map_bool_double {\n  key: false\n  value: 0.2\n}"], @"%@",
+                  text);
+
+    BOOL sawStringDouble = NO;
+    BOOL sawBoolFloat = NO;
+    NSArray<NSString *> *lines = [text componentsSeparatedByString:@"\n"];
+    for (NSUInteger i = 0; i + 2 < lines.count; ++i) {
+      if ([lines[i] isEqualToString:@"map_string_double {"] &&
+          [lines[i + 1] isEqualToString:@"  key: \"d\""]) {
+        NSString *valStr = [lines[i + 2] substringFromIndex:[@"  value: " length]];
+        XCTAssertEqual(strtod_l([valStr UTF8String], NULL, NULL), kLossyDouble, @"%@",
+                       lines[i + 2]);
+        sawStringDouble = YES;
+      } else if ([lines[i] isEqualToString:@"map_bool_float {"] &&
+                 [lines[i + 1] isEqualToString:@"  key: true"]) {
+        NSString *valStr = [lines[i + 2] substringFromIndex:[@"  value: " length]];
+        XCTAssertEqual(strtof_l([valStr UTF8String], NULL, NULL), kNextAfterFloat, @"%@",
+                       lines[i + 2]);
+        sawBoolFloat = YES;
+      }
+    }
+    XCTAssertTrue(sawStringDouble, @"%@", text);
+    XCTAssertTrue(sawBoolFloat, @"%@", text);
+  } @finally {
+    if (savedLocaleCopy) {
+      setlocale(LC_NUMERIC, [savedLocaleCopy UTF8String]);
+    }
   }
 }
 
