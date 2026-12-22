@@ -734,6 +734,72 @@ TEST(MatcherDescriptionTest, WhenParsedAs) {
 }
 
 // ---------------------------------------------------------------------------
+// TextPayload()
+// ---------------------------------------------------------------------------
+
+TestResult TextResult(absl::string_view text) {
+  ConformanceResponse response;
+  response.set_text_payload(text);
+  return CreateResult("foo", /*input_format=*/::conformance::TEXT_FORMAT,
+                      /*output_format=*/::conformance::TEXT_FORMAT,
+                      std::move(response));
+}
+
+TEST(TextPayloadTest, Description) {
+  EXPECT_EQ(Describe(TextPayload(HasSubstr("BAR"))),
+            R"(TEXT_FORMAT payload has substring "BAR")");
+  EXPECT_EQ(DescribeNegation(TextPayload(HasSubstr("BAR"))),
+            R"(TEXT_FORMAT payload has no substring "BAR")");
+}
+
+TEST(TextPayloadTest, MatchesAndRejects) {
+  TestResult result = TextResult("optional_int32: 9\n");
+
+  EXPECT_THAT(Explain(TextPayload(HasSubstr("optional_int32: 9")), result),
+              Accepts(IsEmpty()));
+  EXPECT_THAT(Explain(TextPayload(Not(IsEmpty())), result),
+              Accepts("whose size is 18"));
+  EXPECT_TRUE(
+      Value(YieldedResult(result),
+            AllOf(WhenParsed(EqualsTextProto(R"pb(optional_int32: 9)pb")),
+                  TextPayload(AllOf(HasSubstr("optional_int32"),
+                                    Not(HasSubstr("optional_int64")))))));
+  EXPECT_THAT(Explain(TextPayload(HasSubstr("optional_int64")), result),
+              Rejects("Expect: TEXT_FORMAT payload has substring "
+                      "\"optional_int64\", but got: \"optional_int32: 9\\n\""));
+  EXPECT_THAT(Explain(TextPayload(IsEmpty()), result),
+              Rejects("whose size is 18"));
+}
+
+TEST(TextPayloadTest, MismatchTruncatesLargePayload) {
+  const std::string large_text =
+      absl::StrCat("optional_string: \"", std::string(300, 'a'), "\"\n");
+  TestResult result = TextResult(large_text);
+
+  EXPECT_THAT(Explain(TextPayload(HasSubstr("optional_int32")), result),
+              Rejects(AllOf(HasSubstr("...(truncated)"),
+                            Not(HasSubstr(std::string(250, 'a'))))));
+}
+
+TEST(TextPayloadTest, RequiresTextFormatOutputAndRejectsErrors) {
+  EXPECT_THAT(
+      Explain(TextPayload(_), CreateResult("foo", ::conformance::PROTOBUF,
+                                           ProtobufPayload(VarintField(1, 9)))),
+      Rejects("TextPayload() needs TEXT_FORMAT output, but the test asked for "
+              "PROTOBUF output."));
+  EXPECT_THAT(
+      Explain(TextPayload(_), CreateResult("foo", ::conformance::TEXT_FORMAT,
+                                           ProtobufPayload(VarintField(1, 9)))),
+      Rejects("Test was asked for TEXT_FORMAT output but provided PROTOBUF "
+              "instead."));
+  EXPECT_THAT(
+      Explain(TextPayload(_),
+              CreateResult("foo", ::conformance::TEXT_FORMAT,
+                           ResponseFromText(R"pb(parse_error: "bad")pb"))),
+      Rejects("Failed to parse input or produce output."));
+}
+
+// ---------------------------------------------------------------------------
 // RawPayload()
 // ---------------------------------------------------------------------------
 
