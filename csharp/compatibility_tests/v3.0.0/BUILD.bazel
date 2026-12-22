@@ -5,6 +5,11 @@ inline_sh_test(
     name = "tests",
     srcs = ["test.sh"],
     cmd = "$(location test.sh) 3.0.0 $(rootpath //:protoc)",
+    # test.sh downloads and runs a prebuilt Linux x86_64 protoc 3.0.0.
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
     tools = ["//:protoc"],
     deps = glob([
         "src/**/*.cs*",  # .cs and .csproj
