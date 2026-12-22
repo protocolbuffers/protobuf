@@ -90,6 +90,7 @@
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/naming_style.h"
+#include "google/protobuf/numeric.h"
 #include "google/protobuf/offset_ptr.h"
 #include "google/protobuf/option_interpreter.h"
 #include "google/protobuf/parse_context.h"
@@ -116,6 +117,7 @@ using ::google::protobuf::internal::SourceCodePath;
 using ::google::protobuf::internal::Symbol;
 using ::google::protobuf::internal::ToCamelCase;
 using ::google::protobuf::internal::ToJsonName;
+using ::google::protobuf::internal::UInteger;
 
 namespace {
 
@@ -233,6 +235,8 @@ class TypeMap {
 template <typename T>
 using IntT = int;
 template <typename T>
+using UIntegerT = UInteger;
+template <typename T>
 using PointerT = T*;
 
 // State that we gather during EstimatedMemoryUsed while on the lock, but we
@@ -254,9 +258,6 @@ class FlatAllocation {
   static constexpr size_t kMaxAlign = Max(alignof(T)...);
 
   explicit FlatAllocation(const TypeMap<IntT, T...>& ends) : ends_(ends) {
-    // The arrays start just after FlatAllocation, so adjust the ends.
-    ((ends_.template Get<T>() += RoundUpTo<kMaxAlign>(sizeof(FlatAllocation))),
-     ...);
     (Init<T>(), ...);
   }
 
@@ -354,13 +355,18 @@ class FlatAllocation {
 
 template <typename... T>
 std::optional<TypeMap<IntT, T...>> CalculateEnds(
-    const TypeMap<IntT, T...>& sizes) {
-  int64_t total = 0;
-  TypeMap<IntT, T...> out;
-  ((out.template Get<T>() = total +=
-    static_cast<int64_t>(sizeof(T)) * sizes.template Get<T>()),
+    const TypeMap<UIntegerT, T...>& sizes, size_t header_size) {
+  UInteger total = header_size;
+  TypeMap<UIntegerT, T...> ends;
+  ((ends.template Get<T>() = total += sizeof(T) * sizes.template Get<T>()),
    ...);
-  if (total > std::numeric_limits<int>::max()) return std::nullopt;
+  if (!total.FitsIn<int>()) return std::nullopt;
+  // Safe: `UInteger` rejects negative sizes, so `ends` is monotonically
+  // non-decreasing unless overflowed (which fails `FitsIn<int>()`).
+  TypeMap<IntT, T...> out;
+  ((out.template Get<T>() =
+        ends.template Get<T>().template TryAs<int>().value()),
+   ...);
   return out;
 }
 
@@ -375,32 +381,20 @@ class FlatAllocatorImpl {
   absl::string_view buffer() const { return flat_alloc_->buffer(); }
 
   template <typename U>
-  void PlanArray(int array_size) {
+  void PlanArray(UInteger array_size) {
     // We can't call PlanArray after FinalizePlanning has been called.
     ABSL_CHECK(!has_allocated());
-    ABSL_DCHECK_GE(array_size, 0);
     if (std::is_trivially_destructible_v<U>) {
       // Trivial types are aligned to 8 bytes.
       static_assert(alignof(U) <= 8, "");
-      int64_t bytes =
-          RoundUpTo<8>(static_cast<int64_t>(array_size) * sizeof(U));
-      int& total_char = total_.template Get<char>();
-      int64_t sum = static_cast<int64_t>(total_char) + bytes;
-      if (sum > std::numeric_limits<int>::max()) {
-        overflow_ = true;
-      }
-      total_char = static_cast<int>(sum);
+      total_.template Get<char>() +=
+          internal::RoundUpTo(array_size * sizeof(U), 8);
     } else {
       // Since we can't use `if constexpr`, just make the expression compile
       // when this path is not taken.
       using TypeToUse =
           std::conditional_t<std::is_trivially_destructible_v<U>, char, U>;
-      int& total_type = total_.template Get<TypeToUse>();
-      int64_t sum = static_cast<int64_t>(total_type) + array_size;
-      if (sum > std::numeric_limits<int>::max()) {
-        overflow_ = true;
-      }
-      total_type = static_cast<int>(sum);
+      total_.template Get<TypeToUse>() += array_size;
     }
   }
 
@@ -416,38 +410,43 @@ class FlatAllocatorImpl {
     int& used = used_.template Get<TypeToUse>();
     U* res = reinterpret_cast<U*>(data + used);
     used += trivial ? RoundUpTo<8>(array_size * sizeof(U)) : array_size;
-    ABSL_CHECK_LE(used, total_.template Get<TypeToUse>());
+    ABSL_CHECK_LE(
+        used, total_.template Get<TypeToUse>().template TryAs<int>().value());
     return res;
   }
 
   std::optional<internal::DescriptorNames::Input> CreateDescriptorNames(
       std::initializer_list<absl::string_view> bytes,
-      std::initializer_list<size_t> sizes) {
-    for (size_t size : sizes) {
+      std::initializer_list<UInteger> sizes) {
+    for (UInteger size : sizes) {
       // Name too long.
-      if (size != static_cast<uint16_t>(size)) {
+      if (!size.FitsIn<uint16_t>()) {
         return std::nullopt;
       }
     }
 
-    size_t total_size = 0;
+    UInteger total_size;
     for (auto b : bytes) total_size += b.size();
-    total_size += sizes.size() * sizeof(uint16_t);
-    char* out = AllocateArray<char>(total_size);
+    total_size += UInteger(sizes.size()) * sizeof(uint16_t);
+    const std::optional<int> alloc_size = total_size.TryAs<int>();
+    if (!alloc_size.has_value()) {
+      return std::nullopt;
+    }
+    char* out = AllocateArray<char>(*alloc_size);
     for (absl::string_view b : bytes) {
       memcpy(out, b.data(), b.size());
       out += b.size();
     }
     auto res = internal::DescriptorNames::Input{out};
-    for (size_t size : sizes) {
-      uint16_t size16 = static_cast<uint16_t>(size);
+    for (UInteger size : sizes) {
+      uint16_t size16 = size.TryAs<uint16_t>().value();
       memcpy(out, &size16, sizeof(size16));
       out += sizeof(size16);
     }
     return res;
   }
 
-  void PlanEntityNames(size_t full_name_size) {
+  void PlanEntityNames(UInteger full_name_size) {
     PlanArray<char>(internal::DescriptorNames::AllocationSizeForSimpleNames(
         full_name_size));
   }
@@ -457,7 +456,8 @@ class FlatAllocatorImpl {
       return CreateDescriptorNames({name}, {name.size(), name.size()});
     } else {
       return CreateDescriptorNames(
-          {scope, ".", name}, {name.size(), scope.size() + 1 + name.size()});
+          {scope, ".", name},
+          {name.size(), UInteger(scope.size()) + 1 + name.size()});
     }
   }
 
@@ -487,7 +487,7 @@ class FlatAllocatorImpl {
   // Allocate all 5 names of the field:
   // name, full name, lowercase, camelcase and json.
   // It will dedup the strings when following the naming style guide.
-  void PlanFieldNames(size_t parent_scope_size, const absl::string_view name,
+  void PlanFieldNames(UInteger parent_prefix_size, const absl::string_view name,
                       const std::string* opt_json_name) {
     ABSL_CHECK(!has_allocated());
 
@@ -495,10 +495,7 @@ class FlatAllocatorImpl {
     // camelcase (offset, size), json (offset, size),
     constexpr int kIndexSize = 8 * sizeof(uint16_t);
 
-    size_t total_bytes = kIndexSize + name.size();
-    if (parent_scope_size != 0) {
-      total_bytes += parent_scope_size + /* '.' */ 1;
-    }
+    UInteger total_bytes = parent_prefix_size + kIndexSize + name.size();
 
     // Fast path for snake_case names, which follow the style guide.
     if (opt_json_name == nullptr) {
@@ -530,7 +527,8 @@ class FlatAllocatorImpl {
     ABSL_CHECK(has_allocated());
 
     const absl::string_view scope_dot = scope.empty() ? "" : ".";
-    const size_t full_name_size = scope.size() + scope_dot.size() + name.size();
+    const UInteger full_name_size =
+        UInteger(scope.size()) + scope_dot.size() + name.size();
 
     if (opt_json_name == nullptr) {
       switch (GetFieldNameCase(name)) {
@@ -548,7 +546,7 @@ class FlatAllocatorImpl {
           // Case 2: name==lower, camel==json
           std::string camelcase_name =
               ToCamelCase(name, /* lower_first = */ true);
-          const size_t camelcase_offset =
+          const UInteger camelcase_offset =
               full_name_size + camelcase_name.size();
           return CreateDescriptorNames(
               {camelcase_name, scope, scope_dot, name},
@@ -570,7 +568,7 @@ class FlatAllocatorImpl {
     const std::string json_name =
         opt_json_name != nullptr ? *opt_json_name : ToJsonName(name);
 
-    size_t offset = full_name_size;
+    UInteger offset = full_name_size;
     return CreateDescriptorNames(
         {json_name, camelcase_name, lowercase_name, scope, scope_dot, name},
         {name.size(), full_name_size,  //
@@ -582,7 +580,6 @@ class FlatAllocatorImpl {
   template <typename Alloc>
   [[nodiscard]] bool FinalizePlanning(Alloc& alloc) {
     ABSL_CHECK(!has_allocated());
-    if (overflow_) return false;
 
     flat_alloc_ = alloc->CreateFlatAlloc(total_);
     if (flat_alloc_ == nullptr) {
@@ -623,15 +620,15 @@ class FlatAllocatorImpl {
 
   template <typename U>
   bool ExpectConsumed() const {
-    ABSL_CHECK_EQ(total_.template Get<U>(), used_.template Get<U>());
+    ABSL_CHECK_EQ(total_.template Get<U>().template TryAs<int>().value(),
+                  used_.template Get<U>());
     return true;
   }
 
   const FlatAllocation<T...>* flat_alloc_;
   TypeMap<PointerT, T...> pointers_;
-  TypeMap<IntT, T...> total_;
+  TypeMap<UIntegerT, T...> total_;
   TypeMap<IntT, T...> used_;
-  bool overflow_ = false;
 };
 
 static auto DisableTracking() {
@@ -1584,7 +1581,7 @@ class DescriptorPool::Tables {
   // destroyed with the pool.
   template <typename... T>
   internal::FlatAllocator::Allocation* CreateFlatAlloc(
-      const TypeMap<IntT, T...>& sizes);
+      const TypeMap<UIntegerT, T...>& sizes);
 
 
  private:
@@ -2163,23 +2160,14 @@ void* DescriptorPool::Tables::AllocateBytes(int size) {
 
 template <typename... T>
 internal::FlatAllocator::Allocation* DescriptorPool::Tables::CreateFlatAlloc(
-    const TypeMap<IntT, T...>& sizes) {
-  auto ends = CalculateEnds(sizes);
-  if (!ends.has_value()) {
-    return nullptr;
-  }
-
+    const TypeMap<UIntegerT, T...>& sizes) {
   using FlatAlloc = internal::FlatAllocator::Allocation;
+  auto ends =
+      CalculateEnds(sizes, RoundUpTo<FlatAlloc::kMaxAlign>(sizeof(FlatAlloc)));
+  if (!ends.has_value()) return nullptr;
 
-  int last_end = ends->template Get<
+  int total_size = ends->template Get<
       std::tuple_element_t<sizeof...(T) - 1, std::tuple<T...>>>();
-  int64_t total_size = static_cast<int64_t>(last_end) +
-                       RoundUpTo<FlatAlloc::kMaxAlign>(sizeof(FlatAlloc));
-
-  if (total_size > std::numeric_limits<int>::max()) {
-    return nullptr;
-  }
-
   char* data = static_cast<char*>(internal::Allocate(total_size));
   auto* res = ::new (data) FlatAlloc(*ends);
   flat_allocs_.emplace_back(res);
@@ -5388,7 +5376,8 @@ static void PlanAllocationSize(
     const RepeatedPtrField<EnumValueDescriptorProto>& values,
     internal::FlatAllocator& alloc) {
   alloc.PlanArray<EnumValueDescriptor>(values.size());
-  alloc.PlanArray<std::string>(2 * values.size());  // name + full_name
+  // name + full_name
+  alloc.PlanArray<std::string>(UInteger(values.size()) * 2);
   for (const auto& v : values) {
     if (v.has_options()) alloc.PlanArray<EnumValueOptions>(1);
   }
@@ -5396,12 +5385,10 @@ static void PlanAllocationSize(
 
 static void PlanAllocationSize(
     const RepeatedPtrField<EnumDescriptorProto>& enums,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<EnumDescriptor>(enums.size());
   for (const auto& e : enums) {
-    alloc.PlanEntityNames(parent_scope_size
-                              ? parent_scope_size + 1 + e.name().size()
-                              : e.name().size());
+    alloc.PlanEntityNames(parent_prefix_size + e.name().size());
     if (e.has_options()) alloc.PlanArray<EnumOptions>(1);
     PlanAllocationSize(e.value(), alloc);
     alloc.PlanArray<EnumDescriptor::ReservedRange>(e.reserved_range_size());
@@ -5412,23 +5399,21 @@ static void PlanAllocationSize(
 
 static void PlanAllocationSize(
     const RepeatedPtrField<OneofDescriptorProto>& oneofs,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<OneofDescriptor>(oneofs.size());
   for (const auto& oneof : oneofs) {
-    alloc.PlanEntityNames(parent_scope_size
-                              ? parent_scope_size + 1 + oneof.name().size()
-                              : oneof.name().size());
+    alloc.PlanEntityNames(parent_prefix_size + oneof.name().size());
     if (oneof.has_options()) alloc.PlanArray<OneofOptions>(1);
   }
 }
 
 static void PlanAllocationSize(
     const RepeatedPtrField<FieldDescriptorProto>& fields,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<FieldDescriptor>(fields.size());
   for (const auto& field : fields) {
     if (field.has_options()) alloc.PlanArray<FieldOptions>(1);
-    alloc.PlanFieldNames(parent_scope_size, field.name(),
+    alloc.PlanFieldNames(parent_prefix_size, field.name(),
                          field.has_json_name() ? &field.json_name() : nullptr);
     if (field.has_default_value() && field.has_type() &&
         (field.type() == FieldDescriptorProto::TYPE_STRING ||
@@ -5452,8 +5437,9 @@ static void PlanAllocationSize(
 // and appends the offending message path (innermost first) to `error_path` if
 // nesting reaches `MaxMessageDeclarationNestingDepth()`.
 [[nodiscard]] static bool PlanAllocationSize(
-    const RepeatedPtrField<DescriptorProto>& messages, size_t parent_scope_size,
-    int recursion_depth, internal::FlatAllocator& alloc,
+    const RepeatedPtrField<DescriptorProto>& messages,
+    UInteger parent_prefix_size, int recursion_depth,
+    internal::FlatAllocator& alloc,
     std::vector<const DescriptorProto*>& error_path) {
   if (messages.empty()) return true;
   if (recursion_depth <= 1) {
@@ -5463,50 +5449,47 @@ static void PlanAllocationSize(
   alloc.PlanArray<Descriptor>(messages.size());
 
   for (const auto& message : messages) {
-    const size_t full_name_size =
-        parent_scope_size ? parent_scope_size + 1 + message.name().size()
-                          : message.name().size();
+    const UInteger full_name_size = parent_prefix_size + message.name().size();
     alloc.PlanEntityNames(full_name_size);
+    const UInteger prefix_size = full_name_size + 1;
 
     if (message.has_options()) alloc.PlanArray<MessageOptions>(1);
-    if (!PlanAllocationSize(message.nested_type(), full_name_size,
+    if (!PlanAllocationSize(message.nested_type(), prefix_size,
                             recursion_depth - 1, alloc, error_path)) {
       error_path.push_back(&message);
       return false;
     }
-    PlanAllocationSize(message.field(), full_name_size, alloc);
-    PlanAllocationSize(message.extension(), full_name_size, alloc);
+    PlanAllocationSize(message.field(), prefix_size, alloc);
+    PlanAllocationSize(message.extension(), prefix_size, alloc);
     PlanAllocationSize(message.extension_range(), alloc);
     alloc.PlanArray<Descriptor::ReservedRange>(message.reserved_range_size());
     alloc.PlanArray<const std::string*>(message.reserved_name_size());
     alloc.PlanArray<std::string>(message.reserved_name_size());
-    PlanAllocationSize(message.enum_type(), full_name_size, alloc);
-    PlanAllocationSize(message.oneof_decl(), full_name_size, alloc);
+    PlanAllocationSize(message.enum_type(), prefix_size, alloc);
+    PlanAllocationSize(message.oneof_decl(), prefix_size, alloc);
   }
   return true;
 }
 
 static void PlanAllocationSize(
     const RepeatedPtrField<MethodDescriptorProto>& methods,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<MethodDescriptor>(methods.size());
   for (const auto& m : methods) {
-    alloc.PlanEntityNames(parent_scope_size + 1 + m.name().size());
+    alloc.PlanEntityNames(parent_prefix_size + m.name().size());
     if (m.has_options()) alloc.PlanArray<MethodOptions>(1);
   }
 }
 
 static void PlanAllocationSize(
     const RepeatedPtrField<ServiceDescriptorProto>& services,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<ServiceDescriptor>(services.size());
   for (const auto& service : services) {
     if (service.has_options()) alloc.PlanArray<ServiceOptions>(1);
-    const size_t full_name_size =
-        parent_scope_size ? parent_scope_size + 1 + service.name().size()
-                          : service.name().size();
+    const UInteger full_name_size = parent_prefix_size + service.name().size();
     alloc.PlanEntityNames(full_name_size);
-    PlanAllocationSize(service.method(), full_name_size, alloc);
+    PlanAllocationSize(service.method(), full_name_size + 1, alloc);
   }
 }
 
@@ -5519,14 +5502,16 @@ static void PlanAllocationSize(
   if (proto.has_options()) alloc.PlanArray<FileOptions>(1);
   if (proto.has_source_code_info()) alloc.PlanArray<SourceCodeInfo>(1);
 
-  PlanAllocationSize(proto.service(), proto.package().size(), alloc);
-  if (!PlanAllocationSize(proto.message_type(), proto.package().size(),
+  const UInteger package_prefix_size =
+      proto.package().empty() ? 0 : UInteger(proto.package().size()) + 1;
+  PlanAllocationSize(proto.service(), package_prefix_size, alloc);
+  if (!PlanAllocationSize(proto.message_type(), package_prefix_size,
                           internal::cpp::MaxMessageDeclarationNestingDepth(),
                           alloc, error_path)) {
     return false;
   }
-  PlanAllocationSize(proto.enum_type(), proto.package().size(), alloc);
-  PlanAllocationSize(proto.extension(), proto.package().size(), alloc);
+  PlanAllocationSize(proto.enum_type(), package_prefix_size, alloc);
+  PlanAllocationSize(proto.extension(), package_prefix_size, alloc);
 
   alloc.PlanArray<int>(proto.weak_dependency_size());
   alloc.PlanArray<int>(proto.public_dependency_size());
