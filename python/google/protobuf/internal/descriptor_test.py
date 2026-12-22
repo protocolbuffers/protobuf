@@ -9,6 +9,7 @@
 
 __author__ = 'robinson@google.com (Will Robinson)'
 
+import copy
 import gc
 import importlib.machinery
 import sys
@@ -296,6 +297,175 @@ class DescriptorTest(unittest.TestCase):
       self.assertIsNone(cls_ref())
       if pool_ref is not None:
         self.assertIsNone(pool_ref())
+
+  def testSubmessageAndRepeatedClassCachingCollection(self):
+    def MakePoolRef(pool):
+      try:
+        return weakref.ref(pool)
+      except TypeError:
+        return None
+
+    def RunScenario():
+      pool = descriptor_pool.DescriptorPool()
+      pool.AddSerializedFile(
+          unittest_import_public_pb2.DESCRIPTOR.serialized_pb
+      )
+      pool.AddSerializedFile(unittest_import_pb2.DESCRIPTOR.serialized_pb)
+      pool.AddSerializedFile(unittest_pb2.DESCRIPTOR.serialized_pb)
+
+      # Also add a message that has BOTH regular submessage fields (so
+      # sub_classes[] is allocated) and an extension range, plus an extension.
+      ext_file = descriptor_pb2.FileDescriptorProto(name='ext_with_sub.proto')
+      leaf_proto = ext_file.message_type.add(name='Leaf')
+      leaf_proto.field.add(
+          name='v',
+          number=1,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+      )
+      holder_proto = ext_file.message_type.add(name='Holder')
+      holder_proto.field.add(
+          name='sub',
+          number=1,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.Leaf',
+      )
+      holder_proto.extension_range.add(start=100, end=200)
+      ext_file.extension.add(
+          name='ext_leaf',
+          extendee='.Holder',
+          number=100,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.Leaf',
+      )
+      ext_file.extension.add(
+          name='ext_leaves',
+          extendee='.Holder',
+          number=101,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.Leaf',
+      )
+      pool.Add(ext_file)
+
+      nested_all_cls = message_factory.GetMessageClass(
+          pool.FindMessageTypeByName('proto2_unittest.NestedTestAllTypes')
+      )
+      holder_cls = message_factory.GetMessageClass(
+          pool.FindMessageTypeByName('Holder')
+      )
+
+      # Exercise recursive submessage (`child`), singular submessage,
+      # deepcopy on unset stubs, reification via add()/extend(), index, slice,
+      # ToList (repr/==), deepcopy on reified containers, and ParseFromString
+      # (pre-reified GetOrCreateWrapper + GetFieldMessage).
+      msg = nested_all_cls()
+      self.assertEqual(msg.child.payload.optional_nested_message.bb, 0)
+      msg.child.payload.optional_nested_message.bb = 7
+      self.assertEqual(msg.child.payload.optional_nested_message.bb, 7)
+
+      # Deepcopy unset stub repeated containers (composite + scalar).
+      unset_copied_rep = copy.deepcopy(msg.payload.repeated_nested_message)
+      unset_copied_rep.add(bb=9)
+      self.assertEqual(unset_copied_rep[0].bb, 9)
+      unset_copied_scalar = copy.deepcopy(msg.payload.repeated_int32)
+      unset_copied_scalar.append(4)
+      self.assertEqual(unset_copied_scalar[0], 4)
+
+      # Reify stub repeated containers and exercise Item/Subscript/ToList.
+      rep_stub = msg.payload.repeated_nested_message
+      self.assertEqual(len(rep_stub), 0)
+      rep_stub.add(bb=11)
+      self.assertEqual(rep_stub[0].bb, 11)
+      self.assertEqual([m.bb for m in rep_stub[:]], [11])
+      self.assertEqual(list(rep_stub)[0].bb, 11)
+      copied_rep = copy.deepcopy(rep_stub)
+      self.assertEqual(rep_stub, copied_rep)
+      self.assertIn('bb: 11', repr(rep_stub))
+
+      scalar_stub = msg.payload.repeated_int32
+      scalar_stub.extend([5, 6])
+      copied_scalar_rep = copy.deepcopy(scalar_stub)
+      self.assertEqual(scalar_stub, copied_scalar_rep)
+      self.assertEqual(copied_scalar_rep[0], 5)
+      self.assertEqual(copied_scalar_rep[:], [5, 6])
+
+      # Exercise pre-reified GetOrCreateWrapper & clone via ParseFromString.
+      parsed = nested_all_cls.FromString(msg.SerializeToString())
+      self.assertEqual(parsed.payload.repeated_nested_message[0].bb, 11)
+      self.assertEqual(parsed.child.payload.optional_nested_message.bb, 7)
+      cloned = copy.deepcopy(parsed)
+      self.assertEqual(cloned.payload.repeated_nested_message[0].bb, 11)
+
+      # Exercise extension fallback on a message whose sub_classes[] != NULL.
+      ext_opt = pool.FindExtensionByName('ext_leaf')
+      ext_rep = pool.FindExtensionByName('ext_leaves')
+      holder = holder_cls()
+      holder.sub.v = 1
+      holder.Extensions[ext_opt].v = 13
+      self.assertEqual(holder.Extensions[ext_opt].v, 13)
+      holder.Extensions[ext_rep].add(v=17)
+      self.assertEqual(holder.Extensions[ext_rep][0].v, 17)
+
+      cls_refs = [
+          weakref.ref(nested_all_cls),
+          weakref.ref(type(msg.payload)),
+          weakref.ref(type(msg.payload.optional_nested_message)),
+          weakref.ref(holder_cls),
+          weakref.ref(type(holder.sub)),
+      ]
+      return (
+          MakePoolRef(pool),
+          cls_refs,
+          rep_stub,
+          copied_rep,
+          copied_scalar_rep,
+      )
+
+    pool_ref, cls_refs, detached_rep, copied_rep, copied_scalar_rep = (
+        RunScenario()
+    )
+    gc.collect()
+    # 1. Detached container keeps pool and element class alive.
+    if pool_ref is not None:
+      self.assertIsNotNone(pool_ref())
+    for ref in cls_refs:
+      self.assertIsNotNone(ref())
+    self.assertEqual(detached_rep[0].bb, 11)
+    detached_rep.add(bb=22)
+    self.assertEqual([m.bb for m in detached_rep], [11, 22])
+    self.assertIn('bb: 22', repr(detached_rep))
+
+    # 2. Drop detached_rep; copied_rep alone keeps pool and elem_class alive.
+    del detached_rep
+    gc.collect()
+    if pool_ref is not None:
+      self.assertIsNotNone(pool_ref())
+    for ref in cls_refs:
+      self.assertIsNotNone(ref())
+    self.assertEqual(copied_rep[0].bb, 11)
+    copied_rep.add(bb=33)
+    self.assertEqual([m.bb for m in copied_rep], [11, 33])
+    self.assertIn('bb: 33', repr(copied_rep))
+
+    # 3. Drop copied_rep; copied_scalar_rep alone keeps pool alive.
+    del copied_rep
+    gc.collect()
+    if pool_ref is not None:
+      self.assertIsNotNone(pool_ref())
+    self.assertEqual(copied_scalar_rep, [5, 6])
+    self.assertEqual(copied_scalar_rep[0], 5)
+    self.assertEqual(copied_scalar_rep[:], [5, 6])
+
+    # 4. Drop last container; pool and all cached classes collect cleanly.
+    del copied_scalar_rep
+    gc.collect()
+    if pool_ref is not None:
+      self.assertIsNone(pool_ref())
+    for ref in cls_refs:
+      self.assertIsNone(ref())
 
   @unittest.skipIf(
       api_implementation.Type() != 'upb',

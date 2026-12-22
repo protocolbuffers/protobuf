@@ -631,6 +631,143 @@ class FreeThreadingTest(unittest.TestCase):
     for ref in cls_refs:
       self.assertIsNone(ref())
 
+  # TODO: b/594444031, b/598450556 - Enable on cpp and python once concurrent
+  # GetMessageClass creation races are fixed.
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Blocked on concurrent GetMessageClass races in cpp (b/594444031) and'
+      ' python (b/598450556).',
+  )
+  def testConcurrentSubmessageAndRepeatedClassCache(self):
+    """Races lazy sub_classes[] init and repeated elem_class across threads."""
+    file_proto = descriptor_pb2.FileDescriptorProto(name='sub_cache_race.proto')
+    leaf_proto = file_proto.message_type.add(name='Leaf')
+    leaf_proto.field.add(
+        name='v',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+    )
+    mid_proto = file_proto.message_type.add(name='Mid')
+    mid_proto.field.add(
+        name='opt_leaf',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Leaf',
+    )
+    mid_proto.field.add(
+        name='rep_leaf',
+        number=2,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Leaf',
+    )
+    root_proto = file_proto.message_type.add(name='Root')
+    root_proto.field.add(
+        name='child',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Root',
+    )
+    root_proto.field.add(
+        name='mid',
+        number=2,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Mid',
+    )
+
+    # Pre-serialize one Root with populated singular + repeated submessages so
+    # half the threads race through pre-reified GetOrCreateWrapper /
+    # GetFieldMessage while the other half race through NewStub.
+    seed_pool = descriptor_pool.DescriptorPool()
+    seed_pool.Add(file_proto)
+    seed_root = message_factory.GetMessageClass(
+        seed_pool.FindMessageTypeByName('Root')
+    )()
+    seed_root.child.mid.opt_leaf.v = 99
+    seed_root.mid.rep_leaf.add(v=77)
+    seed_bytes = seed_root.SerializeToString()
+    del seed_root, seed_pool
+
+    num_threads = 8
+
+    def RunRound():
+      pool = descriptor_pool.DescriptorPool()
+      pool.Add(file_proto)
+
+      root_cls = message_factory.GetMessageClass(
+          pool.FindMessageTypeByName('Root')
+      )
+      barrier = threading.Barrier(num_threads, timeout=30)
+      sub_classes = [None] * num_threads
+      errors = []
+
+      def Worker(idx, root_cls=root_cls, barrier=barrier, errors=errors):
+        try:
+          barrier.wait()
+          if idx % 2 == 0:
+            msg = root_cls.FromString(seed_bytes)
+            self.assertEqual(msg.child.mid.opt_leaf.v, 99)
+            self.assertEqual(msg.mid.rep_leaf[0].v, 77)
+            sub_classes[idx] = (
+                type(msg.child),
+                type(msg.mid),
+                type(msg.child.mid.opt_leaf),
+                type(msg.mid.rep_leaf[0]),
+            )
+          else:
+            msg = root_cls()
+            msg.child.mid.opt_leaf.v = idx
+            msg.mid.rep_leaf.add(v=idx + 10)
+            msg.mid.rep_leaf.add(v=idx + 20)
+            self.assertEqual(msg.child.mid.opt_leaf.v, idx)
+            self.assertEqual(
+                [m.v for m in msg.mid.rep_leaf[:]], [idx + 10, idx + 20]
+            )
+            sub_classes[idx] = (
+                type(msg.child),
+                type(msg.mid),
+                type(msg.child.mid.opt_leaf),
+                type(msg.mid.rep_leaf[0]),
+            )
+        # Propagate any worker thread failure back to the main test thread.
+        except Exception as e:  # pylint: disable=broad-exception-caught
+          errors.append(e)
+
+      threads = [
+          threading.Thread(target=Worker, args=(idx,))
+          for idx in range(num_threads)
+      ]
+      for t in threads:
+        t.start()
+      for t in threads:
+        t.join()
+
+      self.assertEqual([], errors)
+      for classes in sub_classes[1:]:
+        for a, b in zip(classes, sub_classes[0]):
+          self.assertIs(a, b)
+      self.assertIs(sub_classes[0][0], root_cls)
+      self.assertIs(sub_classes[0][2], sub_classes[0][3])
+
+      try:
+        pool_ref = weakref.ref(pool)
+      except TypeError:
+        pool_ref = None
+      cls_refs = [weakref.ref(c) for c in sub_classes[0][:3]]
+      return pool_ref, cls_refs
+
+    for _ in range(20):
+      pool_ref, cls_refs = RunRound()
+      gc.collect()
+      if pool_ref is not None:
+        self.assertIsNone(pool_ref())
+      for ref in cls_refs:
+        self.assertIsNone(ref())
+
   def testConcurrentExtensionAccessRace(self):
     """Tests concurrent lazy extension submessage wrapper creation."""
 
