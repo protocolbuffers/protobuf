@@ -18,7 +18,12 @@ else
     stability='stable'
 fi
 
-files="\\n"
+# A backslash followed by a newline is the portable way to insert a newline in
+# a sed replacement. "\n" there is a GNU extension that BSD sed (macOS) lacks.
+sed_newline='\
+'
+
+files="${sed_newline}"
 for file in ${release_files//,/ }; do
   name=$(echo $file | grep .*[^/]\$ | sed -e "s;protobuf-${release_version}/;;")
   if [ ! -z $name ]; then
@@ -27,7 +32,7 @@ for file in ${release_files//,/ }; do
     else
       role='src'
     fi
-    files+="    <file baseinstalldir=\"/\" name=\"${name}\" role=\"${role}\"/>\\n"
+    files+="    <file baseinstalldir=\"/\" name=\"${name}\" role=\"${role}\"/>${sed_newline}"
   fi
 done
 
