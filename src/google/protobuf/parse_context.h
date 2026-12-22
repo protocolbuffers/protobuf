@@ -541,7 +541,18 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
     if (limit == -1) return InitFrom(zcis);
     overall_limit_ = limit;
     auto res = InitFrom(zcis);
-    limit_ = limit - static_cast<int>(buffer_end_ - res);
+    // If the first chunk is copied into the patch buffer, `res` lies past
+    // `buffer_end_`, so the new limit can exceed `INT_MAX`. Advance through
+    // `NextBuffer` until the relative limit fits in `limit_`.
+    int64_t new_limit = int64_t{limit} - (buffer_end_ - res);
+    while (ABSL_PREDICT_FALSE(new_limit > INT_MAX)) {
+      int overrun = static_cast<int>(res - buffer_end_);
+      const char* p = NextBuffer(overrun, /*depth=*/-1);
+      ABSL_DCHECK(p != nullptr);
+      new_limit -= buffer_end_ - p;
+      res = p + overrun;
+    }
+    limit_ = static_cast<int>(new_limit);
     limit_end_ = buffer_end_ + (std::min)(0, limit_);
     return res;
   }
