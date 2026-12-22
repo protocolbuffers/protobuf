@@ -5,10 +5,6 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
-use treeshaking_rust_proto::UsedMessage;
+syntax = "proto2";
 
-fn main() {
-    let mut msg = UsedMessage::new();
-    msg.set_id(42);
-    println!("Used ID: {}", msg.id());
-}
+package third_party_protobuf_rust_test_rust_proto_library_unit_test;

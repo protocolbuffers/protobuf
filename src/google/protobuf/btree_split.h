@@ -33,10 +33,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 
 #include "absl/base/optimization.h"
 #include "absl/log/absl_check.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/memory_align.h"
@@ -84,8 +84,8 @@ class BtreeSplitAddress {
 
   class Generator {
    public:
-    constexpr absl::optional<uint32_t> Next() {
-      if (num_hops_ == 0) return absl::nullopt;
+    constexpr std::optional<uint32_t> Next() {
+      if (num_hops_ == 0) return std::nullopt;
       uint32_t res = bits_ & ((1 << kChunkPointersBits) - 1);
       bits_ >>= kChunkPointersBits;
       --num_hops_;
@@ -130,8 +130,8 @@ class BtreeSplitExpandedAddress {
 
   class Generator {
    public:
-    constexpr absl::optional<uint32_t> Next() {
-      if (num_hops_ == 0) return absl::nullopt;
+    constexpr std::optional<uint32_t> Next() {
+      if (num_hops_ == 0) return std::nullopt;
       uint32_t res = static_cast<uint8_t>(bytes_);
       bytes_ >>= 8;
       --num_hops_;

@@ -107,6 +107,7 @@ cc_test(
         "//upb/port",
         "//upb/test:test_proto_upb_minitable",
         "//upb/test:test_upb_proto",
+        "//upb/wire",
         "//upb/wire:eps_copy_input_stream",
         "//upb/wire:reader",
         "@abseil-cpp//absl/log:absl_log",

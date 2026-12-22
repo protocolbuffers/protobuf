@@ -1,13 +1,10 @@
 load("@rules_cc//cc:defs.bzl", "objc_library")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
-load("@rules_python//python:defs.bzl", "py_binary")
-load("@rules_python//python:py_test.bzl", "py_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//conformance:defs.bzl", "conformance_test")
 load("//upb/cmake:build_defs.bzl", "staleness_test")
 load(":defs.bzl", "objc_proto_camel_case_name")
 
-# The WKTs have to be checked in to support the CocoaPods and Xcode builds. This
+# The WKTs have to be checked in to support the Xcode builds. This
 # generule and test ensure the source are current.
 #
 # TODO: Improve the bazel build so it uses these generated headers so it is
@@ -171,66 +168,4 @@ sh_test(
         "GPBBootstrap.h",
         "//src/google/protobuf/compiler/objectivec:file.cc",
     ],
-)
-
-# -------------------------------------------------------------------
-# Validation of pddm expansion.
-
-py_binary(
-    name = "pddm",
-    srcs = ["DevTools/pddm.py"],
-)
-
-py_test(
-    name = "pddm_tests",
-    size = "small",
-    srcs = [
-        "DevTools/pddm.py",
-        "DevTools/pddm_tests.py",
-    ],
-)
-
-sh_test(
-    name = "sources_pddm_expansion_test",
-    size = "small",
-    srcs = ["DevTools/sources_pddm_expansion_test.sh"],
-    data = [":pddm"] + glob([
-        "**/*.h",
-        "**/*.m",
-        "**/*.pddm",
-    ]),
-)
-
-################################################################################
-# Distribution files
-################################################################################
-
-pkg_files(
-    name = "dist_files",
-    srcs = glob([
-        "*.h",
-        "*.m",
-        "**/*.h",
-        "**/*.m",
-        "**/*.mm",
-        "**/*.swift",
-        "DevTools/*.sh",
-        "DevTools/*.py",
-        "ProtocolBuffers_iOS.xcodeproj/**/*",
-        "ProtocolBuffers_OSX.xcodeproj/**/*",
-        "ProtocolBuffers_tvOS.xcodeproj/**/*",
-        "Tests/*.pddm",
-        "Tests/*.txt",
-        "Tests/*.plist",
-        "Tests/*.proto",
-    ]) + [
-        ".clang-format",
-        "BUILD.bazel",
-        "README.md",
-        "Tests/golden_message",
-        "Tests/golden_packed_fields_message",
-        "generate_well_known_types.sh",
-    ],
-    strip_prefix = strip_prefix.from_root(""),
-    visibility = ["//pkg:__pkg__"],
 )

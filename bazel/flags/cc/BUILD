@@ -18,7 +18,7 @@ exports_files(["BUILD"])
 
 compat_label_flag(
     name = "proto_toolchain_for_cc",
-    build_setting_default = "@bazel_tools//tools/proto:cc_toolchain",
+    build_setting_default = "//:cc_toolchain",
     fragment_field = "proto_toolchain_for_cc",
 )
 
@@ -31,6 +31,7 @@ alias(
 compat_string_list_flag(
     name = "cc_proto_library_header_suffixes",
     build_setting_default = [".pb.h"],
+    deprecation = "--cc_proto_library_header_suffixes is deprecated and will be removed in a future release.",
     fragment_field = "cc_proto_library_header_suffixes",
     scope = "universal",
 )

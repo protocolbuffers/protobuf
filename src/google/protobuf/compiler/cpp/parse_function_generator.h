@@ -9,13 +9,13 @@
 #define GOOGLE_PROTOBUF_COMPILER_CPP_PARSE_FUNCTION_GENERATOR_H__
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/functional/function_ref.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/cpp/options.h"
 #include "google/protobuf/descriptor.h"
@@ -43,8 +43,8 @@ class ParseFunctionGenerator {
   // construct "virtual" fast parse tables using this class. Instead, we allow
   // callers to provide a function that returns the hasbit index for a given
   // field.
-  using GetHasBitIndex = absl::FunctionRef<absl::optional<int>(
-      const FieldDescriptor* field) const>;
+  using GetHasBitIndex =
+      absl::FunctionRef<std::optional<int>(const FieldDescriptor* field) const>;
 
   ParseFunctionGenerator(
       const Descriptor* descriptor, bool has_hasbits,
@@ -59,7 +59,7 @@ class ParseFunctionGenerator {
       int index_in_file_messages)
       : ParseFunctionGenerator(
             descriptor, /*has_hasbits=*/false,
-            [](const FieldDescriptor*) { return absl::nullopt; }, options, vars,
+            [](const FieldDescriptor*) { return std::nullopt; }, options, vars,
             index_in_file_messages) {}
 
   static std::vector<internal::TailCallTableInfo::FieldOptions>

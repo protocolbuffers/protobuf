@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -26,15 +27,14 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/descriptor.h"
-#include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_sink.h"
 #include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/json/internal/descriptor_traits.h"
 #include "google/protobuf/json/internal/unparser_traits.h"
+#include "google/protobuf/json/internal/untyped_message.h"
 #include "google/protobuf/json/internal/writer.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/util/type_resolver.h"
@@ -813,8 +813,7 @@ absl::Status WriteAny(JsonWriter& writer, const Msg<Traits>& msg,
     first = false;
 
     return Traits::WithDynamicType(
-        desc, std::string(*type_url),
-        [&](const Desc<Traits>& any_desc) -> absl::Status {
+        desc, *type_url, [&](const Desc<Traits>& any_desc) -> absl::Status {
           absl::string_view any_bytes;
           if (has_value) {
             absl::StatusOr<absl::string_view> bytes =
@@ -911,8 +910,8 @@ absl::Status BinaryToJsonStream(google::protobuf::util::TypeResolver* resolver,
   // input and output streams.
   std::string copy;
   std::string out;
-  absl::optional<io::ArrayInputStream> tee_input;
-  absl::optional<io::StringOutputStream> tee_output;
+  std::optional<io::ArrayInputStream> tee_input;
+  std::optional<io::StringOutputStream> tee_output;
   if (PROTOBUF_DEBUG) {
     const void* data;
     int len;

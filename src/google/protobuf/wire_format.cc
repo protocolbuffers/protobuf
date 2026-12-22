@@ -276,10 +276,8 @@ size_t WireFormat::ComputeUnknownMessageSetItemsSize(
     if (field.type() == UnknownField::TYPE_LENGTH_DELIMITED) {
       size += WireFormatLite::kMessageSetItemTagsSize;
       size += io::CodedOutputStream::VarintSize32(field.number());
-
-      int field_size = field.GetLengthDelimitedSize();
-      size += io::CodedOutputStream::VarintSize32(field_size);
-      size += field_size;
+      size +=
+          WireFormatLite::LengthDelimitedSize(field.GetLengthDelimitedSize());
     }
   }
 
@@ -657,10 +655,12 @@ struct WireFormat::MessageSetParser {
             // Use Spawn to transfer all attributes for recursion.
             // However, use Spawn<1> to decrease depth an extra time to take
             // into account that `payload` came from a subfield.
-            ParseContext tmp_ctx(ParseContext::Spawn<1>{}, *ctx, &p, payload);
+            ParseContext::Spawned tmp_ctx(ParseContext::Spawn<1>{}, *ctx, &p,
+                                          payload);
             GOOGLE_PROTOBUF_PARSER_ASSERT(p);
-            GOOGLE_PROTOBUF_PARSER_ASSERT(value->_InternalParse(p, &tmp_ctx) &&
-                                           tmp_ctx.EndedAtLimit());
+            GOOGLE_PROTOBUF_PARSER_ASSERT(
+                value->_InternalParse(p, tmp_ctx.get()) &&
+                tmp_ctx->EndedAtLimit());
           }
           state = State::kDone;
         }
@@ -1272,14 +1272,15 @@ uint8_t* WireFormat::InternalSerializeField(const FieldDescriptor* field,
     if (count == 0) return target;
     target = stream->EnsureSpace(target);
     switch (field->type()) {
-#define HANDLE_PRIMITIVE_TYPE(TYPE, CPPTYPE, TYPE_METHOD, CPPTYPE_METHOD)   \
-  case FieldDescriptor::TYPE_##TYPE: {                                      \
-    auto r = message_reflection->GetRepeatedFieldInternal<CPPTYPE>(         \
-        message, field,                                                     \
-        Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);             \
-    target = stream->Write##TYPE_METHOD##Packed(                            \
-        field->number(), r, FieldDataOnlyByteSize(field, message), target); \
-    break;                                                                  \
+#define HANDLE_PRIMITIVE_TYPE(TYPE, CPPTYPE, TYPE_METHOD, CPPTYPE_METHOD)  \
+  case FieldDescriptor::TYPE_##TYPE: {                                     \
+    const auto& r = message_reflection->GetRepeatedFieldInternal<CPPTYPE>( \
+        message, field,                                                    \
+        Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);            \
+    target = stream->Write##TYPE_METHOD##Packed(                           \
+        field->number(), r,                                                \
+        ToCachedSize(WireFormatLite::TYPE_METHOD##Size(r)), target);       \
+    break;                                                                 \
   }
 
       HANDLE_PRIMITIVE_TYPE(INT32, int32_t, Int32, Int32)
@@ -1291,13 +1292,13 @@ uint8_t* WireFormat::InternalSerializeField(const FieldDescriptor* field,
       HANDLE_PRIMITIVE_TYPE(ENUM, int, Enum, Enum)
 
 #undef HANDLE_PRIMITIVE_TYPE
-#define HANDLE_PRIMITIVE_TYPE(TYPE, CPPTYPE, TYPE_METHOD, CPPTYPE_METHOD) \
-  case FieldDescriptor::TYPE_##TYPE: {                                    \
-    auto r = message_reflection->GetRepeatedFieldInternal<CPPTYPE>(       \
-        message, field,                                                   \
-        Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);           \
-    target = stream->WriteFixedPacked(field->number(), r, target);        \
-    break;                                                                \
+#define HANDLE_PRIMITIVE_TYPE(TYPE, CPPTYPE, TYPE_METHOD, CPPTYPE_METHOD)  \
+  case FieldDescriptor::TYPE_##TYPE: {                                     \
+    const auto& r = message_reflection->GetRepeatedFieldInternal<CPPTYPE>( \
+        message, field,                                                    \
+        Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);            \
+    target = stream->WriteFixedPacked(field->number(), r, target);         \
+    break;                                                                 \
   }
 
       HANDLE_PRIMITIVE_TYPE(FIXED32, uint32_t, Fixed32, UInt32)

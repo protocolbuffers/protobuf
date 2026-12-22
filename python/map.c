@@ -84,10 +84,10 @@ static void PyUpb_MapContainer_Dealloc(void* _self) {
   PyUpb_Dealloc(_self);
 }
 
-static PyTypeObject* PyUpb_MapContainer_GetClass(const upb_FieldDef* f) {
+static PyTypeObject* PyUpb_MapContainer_GetClass(PyObject* arena,
+                                                 const upb_FieldDef* f) {
   assert(upb_FieldDef_IsMap(f));
-  PyUpb_ModuleState* state = PyUpb_ModuleState_MaybeGet();
-  if (!state) return NULL;
+  PyUpb_ModuleState* state = PyUpb_Arena_GetModuleState(arena);
   const upb_FieldDef* val =
       upb_MessageDef_Field(upb_FieldDef_MessageSubDef(f), 1);
   assert(upb_FieldDef_Number(val) == 2);
@@ -97,11 +97,7 @@ static PyTypeObject* PyUpb_MapContainer_GetClass(const upb_FieldDef* f) {
 
 PyObject* PyUpb_MapContainer_NewStub(PyObject* parent, const upb_FieldDef* f,
                                      PyObject* arena) {
-  PyTypeObject* cls = PyUpb_MapContainer_GetClass(f);
-  if (!cls) {
-    PyErr_SetString(PyExc_RuntimeError, "Interpreter is finalizing");
-    return NULL;
-  }
+  PyTypeObject* cls = PyUpb_MapContainer_GetClass(arena, f);
   PyUpb_MapContainer* map = (void*)PyType_GenericAlloc(cls, 0);
   if (map == NULL) return NULL;
   map->arena = arena;
@@ -178,7 +174,8 @@ bool PyUpb_MapContainer_IsFrozen(PyUpb_MapContainer* self) {
 upb_Map* PyUpb_MapContainer_AssureWritable(PyObject* _self) {
   PyUpb_MapContainer* self = (PyUpb_MapContainer*)_self;
   if (PyUpb_MapContainer_IsFrozen(self)) {
-    if (!PyUpb_CheckFrozen(true, "Map is immutable")) {
+    if (!PyUpb_CheckFrozen(PyUpb_Arena_GetModuleState(self->arena), true,
+                           "Map is immutable")) {
       return NULL;
     }
   }
@@ -377,10 +374,43 @@ static Py_ssize_t PyUpb_MapContainer_Length(PyObject* _self) {
 int PyUpb_Message_InitMapAttributes(PyObject* map, PyObject* value,
                                     const upb_FieldDef* f);
 
+static bool PyUpb_MapContainer_IsDescendantOf(PyUpb_MapContainer* self,
+                                              PyUpb_MapContainer* other) {
+  if (self->arena != other->arena) return false;
+  upb_Map* other_map = PyUpb_MapContainer_GetIfReified(other);
+  if (!other_map || upb_Map_Size(other_map) == 0) return false;
+
+  const upb_FieldDef* val_f = upb_MessageDef_Field(
+      upb_FieldDef_MessageSubDef(PyUpb_MapContainer_GetField(self)), 1);
+  const upb_FieldDef* other_val_f = upb_MessageDef_Field(
+      upb_FieldDef_MessageSubDef(PyUpb_MapContainer_GetField(other)), 1);
+  const upb_MessageDef* val_m = upb_FieldDef_MessageSubDef(val_f);
+  if (!val_m || val_m != upb_FieldDef_MessageSubDef(other_val_f)) return false;
+
+  const upb_DefPool* symtab = upb_FileDef_Pool(upb_MessageDef_File(val_m));
+  bool target_is_map = !PyUpb_MapContainer_IsStub(self);
+  const void* target =
+      target_is_map
+          ? (const void*)self->ptr.map
+          : (const void*)PyUpb_Message_GetReifiedAncestor(self->ptr.parent);
+  size_t iter = kUpb_Map_Begin;
+  upb_MessageValue k, v;
+  while (upb_Map_Next(other_map, &k, &v, &iter)) {
+    if (v.msg_val && PyUpb_Message_ContainsSubobj(v.msg_val, val_m, symtab,
+                                                  target, target_is_map)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static PyObject* PyUpb_MapContainer_MergeFrom(PyObject* _self, PyObject* _arg) {
   PyUpb_MapContainer* self = (PyUpb_MapContainer*)_self;
-  upb_Map* map = PyUpb_MapContainer_AssureWritable(_self);
-  if (!map) return NULL;
+  PyUpb_ModuleState* state = PyUpb_Arena_GetModuleState(self->arena);
+  if (!PyUpb_CheckFrozen(state, PyUpb_MapContainer_IsFrozen(self),
+                         "Map is immutable")) {
+    return NULL;
+  }
   const upb_FieldDef* f = PyUpb_MapContainer_GetField(self);
 
   if (PyDict_Check(_arg)) {
@@ -401,6 +431,17 @@ static PyObject* PyUpb_MapContainer_MergeFrom(PyObject* _self, PyObject* _arg) {
     }
 #endif  // PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
   }
+
+  if (Py_TYPE(_self) == state->message_map_container_type &&
+      Py_TYPE(_arg) == state->message_map_container_type &&
+      PyUpb_MapContainer_IsDescendantOf(self, (PyUpb_MapContainer*)_arg)) {
+    PyErr_SetString(PyExc_AssertionError,
+                    "Cannot merge a map into a submessage of itself.");
+    return NULL;
+  }
+
+  upb_Map* map = PyUpb_MapContainer_AssureWritable(_self);
+  if (!map) return NULL;
 
   if (PyUpb_Message_InitMapAttributes(_self, _arg, f) < 0) {
     return NULL;
@@ -445,11 +486,7 @@ PyObject* PyUpb_MapContainer_GetOrCreateWrapper(upb_Map* map,
   PyObject* ret = PyUpb_Arena_CacheGet(arena, map);
   if (ret) return ret;
 
-  PyTypeObject* cls = PyUpb_MapContainer_GetClass(f);
-  if (!cls) {
-    PyErr_SetString(PyExc_RuntimeError, "Interpreter is finalizing");
-    return NULL;
-  }
+  PyTypeObject* cls = PyUpb_MapContainer_GetClass(arena, f);
   PyUpb_MapContainer* map_cont = (void*)PyType_GenericAlloc(cls, 0);
   if (map_cont == NULL) return NULL;
   map_cont->arena = arena;
@@ -565,7 +602,7 @@ typedef struct {
 } PyUpb_MapIterator;
 
 static PyObject* PyUpb_MapIterator_New(PyUpb_MapContainer* map) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
+  PyUpb_ModuleState* state = PyUpb_Arena_GetModuleState(map->arena);
   PyUpb_MapIterator* iter =
       (void*)PyType_GenericAlloc(state->map_iterator_type, 0);
   if (!iter) return NULL;

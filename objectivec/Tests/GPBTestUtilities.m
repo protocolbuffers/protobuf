@@ -6,11 +6,45 @@
 // https://developers.google.com/open-source/licenses/bsd
 
 #import "GPBTestUtilities.h"
+
+#import <objc/runtime.h>
+
 #import "objectivec/Tests/MapUnittest.pbobjc.h"
 #import "objectivec/Tests/Unittest.pbobjc.h"
 #import "objectivec/Tests/UnittestImport.pbobjc.h"
 
 const uint32_t kGPBDefaultRepeatCount = 2;
+
+@implementation GPBTestDeallocWatcher {
+  BOOL *_deallocated;
+}
+
+- (instancetype)initWithDeallocatedFlag:(BOOL *)deallocated {
+  if ((self = [super init])) {
+    NSAssert(deallocated != NULL, @"deallocated flag pointer must not be NULL");
+    _deallocated = deallocated;
+  }
+  return self;
+}
+
+- (void)dealloc {
+  if (_deallocated) {
+    *_deallocated = YES;
+  }
+  [super dealloc];
+}
+
++ (void)attachToObject:(id)object deallocatedFlag:(BOOL *)deallocated {
+  NSAssert(object != nil, @"object must not be nil");
+  GPBTestDeallocWatcher *watcher = [[self alloc] initWithDeallocatedFlag:deallocated];
+  // Use the watcher's own address as the unique association key so attaching
+  // multiple watchers to the same object never evicts an earlier one.
+  objc_setAssociatedObject(object, (const void *)watcher, watcher,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [watcher release];
+}
+
+@end
 
 // Small category to easily turn a CString into an NSData.
 @interface NSData (GPBTestCase)

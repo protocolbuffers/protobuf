@@ -120,6 +120,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #ifndef UINTPTR_MAX
 Error, UINTPTR_MAX is undefined
 #endif
@@ -444,7 +448,8 @@ Error, UINTPTR_MAX is undefined
   } while (0)
 #endif
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 8192
 #else
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 32768
@@ -514,7 +519,8 @@ Error, UINTPTR_MAX is undefined
 #define UPB_PRESERVE_NONE
 #endif
 
-#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__)) && \
+    !defined(_WIN32)
 #define UPB_ARM64_ASM 1
 #else
 #define UPB_ARM64_ASM 0

@@ -11,6 +11,7 @@ import static com.google.protobuf.Internal.checkNotNull;
 import static java.lang.Math.max;
 
 import com.google.protobuf.Internal.IntList;
+import java.lang.reflect.Array;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.RandomAccess;
@@ -165,6 +166,36 @@ final class IntArrayList extends AbstractProtobufList<Integer>
     return size;
   }
 
+  Object[] toConvertedArray(Internal.IntListAdapter.IntConverter<?> converter) {
+    int n = size;
+    if (n == 0) {
+      return new Object[0];
+    }
+    int[] arr = array;
+    Object[] result = new Object[n];
+    for (int i = 0; i < n; i++) {
+      result[i] = converter.convert(arr[i]);
+    }
+    return result;
+  }
+
+  // Array.newInstance matches a's runtime component type; JVM array store checks enforce U[].
+  @SuppressWarnings("unchecked")
+  <U> U[] toConvertedArray(U[] a, Internal.IntListAdapter.IntConverter<?> converter) {
+    int n = size;
+    if (a.length < n) {
+      a = (U[]) Array.newInstance(a.getClass().getComponentType(), n);
+    }
+    int[] arr = array;
+    for (int i = 0; i < n; i++) {
+      a[i] = (U) converter.convert(arr[i]);
+    }
+    if (a.length > n) {
+      a[n] = null;
+    }
+    return a;
+  }
+
   @Override
   @CanIgnoreReturnValue
   public Integer set(int index, Integer element) {
@@ -291,7 +322,9 @@ final class IntArrayList extends AbstractProtobufList<Integer>
   }
 
   /** Ensures the backing array can fit at least minCapacity elements. */
+  @Override
   void ensureCapacity(int minCapacity) {
+    ensureIsMutable();
     if (minCapacity <= array.length) {
       return;
     }
@@ -299,19 +332,9 @@ final class IntArrayList extends AbstractProtobufList<Integer>
       array = new int[max(minCapacity, DEFAULT_CAPACITY)];
       return;
     }
-    // To avoid quadratic copying when calling .addAllFoo(List) in a loop, we must not size to
-    // exactly the requested capacity, but must exponentially grow instead. This is similar
-    // behaviour to ArrayList.
-    int n = array.length;
-    while (n < minCapacity) {
-      n = growSize(n);
-    }
-    array = Arrays.copyOf(array, n);
-  }
-
-  private static int growSize(int previousSize) {
-    // Resize to 1.5x the size, rounding up to DEFAULT_CAPACITY.
-    return max(((previousSize * 3) / 2) + 1, DEFAULT_CAPACITY);
+    // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x
+    // (or directly to minCapacity if larger), similar to ArrayList.
+    array = Arrays.copyOf(array, max(minCapacity, growSize(array.length)));
   }
 
   /**

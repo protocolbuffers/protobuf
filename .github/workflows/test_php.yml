@@ -32,13 +32,13 @@ jobs:
           - name: 8.3 Optimized
             version: "8.3.1"
             version-short: "8.3"
-            command: composer test; composer test_c
+            command: composer test; composer test_c; composer test_pie
           # Debug builds use a later 8.3 patch release because PHP 8.3.1 crashes
           # during startup when run under valgrind.
           - name: 8.3 Debug
-            version: 8.3.36-dbg
+            version: "8.3.36-dbg"
             version-short: "8.3"
-            command: composer test; composer test_c
+            command: composer test; composer test_c; composer test_pie
           - name: 8.3 Memory Leak
             version: 8.3.36-dbg
             version-short: "8.3"
@@ -53,7 +53,7 @@ jobs:
           - name: 8.5 Optimized
             version: "8.5.2"
             version-short: "8.5"
-            command: composer test; composer test_c
+            command: composer test; composer test_c; composer test_pie
 
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} Linux ${{ matrix.name}}
     runs-on: ubuntu-22-4core
@@ -172,11 +172,10 @@ jobs:
       fail-fast: false   # Don't cancel all jobs if one fails.
       matrix:
         include:
-          - version: 'pre-installed'
+          - version: '8.5'
 
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} MacOS PHP ${{ matrix.version }}
-    # noop
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
@@ -184,13 +183,9 @@ jobs:
         with:
           ref: ${{ inputs.safe-checkout }}
 
-      - name: Install dependencies
-        if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        run: brew install coreutils gd
-
       - name: Pin PHP version
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: shivammathur/setup-php@44454db4f0199b8b9685a5d763dc37cbf79108e1  # 2.36.0
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
         with:
           php-version: ${{ matrix.version }}
 
@@ -207,8 +202,6 @@ jobs:
         with:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazel-version: 9.2.0
-          # TODO this shouldn't be necessary, remove it
-          bazel-flags: --xcode_version_config=//.github:host_xcodes_macos15
           command: |
             pushd php
             php -v
@@ -223,5 +216,5 @@ jobs:
         with:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           version: 9.2.0 # Bazel version
-          bazel-cache: php_macos15/${{ matrix.version }}
-          bazel: test //php:conformance_test //php:conformance_test_c --action_env=PATH --test_env=PATH --xcode_version_config=//.github:host_xcodes_macos15
+          bazel-cache: php_macos15_arm64/${{ matrix.version }}
+          bazel: test //php:conformance_test //php:conformance_test_c --action_env=PATH --test_env=PATH

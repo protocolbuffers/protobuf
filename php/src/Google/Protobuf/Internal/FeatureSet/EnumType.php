@@ -8,19 +8,30 @@ namespace Google\Protobuf\Internal\FeatureSet;
 use UnexpectedValueException;
 
 /**
+ * Possible behaviors for handling unrecognized enum values.
+ * See https://protobuf.dev/editions/features/#enum_type
+ *
  * Protobuf type <code>google.protobuf.FeatureSet.EnumType</code>
  */
 class EnumType
 {
     /**
+     * Unknown or unspecified enum type; do not use explicitly.
+     *
      * Generated from protobuf enum <code>ENUM_TYPE_UNKNOWN = 0;</code>
      */
     const ENUM_TYPE_UNKNOWN = 0;
     /**
+     * Open enums parse unrecognized out-of-range values directly into the enum
+     * field (matching proto3 enum behavior).
+     *
      * Generated from protobuf enum <code>OPEN = 1;</code>
      */
     const OPEN = 1;
     /**
+     * Closed enums store unrecognized out-of-range values in the message's
+     * unknown field set (matching proto2 enum behavior).
+     *
      * Generated from protobuf enum <code>CLOSED = 2;</code>
      */
     const CLOSED = 2;

@@ -5,10 +5,6 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
-use treeshaking_rust_proto::UsedMessage;
-
 fn main() {
-    let mut msg = UsedMessage::new();
-    msg.set_id(42);
-    println!("Used ID: {}", msg.id());
+    treeshaking_lib::treeshaking_run();
 }

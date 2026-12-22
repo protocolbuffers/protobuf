@@ -58,6 +58,14 @@ message EmptyMessageWithExtensions {
   reserved 1000 to max;
 }
 
+// Serialized and parsed as EmptyMessageWithExtensions to produce nested unknown
+// fields.
+message UnknownFieldsOverlay {
+  optional UnknownFieldsOverlay child = 1;
+  optional bytes payload = 2;
+  optional int32 value = 3;
+}
+
 message ModelWithExtensions {
   optional int32 random_int32 = 3;
   optional string random_name = 4;

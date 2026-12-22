@@ -35,7 +35,6 @@ cc_library(
     deps = [
         "//src/google/protobuf",
         "//src/google/protobuf:port",
-        "//src/google/protobuf/compiler:code_generator",
         "@abseil-cpp//absl/strings",
     ],
 )
@@ -69,7 +68,6 @@ cc_library(
         "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:charset",
-        "@abseil-cpp//absl/types:optional",
     ],
 )
 

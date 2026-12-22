@@ -16,6 +16,7 @@
 #import "GPBUtilities.h"
 #import "GPBUtilities_PackagePrivate.h"
 #import "GPBWireFormat.h"
+#import "objectivec/Tests/MapUnittest.pbobjc.h"
 #import "objectivec/Tests/Unittest.pbobjc.h"
 
 @interface CodedInputStreamTests : GPBTestCase
@@ -604,6 +605,257 @@ static NSData* DataForGroupsOfDepth(NSUInteger depth) {
   input = [GPBCodedInputStream streamWithData:deep];
   tag = [input readTag];
   XCTAssertThrowsSpecificNamed([input skipField:tag], NSException, GPBCodedInputStreamException);
+}
+
+- (void)assertInputStreamThrowsCode:(NSInteger)expectedCode block:(void (^)(void))block {
+  @try {
+    block();
+    XCTFail(@"Expected GPBCodedInputStreamException with code %ld", (long)expectedCode);
+  } @catch (NSException* exception) {
+    XCTAssertEqualObjects(exception.name, GPBCodedInputStreamException);
+    NSError* err = exception.userInfo[GPBCodedInputStreamUnderlyingErrorKey];
+    XCTAssertEqualObjects(err.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(err.code, expectedCode);
+  }
+}
+
+- (void)testReadLengthDelimitedSizeBoundaries {
+  // Valid boundary values: 0, 127, 128, INT32_MAX (0x7FFFFFFF), and overlong encodings of 3.
+  NSData* data0 = bytes(0x00);
+  NSData* data127 = bytes(0x7F);
+  NSData* data128 = bytes(0x80, 0x01);
+  NSData* dataMax = bytes(0xFF, 0xFF, 0xFF, 0xFF, 0x07);
+  NSData* dataOverlong5 = bytes(0x83, 0x80, 0x80, 0x80, 0x00);
+  NSData* dataOverlong6 = bytes(0x83, 0x80, 0x80, 0x80, 0x80, 0x00);
+  XCTAssertEqual([[GPBCodedInputStream streamWithData:data0] readLengthDelimitedSize], (size_t)0);
+  XCTAssertEqual([[GPBCodedInputStream streamWithData:data127] readLengthDelimitedSize],
+                 (size_t)127);
+  XCTAssertEqual([[GPBCodedInputStream streamWithData:data128] readLengthDelimitedSize],
+                 (size_t)128);
+  XCTAssertEqual([[GPBCodedInputStream streamWithData:dataMax] readLengthDelimitedSize],
+                 (size_t)INT32_MAX);
+  XCTAssertEqual([[GPBCodedInputStream streamWithData:dataOverlong5] readLengthDelimitedSize],
+                 (size_t)3);
+  XCTAssertEqual([[GPBCodedInputStream streamWithData:dataOverlong6] readLengthDelimitedSize],
+                 (size_t)3);
+
+  // Values > INT32_MAX raise InvalidSize.
+  for (NSData* overLimit in @[
+         bytes(0x80, 0x80, 0x80, 0x80, 0x08),        // 0x80000000 (INT32_MAX + 1)
+         bytes(0xFF, 0xFF, 0xFF, 0xFF, 0x0F),        // 0xFFFFFFFF (-1 as int32_t)
+         bytes(0x81, 0x80, 0x80, 0x80, 0x10),        // 0x100000001
+         bytes(0x81, 0x80, 0x80, 0x80, 0x80, 0x01),  // 0x800000001 (6-byte, low 32 bits == 1)
+         bytes(0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01),  // UINT64_MAX
+       ]) {
+    [self assertInputStreamThrowsCode:GPBCodedInputStreamErrorInvalidSize
+                                block:^{
+                                  [[GPBCodedInputStream streamWithData:overLimit]
+                                      readLengthDelimitedSize];
+                                }];
+  }
+
+  // > 10-byte varints raise InvalidVarInt.
+  [self assertInputStreamThrowsCode:GPBCodedInputStreamErrorInvalidVarInt
+                              block:^{
+                                NSData* badVarint = bytes(0x83, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+                                                          0x80, 0x80, 0x80, 0x00);
+                                [[GPBCodedInputStream streamWithData:badVarint]
+                                    readLengthDelimitedSize];
+                              }];
+
+  // Truncated mid-varint raises InvalidSize at EOF and SubsectionLimitReached at a limit.
+  [self assertInputStreamThrowsCode:GPBCodedInputStreamErrorInvalidSize
+                              block:^{
+                                [[GPBCodedInputStream streamWithData:bytes(0x80)]
+                                    readLengthDelimitedSize];
+                              }];
+  [self assertInputStreamThrowsCode:GPBCodedInputStreamErrorSubsectionLimitReached
+                              block:^{
+                                GPBCodedInputStream* input =
+                                    [GPBCodedInputStream streamWithData:bytes(0x80, 0x01)];
+                                [input pushLimit:1];
+                                [input readLengthDelimitedSize];
+                              }];
+}
+
+- (void)testPackedLengthVarintOverflowRejected {
+  // TestPackedTypes.packed_int32 is field 90 -> wire tag (90 << 3) | 2 = 0x2D2 -> varint 0xD2 0x05.
+  // Length varint 0x100000001 (0x81 0x80 0x80 0x80 0x10) must not truncate to 1.
+  NSData* overflow5Byte = bytes(0xD2, 0x05, 0x81, 0x80, 0x80, 0x80, 0x10, 0x2A);
+  // Length varint 0x80000000 (INT32_MAX + 1).
+  NSData* over2GB = bytes(0xD2, 0x05, 0x80, 0x80, 0x80, 0x80, 0x08, 0x2A);
+  // Length varint 0xFFFFFFFF (-1 as int32_t; previously wrapped to SIZE_MAX in PushLimit).
+  NSData* negOne = bytes(0xD2, 0x05, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x2A);
+  // 6-byte length varint 0x800000001 (low 32 bits == 1; previously truncated to 1).
+  NSData* overflow6Byte = bytes(0xD2, 0x05, 0x81, 0x80, 0x80, 0x80, 0x80, 0x01, 0x2A);
+  // 10-byte length varint UINT64_MAX.
+  NSData* maxUInt64 =
+      bytes(0xD2, 0x05, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x2A);
+  // 11-byte malformed length varint.
+  NSData* malformed11Byte =
+      bytes(0xD2, 0x05, 0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x2A);
+
+  NSArray<NSData*>* invalidSizeInputs =
+      @[ overflow5Byte, over2GB, negOne, overflow6Byte, maxUInt64 ];
+
+  for (NSData* badData in invalidSizeInputs) {
+    NSError* error = nil;
+    XCTAssertNil([TestPackedTypes parseFromData:badData error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidSize);
+
+    error = nil;
+    XCTAssertNil([TestPackedExtensions parseFromData:badData
+                                   extensionRegistry:[self extensionRegistry]
+                                               error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidSize);
+  }
+
+  NSError* error = nil;
+  XCTAssertNil([TestPackedTypes parseFromData:malformed11Byte error:&error]);
+  XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+  XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidVarInt);
+
+  error = nil;
+  XCTAssertNil([TestPackedExtensions parseFromData:malformed11Byte
+                                 extensionRegistry:[self extensionRegistry]
+                                             error:&error]);
+  XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+  XCTAssertEqual(error.code, GPBCodedInputStreamErrorInvalidVarInt);
+
+  // A 5-byte length varint encoding 1 (<= INT32_MAX) remains accepted.
+  NSData* valid5Byte = bytes(0xD2, 0x05, 0x81, 0x80, 0x80, 0x80, 0x00, 0x2A);
+  error = nil;
+  TestPackedTypes* validMsg = [TestPackedTypes parseFromData:valid5Byte error:&error];
+  XCTAssertNotNil(validMsg);
+  XCTAssertNil(error);
+  XCTAssertEqual(validMsg.packedInt32Array.count, (NSUInteger)1);
+  XCTAssertEqual([validMsg.packedInt32Array valueAtIndex:0], 42);
+}
+
+- (void)testLengthDelimitedInvalidSizeRejected {
+  // 5-byte 0x100000003 and 6-byte 0x800000003 (> INT32_MAX) raise InvalidSize;
+  // 11-byte varint raises InvalidVarInt.
+  NSData* len5ByteOver = bytes(0x83, 0x80, 0x80, 0x80, 0x10);
+  NSData* len6ByteOver = bytes(0x83, 0x80, 0x80, 0x80, 0x80, 0x01);
+  NSData* len11ByteBad = bytes(0x83, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00);
+  NSData* payload3 = bytes('a', 'b', 'c');
+
+  NSArray<NSArray*>* cases = @[
+    @[ len5ByteOver, @(GPBCodedInputStreamErrorInvalidSize) ],
+    @[ len6ByteOver, @(GPBCodedInputStreamErrorInvalidSize) ],
+    @[ len11ByteBad, @(GPBCodedInputStreamErrorInvalidVarInt) ],
+  ];
+
+  for (NSArray* testCase in cases) {
+    NSData* badLen = testCase[0];
+    NSInteger expectedCode = [testCase[1] integerValue];
+
+    NSMutableData* strOrBytesData = [NSMutableData dataWithData:badLen];
+    [strOrBytesData appendData:payload3];
+
+    // readString & readBytes.
+    [self assertInputStreamThrowsCode:expectedCode
+                                block:^{
+                                  GPBCodedInputStream* input =
+                                      [GPBCodedInputStream streamWithData:strOrBytesData];
+                                  [input readString];
+                                }];
+    [self assertInputStreamThrowsCode:expectedCode
+                                block:^{
+                                  GPBCodedInputStream* input =
+                                      [GPBCodedInputStream streamWithData:strOrBytesData];
+                                  [input readBytes];
+                                }];
+
+    // skipField: for length-delimited field (tag 0x72 = field 14 length-delimited).
+    NSMutableData* taggedStrData = [NSMutableData dataWithData:bytes(0x72)];
+    [taggedStrData appendData:strOrBytesData];
+    [self assertInputStreamThrowsCode:expectedCode
+                                block:^{
+                                  GPBCodedInputStream* input =
+                                      [GPBCodedInputStream streamWithData:taggedStrData];
+                                  int32_t tag = [input readTag];
+                                  [input skipField:tag];
+                                }];
+
+    // SkipToEndGroupInternal (start group field 4 = 35, length-delimited field 6 = 50, end = 36).
+    NSMutableData* groupData = [NSMutableData dataWithData:bytes(35, 50)];
+    [groupData appendData:strOrBytesData];
+    [groupData appendData:bytes(36)];
+    [self assertInputStreamThrowsCode:expectedCode
+                                block:^{
+                                  GPBCodedInputStream* input =
+                                      [GPBCodedInputStream streamWithData:groupData];
+                                  uint32_t tag = [input readTag];
+                                  NSData* skipped =
+                                      GPBCodedInputStreamReadRetainedBytesToEndGroupNoCopy(
+                                          &input->state_, GPBWireFormatGetTagFieldNumber(tag));
+                                  [skipped release];
+                                }];
+
+    // readMessage: (TestAllTypes.optional_nested_message = field 18, tag 0x92 0x01; subpayload
+    // bb=1 is 0x08 0x01, length 2).
+    NSMutableData* nestedMsgLen = [NSMutableData dataWithData:badLen];
+    ((uint8_t*)nestedMsgLen.mutableBytes)[0] = 0x82;  // low byte 2
+    NSMutableData* nestedMsgData = [NSMutableData dataWithData:bytes(0x92, 0x01)];
+    [nestedMsgData appendData:nestedMsgLen];
+    [nestedMsgData appendData:bytes(0x08, 0x01)];
+    NSError* error = nil;
+    XCTAssertNil([TestAllTypes parseFromData:nestedMsgData error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, expectedCode);
+
+    // readMapEntry: (TestMap.map_int32_int32 = field 1, tag 0x0A; entry payload key=1,val=2 is
+    // 0x08 0x01 0x10 0x02, length 4).
+    NSMutableData* mapLen = [NSMutableData dataWithData:badLen];
+    ((uint8_t*)mapLen.mutableBytes)[0] = 0x84;  // low byte 4
+    NSMutableData* mapData = [NSMutableData dataWithData:bytes(0x0A)];
+    [mapData appendData:mapLen];
+    [mapData appendData:bytes(0x08, 0x01, 0x10, 0x02)];
+    error = nil;
+    XCTAssertNil([TestMap parseFromData:mapData error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, expectedCode);
+
+    // parseDelimitedFromCodedInputStream: (shares GPBCodedInputStreamReadRetainedBytesNoCopy).
+    NSMutableData* delimData = [NSMutableData dataWithData:nestedMsgLen];
+    [delimData appendData:bytes(0x08, 0x01)];
+    GPBCodedInputStream* delimInput = [GPBCodedInputStream streamWithData:delimData];
+    error = nil;
+    XCTAssertNil([TestAllTypes parseDelimitedFromCodedInputStream:delimInput
+                                                extensionRegistry:nil
+                                                            error:&error]);
+    XCTAssertEqualObjects(error.domain, GPBCodedInputStreamErrorDomain);
+    XCTAssertEqual(error.code, expectedCode);
+  }
+
+  // Overlong length varints <= INT32_MAX remain accepted for compatibility.
+  for (NSData* validStr in @[
+         bytes(0x83, 0x80, 0x80, 0x80, 0x00, 'a', 'b', 'c'),
+         bytes(0x83, 0x80, 0x80, 0x80, 0x80, 0x00, 'a', 'b', 'c'),
+       ]) {
+    GPBCodedInputStream* validInput = [GPBCodedInputStream streamWithData:validStr];
+    XCTAssertEqualObjects([validInput readString], @"abc");
+  }
+}
+
+- (void)testPushLimitOverflowRejected {
+  GPBCodedInputStream* input = [GPBCodedInputStream streamWithData:bytes(0x01, 0x02, 0x03)];
+  XCTAssertEqual([input readInt32], 1);
+  [self assertInputStreamThrowsCode:GPBCodedInputStreamErrorInvalidSubsectionLimit
+                              block:^{
+                                [input pushLimit:SIZE_MAX];
+                              }];
+  XCTAssertEqual([input bytesUntilLimit], (size_t)2);
+
+  // Guard against underflow when currentLimit was popped below bufferPos.
+  [input popLimit:0];
+  [self assertInputStreamThrowsCode:GPBCodedInputStreamErrorInvalidSubsectionLimit
+                              block:^{
+                                [input pushLimit:0];
+                              }];
 }
 
 @end

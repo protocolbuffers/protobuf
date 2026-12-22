@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "google/protobuf/descriptor.pb.h"
@@ -17,7 +18,6 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
@@ -294,7 +294,7 @@ class DynamicEmptyOptionSchema {
 
     const auto add_val = [&](EnumDescriptorProto* enm, absl::string_view name,
                              int number, bool has_json_opt,
-                             absl::optional<absl::string_view> custom_str) {
+                             std::optional<absl::string_view> custom_str) {
       EnumValueDescriptorProto* ev = enm->add_value();
       ev->set_name(name);
       ev->set_number(number);
@@ -313,27 +313,27 @@ class DynamicEmptyOptionSchema {
     EnumDescriptorProto* armor = file.add_enum_type();
     armor->set_name("DynamicArmor");
     armor->mutable_options()->set_allow_alias(true);
-    add_val(armor, "ARMOR_UNKNOWN", 0, false, absl::nullopt);
+    add_val(armor, "ARMOR_UNKNOWN", 0, false, std::nullopt);
     add_val(armor, "ARMOR_COIF", 5, true, "");
-    add_val(armor, "ARMOR_VAMBRACE", 10, true, absl::nullopt);
-    add_val(armor, "ARMOR_BRACERS", 11, true, absl::nullopt);
-    add_val(armor, "ARMOR_CUIRASS", 12, true, absl::nullopt);
-    add_val(armor, "ARMOR_BREASTPLATE", 12, false, absl::nullopt);
+    add_val(armor, "ARMOR_VAMBRACE", 10, true, std::nullopt);
+    add_val(armor, "ARMOR_BRACERS", 11, true, std::nullopt);
+    add_val(armor, "ARMOR_CUIRASS", 12, true, std::nullopt);
+    add_val(armor, "ARMOR_BREASTPLATE", 12, false, std::nullopt);
 
     // DynamicWeapon: all values have empty (pb.enumvalue.json) = {} (including
     // default 0) and no explicit empty string.
     EnumDescriptorProto* weapon = file.add_enum_type();
     weapon->set_name("DynamicWeapon");
-    add_val(weapon, "WEAPON_UNKNOWN", 0, true, absl::nullopt);
-    add_val(weapon, "WEAPON_SWORD", 1, true, absl::nullopt);
-    add_val(weapon, "WEAPON_MACE", 2, true, absl::nullopt);
+    add_val(weapon, "WEAPON_UNKNOWN", 0, true, std::nullopt);
+    add_val(weapon, "WEAPON_SWORD", 1, true, std::nullopt);
+    add_val(weapon, "WEAPON_MACE", 2, true, std::nullopt);
 
     // EmptyOptionOrder: empty option (1) declared BEFORE explicit empty string
     // (2).
     EnumDescriptorProto* order = file.add_enum_type();
     order->set_name("EmptyOptionOrder");
-    add_val(order, "VAL_UNSPECIFIED", 0, false, absl::nullopt);
-    add_val(order, "VAL_EMPTY_OPT", 1, true, absl::nullopt);
+    add_val(order, "VAL_UNSPECIFIED", 0, false, std::nullopt);
+    add_val(order, "VAL_EMPTY_OPT", 1, true, std::nullopt);
     add_val(order, "VAL_EMPTY_STR", 2, true, "");
 
     DescriptorProto* msg = file.add_message_type();

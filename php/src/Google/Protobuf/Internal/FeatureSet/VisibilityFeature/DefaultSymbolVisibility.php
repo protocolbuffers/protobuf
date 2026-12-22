@@ -8,11 +8,16 @@ namespace Google\Protobuf\Internal\FeatureSet\VisibilityFeature;
 use UnexpectedValueException;
 
 /**
+ * Possible default import-visibility modes for messages and enums.
+ * See https://protobuf.dev/editions/features/#symbol-vis
+ *
  * Protobuf type <code>google.protobuf.FeatureSet.VisibilityFeature.DefaultSymbolVisibility</code>
  */
 class DefaultSymbolVisibility
 {
     /**
+     * Unknown or unspecified visibility; do not use explicitly.
+     *
      * Generated from protobuf enum <code>DEFAULT_SYMBOL_VISIBILITY_UNKNOWN = 0;</code>
      */
     const DEFAULT_SYMBOL_VISIBILITY_UNKNOWN = 0;

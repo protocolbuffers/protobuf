@@ -18,6 +18,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "absl/base/attributes.h"
 #include "absl/base/casts.h"
 #include "absl/base/config.h"
 #include "absl/base/prefetch.h"
@@ -129,6 +130,14 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
   explicit EpsCopyInputStream(bool enable_aliasing)
       : aliasing_(enable_aliasing ? kOnPatch : kNoAliasing) {}
 
+  // Returns whether `size` is a valid length for a length-delimited field.
+  // Limits are relative to buffer ends, and the parse pointer can be up to
+  // `kSlopBytes` beyond a buffer end, so `PushLimit` would overflow on limits
+  // too close to INT_MAX.
+  static constexpr bool IsValidLengthDelimitedSize(size_t size) {
+    return size <= static_cast<size_t>(INT_MAX - kSlopBytes);
+  }
+
   void BackUp(const char* ptr) {
     ABSL_DCHECK(ptr <= buffer_end_ + kSlopBytes);
     int count;
@@ -178,7 +187,8 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
 
   // If return value is negative it's an error
   [[nodiscard]] LimitToken PushLimit(const char* ptr, int limit) {
-    ABSL_DCHECK(limit >= 0 && limit <= INT_MAX - kSlopBytes);
+    ABSL_DCHECK(limit >= 0 &&
+                IsValidLengthDelimitedSize(static_cast<size_t>(limit)));
     // This add is safe due to the invariant above, because
     // ptr - buffer_end_ <= kSlopBytes.
     limit += static_cast<int>(ptr - buffer_end_);
@@ -531,7 +541,18 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
     if (limit == -1) return InitFrom(zcis);
     overall_limit_ = limit;
     auto res = InitFrom(zcis);
-    limit_ = limit - static_cast<int>(buffer_end_ - res);
+    // If the first chunk is copied into the patch buffer, `res` lies past
+    // `buffer_end_`, so the new limit can exceed `INT_MAX`. Advance through
+    // `NextBuffer` until the relative limit fits in `limit_`.
+    int64_t new_limit = int64_t{limit} - (buffer_end_ - res);
+    while (ABSL_PREDICT_FALSE(new_limit > INT_MAX)) {
+      int overrun = static_cast<int>(res - buffer_end_);
+      const char* p = NextBuffer(overrun, /*depth=*/-1);
+      ABSL_DCHECK(p != nullptr);
+      new_limit -= buffer_end_ - p;
+      res = p + overrun;
+    }
+    limit_ = static_cast<int>(new_limit);
     limit_end_ = buffer_end_ + (std::min)(0, limit_);
     return res;
   }
@@ -687,10 +708,6 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
         ptr, [str](const char* p, ptrdiff_t s) { str->append(p, s); });
   }
   friend class ImplicitWeakMessage;
-
-  // Needs access to kSlopBytes.
-  friend PROTOBUF_EXPORT std::pair<const char*, int32_t> ReadSizeFallback(
-      const char* p, uint32_t res);
 };
 
 using LazyEagerVerifyFnType = const char* (*)(const char* ptr,
@@ -701,7 +718,7 @@ using LazyEagerVerifyFnRef = std::remove_pointer_t<LazyEagerVerifyFnType>&;
 // importantly it contains the input stream, but also recursion depth and also
 // stores the end group tag, in case a parser ended on a endgroup, to verify
 // matching start/end group tags.
-class PROTOBUF_EXPORT ParseContext : public EpsCopyInputStream {
+class PROTOBUF_EXPORT ParseContext final : public EpsCopyInputStream {
  public:
   struct Data {
     const DescriptorPool* pool = nullptr;
@@ -718,25 +735,7 @@ class PROTOBUF_EXPORT ParseContext : public EpsCopyInputStream {
   struct Spawn {};
   static constexpr Spawn<0> kSpawn = {};
 
-  // Creates a new context from a given "ctx" to inherit a few attributes to
-  // emulate continued parsing. For example, recursion depth or descriptor pools
-  // must be passed down to a new "spawned" context to maintain the same parse
-  // context. Note that the spawned context always disables aliasing (different
-  // input).
-  template <int kDepthReduction, typename... T>
-  ParseContext(Spawn<kDepthReduction>, const ParseContext& ctx,
-               const char** start, T&&... args)
-      : EpsCopyInputStream(false),
-        depth_(ctx.depth_ - kDepthReduction),
-        data_(ctx.data_)
-  {
-    if (kDepthReduction != 0 && depth_ < 0) {
-      // Fail right away.
-      *start = nullptr;
-      return;
-    }
-    *start = InitFrom(std::forward<T>(args)...);
-  }
+  class Spawned;
 
   // Move constructor and assignment operator are not supported because "ptr"
   // for parsing may have pointed to an inlined buffer (patch_buffer_) which can
@@ -808,6 +807,28 @@ class PROTOBUF_EXPORT ParseContext : public EpsCopyInputStream {
   }
 
  private:
+  friend class Spawned;
+
+  // Creates a new context from a given "ctx" to inherit a few attributes to
+  // emulate continued parsing. For example, recursion depth or descriptor pools
+  // must be passed down to a new "spawned" context to maintain the same parse
+  // context. Note that the spawned context always disables aliasing (different
+  // input). Callers must construct `ParseContext::Spawned`.
+  template <int kDepthReduction, typename... T>
+  ParseContext(Spawn<kDepthReduction>, const ParseContext& ctx,
+               const char** start, T&&... args)
+      : EpsCopyInputStream(false),
+        depth_(ctx.depth_ - kDepthReduction),
+        data_(ctx.data_)
+  {
+    if (kDepthReduction != 0 && depth_ < 0) {
+      // Fail right away.
+      *start = nullptr;
+      return;
+    }
+    *start = InitFrom(std::forward<T>(args)...);
+  }
+
   // Out-of-line routine to save space in ParseContext::ParseMessage<T>
   //   LimitToken old;
   //   ptr = ReadSizeAndPushLimitAndDepth(ptr, &old)
@@ -835,6 +856,33 @@ class PROTOBUF_EXPORT ParseContext : public EpsCopyInputStream {
   // is intentionally used to avoid decrementing INT_MIN, which is UB.
   int group_depth_ = std::numeric_limits<int16_t>::min();
   Data data_;
+};
+
+// An RAII wrapper around a child ParseContext bound to a separate input that
+// inherits recursion depth and parse configuration from `parent` (with aliasing
+// disabled) and propagates output flags back to `parent` on destruction.
+class ParseContext::Spawned final {
+ public:
+  template <int kDepthReduction, typename... T>
+  Spawned(Spawn<kDepthReduction> tag,
+          ParseContext& parent ABSL_ATTRIBUTE_LIFETIME_BOUND,
+          const char** start, T&&... args)
+      : ctx_(tag, parent, start, std::forward<T>(args)...), parent_(parent) {}
+
+  ~Spawned() {
+  }
+
+  Spawned(Spawned&&) = delete;
+  Spawned& operator=(Spawned&&) = delete;
+  Spawned& operator=(const Spawned&) = delete;
+
+  ParseContext* get() { return &ctx_; }
+  ParseContext* operator->() { return &ctx_; }
+  ParseContext& operator*() { return ctx_; }
+
+ private:
+  ParseContext ctx_;
+  [[maybe_unused]] ParseContext& parent_;
 };
 
 // Sink types for AdvancePtrMaybeFlush.

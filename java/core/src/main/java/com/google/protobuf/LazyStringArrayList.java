@@ -459,6 +459,15 @@ class LazyStringArrayList extends AbstractProtobufList<String>
     return new ByteStringListView(this);
   }
 
+  /** Ensures the backing array can fit at least minCapacity elements. */
+  @Override
+  void ensureCapacity(int minCapacity) {
+    ensureIsMutable();
+    if (list instanceof ArrayList) {
+      ((ArrayList<Object>) list).ensureCapacity(minCapacity);
+    }
+  }
+
   @Override
   public LazyStringList getUnmodifiableView() {
     if (isModifiable()) {

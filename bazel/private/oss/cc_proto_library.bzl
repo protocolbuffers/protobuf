@@ -8,11 +8,10 @@
 """Bazel's implementation of cc_proto_library"""
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//bazel/common:proto_common.bzl", "proto_common")
 load("//bazel/common:proto_info.bzl", "ProtoInfo")
-load("//bazel/private:cc_proto_support.bzl", "cc_proto_compile_and_link")
+load("//bazel/private:cc_proto_support.bzl", "cc_proto_compile_and_link", "use_cc_proto_compile_and_link_toolchains")
 load("//bazel/private:toolchain_helpers.bzl", "toolchains")
 
 _CC_PROTO_TOOLCHAIN = Label("//bazel/private:cc_toolchain_type")
@@ -31,20 +30,14 @@ def _get_output_files(actions, proto_info, suffixes):
     return result
 
 def _get_strip_include_prefix(ctx, proto_info):
-    proto_root = proto_info.proto_source_root
+    proto_root = proto_info.internal_do_not_use.root_relative_proto_source_root
     if proto_root == "." or proto_root == ctx.label.workspace_root:
         return ""
-    strip_include_prefix = ""
-    if proto_root.startswith(ctx.bin_dir.path):
-        proto_root = proto_root[len(ctx.bin_dir.path) + 1:]
-    elif proto_root.startswith(ctx.genfiles_dir.path):
-        proto_root = proto_root[len(ctx.genfiles_dir.path) + 1:]
 
     if proto_root.startswith(ctx.label.workspace_root):
         proto_root = proto_root[len(ctx.label.workspace_root):]
 
-    strip_include_prefix = "//" + proto_root
-    return strip_include_prefix
+    return "//" + proto_root
 
 def _aspect_impl(target, ctx):
     proto_info = target[ProtoInfo]
@@ -124,7 +117,7 @@ cc_proto_aspect = aspect(
                     default = Label("//bazel/flags/cc:proto_toolchain_for_cc"),
                 ),
             }),
-    toolchains = use_cc_toolchain() + toolchains.use_toolchain(_CC_PROTO_TOOLCHAIN),
+    toolchains = use_cc_proto_compile_and_link_toolchains() + toolchains.use_toolchain(_CC_PROTO_TOOLCHAIN),
 )
 
 def _cc_proto_library_impl(ctx):

@@ -19,6 +19,7 @@
 #import "objectivec/Tests/Unittest.pbobjc.h"
 #import "objectivec/Tests/UnittestCycle.pbobjc.h"
 #import "objectivec/Tests/UnittestMapAllTypes.pbobjc.h"
+#import "objectivec/Tests/UnittestObjc.pbobjc.h"
 #import "objectivec/Tests/UnittestObjcStartup.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto3.pbobjc.h"
@@ -246,71 +247,8 @@
   // being true.
   //
 
-  // Disable clang-format for the macros.
-  // clang-format off
-
-//%PDDM-DEFINE PROTO2_TEST_HAS_FIELD(FIELD, NON_ZERO_VALUE, ZERO_VALUE)
-//%  {  // optional##FIELD :: NON_ZERO_VALUE
-//%    Message2 *msg = [[Message2 alloc] init];
-//%    XCTAssertFalse(msg.hasOptional##FIELD);
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message2_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = NON_ZERO_VALUE;
-//%    XCTAssertTrue(msg.hasOptional##FIELD);
-//%    XCTAssertTrue(GPBMessageHasFieldNumberSet(msg, Message2_FieldNumber_Optional##FIELD));
-//%    [msg release];
-//%  }
-//%  {  // optional##FIELD :: ZERO_VALUE
-//%    Message2 *msg = [[Message2 alloc] init];
-//%    XCTAssertFalse(msg.hasOptional##FIELD);
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message2_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = ZERO_VALUE;
-//%    XCTAssertTrue(msg.hasOptional##FIELD);
-//%    XCTAssertTrue(GPBMessageHasFieldNumberSet(msg, Message2_FieldNumber_Optional##FIELD));
-//%    [msg release];
-//%  }
-//%
-//%PDDM-DEFINE PROTO2_TEST_CLEAR_FIELD_WITH_NIL(FIELD, VALUE)
-//%  {  // optional##FIELD
-//%    Message2 *msg = [[Message2 alloc] init];
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message2_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = VALUE;
-//%    XCTAssertTrue(GPBMessageHasFieldNumberSet(msg, Message2_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = nil;
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message2_FieldNumber_Optional##FIELD));
-//%    [msg release];
-//%  }
-//%
-//%PDDM-DEFINE PROTO2_TEST_HAS_FIELDS()
-//%PROTO2_TEST_HAS_FIELD(Int32, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Int64, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Uint32, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Uint64, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Sint32, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Sint64, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Fixed32, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Fixed64, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Sfixed32, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Sfixed64, 1, 0)
-//%PROTO2_TEST_HAS_FIELD(Float, 1.0f, 0.0f)
-//%PROTO2_TEST_HAS_FIELD(Double, 1.0, 0.0)
-//%PROTO2_TEST_HAS_FIELD(Bool, YES, NO)
-//%PROTO2_TEST_HAS_FIELD(String, @"foo", @"")
-//%PROTO2_TEST_HAS_FIELD(Bytes, [@"foo" dataUsingEncoding:NSUTF8StringEncoding], [NSData data])
-//%  //
-//%  // Test doesn't apply to optionalGroup/optionalMessage.
-//%  //
-//%
-//%PROTO2_TEST_HAS_FIELD(Enum, Message2_Enum_Bar, Message2_Enum_Foo)
-//%  //
-//%  // Nil can also be used to clear strings, bytes, groups, and messages.
-//%  //
-//%
-//%PROTO2_TEST_CLEAR_FIELD_WITH_NIL(String, @"foo")
-//%PROTO2_TEST_CLEAR_FIELD_WITH_NIL(Bytes, [@"foo" dataUsingEncoding:NSUTF8StringEncoding])
-//%PROTO2_TEST_CLEAR_FIELD_WITH_NIL(Group, [Message2_OptionalGroup message])
-//%PROTO2_TEST_CLEAR_FIELD_WITH_NIL(Message, [Message2 message])
-//%PDDM-EXPAND PROTO2_TEST_HAS_FIELDS()
-// This block of code is generated, do not edit it directly.
+  // @@protoc_objc_autogen: Tests/GPBMessageTests+Runtime.m:proto2_has_fields
+  // This block of code is generated, do not edit it directly.
 
   {  // optionalInt32 :: 1
     Message2 *msg = [[Message2 alloc] init];
@@ -663,10 +601,7 @@
     XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message2_FieldNumber_OptionalMessage));
     [msg release];
   }
-
-//%PDDM-EXPAND-END PROTO2_TEST_HAS_FIELDS()
-
-  // clang-format on
+  // @@protoc_objc_autogen_end
 }
 
 - (void)testProto3SingleFieldHasBehavior {
@@ -675,61 +610,8 @@
   // being true.  When set to the default, shouldn't be true.
   //
 
-  // Disable clang-format for the macros.
-  // clang-format off
-
-//%PDDM-DEFINE PROTO3_TEST_HAS_FIELD(FIELD, NON_ZERO_VALUE, ZERO_VALUE)
-//%  {  // optional##FIELD
-//%    Message3 *msg = [[Message3 alloc] init];
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message3_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = NON_ZERO_VALUE;
-//%    XCTAssertTrue(GPBMessageHasFieldNumberSet(msg, Message3_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = ZERO_VALUE;
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message3_FieldNumber_Optional##FIELD));
-//%    [msg release];
-//%  }
-//%
-//%PDDM-DEFINE PROTO3_TEST_CLEAR_FIELD_WITH_NIL(FIELD, VALUE)
-//%  {  // optional##FIELD
-//%    Message3 *msg = [[Message3 alloc] init];
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message3_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = VALUE;
-//%    XCTAssertTrue(GPBMessageHasFieldNumberSet(msg, Message3_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = nil;
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message3_FieldNumber_Optional##FIELD));
-//%    [msg release];
-//%  }
-//%
-//%PDDM-DEFINE PROTO3_TEST_HAS_FIELDS()
-//%PROTO3_TEST_HAS_FIELD(Int32, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Int64, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Uint32, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Uint64, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Sint32, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Sint64, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Fixed32, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Fixed64, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Sfixed32, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Sfixed64, 1, 0)
-//%PROTO3_TEST_HAS_FIELD(Float, 1.0f, 0.0f)
-//%PROTO3_TEST_HAS_FIELD(Double, 1.0, 0.0)
-//%PROTO3_TEST_HAS_FIELD(Bool, YES, NO)
-//%PROTO3_TEST_HAS_FIELD(String, @"foo", @"")
-//%PROTO3_TEST_HAS_FIELD(Bytes, [@"foo" dataUsingEncoding:NSUTF8StringEncoding], [NSData data])
-//%  //
-//%  // Test doesn't apply to optionalMessage (no groups in proto3).
-//%  //
-//%
-//%PROTO3_TEST_HAS_FIELD(Enum, Message3_Enum_Bar, Message3_Enum_Foo)
-//%  //
-//%  // Nil can also be used to clear strings, bytes, and messages (no groups in proto3).
-//%  //
-//%
-//%PROTO3_TEST_CLEAR_FIELD_WITH_NIL(String, @"foo")
-//%PROTO3_TEST_CLEAR_FIELD_WITH_NIL(Bytes, [@"foo" dataUsingEncoding:NSUTF8StringEncoding])
-//%PROTO3_TEST_CLEAR_FIELD_WITH_NIL(Message, [Message3 message])
-//%PDDM-EXPAND PROTO3_TEST_HAS_FIELDS()
-// This block of code is generated, do not edit it directly.
+  // @@protoc_objc_autogen: Tests/GPBMessageTests+Runtime.m:proto3_has_fields
+  // This block of code is generated, do not edit it directly.
 
   {  // optionalInt32
     Message3 *msg = [[Message3 alloc] init];
@@ -928,10 +810,7 @@
     XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message3_FieldNumber_OptionalMessage));
     [msg release];
   }
-
-//%PDDM-EXPAND-END PROTO3_TEST_HAS_FIELDS()
-
-  // clang-format on
+  // @@protoc_objc_autogen_end
 }
 
 - (void)testProto3SingleOptionalFieldHasBehavior {
@@ -939,45 +818,8 @@
   // Setting to any value including the default (0) should result in true.
   //
 
-  // Disable clang-format for the macros.
-  // clang-format off
-
-//%PDDM-DEFINE PROTO3_TEST_OPTIONAL_HAS_FIELD(FIELD, NON_ZERO_VALUE, ZERO_VALUE)
-//%  {  // optional##FIELD
-//%    Message3Optional *msg = [[Message3Optional alloc] init];
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message3Optional_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = NON_ZERO_VALUE;
-//%    XCTAssertTrue(GPBMessageHasFieldNumberSet(msg, Message3Optional_FieldNumber_Optional##FIELD));
-//%    msg.hasOptional##FIELD = NO;
-//%    XCTAssertFalse(GPBMessageHasFieldNumberSet(msg, Message3Optional_FieldNumber_Optional##FIELD));
-//%    msg.optional##FIELD = ZERO_VALUE;
-//%    XCTAssertTrue(GPBMessageHasFieldNumberSet(msg, Message3Optional_FieldNumber_Optional##FIELD));
-//%    [msg release];
-//%  }
-//%
-//%PDDM-DEFINE PROTO3_TEST_OPTIONAL_HAS_FIELDS()
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Int32, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Int64, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Uint32, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Uint64, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Sint32, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Sint64, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Fixed32, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Fixed64, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Sfixed32, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Sfixed64, 1, 0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Float, 1.0f, 0.0f)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Double, 1.0, 0.0)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Bool, YES, NO)
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(String, @"foo", @"")
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Bytes, [@"foo" dataUsingEncoding:NSUTF8StringEncoding], [NSData data])
-//%  //
-//%  // Test doesn't apply to optionalMessage (no groups in proto3).
-//%  //
-//%
-//%PROTO3_TEST_OPTIONAL_HAS_FIELD(Enum, Message3Optional_Enum_Bar, Message3Optional_Enum_Foo)
-//%PDDM-EXPAND PROTO3_TEST_OPTIONAL_HAS_FIELDS()
-// This block of code is generated, do not edit it directly.
+  // @@protoc_objc_autogen: Tests/GPBMessageTests+Runtime.m:proto3_optional_has_fields
+  // This block of code is generated, do not edit it directly.
 
   {  // optionalInt32
     Message3Optional *msg = [[Message3Optional alloc] init];
@@ -1174,10 +1016,7 @@
     XCTAssertTrue(GPBMessageHasFieldNumberSet(msg, Message3Optional_FieldNumber_OptionalEnum));
     [msg release];
   }
-
-//%PDDM-EXPAND-END PROTO3_TEST_OPTIONAL_HAS_FIELDS()
-
-  // clang-format on
+  // @@protoc_objc_autogen_end
 }
 
 - (void)testAccessingProto2UnknownEnumValues {
@@ -2844,6 +2683,105 @@
 
   [subMsg release];
   [msg release];
+}
+
+- (void)testSetExtensionIndexOnUnsetRepeatedExtensionThrows {
+  TestAllExtensions *root = [TestAllExtensions message];
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *recursiveExt = Objc_Protobuf_Tests_extension_RecursiveExtension();
+  GPBExtensionDescriptor *repeatedExt = Objc_Protobuf_Tests_extension_RepeatedInt32Extension();
+#else
+  GPBExtensionDescriptor *recursiveExt = [UnittestObjcRoot recursiveExtension];
+  GPBExtensionDescriptor *repeatedExt = [UnittestRoot repeatedInt32Extension];
+#endif
+
+  // Autocreated submessage: calling setExtension:index:value: when unset must raise
+  // NSRangeException without promoting the autocreator or marking the extension set.
+  TestAllExtensions *child = [root getExtension:recursiveExt];
+  XCTAssertFalse([root hasExtension:recursiveExt]);
+  XCTAssertThrowsSpecificNamed([child setExtension:repeatedExt index:0 value:@42], NSException,
+                               NSRangeException);
+  XCTAssertFalse([child hasExtension:repeatedExt]);
+  XCTAssertFalse([root hasExtension:recursiveExt]);
+
+  // Once populated, replacing an in-bounds index succeeds and OOB still raises NSRangeException.
+  [child addExtension:repeatedExt value:@10];
+  XCTAssertTrue([root hasExtension:recursiveExt]);
+  [child setExtension:repeatedExt index:0 value:@20];
+  XCTAssertEqualObjects([child getExtension:repeatedExt], @[ @20 ]);
+  XCTAssertThrowsSpecificNamed([child setExtension:repeatedExt index:1 value:@30], NSException,
+                               NSRangeException);
+}
+
+- (void)testEmptiedLiveRepeatedExtensionArray {
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *repeatedExt = Objc_Protobuf_Tests_extension_RepeatedInt32Extension();
+  GPBExtensionDescriptor *packedExt = Objc_Protobuf_Tests_extension_PackedInt32Extension();
+  GPBExtensionDescriptor *packedOtherExt = Objc_Protobuf_Tests_extension_PackedInt64Extension();
+#else
+  GPBExtensionDescriptor *repeatedExt = [UnittestRoot repeatedInt32Extension];
+  GPBExtensionDescriptor *packedExt = [UnittestRoot packedInt32Extension];
+  GPBExtensionDescriptor *packedOtherExt = [UnittestRoot packedInt64Extension];
+#endif
+
+  // Unpacked repeated extension emptied via live NSMutableArray.
+  {
+    TestAllExtensions *msg = [TestAllExtensions message];
+    [msg addExtension:repeatedExt value:@1];
+    XCTAssertTrue([msg hasExtension:repeatedExt]);
+    XCTAssertEqual(msg.extensionsCurrentlySet.count, (NSUInteger)1);
+
+    NSMutableArray *liveArray = [msg getExtension:repeatedExt];
+    [liveArray removeAllObjects];
+
+    XCTAssertFalse([msg hasExtension:repeatedExt]);
+    XCTAssertEqual(msg.extensionsCurrentlySet.count, (NSUInteger)0);
+    XCTAssertEqual([msg serializedSize], (size_t)0);
+    XCTAssertEqual([msg data].length, (NSUInteger)0);
+    XCTAssertEqualObjects(msg, [TestAllExtensions message]);
+    XCTAssertEqualObjects([TestAllExtensions message], msg);
+    XCTAssertEqualObjects(GPBTextFormatForMessage(msg, nil), @"");
+
+    TestAllExtensions *copied = [[msg copy] autorelease];
+    XCTAssertFalse([copied hasExtension:repeatedExt]);
+    XCTAssertEqualObjects(copied, [TestAllExtensions message]);
+
+    // Re-adding to the live array restores presence and serialization.
+    [liveArray addObject:@7];
+    XCTAssertTrue([msg hasExtension:repeatedExt]);
+    XCTAssertGreaterThan([msg data].length, (NSUInteger)0);
+  }
+
+  // Packed repeated extension emptied via live NSMutableArray must not emit an empty packed record.
+  {
+    TestPackedExtensions *msg = [TestPackedExtensions message];
+    [msg addExtension:packedExt value:@1];
+    XCTAssertTrue([msg hasExtension:packedExt]);
+
+    NSMutableArray *liveArray = [msg getExtension:packedExt];
+    [liveArray removeAllObjects];
+
+    XCTAssertFalse([msg hasExtension:packedExt]);
+    XCTAssertEqual(msg.extensionsCurrentlySet.count, (NSUInteger)0);
+    XCTAssertEqual([msg serializedSize], (size_t)0);
+    XCTAssertEqual([msg data].length, (NSUInteger)0);
+    XCTAssertEqualObjects(msg, [TestPackedExtensions message]);
+
+    // Merging a message with an emptied repeated extension into an empty message keeps it unset.
+    TestPackedExtensions *merged = [TestPackedExtensions message];
+    [merged mergeFrom:msg];
+    XCTAssertFalse([merged hasExtension:packedExt]);
+    XCTAssertEqual([merged data].length, (NSUInteger)0);
+
+    // Merging into a destination that already has another extension exercises the non-empty
+    // extensionMap_ merge path and must not copy the emptied repeated extension over.
+    TestPackedExtensions *mergedIntoNonEmpty = [TestPackedExtensions message];
+    [mergedIntoNonEmpty addExtension:packedOtherExt value:@99];
+    [mergedIntoNonEmpty mergeFrom:msg];
+    XCTAssertNil([mergedIntoNonEmpty getExtension:packedExt]);
+    XCTAssertFalse([mergedIntoNonEmpty hasExtension:packedExt]);
+    XCTAssertEqualObjects([mergedIntoNonEmpty getExtension:packedOtherExt], @[ @99 ]);
+  }
 }
 
 @end

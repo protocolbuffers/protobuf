@@ -7,6 +7,7 @@
 
 #import <Foundation/Foundation.h>
 
+#import "GPBMessage_PackagePrivate.h"
 #import "GPBTestUtilities.h"
 #import "GPBUnknownField.h"
 #import "GPBUnknownFields.h"
@@ -694,17 +695,39 @@
 }
 
 - (void)testDescriptions {
-  // Exercise description for completeness.
+  // Exercise description for completeness and verify type labels.
   GPBUnknownFields* ufs = [[[GPBUnknownFields alloc] init] autorelease];
   [ufs addFieldNumber:1 varint:1];
-  [ufs addFieldNumber:2 fixed32:1];
-  [ufs addFieldNumber:1 fixed64:1];
+  [ufs addFieldNumber:2 fixed32:2];
+  [ufs addFieldNumber:3 fixed64:3];
   [ufs addFieldNumber:4 lengthDelimited:DataFromCStr("foo")];
   [[ufs addGroupWithFieldNumber:5] addFieldNumber:10 varint:10];
   XCTAssertTrue(ufs.description.length > 10);
-  for (GPBUnknownField* field in ufs) {
-    XCTAssertTrue(field.description.length > 10);
-  }
+
+  NSString* varintDesc = [[[ufs fields:1] firstObject] description];
+  XCTAssertTrue([varintDesc containsString:@"Field: 1 varint: 1"], @"%@", varintDesc);
+
+  NSString* fixed32Desc = [[[ufs fields:2] firstObject] description];
+  XCTAssertTrue([fixed32Desc containsString:@"Field: 2 fixed32: 2"], @"%@", fixed32Desc);
+
+  NSString* fixed64Desc = [[[ufs fields:3] firstObject] description];
+  XCTAssertTrue([fixed64Desc containsString:@"Field: 3 fixed64: 3"], @"%@", fixed64Desc);
+
+  NSString* ldDesc = [[[ufs fields:4] firstObject] description];
+  XCTAssertTrue([ldDesc containsString:@"Field: 4 lengthDelimited: "], @"%@", ldDesc);
+  XCTAssertFalse([ldDesc containsString:@"fixed64:"], @"%@", ldDesc);
+
+  NSString* groupDesc = [[[ufs fields:5] firstObject] description];
+  XCTAssertTrue([groupDesc containsString:@"Field: 5 group: "], @"%@", groupDesc);
+}
+
+- (void)testInitFromMessageMalformedUnknownDataThrows {
+  // Inject invalid wire bytes (field number 0) into unknownFieldData_ so MergeFromInputStream
+  // catches a parse exception and returns NO, causing initFromMessage: to raise.
+  TestEmptyMessage* message = [TestEmptyMessage message];
+  [message addUnknownMapEntry:0 value:DataFromCStr("x")];
+  XCTAssertThrowsSpecificNamed([[[GPBUnknownFields alloc] initFromMessage:message] autorelease],
+                               NSException, NSInternalInconsistencyException);
 }
 
 - (void)testCopy {
@@ -738,57 +761,96 @@
   XCTAssertTrue([[group fields:100] firstObject] != [[groupCopied fields:100] firstObject]);
   XCTAssertTrue(subGroup != [[groupCopied fields:100] firstObject].group);
   XCTAssertEqualObjects(subGroup, [[groupCopied fields:100] firstObject].group);
+
+  // Confirm mutations to the copy (including nested groups) do not affect the original.
+  [ufs2 addFieldNumber:6 varint:6];
+  [groupCopied addFieldNumber:11 varint:11];
+  XCTAssertNil([ufs fields:6]);
+  XCTAssertNil([group fields:11]);
+
+  // Empty copy should also produce an independent mutable instance.
+  GPBUnknownFields* emptyUfs = [[[GPBUnknownFields alloc] init] autorelease];
+  GPBUnknownFields* emptyCopy = [[emptyUfs copy] autorelease];
+  XCTAssertTrue(emptyUfs != emptyCopy);
+  XCTAssertEqualObjects(emptyUfs, emptyCopy);
+  [emptyCopy addFieldNumber:1 varint:42];
+  XCTAssertTrue(emptyUfs.empty);
+  XCTAssertEqual(emptyCopy.count, (NSUInteger)1);
 }
 
 - (void)testInvalidFieldNumbers {
   GPBUnknownFields* ufs = [[[GPBUnknownFields alloc] init] autorelease];
 
-  XCTAssertThrowsSpecificNamed([ufs addFieldNumber:0 varint:1], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs addFieldNumber:0 fixed32:1], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs addFieldNumber:0 fixed64:1], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs addFieldNumber:0 lengthDelimited:[NSData data]], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs addGroupWithFieldNumber:0], NSException,
-                               NSInvalidArgumentException);
-
-  XCTAssertThrowsSpecificNamed([ufs addFieldNumber:-1 varint:1], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs addFieldNumber:-1 fixed32:1], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs addFieldNumber:-1 fixed64:1], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs addFieldNumber:-1 lengthDelimited:[NSData data]], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs addGroupWithFieldNumber:-1], NSException,
-                               NSInvalidArgumentException);
-
+  const int32_t kInvalidNumbers[] = {INT32_MIN, -1, 0, 0x20000000, 0x20000001, INT32_MAX};
   uint64_t varint;
   uint32_t fixed32;
   uint64_t fixed64;
-  XCTAssertThrowsSpecificNamed([ufs getFirst:0 varint:&varint], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs getFirst:0 fixed32:&fixed32], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs getFirst:0 fixed64:&fixed64], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs firstLengthDelimited:0], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs firstGroup:0], NSException, NSInvalidArgumentException);
 
-  XCTAssertThrowsSpecificNamed([ufs getFirst:-1 varint:&varint], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs getFirst:-1 fixed32:&fixed32], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs getFirst:-1 fixed64:&fixed64], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs firstLengthDelimited:-1], NSException,
-                               NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs firstGroup:-1], NSException, NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs fields:0], NSException, NSInvalidArgumentException);
-  XCTAssertThrowsSpecificNamed([ufs fields:-1], NSException, NSInvalidArgumentException);
+  for (size_t i = 0; i < sizeof(kInvalidNumbers) / sizeof(kInvalidNumbers[0]); ++i) {
+    int32_t num = kInvalidNumbers[i];
+    XCTAssertThrowsSpecificNamed([ufs addFieldNumber:num varint:1], NSException,
+                                 NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs addFieldNumber:num fixed32:1], NSException,
+                                 NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs addFieldNumber:num fixed64:1], NSException,
+                                 NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs addFieldNumber:num lengthDelimited:[NSData data]],
+                                 NSException, NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs addGroupWithFieldNumber:num], NSException,
+                                 NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs clearFieldNumber:num], NSException,
+                                 NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs fields:num], NSException, NSInvalidArgumentException,
+                                 @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs getFirst:num varint:&varint], NSException,
+                                 NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs getFirst:num fixed32:&fixed32], NSException,
+                                 NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs getFirst:num fixed64:&fixed64], NSException,
+                                 NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs firstLengthDelimited:num], NSException,
+                                 NSInvalidArgumentException, @"fieldNumber=%d", num);
+    XCTAssertThrowsSpecificNamed([ufs firstGroup:num], NSException, NSInvalidArgumentException,
+                                 @"fieldNumber=%d", num);
+  }
+}
+
+- (void)testMaxFieldNumber {
+  const int32_t kMaxFieldNumber = 0x1FFFFFFF;
+  GPBUnknownFields* ufs = [[[GPBUnknownFields alloc] init] autorelease];
+  [ufs addFieldNumber:kMaxFieldNumber varint:1];
+  [ufs addFieldNumber:kMaxFieldNumber fixed32:2];
+  [ufs addFieldNumber:kMaxFieldNumber fixed64:3];
+  [ufs addFieldNumber:kMaxFieldNumber lengthDelimited:DataFromCStr("max")];
+  GPBUnknownFields* group = [ufs addGroupWithFieldNumber:kMaxFieldNumber];
+  [group addFieldNumber:kMaxFieldNumber varint:4];
+
+  TestAllTypes* msg = [TestAllTypes message];
+  NSError* error = nil;
+  XCTAssertTrue([msg mergeUnknownFields:ufs extensionRegistry:nil error:&error]);
+  XCTAssertNil(error);
+  XCTAssertFalse(msg.hasOptionalInt32);
+
+  GPBUnknownFields* roundTripped = [[[GPBUnknownFields alloc] initFromMessage:msg] autorelease];
+  XCTAssertEqualObjects(roundTripped, ufs);
+
+  uint64_t varint = 0;
+  uint32_t fixed32 = 0;
+  uint64_t fixed64 = 0;
+  XCTAssertTrue([roundTripped getFirst:kMaxFieldNumber varint:&varint]);
+  XCTAssertEqual(varint, (uint64_t)1);
+  XCTAssertTrue([roundTripped getFirst:kMaxFieldNumber fixed32:&fixed32]);
+  XCTAssertEqual(fixed32, (uint32_t)2);
+  XCTAssertTrue([roundTripped getFirst:kMaxFieldNumber fixed64:&fixed64]);
+  XCTAssertEqual(fixed64, (uint64_t)3);
+  XCTAssertEqualObjects([roundTripped firstLengthDelimited:kMaxFieldNumber], DataFromCStr("max"));
+  GPBUnknownFields* roundTrippedGroup = [roundTripped firstGroup:kMaxFieldNumber];
+  XCTAssertNotNil(roundTrippedGroup);
+  XCTAssertTrue([roundTrippedGroup getFirst:kMaxFieldNumber varint:&varint]);
+  XCTAssertEqual(varint, (uint64_t)4);
+
+  [roundTripped clearFieldNumber:kMaxFieldNumber];
+  XCTAssertTrue(roundTripped.empty);
 }
 
 - (void)testSerialize {

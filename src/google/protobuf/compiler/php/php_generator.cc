@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -29,7 +30,6 @@
 #include "absl/strings/str_replace.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/compiler/code_generator.h"
 #include "google/protobuf/compiler/php/names.h"
 #include "google/protobuf/compiler/retention.h"
@@ -939,17 +939,17 @@ void GenerateFieldAccessor(const FieldDescriptor* field, const Options& options,
   }
 }
 
-absl::optional<absl::string_view> GetCustomEnumJsonName(
+std::optional<absl::string_view> GetCustomEnumJsonName(
     const EnumValueDescriptor* value) {
   const EnumValueOptions& options = value->options();
   if (&options == &EnumValueOptions::default_instance() ||
       !options.HasExtension(pb::enumvalue::json)) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   const pb::enumvalue::JsonEnumValueOptions& ext =
       options.GetExtension(pb::enumvalue::json);
   if (!ext.has_string()) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   return ext.string();
 }
@@ -964,7 +964,7 @@ void GenerateEnumToPool(const EnumDescriptor* en, io::Printer* printer) {
   for (int i = 0; i < en->value_count(); i++) {
     const EnumValueDescriptor* value = en->value(i);
     std::string custom_json_name;
-    if (absl::optional<absl::string_view> json_name =
+    if (std::optional<absl::string_view> json_name =
             GetCustomEnumJsonName(value);
         json_name.has_value()) {
       custom_json_name =
@@ -1060,7 +1060,7 @@ void CollectCustomEnumJsonNames(
     std::vector<std::pair<std::string, std::string>>* custom_names) {
   for (int i = 0; i < en->value_count(); ++i) {
     const EnumValueDescriptor* value = en->value(i);
-    if (absl::optional<absl::string_view> json_name =
+    if (std::optional<absl::string_view> json_name =
             GetCustomEnumJsonName(value);
         json_name.has_value()) {
       custom_names->emplace_back(

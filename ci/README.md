@@ -5,7 +5,7 @@ This directory contains CI-specific tooling.
 CMake allows for compiler wrappers to be injected such as ccache, which
 intercepts compiler calls and short-circuits on cache-hits.  This can be done
 by specifying `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`
-during CMake's configure step. Unfortunately, X-Code doesn't provide anything
+during CMake's configure step. Unfortunately, Xcode doesn't provide anything
 like this, so we use basic wrapper scripts to invoke ccache + clang.
 
 # Bazelrc files

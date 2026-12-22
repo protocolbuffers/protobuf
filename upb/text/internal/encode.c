@@ -51,6 +51,11 @@ static void _upb_FieldDebugString(txtenc* e, upb_MessageValue val,
 static void _upb_ArrayDebugString(txtenc* e, const upb_Array* arr,
                                   const upb_MiniTableField* f);
 
+// Maximum nesting depth when printing unknown fields. Beyond it,
+// length-delimited fields are printed as bytes and groups fail to print.
+// Matches kUnknownFieldRecursionLimit in C++ TextFormat.
+enum { kUpb_TextEncode_UnknownRecursionLimit = 10 };
+
 /*
  * Unknown fields are printed by number.
  *
@@ -61,9 +66,9 @@ static void _upb_ArrayDebugString(txtenc* e, const upb_Array* arr,
  *   1: 111
  * }
  */
-const char* UPB_PRIVATE(_upb_TextEncode_Unknown)(txtenc* e, const char* ptr,
-                                                 upb_EpsCopyInputStream* stream,
-                                                 int groupnum) {
+static const char* _upb_TextEncode_Unknown(txtenc* e, const char* ptr,
+                                           upb_EpsCopyInputStream* stream,
+                                           int groupnum, int recursion_budget) {
   // We are guaranteed that the unknown data is valid wire format, and will not
   // contain tag zero.
   uint32_t end_group = groupnum > 0
@@ -101,12 +106,18 @@ const char* UPB_PRIVATE(_upb_TextEncode_Unknown)(txtenc* e, const char* ptr,
       }
       case kUpb_WireType_Delimited: {
         int size;
-        char* start = e->ptr;
-        size_t start_overflow = e->overflow;
         upb_StringView sv;
         CHK(ptr = upb_WireReader_ReadSize(ptr, &size, stream));
         CHK(ptr = upb_EpsCopyInputStream_ReadStringAlwaysAlias(stream, ptr,
                                                                size, &sv));
+
+        if (recursion_budget <= 0) {
+          UPB_PRIVATE(_upb_TextEncode_Bytes)(e, sv);
+          break;
+        }
+
+        char* start = e->ptr;
+        size_t start_overflow = e->overflow;
 
         // Speculatively try to parse as message.
         UPB_PRIVATE(_upb_TextEncode_PutStr)(e, "{");
@@ -119,7 +130,8 @@ const char* UPB_PRIVATE(_upb_TextEncode_Unknown)(txtenc* e, const char* ptr,
         upb_EpsCopyInputStream_Init(&sub_stream, &sub_ptr, size);
 
         e->indent_depth++;
-        if (UPB_PRIVATE(_upb_TextEncode_Unknown)(e, sub_ptr, &sub_stream, -1)) {
+        if (_upb_TextEncode_Unknown(e, sub_ptr, &sub_stream, -1,
+                                    recursion_budget - 1)) {
           e->indent_depth--;
           UPB_PRIVATE(_upb_TextEncode_Indent)(e);
           UPB_PRIVATE(_upb_TextEncode_PutStr)(e, "}");
@@ -133,12 +145,17 @@ const char* UPB_PRIVATE(_upb_TextEncode_Unknown)(txtenc* e, const char* ptr,
         break;
       }
       case kUpb_WireType_StartGroup:
+        // Groups cannot be printed as bytes, so fail if the budget is
+        // exhausted.
+        if (recursion_budget <= 0) return NULL;
         UPB_PRIVATE(_upb_TextEncode_PutStr)(e, "{");
         UPB_PRIVATE(_upb_TextEncode_EndField)(e);
         e->indent_depth++;
-        CHK(ptr = UPB_PRIVATE(_upb_TextEncode_Unknown)(
-                e, ptr, stream, upb_WireReader_GetFieldNumber(tag)));
+        ptr = _upb_TextEncode_Unknown(e, ptr, stream,
+                                      upb_WireReader_GetFieldNumber(tag),
+                                      recursion_budget - 1);
         e->indent_depth--;
+        CHK(ptr);
         UPB_PRIVATE(_upb_TextEncode_Indent)(e);
         UPB_PRIVATE(_upb_TextEncode_PutStr)(e, "}");
         break;
@@ -153,6 +170,13 @@ const char* UPB_PRIVATE(_upb_TextEncode_Unknown)(txtenc* e, const char* ptr,
 
 #undef CHK
 
+const char* UPB_PRIVATE(_upb_TextEncode_Unknown)(txtenc* e, const char* ptr,
+                                                 upb_EpsCopyInputStream* stream,
+                                                 int groupnum) {
+  return _upb_TextEncode_Unknown(e, ptr, stream, groupnum,
+                                 kUpb_TextEncode_UnknownRecursionLimit);
+}
+
 void UPB_PRIVATE(_upb_TextEncode_ParseUnknown)(txtenc* e,
                                                const upb_Message* msg) {
   if ((e->options & UPB_TXTENC_SKIPUNKNOWN) != 0) return;
@@ -163,11 +187,13 @@ void UPB_PRIVATE(_upb_TextEncode_ParseUnknown)(txtenc* e,
     if (unknown.type == kUpb_MessageUnknownType_StringView) {
       upb_StringView view = unknown.value.bytes;
       char* start = e->ptr;
+      size_t start_overflow = e->overflow;
       upb_EpsCopyInputStream stream;
       upb_EpsCopyInputStream_Init(&stream, &view.data, view.size);
       if (!UPB_PRIVATE(_upb_TextEncode_Unknown)(e, view.data, &stream, -1)) {
         /* Unknown failed to parse, back up and don't print it at all. */
         e->ptr = start;
+        e->overflow = start_overflow;
       }
     } else {
       UPB_ASSERT(unknown.type == kUpb_MessageUnknownType_AuxField);

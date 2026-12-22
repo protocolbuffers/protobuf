@@ -152,3 +152,11 @@ def Type():
 # For internal use only
 def IsPythonDefaultSerializationDeterministic():
   return _python_deterministic_proto_serialization
+
+
+# For internal test use only; must be called single-threaded during test setup
+# before spawning worker threads.
+def _InternalForceEnableAccessGuard():
+  if _implementation_type in ('cpp', 'upb') and _c_module is not None:
+    # pylint: disable-next=protected-access
+    _c_module._InternalForceEnableAccessGuard()

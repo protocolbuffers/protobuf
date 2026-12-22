@@ -304,7 +304,7 @@ public abstract class GeneratedMessageLite<
   }
 
   @Override
-  void setMemoizedSerializedSize(int size) {
+  final void setMemoizedSerializedSize(int size) {
     if (size < 0) {
       throw new IllegalStateException("serialized size must be non-negative, was " + size);
     }
@@ -321,7 +321,7 @@ public abstract class GeneratedMessageLite<
 
   @Override
   @SuppressWarnings("rawtypes")
-  int getSerializedSize(
+  final int getSerializedSize(
           Schema schema) {
     if (isMutable()) {
       // The serialized size should never be memoized for mutable instances.
@@ -708,7 +708,7 @@ public abstract class GeneratedMessageLite<
       FieldSet<ExtensionDescriptor> unused = ensureExtensionsAreMutable();
 
       if (packed) {
-        int length = input.readRawVarint32();
+        int length = input.readSize();
         int limit = input.pushLimit(length);
         if (extension.descriptor.getLiteType() == WireFormat.FieldType.ENUM) {
           while (input.getBytesUntilLimit() > 0) {
@@ -935,7 +935,7 @@ public abstract class GeneratedMessageLite<
     }
 
     private void verifyExtensionContainingType(final GeneratedExtension<MessageT, ?> extension) {
-      if (extension.getContainingTypeDefaultInstance() != getDefaultInstanceForType()) {
+      if (extension.getContainingTypeDefaultInstance().getClass() != getClass()) {
         // This can only happen if someone uses unchecked operations.
         throw new IllegalArgumentException(
             "This extension is for a different message type.  Please make "
@@ -1863,7 +1863,7 @@ public abstract class GeneratedMessageLite<
       if (firstByte == -1) {
         return null;
       }
-      size = CodedInputStream.readRawVarint32(firstByte, input);
+      size = CodedInputStream.readSize(firstByte, input);
     } catch (InvalidProtocolBufferException e) {
       if (e.getThrownFromInputStream()) {
         e = new InvalidProtocolBufferException(e);

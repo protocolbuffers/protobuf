@@ -8,11 +8,13 @@
 #include "google/protobuf/parse_context.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -55,6 +57,35 @@ TEST(ParseContextTest, NoOverflowMaxDepth) {
   const char* result = ctx.ParseMessage(&proto, kPayload);
 
   ASSERT_EQ(result, nullptr);
+}
+
+// The largest valid length is `kSlopBytes` (16) below INT_MAX.
+TEST(ParseContextTest, IsValidLengthDelimitedSizeAcceptsLargestLength) {
+  EXPECT_TRUE(ParseContext::IsValidLengthDelimitedSize(size_t{INT_MAX - 16}));
+}
+
+TEST(ParseContextTest, IsValidLengthDelimitedSizeRejectsLargerLength) {
+  EXPECT_FALSE(ParseContext::IsValidLengthDelimitedSize(size_t{INT_MAX - 15}));
+}
+
+TEST(ParseContextTest, ReadSizeAcceptsLargestLengthDelimitedSize) {
+  char buf[16] = {};
+  EXPECT_NE(io::CodedOutputStream::WriteVarint32ToArray(
+                uint32_t{INT_MAX - 16}, reinterpret_cast<uint8_t*>(buf)),
+            nullptr);
+  const char* ptr = buf;
+  EXPECT_EQ(ReadSize(&ptr), INT_MAX - 16);
+  EXPECT_NE(ptr, nullptr);
+}
+
+TEST(ParseContextTest, ReadSizeRejectsInvalidLengthDelimitedSize) {
+  char buf[16] = {};
+  EXPECT_NE(io::CodedOutputStream::WriteVarint32ToArray(
+                uint32_t{INT_MAX - 15}, reinterpret_cast<uint8_t*>(buf)),
+            nullptr);
+  const char* ptr = buf;
+  (void)ReadSize(&ptr);
+  EXPECT_EQ(ptr, nullptr);
 }
 
 TEST(ParseContextTest, VerifyUTF8) {
@@ -466,15 +497,18 @@ PB_TEST(ReadPackedFixedTest, ChunkedInputAllocatesOnce) {
 
   Arena flat_arena;
   auto* flat = Arena::Create<proto2_unittest::TestPackedTypes>(&flat_arena);
+  const uint64_t flat_before = flat_arena.SpaceUsed();
   ASSERT_TRUE(ParseInChunks(wire, -1, *flat));
   Arena chunked_arena;
   auto* chunked =
       Arena::Create<proto2_unittest::TestPackedTypes>(&chunked_arena);
+  const uint64_t chunked_before = chunked_arena.SpaceUsed();
   ASSERT_TRUE(ParseInChunks(wire, block_size, *chunked));
 
   EXPECT_THAT(PackedFixedField<T>(*chunked),
               ElementsAreArray(PackedFixedField<T>(*flat)));
-  EXPECT_EQ(chunked_arena.SpaceUsed(), flat_arena.SpaceUsed());
+  EXPECT_EQ(chunked_arena.SpaceUsed() - chunked_before,
+            flat_arena.SpaceUsed() - flat_before);
 }
 
 // The tests below check SpaceAllocated() rather than SpaceUsed() because a
@@ -612,6 +646,108 @@ PB_TEST(InitFromZeroCopyStreamTest, SkipsEmptyChunks) {
     EXPECT_TRUE(ctx.Done(&ptr));
     EXPECT_TRUE(ctx.EndedAtEndOfStream());
   }
+}
+
+class RepeatingZeroCopyInputStream final : public io::ZeroCopyInputStream {
+ public:
+  RepeatingZeroCopyInputStream(std::vector<std::string> prefix_chunks,
+                               int64_t repeated_bytes,
+                               std::string suffix_chunk = "")
+      : prefix_chunks_(std::move(prefix_chunks)),
+        remaining_repeat_(repeated_bytes),
+        suffix_chunk_(std::move(suffix_chunk)),
+        repeat_buf_(1 << 20, 'R') {}
+
+  bool Next(const void** data, int* size) override {
+    if (prefix_idx_ < prefix_chunks_.size()) {
+      const std::string& chunk = prefix_chunks_[prefix_idx_++];
+      *data = chunk.data();
+      *size = static_cast<int>(chunk.size());
+      last_returned_ = *size;
+      byte_count_ += *size;
+      return true;
+    }
+    if (remaining_repeat_ > 0) {
+      int chunk_size = static_cast<int>(std::min<int64_t>(
+          remaining_repeat_, static_cast<int64_t>(repeat_buf_.size())));
+      *data = repeat_buf_.data();
+      *size = chunk_size;
+      remaining_repeat_ -= chunk_size;
+      last_returned_ = chunk_size;
+      byte_count_ += chunk_size;
+      return true;
+    }
+    if (!suffix_emitted_ && !suffix_chunk_.empty()) {
+      suffix_emitted_ = true;
+      *data = suffix_chunk_.data();
+      *size = static_cast<int>(suffix_chunk_.size());
+      last_returned_ = *size;
+      byte_count_ += *size;
+      return true;
+    }
+    last_returned_ = 0;
+    return false;
+  }
+
+  void BackUp(int count) override {
+    ABSL_CHECK_GE(count, 0);
+    ABSL_CHECK_LE(count, last_returned_);
+    byte_count_ -= count;
+    last_returned_ = 0;
+  }
+
+  bool Skip(int count) override { return false; }
+  int64_t ByteCount() const override { return byte_count_; }
+
+ private:
+  std::vector<std::string> prefix_chunks_;
+  size_t prefix_idx_ = 0;
+  int64_t remaining_repeat_;
+  std::string suffix_chunk_;
+  bool suffix_emitted_ = false;
+  std::string repeat_buf_;
+  int last_returned_ = 0;
+  int64_t byte_count_ = 0;
+};
+
+TEST(ParseContextTest, InitFromBoundedIntMaxSmallChunksEndOfStream) {
+  // Multiple small chunks (< kSlopBytes) that end before the INT_MAX limit.
+  io::internal::TestZeroCopyInputStream stream({"\x08", "\x2a"});
+  const char* ptr = nullptr;
+  ParseContext ctx(kMaxLimit, false, &ptr, &stream, kMaxLimit);
+  EXPECT_EQ(ctx.BytesUntilLimit(ptr), kMaxLimit);
+  ASSERT_FALSE(ctx.Done(&ptr));
+  EXPECT_EQ(absl::string_view(ptr, 2), "\x08\x2a");
+  ptr += 2;
+  EXPECT_TRUE(ctx.Done(&ptr));
+  EXPECT_FALSE(ctx.EndedAtLimit());
+  EXPECT_TRUE(ctx.EndedAtEndOfStream());
+}
+
+TEST(ParseContextTest, InitFromBoundedIntMaxSmallFirstChunksWithPushPopLimit) {
+  // Small prefix chunks followed by enough data to reach the exact INT_MAX
+  // limit, exercising multiple NextBuffer iterations and PushLimit/PopLimit.
+  RepeatingZeroCopyInputStream stream({"\x02", "hi"}, int64_t{kMaxLimit} - 3,
+                                      "extra");
+  const char* ptr = nullptr;
+  ParseContext ctx(kMaxLimit, false, &ptr, &stream, kMaxLimit);
+  EXPECT_EQ(ctx.BytesUntilLimit(ptr), kMaxLimit);
+  ASSERT_FALSE(ctx.Done(&ptr));
+
+  std::string out;
+  ptr = ctx.ParseLengthDelimitedInlined(
+      ptr, [&](const char* p) { return ctx.ReadString(p, 2, &out); });
+  ASSERT_NE(ptr, nullptr);
+  EXPECT_EQ(out, "hi");
+
+  ptr = ctx.Skip(ptr, 1 << 30);
+  ASSERT_NE(ptr, nullptr);
+  ptr = ctx.Skip(ptr, kMaxLimit - 3 - (1 << 30));
+  ASSERT_NE(ptr, nullptr);
+  EXPECT_TRUE(ctx.Done(&ptr));
+  EXPECT_TRUE(ctx.EndedAtLimit());
+  ctx.BackUp(ptr);
+  EXPECT_EQ(stream.ByteCount(), kMaxLimit);
 }
 
 }  // namespace

@@ -8,6 +8,7 @@
 #include "upb/wire/decode.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -52,8 +53,10 @@
 #include "upb/test/test.upb.h"
 #include "upb/test/test.upb_minitable.h"
 #include "upb/wire/decode_fast/combinations.h"
+#include "upb/wire/decode_test.upb.h"
 #include "upb/wire/decode_test.upb_minitable.h"
 #include "upb/wire/encode.h"
+#include "upb/wire/internal/constants.h"
 #include "upb/wire/test_util/field_types.h"
 #include "upb/wire/test_util/make_mini_table.h"
 #include "upb/wire/test_util/wire_message.h"
@@ -577,6 +580,417 @@ TEST(RepeatedFieldTest, UnpackedRepeatedGrowOutOfMemory) {
   }
 }
 
+// A message with a single repeated message field (number 1), whose elements
+// have a single int32 field (number 1).
+struct RepeatedLeafMessageTables {
+  const upb_MiniTable* mt;
+  const upb_MiniTableField* field;
+  const upb_MiniTable* sub_mt;
+  const upb_MiniTableField* sub_field;
+};
+
+RepeatedLeafMessageTables MakeRepeatedLeafMessageTables(upb_Arena* arena) {
+  auto [sub_mt, sub_field] =
+      MiniTable::MakeSingleFieldTable<field_types::Int32>(
+          1, kUpb_DecodeFast_Scalar, arena);
+  auto [mt, field] = MiniTable::MakeSingleFieldTable<field_types::Message>(
+      1, kUpb_DecodeFast_Repeated, arena);
+  const upb_MiniTable* subs[1] = {sub_mt};
+  ABSL_CHECK(
+      upb_MiniTable_Link(const_cast<upb_MiniTable*>(mt), subs, 1, nullptr, 0));
+  return {mt, field, sub_mt, sub_field};
+}
+
+std::vector<int32_t> GetRepeatedLeafValues(const upb_Message* msg,
+                                           const RepeatedLeafMessageTables& t) {
+  std::vector<int32_t> ret;
+  const upb_Array* arr = upb_Message_GetArray(msg, t.field);
+  if (!arr) return ret;
+  for (size_t i = 0; i < upb_Array_Size(arr); i++) {
+    const upb_Message* sub = upb_Array_Get(arr, i).msg_val;
+    ret.push_back(upb_Message_GetInt32(sub, t.sub_field, -1));
+  }
+  return ret;
+}
+
+TEST(RepeatedFieldTest, RepeatedLeafMessages) {
+  for (int options : GetDecodeOptionsToTest()) {
+    // Enough elements to force several array reallocations and buffer
+    // refreshes in the middle of the run.
+    for (int count : {1, 2, 3, 1000}) {
+      Arena mt_arena;
+      Arena msg_arena;
+      auto t = MakeRepeatedLeafMessageTables(mt_arena.ptr());
+      wire_types::WireMessage wire_msg;
+      std::vector<int32_t> expected;
+      for (int i = 0; i < count; ++i) {
+        wire_msg.push_back(
+            {1, wire_types::Delimited{ToBinaryPayload(
+                    wire_types::WireMessage{{1, wire_types::Varint(i)}})}});
+        expected.push_back(i);
+      }
+      std::string payload = ToBinaryPayload(wire_msg);
+      upb_Message* msg = upb_Message_New(t.mt, msg_arena.ptr());
+      upb_DecodeStatus result =
+          upb_Decode(payload.data(), payload.size(), msg, t.mt, nullptr,
+                     options, msg_arena.ptr());
+      ASSERT_EQ(result, kUpb_DecodeStatus_Ok)
+          << upb_DecodeStatus_String(result);
+      EXPECT_EQ(GetRepeatedLeafValues(msg, t), expected)
+          << "options=" << options << " count=" << count;
+    }
+  }
+}
+
+TEST(RepeatedFieldTest, RepeatedLeafMessagesTrace) {
+  char trace_buf[64];
+  Arena mt_arena;
+  Arena msg_arena;
+  auto t = MakeRepeatedLeafMessageTables(mt_arena.ptr());
+  std::string payload = ToBinaryPayload(wire_types::WireMessage{
+      {1, wire_types::Delimited{ToBinaryPayload(
+              wire_types::WireMessage{{1, wire_types::Varint(5)}})}},
+      {1, wire_types::Delimited{ToBinaryPayload(
+              wire_types::WireMessage{{1, wire_types::Varint(6)}})}},
+      {1, wire_types::Delimited{ToBinaryPayload(
+              wire_types::WireMessage{{1, wire_types::Varint(7)}})}},
+  });
+  upb_Message* msg = upb_Message_New(t.mt, msg_arena.ptr());
+  upb_DecodeStatus result =
+      upb_DecodeWithTrace(payload.data(), payload.size(), msg, t.mt, nullptr, 0,
+                          msg_arena.ptr(), trace_buf, sizeof(trace_buf));
+  ASSERT_EQ(result, kUpb_DecodeStatus_Ok) << upb_DecodeStatus_String(result);
+  EXPECT_EQ(GetRepeatedLeafValues(msg, t), (std::vector<int32_t>{5, 6, 7}));
+#if !defined(NDEBUG)
+#if UPB_FASTTABLE
+  // All elements are decoded in a single run, with no MiniTable fallback. Each
+  // element is traced as "DFF": dispatch, int32 field, end of element.
+  EXPECT_EQ(FilteredTrace(absl::string_view(trace_buf)), "DDFFDFFDFF");
+#else
+  EXPECT_EQ(FilteredTrace(absl::string_view(trace_buf)), "MMMMMM");
+#endif
+#endif
+}
+
+TEST(RepeatedFieldTest, RepeatedEmptyMessages) {
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena mt_arena;
+    Arena msg_arena;
+    auto t = MakeRepeatedLeafMessageTables(mt_arena.ptr());
+    std::string payload = ToBinaryPayload(wire_types::WireMessage{
+        {1, wire_types::Delimited{""}},
+        {1, wire_types::Delimited{ToBinaryPayload(
+                wire_types::WireMessage{{1, wire_types::Varint(6)}})}},
+        {1, wire_types::Delimited{""}},
+    });
+    upb_Message* msg = upb_Message_New(t.mt, msg_arena.ptr());
+    upb_DecodeStatus result =
+        upb_Decode(payload.data(), payload.size(), msg, t.mt, nullptr, options,
+                   msg_arena.ptr());
+    ASSERT_EQ(result, kUpb_DecodeStatus_Ok) << upb_DecodeStatus_String(result);
+    // -1 means the field is not present.
+    EXPECT_EQ(GetRepeatedLeafValues(msg, t), (std::vector<int32_t>{-1, 6, -1}));
+  }
+}
+
+TEST(RepeatedFieldTest, RepeatedMessageFallbackMidElement) {
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena mt_arena;
+    Arena msg_arena;
+    auto t = MakeRepeatedLeafMessageTables(mt_arena.ptr());
+    // The second element contains an unknown group, which the fast decoder
+    // can't handle, so it has to finish that element with the MiniTable
+    // decoder and then resume decoding the remaining elements.
+    std::string payload = ToBinaryPayload(wire_types::WireMessage{
+        {1, wire_types::Delimited{ToBinaryPayload(
+                wire_types::WireMessage{{1, wire_types::Varint(5)}})}},
+        {1, wire_types::Delimited{ToBinaryPayload(wire_types::WireMessage{
+                {2, wire_types::Group{{3, wire_types::Varint(1)}}},
+                {1, wire_types::Varint(6)}})}},
+        {1, wire_types::Delimited{ToBinaryPayload(
+                wire_types::WireMessage{{1, wire_types::Varint(7)}})}},
+        {1, wire_types::Delimited{ToBinaryPayload(
+                wire_types::WireMessage{{1, wire_types::Varint(8)}})}},
+    });
+    upb_Message* msg = upb_Message_New(t.mt, msg_arena.ptr());
+    upb_DecodeStatus result =
+        upb_Decode(payload.data(), payload.size(), msg, t.mt, nullptr, options,
+                   msg_arena.ptr());
+    ASSERT_EQ(result, kUpb_DecodeStatus_Ok) << upb_DecodeStatus_String(result);
+    EXPECT_EQ(GetRepeatedLeafValues(msg, t),
+              (std::vector<int32_t>{5, 6, 7, 8}));
+
+    // The unknown group is preserved in the second element.
+    const upb_Array* arr = upb_Message_GetArray(msg, t.field);
+    ASSERT_NE(arr, nullptr);
+    ASSERT_EQ(upb_Array_Size(arr), 4u);
+    uintptr_t iter = kUpb_Message_UnknownBegin;
+    upb_StringView unknown;
+    EXPECT_TRUE(upb_Message_NextUnknown(upb_Array_Get(arr, 1).msg_val, &unknown,
+                                        &iter));
+    iter = kUpb_Message_UnknownBegin;
+    EXPECT_FALSE(upb_Message_NextUnknown(upb_Array_Get(arr, 2).msg_val,
+                                         &unknown, &iter));
+  }
+}
+
+TEST(RepeatedFieldTest, NestedRepeatedMessages) {
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena mt_arena;
+    Arena msg_arena;
+    // Middle has a repeated message field of leaf messages; Top has a repeated
+    // message field of Middle messages.
+    auto leaf = MakeRepeatedLeafMessageTables(mt_arena.ptr());
+    auto [top_mt, top_field] =
+        MiniTable::MakeSingleFieldTable<field_types::Message>(
+            1, kUpb_DecodeFast_Repeated, mt_arena.ptr());
+    const upb_MiniTable* subs[1] = {leaf.mt};
+    ASSERT_TRUE(upb_MiniTable_Link(const_cast<upb_MiniTable*>(top_mt), subs, 1,
+                                   nullptr, 0));
+
+    wire_types::WireMessage top_wire;
+    std::vector<std::vector<int32_t>> expected;
+    for (int i = 0; i < 20; ++i) {
+      wire_types::WireMessage middle_wire;
+      std::vector<int32_t> expected_middle;
+      for (int j = 0; j < i; ++j) {
+        middle_wire.push_back(
+            {1, wire_types::Delimited{ToBinaryPayload(wire_types::WireMessage{
+                    {1, wire_types::Varint(i * 100 + j)}})}});
+        expected_middle.push_back(i * 100 + j);
+      }
+      top_wire.push_back(
+          {1, wire_types::Delimited{ToBinaryPayload(middle_wire)}});
+      expected.push_back(std::move(expected_middle));
+    }
+    std::string payload = ToBinaryPayload(top_wire);
+    upb_Message* msg = upb_Message_New(top_mt, msg_arena.ptr());
+    upb_DecodeStatus result =
+        upb_Decode(payload.data(), payload.size(), msg, top_mt, nullptr,
+                   options, msg_arena.ptr());
+    ASSERT_EQ(result, kUpb_DecodeStatus_Ok) << upb_DecodeStatus_String(result);
+
+    std::vector<std::vector<int32_t>> actual;
+    const upb_Array* arr = upb_Message_GetArray(msg, top_field);
+    ASSERT_NE(arr, nullptr);
+    for (size_t i = 0; i < upb_Array_Size(arr); i++) {
+      actual.push_back(
+          GetRepeatedLeafValues(upb_Array_Get(arr, i).msg_val, leaf));
+    }
+    EXPECT_EQ(actual, expected);
+  }
+}
+
+TEST(RepeatedFieldTest, NestedRepeatedMessageOverrunsParent) {
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena mt_arena;
+    Arena msg_arena;
+    auto leaf = MakeRepeatedLeafMessageTables(mt_arena.ptr());
+    auto [top_mt, top_field] =
+        MiniTable::MakeSingleFieldTable<field_types::Message>(
+            1, kUpb_DecodeFast_Repeated, mt_arena.ptr());
+    const upb_MiniTable* subs[1] = {leaf.mt};
+    ASSERT_TRUE(upb_MiniTable_Link(const_cast<upb_MiniTable*>(top_mt), subs, 1,
+                                   nullptr, 0));
+    // The middle message is 6 bytes long. Its second leaf element claims to be
+    // 4 bytes long, but only 0 bytes remain in the middle message. Follow it
+    // with 4 bytes (\x08\x01\x08\x02) that decode cleanly as `leaf.sub_mt`, so
+    // an unchecked overrun returns Ok instead of Malformed.
+    std::string middle("\x0a\x02\x08\x05\x0a\x04");
+    std::string payload = ToBinaryPayload(wire_types::WireMessage{
+        {1, wire_types::Delimited{middle}},
+        {1, wire_types::Varint(1)},
+        {1, wire_types::Varint(2)},
+    });
+    upb_Message* msg = upb_Message_New(top_mt, msg_arena.ptr());
+    upb_DecodeStatus result =
+        upb_Decode(payload.data(), payload.size(), msg, top_mt, nullptr,
+                   options, msg_arena.ptr());
+    EXPECT_EQ(result, kUpb_DecodeStatus_Malformed)
+        << upb_DecodeStatus_String(result);
+  }
+}
+
+// A message with a single repeated message field (number `field_number`),
+// whose elements have an int32 field (number 1, optionally required) and a
+// bytes field (number 2).
+struct RepeatedMessageTables {
+  const upb_MiniTable* mt;
+  const upb_MiniTableField* field;
+  const upb_MiniTableField* sub_int_field;
+  const upb_MiniTableField* sub_bytes_field;
+};
+
+RepeatedMessageTables MakeRepeatedMessageTables(upb_Arena* arena,
+                                                int field_number,
+                                                bool sub_required) {
+  upb::MtDataEncoder sub_enc;
+  sub_enc.StartMessage(0);
+  sub_enc.PutField(kUpb_FieldType_Int32, 1,
+                   sub_required ? kUpb_FieldModifier_IsRequired : 0);
+  sub_enc.PutField(kUpb_FieldType_Bytes, 2, 0);
+  upb_Status status;
+  upb_Status_Clear(&status);
+  upb_MiniTable* sub_mt = upb_MiniTable_Build(
+      sub_enc.data().data(), sub_enc.data().size(), arena, &status);
+  ABSL_CHECK(upb_Status_IsOk(&status)) << upb_Status_ErrorMessage(&status);
+
+  upb::MtDataEncoder enc;
+  enc.StartMessage(0);
+  enc.PutField(kUpb_FieldType_Message, field_number,
+               kUpb_FieldModifier_IsRepeated);
+  upb_MiniTable* mt =
+      upb_MiniTable_Build(enc.data().data(), enc.data().size(), arena, &status);
+  ABSL_CHECK(upb_Status_IsOk(&status)) << upb_Status_ErrorMessage(&status);
+  upb_MiniTableField* field =
+      const_cast<upb_MiniTableField*>(upb_MiniTable_GetFieldByIndex(mt, 0));
+  ABSL_CHECK(upb_MiniTable_SetSubMessage(mt, field, sub_mt));
+  return {mt, field, upb_MiniTable_FindFieldByNumber(sub_mt, 1),
+          upb_MiniTable_FindFieldByNumber(sub_mt, 2)};
+}
+
+struct RepeatedMessageElement {
+  std::optional<int32_t> int_val;
+  std::string bytes_val;
+
+  bool operator==(const RepeatedMessageElement& other) const {
+    return int_val == other.int_val && bytes_val == other.bytes_val;
+  }
+};
+
+std::string RepeatedMessageElementPayload(const RepeatedMessageElement& e) {
+  wire_types::WireMessage wire;
+  if (e.int_val) wire.push_back({1, wire_types::Varint(*e.int_val)});
+  if (!e.bytes_val.empty()) {
+    wire.push_back({2, wire_types::Delimited{e.bytes_val}});
+  }
+  return ToBinaryPayload(wire);
+}
+
+std::vector<RepeatedMessageElement> GetRepeatedMessageElements(
+    const upb_Message* msg, const RepeatedMessageTables& t) {
+  std::vector<RepeatedMessageElement> ret;
+  const upb_Array* arr = upb_Message_GetArray(msg, t.field);
+  if (!arr) return ret;
+  for (size_t i = 0; i < upb_Array_Size(arr); i++) {
+    const upb_Message* sub = upb_Array_Get(arr, i).msg_val;
+    RepeatedMessageElement e;
+    if (upb_Message_HasBaseField(sub, t.sub_int_field)) {
+      e.int_val = upb_Message_GetInt32(sub, t.sub_int_field, 0);
+    }
+    upb_StringView sv =
+        upb_Message_GetString(sub, t.sub_bytes_field, upb_StringView{});
+    if (sv.size > 0) e.bytes_val.assign(sv.data, sv.size);
+    ret.push_back(std::move(e));
+  }
+  return ret;
+}
+
+upb_DecodeStatus DecodeRepeatedMessageElements(
+    const RepeatedMessageTables& t, int field_number,
+    const std::vector<RepeatedMessageElement>& elements, int options,
+    std::vector<RepeatedMessageElement>* decoded) {
+  wire_types::WireMessage wire;
+  for (const auto& e : elements) {
+    wire.push_back({static_cast<uint32_t>(field_number),
+                    wire_types::Delimited{RepeatedMessageElementPayload(e)}});
+  }
+  std::string payload = ToBinaryPayload(wire);
+  Arena msg_arena;
+  upb_Message* msg = upb_Message_New(t.mt, msg_arena.ptr());
+  upb_DecodeStatus result = upb_Decode(payload.data(), payload.size(), msg,
+                                       t.mt, nullptr, options, msg_arena.ptr());
+  if (result == kUpb_DecodeStatus_Ok) {
+    *decoded = GetRepeatedMessageElements(msg, t);
+  }
+  return result;
+}
+
+TEST(RepeatedFieldTest, RepeatedMessagesTagSizes) {
+  // 1-byte, 2-byte and 3-byte tags.
+  for (int field_number : {1, 15, 16, 2047, 2048}) {
+    for (int options : GetDecodeOptionsToTest()) {
+      Arena mt_arena;
+      auto t = MakeRepeatedMessageTables(mt_arena.ptr(), field_number,
+                                         /*sub_required=*/false);
+      std::vector<RepeatedMessageElement> elements;
+      for (int i = 0; i < 100; ++i) {
+        elements.push_back({i, ""});
+      }
+      std::vector<RepeatedMessageElement> decoded;
+      upb_DecodeStatus result = DecodeRepeatedMessageElements(
+          t, field_number, elements, options, &decoded);
+      ASSERT_EQ(result, kUpb_DecodeStatus_Ok)
+          << upb_DecodeStatus_String(result) << " field=" << field_number;
+      EXPECT_TRUE(decoded == elements)
+          << "field=" << field_number << " options=" << options;
+    }
+  }
+}
+
+TEST(RepeatedFieldTest, RepeatedMessagesLargeElements) {
+  // Elements whose sizes need 1, 2 and 3 byte varints, so that some elements
+  // span past the end of the current buffer, and the run has to handle elements
+  // that are not fully buffered.
+  for (int field_number : {1, 16}) {
+    for (int options : GetDecodeOptionsToTest()) {
+      Arena mt_arena;
+      auto t = MakeRepeatedMessageTables(mt_arena.ptr(), field_number,
+                                         /*sub_required=*/false);
+      std::vector<RepeatedMessageElement> elements;
+      int i = 0;
+      for (size_t size : {0, 1, 15, 16, 17, 127, 128, 200, 16383, 16384, 20000,
+                          3, 5, 100000, 7}) {
+        elements.push_back({i, std::string(size, 'a' + (i % 26))});
+        ++i;
+      }
+      // Ending in a large element.
+      elements.push_back({i, std::string(300, 'z')});
+      std::vector<RepeatedMessageElement> decoded;
+      upb_DecodeStatus result = DecodeRepeatedMessageElements(
+          t, field_number, elements, options, &decoded);
+      ASSERT_EQ(result, kUpb_DecodeStatus_Ok)
+          << upb_DecodeStatus_String(result) << " field=" << field_number;
+      EXPECT_TRUE(decoded == elements)
+          << "field=" << field_number << " options=" << options;
+    }
+  }
+}
+
+TEST(RepeatedFieldTest, RepeatedMessagesRequiredFields) {
+  for (int extra_options : GetDecodeOptionsToTest()) {
+    int options = extra_options | kUpb_DecodeOption_CheckRequired;
+    Arena mt_arena;
+    auto t = MakeRepeatedMessageTables(mt_arena.ptr(), 1,
+                                       /*sub_required=*/true);
+    std::vector<RepeatedMessageElement> elements;
+    for (int i = 0; i < 10; ++i) {
+      elements.push_back({i, i % 3 == 0 ? std::string(200, 'x') : ""});
+    }
+    std::vector<RepeatedMessageElement> decoded;
+    upb_DecodeStatus result =
+        DecodeRepeatedMessageElements(t, 1, elements, options, &decoded);
+    ASSERT_EQ(result, kUpb_DecodeStatus_Ok) << upb_DecodeStatus_String(result);
+    EXPECT_TRUE(decoded == elements) << "options=" << options;
+
+    // Missing the required field in the first, a middle, or the last element.
+    for (size_t missing : {size_t{0}, size_t{4}, elements.size() - 1}) {
+      std::vector<RepeatedMessageElement> bad = elements;
+      bad[missing].int_val = std::nullopt;
+      result = DecodeRepeatedMessageElements(t, 1, bad, options, &decoded);
+      EXPECT_EQ(result, kUpb_DecodeStatus_MissingRequired)
+          << upb_DecodeStatus_String(result) << " missing=" << missing
+          << " options=" << options;
+      // Without kUpb_DecodeOption_CheckRequired the message is decoded.
+      result =
+          DecodeRepeatedMessageElements(t, 1, bad, extra_options, &decoded);
+      ASSERT_EQ(result, kUpb_DecodeStatus_Ok)
+          << upb_DecodeStatus_String(result);
+      EXPECT_TRUE(decoded == bad) << "missing=" << missing;
+    }
+  }
+}
+
 TYPED_TEST(PackedTest, DecodeTruncatedPackedFieldMaxLen) {
   char trace_buf[64];
   upb::Arena msg_arena;
@@ -920,7 +1334,7 @@ TEST(DecodeTest, MismatchedMessageSlotDoesNotConsumeDepth) {
 
   // The outer field is a message. Inside it, field 1 has the varint wire type,
   // so it is preserved as unknown instead of recursing into another message.
-  const std::string payload("\x0a\x02\x08\x01", 4);
+  const std::string payload("\x0a\x02\x08\x01");
   const int depth_one = upb_Decode_LimitDepth(0, 1);
 
   for (int extra_options : GetDecodeOptionsToTest()) {
@@ -1056,6 +1470,206 @@ TEST(DecodeTest, MessageSetConsecutiveUnknowns) {
 
     // Check if the extension was successfully parsed.
     EXPECT_TRUE(upb_Message_HasExtension(msg, ext));
+  }
+}
+
+upb_ExtensionRegistry* MakeMessageSetRegistry(upb_Arena* arena) {
+  upb_ExtensionRegistry* reg = upb_ExtensionRegistry_New(arena);
+  ABSL_CHECK(reg != nullptr);
+  ABSL_CHECK_EQ(
+      upb_ExtensionRegistry_Add(reg, upb_decode_test_ext_message_set_ext),
+      kUpb_ExtensionRegistryStatus_Ok);
+  ABSL_CHECK_EQ(upb_ExtensionRegistry_Add(
+                    reg, upb_decode_test_ext_required_message_set_ext),
+                kUpb_ExtensionRegistryStatus_Ok);
+  return reg;
+}
+
+std::string MakeMessageSetItem(const upb_MiniTableExtension* ext,
+                               const wire_types::WireMessage& msg) {
+  return ToBinaryPayload(wire_types::WireMessage{{
+      kUpb_MsgSet_Item,
+      wire_types::Group{
+          {kUpb_MsgSet_TypeId,
+           wire_types::Varint{upb_MiniTableExtension_Number(ext)}},
+          {kUpb_MsgSet_Message, wire_types::Delimited{ToBinaryPayload(msg)}},
+      },
+  }});
+}
+
+std::string MakeDelimitedExtension(const upb_MiniTableExtension* ext,
+                                   const wire_types::WireMessage& msg) {
+  return ToBinaryPayload(wire_types::WireMessage{{
+      upb_MiniTableExtension_Number(ext),
+      wire_types::Delimited{ToBinaryPayload(msg)},
+  }});
+}
+
+TEST(DecodeTest, MessageSetMergesDuplicateItems) {
+  using wire_types::Delimited;
+  using wire_types::Group;
+  using wire_types::Varint;
+  using wire_types::WireMessage;
+
+  Arena mt_arena;
+  const upb_MiniTable* mset_mt = &upb_0decode_0test__TestMessageSet_msg_init;
+  const upb_MiniTableExtension* ext = upb_decode_test_ext_message_set_ext;
+  upb_ExtensionRegistry* reg = MakeMessageSetRegistry(mt_arena.ptr());
+
+  const std::string item_val1 = MakeMessageSetItem(ext, {{1, Varint{42}}});
+  const std::string item_val2 = MakeMessageSetItem(ext, {{2, Varint{99}}});
+  const std::string item_val1_overwrite =
+      MakeMessageSetItem(ext, {{1, Varint{77}}});
+  const std::string item_empty = MakeMessageSetItem(ext, {});
+  const std::string item_empty_out_of_order = ToBinaryPayload(WireMessage{{
+      kUpb_MsgSet_Item,
+      Group{
+          {kUpb_MsgSet_Message, Delimited{""}},
+          {kUpb_MsgSet_TypeId, Varint{upb_MiniTableExtension_Number(ext)}},
+      },
+  }});
+  const std::string ext_val1 = MakeDelimitedExtension(ext, {{1, Varint{42}}});
+  const std::string ext_val2 = MakeDelimitedExtension(ext, {{2, Varint{99}}});
+
+  struct MergeCase {
+    absl::string_view name;
+    std::vector<std::string> payloads;
+    int32_t expected_val;
+    int32_t expected_val2;
+  };
+  const MergeCase cases[] = {
+      {"duplicate_items",
+       {absl::StrCat(item_val1, item_val2, item_val1_overwrite, item_empty,
+                     item_empty_out_of_order)},
+       77,
+       99},
+      {"ext_then_item", {absl::StrCat(ext_val1, item_val2)}, 42, 99},
+      {"item_then_ext", {absl::StrCat(item_val1, ext_val2)}, 42, 99},
+      {"sequential_decodes", {item_val1, item_val2}, 42, 99},
+  };
+
+  for (int options : GetDecodeOptionsToTest()) {
+    SCOPED_TRACE(options);
+    for (const MergeCase& tc : cases) {
+      SCOPED_TRACE(tc.name);
+      Arena msg_arena;
+      upb_decode_test_TestMessageSet* msg =
+          upb_decode_test_TestMessageSet_new(msg_arena.ptr());
+      for (const std::string& payload : tc.payloads) {
+        ASSERT_EQ(upb_Decode(payload.data(), payload.size(), UPB_UPCAST(msg),
+                             mset_mt, reg, options, msg_arena.ptr()),
+                  kUpb_DecodeStatus_Ok);
+      }
+      const upb_decode_test_SubMessage* sub =
+          upb_decode_test_ext_message_set(msg);
+      ASSERT_NE(sub, nullptr);
+      EXPECT_EQ(upb_decode_test_SubMessage_val(sub), tc.expected_val);
+      EXPECT_EQ(upb_decode_test_SubMessage_val2(sub), tc.expected_val2);
+    }
+  }
+}
+
+TEST(DecodeTest, MessageSetMaxDepthExceeded) {
+  Arena mt_arena;
+  const upb_MiniTable* mset_mt = &upb_0decode_0test__TestMessageSet_msg_init;
+  upb_ExtensionRegistry* reg = MakeMessageSetRegistry(mt_arena.ptr());
+  const std::string item = MakeMessageSetItem(
+      upb_decode_test_ext_message_set_ext, {{1, wire_types::Varint{42}}});
+
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena msg_arena;
+    upb_decode_test_TestMessageSet* msg =
+        upb_decode_test_TestMessageSet_new(msg_arena.ptr());
+    EXPECT_EQ(
+        upb_Decode(item.data(), item.size(), UPB_UPCAST(msg), mset_mt, reg,
+                   upb_Decode_LimitDepth(options, 1), msg_arena.ptr()),
+        kUpb_DecodeStatus_MaxDepthExceeded);
+    EXPECT_FALSE(upb_decode_test_has_ext_message_set(msg));
+  }
+}
+
+TEST(DecodeTest, MessageSetDecodeOutOfMemory) {
+  Arena mt_arena;
+  const upb_MiniTable* mset_mt = &upb_0decode_0test__TestMessageSet_msg_init;
+  upb_ExtensionRegistry* reg = MakeMessageSetRegistry(mt_arena.ptr());
+  const std::string item = MakeMessageSetItem(
+      upb_decode_test_ext_message_set_ext, {{1, wire_types::Varint{42}}});
+
+  bool saw_oom = false;
+  bool saw_ok = false;
+  for (size_t buf_size = 0; buf_size <= 4096; buf_size += 8) {
+    char buf[4096];
+    upb_Arena* oom_arena = upb_Arena_Init(buf, buf_size, nullptr);
+    if (!oom_arena) continue;
+    Arena dst_arena;
+    upb_decode_test_TestMessageSet* msg =
+        upb_decode_test_TestMessageSet_new(dst_arena.ptr());
+
+    upb_DecodeStatus status = upb_Decode(
+        item.data(), item.size(), UPB_UPCAST(msg), mset_mt, reg, 0, oom_arena);
+    if (status == kUpb_DecodeStatus_OutOfMemory) {
+      saw_oom = true;
+      if (upb_decode_test_has_ext_message_set(msg)) {
+        EXPECT_NE(upb_decode_test_ext_message_set(msg), nullptr)
+            << "buf_size=" << buf_size;
+      }
+    } else {
+      EXPECT_EQ(status, kUpb_DecodeStatus_Ok) << "buf_size=" << buf_size;
+      saw_ok = true;
+    }
+
+    upb_Arena_Free(oom_arena);
+    if (saw_ok) break;
+  }
+
+  EXPECT_TRUE(saw_oom);
+  EXPECT_TRUE(saw_ok);
+}
+
+TEST(DecodeTest, MessageSetCheckRequiredMergesDuplicateItems) {
+  Arena mt_arena;
+  const upb_MiniTable* mset_mt = &upb_0decode_0test__TestMessageSet_msg_init;
+  const upb_MiniTableExtension* ext =
+      upb_decode_test_ext_required_message_set_ext;
+  upb_ExtensionRegistry* reg = MakeMessageSetRegistry(mt_arena.ptr());
+
+  const std::string req_item =
+      MakeMessageSetItem(ext, {{1, wire_types::Varint{7}}});
+  const std::string opt_item =
+      MakeMessageSetItem(ext, {{2, wire_types::Varint{42}}});
+
+  // Under kUpb_DecodeOption_CheckRequired:
+  // - req_then_opt: required field is already set when the second item merges.
+  // - opt_then_req: the first item records MissingRequired without aborting, so
+  //   the second item still merges and populates both fields.
+  struct RequiredCase {
+    absl::string_view name;
+    std::string payload;
+    upb_DecodeStatus expected_status;
+  };
+  const RequiredCase cases[] = {
+      {"req_then_opt", absl::StrCat(req_item, opt_item), kUpb_DecodeStatus_Ok},
+      {"opt_then_req", absl::StrCat(opt_item, req_item),
+       kUpb_DecodeStatus_MissingRequired},
+  };
+
+  for (int base_options : GetDecodeOptionsToTest()) {
+    int options = base_options | kUpb_DecodeOption_CheckRequired;
+    for (const RequiredCase& tc : cases) {
+      SCOPED_TRACE(tc.name);
+      Arena msg_arena;
+      upb_decode_test_TestMessageSet* msg =
+          upb_decode_test_TestMessageSet_new(msg_arena.ptr());
+      EXPECT_EQ(
+          upb_Decode(tc.payload.data(), tc.payload.size(), UPB_UPCAST(msg),
+                     mset_mt, reg, options, msg_arena.ptr()),
+          tc.expected_status);
+      const upb_decode_test_RequiredSubMessage* sub =
+          upb_decode_test_ext_required_message_set(msg);
+      ASSERT_NE(sub, nullptr);
+      EXPECT_EQ(upb_decode_test_RequiredSubMessage_req(sub), 7);
+      EXPECT_EQ(upb_decode_test_RequiredSubMessage_opt(sub), 42);
+    }
   }
 }
 
@@ -3073,6 +3687,87 @@ TEST(DecodeTest, FailedOneofStringLeavesPreviousMember) {
   }
 }
 
+// With kUpb_DecodeOption_AliasString, a scalar string that fails UTF-8
+// validation must not be stored in the message: the field keeps its previous
+// value and does not refer to the rejected input.
+TEST(DecodeTest, AliasedScalarStringWithBadUtf8LeavesValueUnchanged) {
+  Arena mt_arena;
+  auto [mt, field] = MiniTable::MakeSingleFieldTable<field_types::String>(
+      1, kUpb_DecodeFast_Scalar, mt_arena.ptr());
+#if UPB_FASTTABLE
+  ASSERT_TRUE(MiniTable::HasFastTableEntry(mt, field));
+#endif
+  const std::string kValid = ToBinaryPayload(
+      wire_types::WireMessage{{1, wire_types::Delimited("abc")}});
+  const std::string kBadUtf8 = ToBinaryPayload(
+      wire_types::WireMessage{{1, wire_types::Delimited("ab\xff")}});
+
+  for (absl::string_view initial :
+       {absl::string_view(""), absl::string_view("abc")}) {
+    for (int base_options : GetDecodeOptionsToTest()) {
+      const int alias_options = base_options | kUpb_DecodeOption_AliasString;
+      SCOPED_TRACE(
+          absl::StrCat("initial=", initial, " options=", alias_options));
+      Arena arena;
+      upb_Message* msg = upb_Message_New(mt, arena.ptr());
+      if (!initial.empty()) {
+        // Decoded without aliasing, so the initial value lives in the arena.
+        ASSERT_EQ(upb_Decode(kValid.data(), kValid.size(), msg, mt, nullptr,
+                             base_options, arena.ptr()),
+                  kUpb_DecodeStatus_Ok);
+      }
+      upb_StringView before = upb_Message_GetString(
+          msg, field, upb_StringView_FromDataAndSize(nullptr, 0));
+
+      // Alias a heap copy of the bad payload and free it before reading the
+      // field back: the field must not refer to it.
+      auto bad_buf = std::make_unique<char[]>(kBadUtf8.size());
+      memcpy(bad_buf.get(), kBadUtf8.data(), kBadUtf8.size());
+      EXPECT_EQ(upb_Decode(bad_buf.get(), kBadUtf8.size(), msg, mt, nullptr,
+                           alias_options, arena.ptr()),
+                kUpb_DecodeStatus_BadUtf8);
+      bad_buf.reset();
+
+      upb_StringView after = upb_Message_GetString(
+          msg, field, upb_StringView_FromDataAndSize(nullptr, 0));
+      EXPECT_EQ(after.data, before.data);
+      EXPECT_EQ(after.size, before.size);
+      EXPECT_EQ(absl::string_view(after.data, after.size), initial);
+    }
+  }
+}
+
+TEST(DecodeTest, DelimitedSizeInt32MaxOverflow) {
+  Arena mt_arena;
+  auto [mt, field] = MiniTable::MakeSingleFieldTable<field_types::Message>(
+      1, kUpb_DecodeFast_Scalar, mt_arena.ptr());
+  const upb_MiniTable* subs[1] = {mt};
+  ASSERT_TRUE(
+      upb_MiniTable_Link(const_cast<upb_MiniTable*>(mt), subs, 1, nullptr, 0));
+
+  // 24 bytes (> SlopBytes = 16), so e->end = buf + 8.
+  // Outer submessage of length 6 sets e->limit = 0 at buf + 8; two empty
+  // submessages advance ptr to buf + 6, then tag + 5-byte INT32_MAX advances
+  // ptr to buf + 12 (overrun = +4, size = INT32_MAX).
+  static constexpr char kPayload[24] = {
+      '\x0a', '\x06', '\x0a', '\x00', '\x0a', '\x00', '\x0a', '\xff',
+      '\xff', '\xff', '\xff', '\x07', '\x0a', '\x00', '\x0a', '\x00',
+      '\x0a', '\x00', '\x0a', '\x00', '\x0a', '\x00', '\x0a', '\x00',
+  };
+
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena msg_arena;
+    upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+    EXPECT_EQ(upb_Decode(kPayload, sizeof(kPayload), msg, mt, nullptr, options,
+                         msg_arena.ptr()),
+              kUpb_DecodeStatus_Malformed);
+    if (const upb_Message* sub1 = upb_Message_GetMessage(msg, field)) {
+      if (const upb_Message* sub2 = upb_Message_GetMessage(sub1, field)) {
+        EXPECT_EQ(upb_Message_GetMessage(sub2, field), nullptr);
+      }
+    }
+  }
+}
 }  // namespace
 
 }  // namespace test

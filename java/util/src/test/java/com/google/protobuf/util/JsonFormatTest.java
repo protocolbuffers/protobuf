@@ -22,7 +22,9 @@ import com.google.protobuf.BytesValue;
 import com.google.protobuf.DescriptorProtos.DescriptorProto;
 import com.google.protobuf.DescriptorProtos.FieldDescriptorProto;
 import com.google.protobuf.DescriptorProtos.FileDescriptorProto;
+import com.google.protobuf.DescriptorProtos.MessageOptions;
 import com.google.protobuf.Descriptors.Descriptor;
+import com.google.protobuf.Descriptors.DescriptorValidationException;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.FileDescriptor;
 import com.google.protobuf.DoubleValue;
@@ -32,6 +34,7 @@ import com.google.protobuf.FloatValue;
 import com.google.protobuf.Int32Value;
 import com.google.protobuf.Int64Value;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.InvalidProtocolBufferException.RecursionLimitExceededException;
 import com.google.protobuf.ListValue;
 import com.google.protobuf.Message;
 import com.google.protobuf.MessageOrBuilder;
@@ -74,6 +77,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -1498,6 +1503,51 @@ public class JsonFormatTest {
   }
 
   @Test
+  public void testTypeRegistryWithDeepImportChain() throws Exception {
+    // first.proto, second.proto, and top.proto all define test.Foo. top.proto imports a long chain
+    // of files that ends with first.proto, and then second.proto. Files are added depth-first in
+    // import order, each after the files it imports, so first.proto's test.Foo is the one kept.
+    FileDescriptor first = buildFile("first.proto", "Foo");
+    FileDescriptor file = first;
+    for (int i = 0; i < 10000; i++) {
+      file = buildFile("import_" + i + ".proto", "Import" + i, file);
+    }
+    Descriptor top =
+        buildFile("top.proto", "Foo", file, buildFile("second.proto", "Foo"))
+            .findMessageTypeByName("Foo");
+    TypeRegistry.Builder builder = TypeRegistry.newBuilder();
+
+    TypeRegistry registry = startWithSmallStack(() -> builder.add(top).build()).get();
+
+    assertThat(registry.find("test.Foo")).isSameInstanceAs(first.findMessageTypeByName("Foo"));
+  }
+
+  /** Builds a file in package "test" that defines one message and imports {@code dependencies}. */
+  private static FileDescriptor buildFile(
+      String name, String messageName, FileDescriptor... dependencies)
+      throws DescriptorValidationException {
+    FileDescriptorProto.Builder proto =
+        FileDescriptorProto.newBuilder()
+            .setName(name)
+            .setPackage("test")
+            .addMessageType(DescriptorProto.newBuilder().setName(messageName));
+    for (FileDescriptor dependency : dependencies) {
+      proto.addDependency(dependency.getName());
+    }
+    return FileDescriptor.buildFrom(proto.build(), dependencies);
+  }
+
+  /**
+   * Starts {@code callable} on a thread that requests a small stack, which recursion over a long
+   * import chain would overflow. The JVM may round the size up to a platform minimum.
+   */
+  private static <T> FutureTask<T> startWithSmallStack(Callable<T> callable) {
+    FutureTask<T> task = new FutureTask<>(callable);
+    new Thread(null, task, "small-stack", 128 * 1024).start();
+    return task;
+  }
+
+  @Test
   public void testAnyFields() throws Exception {
     TestAllTypes content = TestAllTypes.newBuilder().setOptionalInt32(1234).build();
     TestAny message = TestAny.newBuilder().setAnyValue(Any.pack(content)).build();
@@ -2428,48 +2478,66 @@ public class JsonFormatTest {
   @Test
   public void testRecursionLimitConsistency() throws Exception {
     // We will test various nesting depths and recursion limits.
-    // And verify that Struct (concrete) and DynamicMessage (reflective) behave identically.
+    // And verify that Struct/ListValue (concrete) and DynamicMessage (reflective) behave
+    // identically.
 
     for (int limit = 1; limit <= 5; limit++) {
       for (int depth = 1; depth <= 6; depth++) {
-        String input = createNestedStructJson(depth);
-
-        // Test Concrete
-        boolean concreteFailed = false;
-        try {
-          JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(limit);
-          TestStruct.Builder builder = TestStruct.newBuilder();
-          parser.merge(input, builder);
-        } catch (InvalidProtocolBufferException e) {
-          if (e.getMessage().contains("recursion")) {
-            concreteFailed = true;
-          } else {
-            throw e; // unexpected error
+        for (String input :
+            ImmutableList.of(createNestedStructJson(depth), createNestedListValueJson(depth))) {
+          // Test Concrete
+          boolean concreteFailed = false;
+          try {
+            JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(limit);
+            TestStruct.Builder builder = TestStruct.newBuilder();
+            parser.merge(input, builder);
+          } catch (InvalidProtocolBufferException e) {
+            if (e.getMessage().contains("recursion")) {
+              concreteFailed = true;
+            } else {
+              throw e; // unexpected error
+            }
           }
-        }
 
-        // Test Reflective (using DynamicMessage)
-        boolean reflectiveFailed = false;
-        try {
-          JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(limit);
-          DynamicMessage.Builder builder = DynamicMessage.newBuilder(TestStruct.getDescriptor());
-          parser.merge(input, builder);
-        } catch (InvalidProtocolBufferException e) {
-          if (e.getMessage().contains("recursion")) {
-            reflectiveFailed = true;
-          } else {
-            throw e; // unexpected error
+          // Test Reflective (using DynamicMessage)
+          boolean reflectiveFailed = false;
+          try {
+            JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(limit);
+            DynamicMessage.Builder builder = DynamicMessage.newBuilder(TestStruct.getDescriptor());
+            parser.merge(input, builder);
+          } catch (InvalidProtocolBufferException e) {
+            if (e.getMessage().contains("recursion")) {
+              reflectiveFailed = true;
+            } else {
+              throw e; // unexpected error
+            }
           }
-        }
 
-        assertWithMessage(
-                "Consistency failed for limit=%s, depth=%s. Concrete failed: %s, Reflective failed:"
-                    + " %s",
-                limit, depth, concreteFailed, reflectiveFailed)
-            .that(concreteFailed)
-            .isEqualTo(reflectiveFailed);
+          assertWithMessage(
+                  "Consistency failed for limit=%s, depth=%s, input=%s. Concrete failed: %s,"
+                      + " Reflective failed: %s",
+                  limit, depth, input, concreteFailed, reflectiveFailed)
+              .that(concreteFailed)
+              .isEqualTo(reflectiveFailed);
+        }
       }
     }
+  }
+
+  private String createNestedListValueJson(int depth) {
+    // depth 1: {"listValue": [1]}
+    // depth 2: {"listValue": [[1]]}
+    // depth 3: {"listValue": [[[1]]]}
+    StringBuilder sb = new StringBuilder("{\"listValue\": ");
+    for (int i = 0; i < depth; i++) {
+      sb.append('[');
+    }
+    sb.append('1');
+    for (int i = 0; i < depth; i++) {
+      sb.append(']');
+    }
+    sb.append('}');
+    return sb.toString();
   }
 
   private String createNestedStructJson(int depth) {
@@ -2622,6 +2690,125 @@ public class JsonFormatTest {
     } catch (InvalidProtocolBufferException e) {
       assertThat(e).hasMessageThat().contains("recursion");
     }
+  }
+
+  @Test
+  public void testForgedValueDoesNotOverflowStack() throws Exception {
+    FileDescriptor file =
+        FileDescriptor.buildFrom(
+            FileDescriptorProto.newBuilder()
+                .setName("forged_value.proto")
+                .setPackage("google.protobuf")
+                .setSyntax("proto3")
+                .addMessageType(
+                    DescriptorProto.newBuilder()
+                        .setName("Value")
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("struct_value")
+                                .setNumber(5)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value"))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("list_value")
+                                .setNumber(6)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value")))
+                .build(),
+            new FileDescriptor[0]);
+    Descriptor forgedValue = file.findMessageTypeByName("Value");
+    JsonFormat.Parser parser = JsonFormat.parser();
+
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> parser.merge("{}", DynamicMessage.newBuilder(forgedValue)));
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> parser.merge("[]", DynamicMessage.newBuilder(forgedValue)));
+  }
+
+  @Test
+  public void testForgedValueWithFieldsAndValuesRespectsRecursionLimit() throws Exception {
+    FileDescriptor file =
+        FileDescriptor.buildFrom(
+            FileDescriptorProto.newBuilder()
+                .setName("forged_value_with_containers.proto")
+                .setPackage("google.protobuf")
+                .setSyntax("proto3")
+                .addMessageType(
+                    DescriptorProto.newBuilder()
+                        .setName("Value")
+                        .addNestedType(
+                            DescriptorProto.newBuilder()
+                                .setName("FieldsEntry")
+                                .setOptions(MessageOptions.newBuilder().setMapEntry(true))
+                                .addField(
+                                    FieldDescriptorProto.newBuilder()
+                                        .setName("key")
+                                        .setNumber(1)
+                                        .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                        .setType(FieldDescriptorProto.Type.TYPE_STRING))
+                                .addField(
+                                    FieldDescriptorProto.newBuilder()
+                                        .setName("value")
+                                        .setNumber(2)
+                                        .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                        .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                        .setTypeName(".google.protobuf.Value")))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("fields")
+                                .setNumber(1)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value.FieldsEntry"))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("values")
+                                .setNumber(2)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_REPEATED)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value"))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("struct_value")
+                                .setNumber(5)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value"))
+                        .addField(
+                            FieldDescriptorProto.newBuilder()
+                                .setName("list_value")
+                                .setNumber(6)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".google.protobuf.Value")))
+                .build(),
+            new FileDescriptor[0]);
+    Descriptor forgedValue = file.findMessageTypeByName("Value");
+    JsonFormat.Parser parser = JsonFormat.parser().usingRecursionLimit(3);
+
+    parser.merge("{}", DynamicMessage.newBuilder(forgedValue));
+    parser.merge("[]", DynamicMessage.newBuilder(forgedValue));
+    parser.merge("{\"a\":{\"b\":{\"c\":{}}}}", DynamicMessage.newBuilder(forgedValue));
+    parser.merge("[[[[]]]]", DynamicMessage.newBuilder(forgedValue));
+
+    InvalidProtocolBufferException structError =
+        assertThrows(
+            InvalidProtocolBufferException.class,
+            () ->
+                parser.merge(
+                    "{\"a\":{\"b\":{\"c\":{\"d\":{}}}}}", DynamicMessage.newBuilder(forgedValue)));
+    assertThat(structError).hasMessageThat().contains("recursion");
+
+    InvalidProtocolBufferException listError =
+        assertThrows(
+            InvalidProtocolBufferException.class,
+            () -> parser.merge("[[[[[]]]]]", DynamicMessage.newBuilder(forgedValue)));
+    assertThat(listError).hasMessageThat().contains("recursion");
   }
 
   // Test that we are not leaking out JSON exceptions.

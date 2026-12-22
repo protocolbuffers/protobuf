@@ -6,7 +6,11 @@
 // https://developers.google.com/open-source/licenses/bsd
 
 #import <XCTest/XCTest.h>
+#import <float.h>
+#import <locale.h>
+#import <math.h>
 #import <objc/runtime.h>
+#import <stdlib.h>
 
 #import "GPBDescriptor.h"
 #import "GPBDescriptor_PackagePrivate.h"
@@ -87,6 +91,180 @@
   XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 1000, inputStr),
                         @"long_field_name_is_looooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooong_1000");
   // clang-format on
+}
+
+- (void)testGPBDecodeTextFormatNameLocaleIndependentASCII {
+  // Verify case conversion uses ASCII rules regardless of LC_CTYPE (e.g. Turkish dotted/dotless
+  // I/i where locale-dependent toupper/tolower can differ from ASCII).
+  uint8_t decodeData[] = {
+      0x3,
+      // First upper (10 op, len 3)
+      0x1,
+      0x43,
+      0x0,
+      // First lower (01 op, len 3)
+      0x2,
+      0x23,
+      0x0,
+      // All upper (11 op, len 3)
+      0x3,
+      0x63,
+      0x0,
+  };
+  char *savedLocale = setlocale(LC_CTYPE, NULL);
+  NSString *savedLocaleCopy = savedLocale ? [NSString stringWithUTF8String:savedLocale] : nil;
+  @try {
+    // Best-effort switch to Turkish locale if installed on the test host.
+    if (setlocale(LC_CTYPE, "tr_TR.UTF-8") == NULL) {
+      setlocale(LC_CTYPE, "tr_TR.ISO8859-9");
+    }
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 1, @"idA"), @"IdA");
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 2, @"IdA"), @"idA");
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 3, @"idA"), @"IDA");
+    // Non-ASCII characters should pass through unchanged rather than being transformed by locale.
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 1, @"\u00e9dA"), @"\u00e9dA");
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 2, @"\u0130dA"), @"\u0130dA");
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 3, @"i\u00e9a"), @"I\u00e9A");
+  } @finally {
+    if (savedLocaleCopy) {
+      setlocale(LC_CTYPE, [savedLocaleCopy UTF8String]);
+    }
+  }
+}
+
+- (void)testTextFormatFloatDoubleRoundTrip {
+  // Values that lose precision at FLT_DIG (6) / DBL_DIG (15) must fall back to full round-trip
+  // precision, while short values stay compact.
+  const float kLossyFloat = 1234567.0f;
+  const float kNextAfterFloat = nextafterf(1.0f, 2.0f);
+  const double kLossyDouble = nextafter(1.0, 2.0);
+  const double kPreciseDouble = 1234567890123456.0;
+
+  TestAllTypes *message = [TestAllTypes message];
+  message.optionalFloat = kLossyFloat;
+  message.optionalDouble = kLossyDouble;
+  [message.repeatedFloatArray addValue:0.1f];
+  [message.repeatedFloatArray addValue:kNextAfterFloat];
+  [message.repeatedDoubleArray addValue:0.2];
+  [message.repeatedDoubleArray addValue:kPreciseDouble];
+
+  NSString *text = GPBTextFormatForMessage(message, nil);
+  NSArray<NSString *> *lines = [text componentsSeparatedByString:@"\n"];
+
+  // Verify compact values remain compact and lossy values round-trip exactly via strtof/strtod.
+  XCTAssertTrue([lines containsObject:@"repeated_float: 0.1"], @"%@", text);
+  XCTAssertTrue([lines containsObject:@"repeated_double: 0.2"], @"%@", text);
+
+  BOOL sawOptionalFloat = NO;
+  BOOL sawOptionalDouble = NO;
+  BOOL sawRepeatedFloat = NO;
+  BOOL sawRepeatedDouble = NO;
+  for (NSString *line in lines) {
+    if ([line hasPrefix:@"optional_float: "]) {
+      NSString *valStr = [line substringFromIndex:[@"optional_float: " length]];
+      XCTAssertEqual(strtof([valStr UTF8String], NULL), kLossyFloat, @"%@", line);
+      sawOptionalFloat = YES;
+    } else if ([line hasPrefix:@"optional_double: "]) {
+      NSString *valStr = [line substringFromIndex:[@"optional_double: " length]];
+      XCTAssertEqual(strtod([valStr UTF8String], NULL), kLossyDouble, @"%@", line);
+      sawOptionalDouble = YES;
+    } else if ([line hasPrefix:@"repeated_float: "] &&
+               ![line isEqualToString:@"repeated_float: 0.1"]) {
+      NSString *valStr = [line substringFromIndex:[@"repeated_float: " length]];
+      XCTAssertEqual(strtof([valStr UTF8String], NULL), kNextAfterFloat, @"%@", line);
+      sawRepeatedFloat = YES;
+    } else if ([line hasPrefix:@"repeated_double: "] &&
+               ![line isEqualToString:@"repeated_double: 0.2"]) {
+      NSString *valStr = [line substringFromIndex:[@"repeated_double: " length]];
+      XCTAssertEqual(strtod([valStr UTF8String], NULL), kPreciseDouble, @"%@", line);
+      sawRepeatedDouble = YES;
+    }
+  }
+  XCTAssertTrue(sawOptionalFloat);
+  XCTAssertTrue(sawOptionalDouble);
+  XCTAssertTrue(sawRepeatedFloat);
+  XCTAssertTrue(sawRepeatedDouble);
+
+  // Also verify extensions use the same round-trip formatting.
+  TestAllExtensions *extMsg = [TestAllExtensions message];
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  [extMsg setExtension:Objc_Protobuf_Tests_extension_OptionalFloatExtension()
+                 value:@(kNextAfterFloat)];
+  [extMsg setExtension:Objc_Protobuf_Tests_extension_OptionalDoubleExtension()
+                 value:@(kLossyDouble)];
+#else
+  [extMsg setExtension:[UnittestRoot optionalFloatExtension] value:@(kNextAfterFloat)];
+  [extMsg setExtension:[UnittestRoot optionalDoubleExtension] value:@(kLossyDouble)];
+#endif
+  NSString *extText = GPBTextFormatForMessage(extMsg, nil);
+  BOOL sawExtFloat = NO;
+  BOOL sawExtDouble = NO;
+  for (NSString *line in [extText componentsSeparatedByString:@"\n"]) {
+    if ([line hasPrefix:@"11: "]) {
+      NSString *valStr = [[line substringFromIndex:4] componentsSeparatedByString:@" "][0];
+      XCTAssertEqual(strtof([valStr UTF8String], NULL), kNextAfterFloat, @"%@", line);
+      sawExtFloat = YES;
+    } else if ([line hasPrefix:@"12: "]) {
+      NSString *valStr = [[line substringFromIndex:4] componentsSeparatedByString:@" "][0];
+      XCTAssertEqual(strtod([valStr UTF8String], NULL), kLossyDouble, @"%@", line);
+      sawExtDouble = YES;
+    }
+  }
+  XCTAssertTrue(sawExtFloat, @"%@", extText);
+  XCTAssertTrue(sawExtDouble, @"%@", extText);
+
+  // Verify float/double formatting remains '.'-delimited under a comma-decimal LC_NUMERIC locale.
+  char *savedNumericLocale = setlocale(LC_NUMERIC, NULL);
+  NSString *savedNumericCopy =
+      savedNumericLocale ? [NSString stringWithUTF8String:savedNumericLocale] : nil;
+  @try {
+    if (setlocale(LC_NUMERIC, "de_DE.UTF-8") == NULL) {
+      setlocale(LC_NUMERIC, "fr_FR.UTF-8");
+    }
+    TestAllTypes *localeMsg = [TestAllTypes message];
+    localeMsg.optionalFloat = 0.1f;
+    localeMsg.optionalDouble = kLossyDouble;
+    NSString *localeText = GPBTextFormatForMessage(localeMsg, nil);
+    XCTAssertTrue([localeText containsString:@"optional_float: 0.1\n"], @"%@", localeText);
+    XCTAssertFalse([localeText containsString:@","], @"%@", localeText);
+  } @finally {
+    if (savedNumericCopy) {
+      setlocale(LC_NUMERIC, [savedNumericCopy UTF8String]);
+    }
+  }
+
+  // Non-finite float/double values should format without crashing or looping.
+  TestAllTypes *nonFinite = [TestAllTypes message];
+  nonFinite.optionalFloat = INFINITY;
+  nonFinite.optionalDouble = -INFINITY;
+  [nonFinite.repeatedFloatArray addValue:NAN];
+  NSString *nonFiniteText = GPBTextFormatForMessage(nonFinite, nil);
+  XCTAssertTrue([nonFiniteText containsString:@"optional_float: inf\n"], @"%@", nonFiniteText);
+  XCTAssertTrue([nonFiniteText containsString:@"optional_double: -inf\n"], @"%@", nonFiniteText);
+  XCTAssertTrue([nonFiniteText containsString:@"repeated_float: nan\n"], @"%@", nonFiniteText);
+}
+
+- (void)testTextFormatBytesHighBitValues {
+  // Exercise signed-char and locale-printable boundary values (0x00, 0x1F, 0x20, 0x7E, 0x7F, 0x80,
+  // 0xA0, 0xE9, 0xFE, 0xFF), including under a single-byte 8-bit LC_CTYPE locale.
+  const uint8_t rawBytes[] = {0x00, 0x1F, ' ', '~', 0x7F, 0x80, 0xA0, 0xE9, 0xFE, 0xFF};
+  TestAllTypes *message = [TestAllTypes message];
+  message.optionalBytes = [NSData dataWithBytes:rawBytes length:sizeof(rawBytes)];
+  NSString *expected = @"optional_bytes: \"\\000\\037 ~\\177\\200\\240\\351\\376\\377\"\n";
+  XCTAssertEqualObjects(GPBTextFormatForMessage(message, nil), expected);
+
+  char *savedLocale = setlocale(LC_CTYPE, NULL);
+  NSString *savedLocaleCopy = savedLocale ? [NSString stringWithUTF8String:savedLocale] : nil;
+  @try {
+    if (setlocale(LC_CTYPE, "en_US.ISO8859-1") == NULL) {
+      setlocale(LC_CTYPE, "tr_TR.ISO8859-9");
+    }
+    XCTAssertEqualObjects(GPBTextFormatForMessage(message, nil), expected);
+  } @finally {
+    if (savedLocaleCopy) {
+      setlocale(LC_CTYPE, [savedLocaleCopy UTF8String]);
+    }
+  }
 }
 
 - (void)testTextFormat {
@@ -260,6 +438,173 @@
     GPBSetMessageRepeatedField(message, field, expectedValues);
     XCTAssertEqualObjects(expectedValues, [message valueForKeyPath:fieldName]);
   }
+}
+
+- (void)testClearMessageField_SingularFields {
+  TestAllTypes *message = [TestAllTypes message];
+  GPBDescriptor *desc = [TestAllTypes descriptor];
+  GPBFieldDescriptor *intField = [desc fieldWithNumber:TestAllTypes_FieldNumber_OptionalInt32];
+  GPBFieldDescriptor *strField = [desc fieldWithNumber:TestAllTypes_FieldNumber_OptionalString];
+  GPBFieldDescriptor *msgField =
+      [desc fieldWithNumber:TestAllTypes_FieldNumber_OptionalNestedMessage];
+
+  // Clearing unset fields is a no-op.
+  GPBClearMessageField(message, intField);
+  GPBClearMessageField(message, strField);
+  GPBClearMessageField(message, msgField);
+  XCTAssertFalse(message.hasOptionalInt32);
+  XCTAssertFalse(message.hasOptionalString);
+  XCTAssertFalse(message.hasOptionalNestedMessage);
+
+  message.optionalInt32 = 42;
+  message.optionalString = @"hello";
+  message.optionalNestedMessage.bb = 7;
+
+  GPBClearMessageField(message, intField);
+  GPBClearMessageField(message, strField);
+  GPBClearMessageField(message, msgField);
+  XCTAssertFalse(message.hasOptionalInt32);
+  XCTAssertEqual(message.optionalInt32, 0);
+  XCTAssertFalse(message.hasOptionalString);
+  XCTAssertEqualObjects(message.optionalString, @"");
+  XCTAssertFalse(message.hasOptionalNestedMessage);
+}
+
+- (void)testClearMessageField_RepeatedFields {
+  TestAllTypes *message = [TestAllTypes message];
+  GPBDescriptor *desc = [TestAllTypes descriptor];
+  GPBFieldDescriptor *strArrayField =
+      [desc fieldWithNumber:TestAllTypes_FieldNumber_RepeatedStringArray];
+  GPBFieldDescriptor *intArrayField =
+      [desc fieldWithNumber:TestAllTypes_FieldNumber_RepeatedInt32Array];
+  GPBFieldDescriptor *enumArrayField =
+      [desc fieldWithNumber:TestAllTypes_FieldNumber_RepeatedNestedEnumArray];
+
+  // Unset repeated fields.
+  GPBClearMessageField(message, strArrayField);
+  GPBClearMessageField(message, intArrayField);
+  GPBClearMessageField(message, enumArrayField);
+  XCTAssertFalse(GPBMessageHasFieldSet(message, strArrayField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, intArrayField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, enumArrayField));
+
+  // Empty autocreated repeated arrays: clearing severs the autocreator cleanly.
+  NSMutableArray *oldStrArray = [message.repeatedStringArray retain];
+  GPBInt32Array *oldIntArray = [message.repeatedInt32Array retain];
+  GPBEnumArray *oldEnumArray = [message.repeatedNestedEnumArray retain];
+  GPBClearMessageField(message, strArrayField);
+  GPBClearMessageField(message, intArrayField);
+  GPBClearMessageField(message, enumArrayField);
+  [oldStrArray addObject:@"detached"];
+  [oldIntArray addValue:99];
+  [oldEnumArray addValue:TestAllTypes_NestedEnum_Foo];
+  XCTAssertEqual(message.repeatedStringArray_Count, 0U);
+  XCTAssertEqual(message.repeatedInt32Array_Count, 0U);
+  XCTAssertEqual(message.repeatedNestedEnumArray_Count, 0U);
+  [oldStrArray release];
+  [oldIntArray release];
+  [oldEnumArray release];
+
+  // Populated repeated fields.
+  [message.repeatedStringArray addObject:@"a"];
+  [message.repeatedInt32Array addValue:1];
+  [message.repeatedNestedEnumArray addValue:TestAllTypes_NestedEnum_Bar];
+  XCTAssertTrue(GPBMessageHasFieldSet(message, strArrayField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, intArrayField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, enumArrayField));
+
+  GPBClearMessageField(message, strArrayField);
+  GPBClearMessageField(message, intArrayField);
+  GPBClearMessageField(message, enumArrayField);
+  XCTAssertFalse(GPBMessageHasFieldSet(message, strArrayField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, intArrayField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, enumArrayField));
+  XCTAssertEqual(message.repeatedStringArray_Count, 0U);
+  XCTAssertEqual(message.repeatedInt32Array_Count, 0U);
+  XCTAssertEqual(message.repeatedNestedEnumArray_Count, 0U);
+}
+
+- (void)testClearMessageField_MapFields {
+  TestMap *message = [TestMap message];
+  GPBDescriptor *desc = [TestMap descriptor];
+  GPBFieldDescriptor *strStrField = [desc fieldWithNumber:TestMap_FieldNumber_MapStringString];
+  GPBFieldDescriptor *intIntField = [desc fieldWithNumber:TestMap_FieldNumber_MapInt32Int32];
+  GPBFieldDescriptor *boolBoolField = [desc fieldWithNumber:TestMap_FieldNumber_MapBoolBool];
+  GPBFieldDescriptor *intEnumField = [desc fieldWithNumber:TestMap_FieldNumber_MapInt32Enum];
+
+  // Unset maps.
+  GPBClearMessageField(message, strStrField);
+  GPBClearMessageField(message, intIntField);
+  GPBClearMessageField(message, boolBoolField);
+  GPBClearMessageField(message, intEnumField);
+
+  // Empty autocreated maps: clearing severs the autocreator cleanly.
+  NSMutableDictionary *oldStrMap = [message.mapStringString retain];
+  GPBInt32Int32Dictionary *oldIntMap = [message.mapInt32Int32 retain];
+  GPBBoolBoolDictionary *oldBoolMap = [message.mapBoolBool retain];
+  GPBInt32EnumDictionary *oldEnumMap = [message.mapInt32Enum retain];
+  GPBClearMessageField(message, strStrField);
+  GPBClearMessageField(message, intIntField);
+  GPBClearMessageField(message, boolBoolField);
+  GPBClearMessageField(message, intEnumField);
+  oldStrMap[@"k"] = @"detached";
+  [oldIntMap setInt32:1 forKey:1];
+  [oldBoolMap setBool:YES forKey:YES];
+  [oldEnumMap setEnum:MapEnum_MapEnumBar forKey:1];
+  XCTAssertEqual(message.mapStringString_Count, 0U);
+  XCTAssertEqual(message.mapInt32Int32_Count, 0U);
+  XCTAssertEqual(message.mapBoolBool_Count, 0U);
+  XCTAssertEqual(message.mapInt32Enum_Count, 0U);
+  [oldStrMap release];
+  [oldIntMap release];
+  [oldBoolMap release];
+  [oldEnumMap release];
+
+  // Populated maps.
+  message.mapStringString[@"k"] = @"v";
+  [message.mapInt32Int32 setInt32:10 forKey:20];
+  [message.mapBoolBool setBool:YES forKey:NO];
+  [message.mapInt32Enum setEnum:MapEnum_MapEnumBaz forKey:30];
+  XCTAssertTrue(GPBMessageHasFieldSet(message, strStrField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, intIntField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, boolBoolField));
+  XCTAssertTrue(GPBMessageHasFieldSet(message, intEnumField));
+
+  GPBClearMessageField(message, strStrField);
+  GPBClearMessageField(message, intIntField);
+  GPBClearMessageField(message, boolBoolField);
+  GPBClearMessageField(message, intEnumField);
+  XCTAssertFalse(GPBMessageHasFieldSet(message, strStrField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, intIntField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, boolBoolField));
+  XCTAssertFalse(GPBMessageHasFieldSet(message, intEnumField));
+  XCTAssertEqual(message.mapStringString_Count, 0U);
+  XCTAssertEqual(message.mapInt32Int32_Count, 0U);
+  XCTAssertEqual(message.mapBoolBool_Count, 0U);
+  XCTAssertEqual(message.mapInt32Enum_Count, 0U);
+}
+
+- (void)testClearMessageField_OneofField {
+  TestOneof2 *message = [TestOneof2 message];
+  GPBDescriptor *desc = [TestOneof2 descriptor];
+  GPBFieldDescriptor *fooStringField = [desc fieldWithNumber:TestOneof2_FieldNumber_FooString];
+  message.fooString = @"oneof";
+  XCTAssertEqual(message.fooOneOfCase, TestOneof2_Foo_OneOfCase_FooString);
+  GPBClearMessageField(message, fooStringField);
+  XCTAssertEqual(message.fooOneOfCase, TestOneof2_Foo_OneOfCase_GPBUnsetOneOfCase);
+  XCTAssertEqualObjects(message.fooString, @"");
+}
+
+- (void)testClearMessageField_AutocreatedSubmessageVisibility {
+  // Clearing an unset repeated field on an autocreated submessage must not make the submessage
+  // visible to its parent.
+  NestedTestAllTypes *outer = [NestedTestAllTypes message];
+  GPBFieldDescriptor *repeatedIntField =
+      [[TestAllTypes descriptor] fieldWithNumber:TestAllTypes_FieldNumber_RepeatedInt32Array];
+  XCTAssertNotNil(outer.payload.repeatedInt32Array);
+  XCTAssertFalse(outer.hasPayload);
+  GPBClearMessageField(outer.payload, repeatedIntField);
+  XCTAssertFalse(outer.hasPayload);
 }
 
 // Helper to add an unknown field data to messages.

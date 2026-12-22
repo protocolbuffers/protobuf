@@ -43,6 +43,8 @@
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/io/coded_stream.h"
@@ -129,11 +131,6 @@ class PROTOBUF_EXPORT CachedSize {
     if (ABSL_PREDICT_FALSE(desired == 0)) {
       if (Get() == 0) return;
     }
-    SetImpl(desired);
-  }
-
-  void SetNonZero(Scalar desired) const noexcept {
-    ABSL_DCHECK_NE(desired, 0);
     SetImpl(desired);
   }
 
@@ -887,8 +884,6 @@ class PROTOBUF_EXPORT MessageLite {
     internal::DebugAssertPtrIsAligned(data, internal::kClassDataAlignment);
   }
 #else   // PROTOBUF_CUSTOM_VTABLE
-  constexpr MessageLite() {}
-  explicit MessageLite(Arena* arena) : _internal_metadata_(arena) {}
   explicit constexpr MessageLite(const internal::ClassData*) {}
   explicit MessageLite(Arena* arena, const internal::ClassData*)
       : _internal_metadata_(arena) {}
@@ -1092,6 +1087,36 @@ class PROTOBUF_EXPORT MessageLite {
 
 namespace internal {
 
+inline size_t MessageCreator::ArenaAllocationSize() const {
+  // `allocation_size()` is a multiple of the message's alignment, which is at
+  // least `alignof(MessageLite)`, so it only needs aligning up when
+  // `MessageLite` is less aligned than the default arena alignment.
+  if constexpr (alignof(MessageLite) >= ArenaAlignDefault::kAlign) {
+    return allocation_size();
+  } else {
+    return ArenaAlignDefault{}.Ceil(allocation_size());
+  }
+}
+
+inline MessageAllocationResult MessageCreator::AllocateMessage(
+    Arena* arena) const {
+  if (arena != nullptr) {
+    return arena->AllocateMessageImpl(ArenaAllocationSize());
+  } else {
+    return {Allocate(allocation_size()), EncodedArenaAlignment::NoArena()};
+  }
+}
+
+inline MessageAllocationResult MessageCreator::AllocateMessage(
+    SerialArena* arena) const {
+  if (arena != nullptr) {
+    return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
+        ArenaAllocationSize());
+  } else {
+    return {Allocate(allocation_size()), EncodedArenaAlignment::NoArena()};
+  }
+}
+
 template <bool alias>
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool MergeFromImpl(
     absl::string_view input, MessageLite* msg,
@@ -1198,18 +1223,18 @@ T* OnShutdownDelete(T* p) {
 PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::New(Arena* arena) const {
   // Allocate the memory first, to reduce the number of spills.
   // This way we only spill `this` and `arena`.
-  void* mem = message_creator.AllocateMessage(arena);
+  auto res = message_creator.AllocateMessage(arena);
   const MessageLite* def = default_instance();
-  return message_creator.PlacementNew(def, def, mem, arena);
+  return message_creator.PlacementNew(def, def, res.ptr, arena);
 }
 
 PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::New(SerialArena* arena) const {
   // Allocate the memory first, to reduce the number of spills.
   // This way we only spill `this` and `parent_arena`.
   Arena* parent_arena = ParentArena(arena);
-  void* mem = message_creator.AllocateMessage(arena);
+  auto res = message_creator.AllocateMessage(arena);
   const MessageLite* def = default_instance();
-  return message_creator.PlacementNew(def, def, mem, parent_arena);
+  return message_creator.PlacementNew(def, def, res.ptr, parent_arena);
 }
 
 PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::PlacementNew(
@@ -1232,7 +1257,7 @@ PROTOBUF_ALWAYS_INLINE MessageLite* MessageCreator::PlacementNew(
   }
 
   char* dst = static_cast<char*>(mem);
-  const size_t size = allocation_size_;
+  const size_t size = allocation_size();
   const char* src = reinterpret_cast<const char*>(prototype_for_copy);
 
   // These are a bit more efficient than calling normal memset/memcpy because:

@@ -7,9 +7,11 @@
 
 package com.google.protobuf;
 
+import static com.google.protobuf.Internal.checkNotNull;
 import static com.google.protobuf.MessageSchema.getMutableUnknownFields;
 
 import com.google.protobuf.GeneratedMessageLite.ExtensionDescriptor;
+import com.google.protobuf.Internal.EnumVerifier;
 import com.google.protobuf.Internal.ProtobufList;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -53,10 +55,7 @@ final class ArrayDecoders {
     }
 
     Registers(ExtensionRegistryLite extensionRegistry) {
-      if (extensionRegistry == null) {
-        throw new NullPointerException();
-      }
-      this.extensionRegistry = extensionRegistry;
+      this.extensionRegistry = checkNotNull(extensionRegistry);
     }
   }
 
@@ -112,11 +111,19 @@ final class ArrayDecoders {
 
   static int decodeLengthPrefixVarint(byte[] data, int position, int limit, Registers registers)
       throws InvalidProtocolBufferException {
+    final int startPosition = position;
     position = decodeVarint32(data, position, registers);
-    final int length = registers.int1;
-    if (length < 0) {
-      throw InvalidProtocolBufferException.negativeSize();
-    } else if (length > limit - position) {
+    final int decodedLength = registers.int1;
+    final int numBytes = position - startPosition;
+    if (position > limit) {
+      throw InvalidProtocolBufferException.truncatedMessage();
+    }
+    if (numBytes > 5 || (numBytes == 5 && (data[position - 1] & ~0x07) != 0)) {
+      throw decodedLength < 0
+          ? InvalidProtocolBufferException.negativeSize()
+          : InvalidProtocolBufferException.malformedVarint();
+    }
+    if (decodedLength > limit - position) {
       throw InvalidProtocolBufferException.truncatedMessage();
     }
     return position;
@@ -444,6 +451,82 @@ final class ArrayDecoders {
     while (position < fieldLimit) {
       position = decodeVarint32(data, position, registers);
       output.addInt(registers.int1);
+    }
+    if (position != fieldLimit) {
+      throw InvalidProtocolBufferException.truncatedMessage();
+    }
+    return position;
+  }
+
+  /**
+   * Decodes a repeated enum field. Returns the position after all read values. Values rejected by
+   * {@code enumVerifier} are stored in the unknown fields of {@code message} instead of {@code
+   * list}. A null {@code enumVerifier} accepts all values.
+   */
+  static int decodeEnumList(
+      int tag,
+      byte[] data,
+      int position,
+      int limit,
+      ProtobufList<?> list,
+      Object message,
+      EnumVerifier enumVerifier,
+      Registers registers) {
+    if (enumVerifier == null) {
+      return decodeVarint32List(tag, data, position, limit, list, registers);
+    }
+    final IntArrayList output = (IntArrayList) list;
+    while (true) {
+      position = decodeVarint32(data, position, registers);
+      if (enumVerifier.isInRange(registers.int1)) {
+        output.addInt(registers.int1);
+      } else {
+        // UnknownFieldSetLite requires varint to be represented as Long.
+        getMutableUnknownFields(message).storeField(tag, (long) registers.int1);
+      }
+      if (position >= limit) {
+        break;
+      }
+      int nextPosition = decodeVarint32(data, position, registers);
+      if (tag != registers.int1) {
+        break;
+      }
+      position = nextPosition;
+    }
+    return position;
+  }
+
+  /**
+   * Decodes a packed enum field. Returns the position after all read values. Values rejected by
+   * {@code enumVerifier} are stored in the unknown fields of {@code message} instead of {@code
+   * list}. A null {@code enumVerifier} accepts all values.
+   */
+  static int decodePackedEnumList(
+      byte[] data,
+      int position,
+      ProtobufList<?> list,
+      Object message,
+      int number,
+      EnumVerifier enumVerifier,
+      Registers registers)
+      throws IOException {
+    if (enumVerifier == null) {
+      return decodePackedVarint32List(data, position, list, registers);
+    }
+    final IntArrayList output = (IntArrayList) list;
+    position = decodeLengthPrefixVarint(data, position, data.length, registers);
+    final int packedDataByteSize = registers.int1;
+    final int fieldLimit = position + packedDataByteSize;
+    while (position < fieldLimit) {
+      position = decodeVarint32(data, position, registers);
+      if (enumVerifier.isInRange(registers.int1)) {
+        output.addInt(registers.int1);
+      } else {
+        // UnknownFieldSetLite requires varint to be represented as Long.
+        getMutableUnknownFields(message)
+            .storeField(
+                WireFormat.makeTag(number, WireFormat.WIRETYPE_VARINT), (long) registers.int1);
+      }
     }
     if (position != fieldLimit) {
       throw InvalidProtocolBufferException.truncatedMessage();

@@ -5,6 +5,11 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
-edition = "2024";
+use treeshaking_rust_proto::UsedMessage;
 
-package proto2_unittest;
+/// Exercises `UsedMessage` to test protobuf Rust message-level treeshaking.
+pub fn treeshaking_run() {
+    let mut msg = UsedMessage::new();
+    msg.set_id(42);
+    println!("Used ID: {}", msg.id());
+}

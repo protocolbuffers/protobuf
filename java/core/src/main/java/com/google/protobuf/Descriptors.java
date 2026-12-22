@@ -33,6 +33,7 @@ import com.google.protobuf.JavaFeaturesProto.JavaFeatures;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -66,6 +67,8 @@ import java.util.logging.Logger;
 @CheckReturnValue
 public final class Descriptors {
   private static final Logger logger = Logger.getLogger(Descriptors.class.getName());
+  private static final int MAX_PACKAGE_NAME_LENGTH = 511;
+  private static final int MAX_PACKAGE_PERIODS = 64;
   private static final int[] EMPTY_INT_ARRAY = new int[0];
   private static final Descriptor[] EMPTY_DESCRIPTORS = new Descriptor[0];
   private static final FieldDescriptor[] EMPTY_FIELD_DESCRIPTORS = new FieldDescriptor[0];
@@ -78,25 +81,49 @@ public final class Descriptors {
   @SuppressWarnings("NonFinalStaticField")
   private static volatile FeatureSetDefaults javaEditionDefaults = null;
 
+  @SuppressWarnings("NonFinalStaticField")
+  private static volatile ExtensionRegistry javaFeatureRegistry = null;
+
+  private static ExtensionRegistry getJavaFeatureRegistry() {
+    if (javaFeatureRegistry == null) {
+      // Force explicit initialization before synchronized block which can trigger initialization in
+      // static initializers. Otherwise, this can result in deadlock if another thread holds the
+      // static init block's implicit lock.
+      Descriptor unused1 = FeatureSet.getDescriptor();
+      FileDescriptor unused2 = JavaFeaturesProto.getDescriptor();
+      synchronized (Descriptors.class) {
+        if (javaFeatureRegistry == null) {
+          ExtensionRegistry registry = ExtensionRegistry.newInstance();
+          registry.add(JavaFeaturesProto.java_);
+          javaFeatureRegistry = registry.getUnmodifiable();
+        }
+      }
+    }
+    return javaFeatureRegistry;
+  }
+
   /** Sets the default feature mappings used during the build. Exposed for tests. */
   static void setTestJavaEditionDefaults(FeatureSetDefaults defaults) {
     javaEditionDefaults = defaults;
   }
 
+  /** Sets the Java feature extension registry used during the build. Exposed for tests. */
+  static void setTestJavaFeatureRegistry(ExtensionRegistry registry) {
+    javaFeatureRegistry = registry;
+  }
+
   /** Gets the default feature mappings used during the build. */
   static FeatureSetDefaults getJavaEditionDefaults() {
     // Force explicit initialization before synchronized block which can trigger initialization in
-    // `JavaFeaturesProto.registerAllExtensions()` and `FeatureSetdefaults.parseFrom()` calls.
-    // Otherwise, this can result in deadlock if another threads holds the static init block's
-    // implicit lock. This operation should be cheap if initialization has already occurred.
+    // `getJavaFeatureRegistry()` and `FeatureSetDefaults.parseFrom()` calls. Otherwise, this can
+    // result in deadlock if another thread holds the static init block's implicit lock. This
+    // operation should be cheap if initialization has already occurred.
     Descriptor unused1 = FeatureSetDefaults.getDescriptor();
-    FileDescriptor unused2 = JavaFeaturesProto.getDescriptor();
+    ExtensionRegistry registry = getJavaFeatureRegistry();
     if (javaEditionDefaults == null) {
       synchronized (Descriptors.class) {
         if (javaEditionDefaults == null) {
           try {
-            ExtensionRegistry registry = ExtensionRegistry.newInstance();
-            registry.add(JavaFeaturesProto.java_);
             setTestJavaEditionDefaults(
                 FeatureSetDefaults.parseFrom(
                     JavaEditionDefaults.PROTOBUF_INTERNAL_JAVA_EDITION_DEFAULTS.getBytes(
@@ -142,6 +169,33 @@ public final class Descriptors {
           "Edition " + edition + " does not have a valid default FeatureSet!");
     }
     return found.getFixedFeatures().toBuilder().mergeFrom(found.getOverridableFeatures()).build();
+  }
+
+  private static FeatureSet clearUnknownFields(FeatureSet features) {
+    FeatureSet.Builder builder = null;
+    if (!features.getUnknownFields().isEmpty()) {
+      builder = features.toBuilder().setUnknownFields(UnknownFieldSet.getDefaultInstance());
+    }
+    Map<FieldDescriptor, Object> extensionFields = features.getExtensionFields();
+    if (!extensionFields.isEmpty()) {
+      for (Map.Entry<FieldDescriptor, Object> entry : extensionFields.entrySet()) {
+        if (entry.getValue() instanceof Message) {
+          Message extension = (Message) entry.getValue();
+          if (!extension.getUnknownFields().isEmpty()) {
+            if (builder == null) {
+              builder = features.toBuilder();
+            }
+            builder.setField(
+                entry.getKey(),
+                extension
+                    .toBuilder()
+                    .setUnknownFields(UnknownFieldSet.getDefaultInstance())
+                    .build());
+          }
+        }
+      }
+    }
+    return builder != null ? builder.build() : features;
   }
 
   private static FeatureSet internFeatures(FeatureSet features) {
@@ -709,7 +763,7 @@ public final class Descriptors {
         EnumDescriptor[] enums,
         FileDescriptorProto proto)
         throws DescriptorValidationException {
-      this.tables = new FileDescriptorTables(new FileDescriptor[0], true);
+      this.tables = FileDescriptorTables.EMPTY;
       this.proto = proto;
       this.dependencies = new FileDescriptor[0];
       this.publicDependencies = new FileDescriptor[0];
@@ -722,7 +776,7 @@ public final class Descriptors {
 
       placeholder = true;
 
-      tables.addPackage(packageName, this);
+      FileDescriptorTables.validatePackageName(packageName, this);
     }
 
     /** Create a placeholder FileDescriptor for a message Descriptor. */
@@ -1394,6 +1448,7 @@ public final class Descriptors {
         field.crossLink();
       }
       validateNoDuplicateFieldNumbers();
+      validateMapEntry();
 
       for (final FieldDescriptor extension : extensions) {
         extension.crossLink();
@@ -1416,6 +1471,50 @@ public final class Descriptors {
                   + "\".");
         }
       }
+    }
+
+    /**
+     * Checks that a message with {@code map_entry = true} has the shape of a synthetic {@code
+     * map<KeyType, ValueType>} entry, which map APIs such as {@code equals()}, TextFormat, and
+     * JsonFormat rely on.
+     */
+    // Switch expressions were released in Java 14, and we support Java 8.
+    @SuppressWarnings("StatementSwitchToExpressionSwitch")
+    private void validateMapEntry() throws DescriptorValidationException {
+      if (!proto.getOptions().getMapEntry()) {
+        return;
+      }
+      if (proto.getOptions().getMessageSetWireFormat()
+          || extensions.length != 0
+          || proto.getExtensionRangeCount() != 0
+          || nestedTypes.length != 0
+          || enumTypes.length != 0
+          || oneofs.length != 0
+          || fields.length != 2
+          || !isValidMapEntryField(fields[0], 1, "key")
+          || !isValidMapEntryField(fields[1], 2, "value")
+          || fields[1].getType() == FieldDescriptor.Type.GROUP) {
+        throw new DescriptorValidationException(
+            this, "map_entry should not be set explicitly. Use map<KeyType, ValueType> instead.");
+      }
+      switch (fields[0].getType()) {
+        case ENUM:
+        case FLOAT:
+        case DOUBLE:
+        case MESSAGE:
+        case GROUP:
+        case BYTES:
+          throw new DescriptorValidationException(
+              this, "Key in map fields cannot be enum, float/double, bytes or message types.");
+        default:
+          break;
+      }
+    }
+
+    private static boolean isValidMapEntryField(FieldDescriptor field, int number, String name) {
+      return field.toProto().getLabel() == FieldDescriptorProto.Label.LABEL_OPTIONAL
+          && field.getNumber() == number
+          && field.getName().equals(name);
     }
 
     /** See {@link FileDescriptor#setProto}. */
@@ -1533,11 +1632,11 @@ public final class Descriptors {
       // since these are used before feature resolution when parsing java feature set defaults
       // (custom options) into unknown fields.
       if (type == Type.MESSAGE
+          && this.features != null
+          && getFeatures().getMessageEncoding() == FeatureSet.MessageEncoding.DELIMITED
           && !(typeDescriptor != null
               && ((Descriptor) typeDescriptor).toProto().getOptions().getMapEntry())
-          && !(containingType != null && containingType.toProto().getOptions().getMapEntry())
-          && this.features != null
-          && getFeatures().getMessageEncoding() == FeatureSet.MessageEncoding.DELIMITED) {
+          && !(containingType != null && containingType.toProto().getOptions().getMapEntry())) {
         return Type.GROUP;
       }
       return type;
@@ -2110,7 +2209,10 @@ public final class Descriptors {
           state = redactionState;
           if (state == null) {
             FieldOptions options = getOptions();
-            state = RedactionState.of(options.getDebugRedact());
+            // The raw payload of an unexpanded google.protobuf.Any may contain sensitive data, so
+            // treat it as if it were marked debug_redact=true.
+            boolean isAnyValue = getFullName().equals("google.protobuf.Any.value");
+            state = RedactionState.of(options.getDebugRedact() || isAnyValue);
             // Check if the FieldOptions contain any enums that are marked as debug_redact=true,
             // either directly or indirectly via a message option.
             for (Map.Entry<Descriptors.FieldDescriptor, Object> entry :
@@ -2261,6 +2363,9 @@ public final class Descriptors {
           throw new DescriptorValidationException(this, "Field with primitive type has type_name.");
         }
       } else {
+        if (type == null) {
+          throw new DescriptorValidationException(this, "Field missing type and type_name.");
+        }
         if (type.getJavaType() == JavaType.MESSAGE || type.getJavaType() == JavaType.ENUM) {
           throw new DescriptorValidationException(
               this, "Field with message or enum type missing type_name.");
@@ -3200,6 +3305,25 @@ public final class Descriptors {
     abstract GenericDescriptor getParent();
 
     void resolveFeatures(FeatureSet unresolvedFeatures) throws DescriptorValidationException {
+      // Always reparse unresolved features with only the Java feature extension registry while
+      // discarding unknown fields. This drops non-Java features (shrinking FEATURE_CACHE, reducing
+      // cache misses, and avoiding pinning custom ExtensionRegistry or ClassLoader references) and
+      // resolves Java features from custom pools or unknown fields.
+      if (!unresolvedFeatures.getExtensionFields().isEmpty()
+          || !unresolvedFeatures.getUnknownFields().isEmpty()) {
+        CodedInputStream input = unresolvedFeatures.toByteString().newCodedInput();
+        input.discardUnknownFields();
+        try {
+          // CodedInputStream.discardUnknownFields() does not discard unrecognized closed enum
+          // values, so clear unknown fields on FeatureSet and its parsed feature extensions.
+          unresolvedFeatures =
+              clearUnknownFields(FeatureSet.parser().parseFrom(input, getJavaFeatureRegistry()));
+        } catch (InvalidProtocolBufferException e) {
+          throw new DescriptorValidationException(
+              this, "Failed to parse features with Java feature extension registry.", e);
+        }
+      }
+
       GenericDescriptor parent = getParent();
       FeatureSet inferredLegacyFeatures = null;
       if (parent != null
@@ -3211,38 +3335,14 @@ public final class Descriptors {
         return;
       }
 
-      // Java features from a custom pool (i.e. buildFrom) may end up in unknown fields or
-      // use a different descriptor from the generated pool used by the Java runtime.
-      boolean hasPossibleCustomJavaFeature = false;
-      for (FieldDescriptor f : unresolvedFeatures.getExtensionFields().keySet()) {
-        if (f.getNumber() == JavaFeaturesProto.java_.getNumber()
-            && f != JavaFeaturesProto.java_.getDescriptor()) {
-          hasPossibleCustomJavaFeature = true;
-          break;
-        }
-      }
-      boolean hasPossibleUnknownJavaFeature =
-          !unresolvedFeatures.getUnknownFields().isEmpty()
-              && (unresolvedFeatures
-                      .getUnknownFields()
-                      .hasField(JavaFeaturesProto.java_.getNumber())
-              );
-      if (hasPossibleCustomJavaFeature || hasPossibleUnknownJavaFeature) {
-        ExtensionRegistry registry = ExtensionRegistry.newInstance();
-        registry.add(JavaFeaturesProto.java_);
-        ByteString bytes = unresolvedFeatures.toByteString();
-        try {
-          unresolvedFeatures = FeatureSet.parseFrom(bytes, registry);
-        } catch (InvalidProtocolBufferException e) {
-          throw new DescriptorValidationException(
-              this, "Failed to parse features with Java feature extension registry.", e);
-        }
-      }
-
       FeatureSet.Builder features;
       if (parent == null) {
         Edition edition = getFile().getEdition();
-        features = getEditionDefaults(edition).toBuilder();
+        try {
+          features = getEditionDefaults(edition).toBuilder();
+        } catch (IllegalArgumentException e) {
+          throw new DescriptorValidationException(this, e.getMessage(), e);
+        }
       } else {
         features = parent.features.toBuilder();
       }
@@ -3350,11 +3450,20 @@ public final class Descriptors {
       ALL_SYMBOLS
     }
 
+    static final FileDescriptorTables EMPTY = new FileDescriptorTables();
+
+    private FileDescriptorTables() {
+      this.dependencies = Collections.emptySet();
+      this.allowUnknownDependencies = false;
+      this.descriptorsByName = Collections.emptyMap();
+    }
+
     FileDescriptorTables(final FileDescriptor[] dependencies, boolean allowUnknownDependencies) {
       this.dependencies =
           Collections.newSetFromMap(
               new IdentityHashMap<FileDescriptor, Boolean>(dependencies.length));
       this.allowUnknownDependencies = allowUnknownDependencies;
+      this.descriptorsByName = new HashMap<>();
 
       for (Descriptors.FileDescriptor dependency : dependencies) {
         this.dependencies.add(dependency);
@@ -3375,9 +3484,18 @@ public final class Descriptors {
 
     /** Find and put public dependencies of the file into dependencies set. */
     private void importPublicDependencies(final FileDescriptor file) {
-      for (FileDescriptor dependency : file.getPublicDependencies()) {
-        if (dependencies.add(dependency)) {
-          importPublicDependencies(dependency);
+      if (file.publicDependencies.length == 0) {
+        return; // Avoid allocating a stack in the common case.
+      }
+      // Use an explicit stack rather than recursion, so that a long chain of public imports can't
+      // overflow the call stack.
+      ArrayDeque<FileDescriptor> pending = new ArrayDeque<>();
+      pending.push(file);
+      while (!pending.isEmpty()) {
+        for (FileDescriptor dependency : pending.pop().publicDependencies) {
+          if (dependencies.add(dependency)) {
+            pending.push(dependency);
+          }
         }
       }
     }
@@ -3385,7 +3503,7 @@ public final class Descriptors {
     private final Set<FileDescriptor> dependencies;
     private final boolean allowUnknownDependencies;
 
-    private final Map<String, GenericDescriptor> descriptorsByName = new HashMap<>();
+    private final Map<String, GenericDescriptor> descriptorsByName;
 
     /** Find a generic descriptor by fully-qualified name. */
     GenericDescriptor findSymbol(final String fullName) {
@@ -3528,9 +3646,6 @@ public final class Descriptors {
           } else {
             result = new Descriptor(fullname);
           }
-          // Add the placeholder file as a dependency so we can find the
-          // placeholder symbol when resolving other references.
-          this.dependencies.add(result.getFile());
           return result;
         } else {
           throw new DescriptorValidationException(relativeTo, '\"' + name + "\" is not defined.");
@@ -3628,12 +3743,39 @@ public final class Descriptors {
      */
     void addPackage(final String fullName, final FileDescriptor file)
         throws DescriptorValidationException {
+      validatePackageName(fullName, file);
+      addPackageInternal(fullName, file);
+    }
+
+    static void validatePackageName(final String fullName, final FileDescriptor file)
+        throws DescriptorValidationException {
+      if (fullName.length() > MAX_PACKAGE_NAME_LENGTH) {
+        throw new DescriptorValidationException(
+            file,
+            "Package name is too long (exceeds limit of "
+                + MAX_PACKAGE_NAME_LENGTH
+                + " characters).");
+      }
+      int periods = 0;
+      for (int i = 0; i < fullName.length(); i++) {
+        if (fullName.charAt(i) == '.' && ++periods > MAX_PACKAGE_PERIODS) {
+          throw new DescriptorValidationException(
+              file,
+              "Package name has too many components (exceeds limit of "
+                  + MAX_PACKAGE_PERIODS
+                  + " periods).");
+        }
+      }
+    }
+
+    private void addPackageInternal(final String fullName, final FileDescriptor file)
+        throws DescriptorValidationException {
       final int dotpos = fullName.lastIndexOf('.');
       final String name;
       if (dotpos == -1) {
         name = fullName;
       } else {
-        addPackage(fullName.substring(0, dotpos), file);
+        addPackageInternal(fullName.substring(0, dotpos), file);
         name = fullName.substring(dotpos + 1);
       }
 

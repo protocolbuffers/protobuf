@@ -7,7 +7,13 @@
 
 #import "GPBUtilities.h"
 
+#import <errno.h>
+#import <float.h>
+#import <math.h>
 #import <objc/runtime.h>
+#import <stdatomic.h>
+#import <stdlib.h>
+#import <xlocale.h>
 
 #import "GPBArray.h"
 #import "GPBArray_PackagePrivate.h"
@@ -243,13 +249,68 @@ BOOL GPBMessageHasFieldSet(GPBMessage *self, GPBFieldDescriptor *field) {
   }
 }
 
+static void GPBClearAutocreatorForMapOrArray(GPBMessage *self, GPBFieldDescriptor *field,
+                                             id arrayOrMap) {
+  GPBDataType fieldDataType = GPBGetFieldDataType(field);
+  if (field.fieldType == GPBFieldTypeRepeated) {
+    // If the old array was autocreated by us, then clear it.
+    if (GPBDataTypeIsObject(fieldDataType)) {
+      if ([arrayOrMap isKindOfClass:[GPBAutocreatedArray class]]) {
+        GPBAutocreatedArray *autoArray = arrayOrMap;
+        if (autoArray->_autocreator == self) {
+          autoArray->_autocreator = nil;
+        }
+      }
+    } else {
+      // Type doesn't matter, it is a GPB*Array.
+      GPBInt32Array *gpbArray = arrayOrMap;
+      if (gpbArray->_autocreator == self) {
+        gpbArray->_autocreator = nil;
+      }
+    }
+  } else {  // GPBFieldTypeMap
+    // If the old map was autocreated by us, then clear it.
+    if ((field.mapKeyDataType == GPBDataTypeString) && GPBDataTypeIsObject(fieldDataType)) {
+      if ([arrayOrMap isKindOfClass:[GPBAutocreatedDictionary class]]) {
+        GPBAutocreatedDictionary *autoDict = arrayOrMap;
+        if (autoDict->_autocreator == self) {
+          autoDict->_autocreator = nil;
+        }
+      }
+    } else {
+      // Type doesn't matter, it is a GPB*Dictionary.
+      GPBInt32Int32Dictionary *gpbDict = arrayOrMap;
+      if (gpbDict->_autocreator == self) {
+        gpbDict->_autocreator = nil;
+      }
+    }
+  }
+}
+
 void GPBClearMessageField(GPBMessage *self, GPBFieldDescriptor *field) {
+  if (self == nil || field == nil) return;
+
+  GPBMessageFieldDescription *fieldDesc = field->description_;
+  if (GPBFieldIsMapOrArray(field)) {
+    if (self->messageStorage_ == NULL) {
+      return;
+    }
+    uint8_t *storage = (uint8_t *)self->messageStorage_;
+    id *typePtr = (id *)&storage[fieldDesc->offset];
+    id oldValue = *typePtr;
+    if (oldValue) {
+      *typePtr = nil;
+      GPBClearAutocreatorForMapOrArray(self, field, oldValue);
+      [oldValue release];
+    }
+    return;
+  }
+
   // If not set, nothing to do.
   if (!GPBGetHasIvarField(self, field)) {
     return;
   }
 
-  GPBMessageFieldDescription *fieldDesc = field->description_;
   if (GPBFieldStoresObject(field)) {
     // Object types are handled slightly differently, they need to be released.
     uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -339,137 +400,6 @@ static void GPBMaybeClearOneofPrivate(GPBMessage *self, GPBOneofDescriptor *oneo
 
 #pragma mark - IVar accessors
 
-// clang-format off
-
-//%PDDM-DEFINE IVAR_POD_ACCESSORS_DEFN(NAME, TYPE)
-//%TYPE GPBGetMessage##NAME##Field(GPBMessage *self,
-//% TYPE$S            NAME$S       GPBFieldDescriptor *field) {
-//%#if defined(DEBUG) && DEBUG
-//%  NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-//%            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-//%            field.name, [self class]);
-//%  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-//%                                GPBDataType##NAME),
-//%            @"Attempting to get value of TYPE from field %@ "
-//%            @"of %@ which is of type %@.",
-//%            [self class], field.name,
-//%            TypeToString(GPBGetFieldDataType(field)));
-//%#endif
-//%  if (GPBGetHasIvarField(self, field)) {
-//%    uint8_t *storage = (uint8_t *)self->messageStorage_;
-//%    TYPE *typePtr = (TYPE *)&storage[field->description_->offset];
-//%    return *typePtr;
-//%  } else {
-//%    return field.defaultValue.value##NAME;
-//%  }
-//%}
-//%
-//%// Only exists for public api, no core code should use this.
-//%void GPBSetMessage##NAME##Field(GPBMessage *self,
-//%                   NAME$S     GPBFieldDescriptor *field,
-//%                   NAME$S     TYPE value) {
-//%  if (self == nil || field == nil) return;
-//%#if defined(DEBUG) && DEBUG
-//%  NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-//%            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-//%            field.name, [self class]);
-//%  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-//%                                GPBDataType##NAME),
-//%            @"Attempting to set field %@ of %@ which is of type %@ with "
-//%            @"value of type TYPE.",
-//%            [self class], field.name,
-//%            TypeToString(GPBGetFieldDataType(field)));
-//%#endif
-//%  GPBSet##NAME##IvarWithFieldPrivate(self, field, value);
-//%}
-//%
-//%void GPBSet##NAME##IvarWithFieldPrivate(GPBMessage *self,
-//%            NAME$S                    GPBFieldDescriptor *field,
-//%            NAME$S                    TYPE value) {
-//%  GPBOneofDescriptor *oneof = field->containingOneof_;
-//%  GPBMessageFieldDescription *fieldDesc = field->description_;
-//%  if (oneof) {
-//%    GPBMaybeClearOneofPrivate(self, oneof, fieldDesc->hasIndex, fieldDesc->number);
-//%  }
-//%#if defined(DEBUG) && DEBUG
-//%  NSCAssert(self->messageStorage_ != NULL,
-//%            @"%@: All messages should have storage (from init)",
-//%            [self class]);
-//%#endif
-//%  uint8_t *storage = (uint8_t *)self->messageStorage_;
-//%  TYPE *typePtr = (TYPE *)&storage[fieldDesc->offset];
-//%  *typePtr = value;
-//%  // If the value is zero, then we only count the field as "set" if the field
-//%  // shouldn't auto clear on zero.
-//%  BOOL hasValue = ((value != (TYPE)0)
-//%                   || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
-//%  GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
-//%  GPBBecomeVisibleToAutocreator(self);
-//%}
-//%
-//%PDDM-DEFINE IVAR_ALIAS_DEFN_OBJECT(NAME, TYPE)
-//%// Only exists for public api, no core code should use this.
-//%TYPE *GPBGetMessage##NAME##Field(GPBMessage *self,
-//% TYPE$S             NAME$S       GPBFieldDescriptor *field) {
-//%#if defined(DEBUG) && DEBUG
-//%  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-//%                                GPBDataType##NAME),
-//%            @"Attempting to get value of TYPE from field %@ "
-//%            @"of %@ which is of type %@.",
-//%            [self class], field.name,
-//%            TypeToString(GPBGetFieldDataType(field)));
-//%#endif
-//%  return (TYPE *)GPBGetObjectIvarWithField(self, field);
-//%}
-//%
-//%// Only exists for public api, no core code should use this.
-//%void GPBSetMessage##NAME##Field(GPBMessage *self,
-//%                   NAME$S     GPBFieldDescriptor *field,
-//%                   NAME$S     TYPE *value) {
-//%#if defined(DEBUG) && DEBUG
-//%  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-//%                                GPBDataType##NAME),
-//%            @"Attempting to set field %@ of %@ which is of type %@ with "
-//%            @"value of type TYPE.",
-//%            [self class], field.name,
-//%            TypeToString(GPBGetFieldDataType(field)));
-//%#endif
-//%  GPBSetObjectIvarWithField(self, field, (id)value);
-//%}
-//%
-//%PDDM-DEFINE IVAR_ALIAS_DEFN_COPY_OBJECT(NAME, TYPE)
-//%// Only exists for public api, no core code should use this.
-//%TYPE *GPBGetMessage##NAME##Field(GPBMessage *self,
-//% TYPE$S             NAME$S       GPBFieldDescriptor *field) {
-//%#if defined(DEBUG) && DEBUG
-//%  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-//%                                GPBDataType##NAME),
-//%            @"Attempting to get value of TYPE from field %@ "
-//%            @"of %@ which is of type %@.",
-//%            [self class], field.name,
-//%            TypeToString(GPBGetFieldDataType(field)));
-//%#endif
-//%  return (TYPE *)GPBGetObjectIvarWithField(self, field);
-//%}
-//%
-//%// Only exists for public api, no core code should use this.
-//%void GPBSetMessage##NAME##Field(GPBMessage *self,
-//%                   NAME$S     GPBFieldDescriptor *field,
-//%                   NAME$S     TYPE *value) {
-//%#if defined(DEBUG) && DEBUG
-//%  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-//%                                GPBDataType##NAME),
-//%            @"Attempting to set field %@ of %@ which is of type %@ with "
-//%            @"value of type TYPE.",
-//%            [self class], field.name,
-//%            TypeToString(GPBGetFieldDataType(field)));
-//%#endif
-//%  GPBSetCopyObjectIvarWithField(self, field, (id)value);
-//%}
-//%
-
-// clang-format on
-
 // Object types are handled slightly differently, they need to be released
 // and retained.
 
@@ -483,18 +413,6 @@ void GPBClearAutocreatedMessageIvarWithField(GPBMessage *self, GPBFieldDescripto
   *typePtr = NULL;
   GPBClearMessageAutocreator(oldValue);
   [oldValue release];
-}
-
-// This exists only for bridging some aliased types, nothing else should use it.
-static void GPBSetObjectIvarWithField(GPBMessage *self, GPBFieldDescriptor *field, id value) {
-  if (self == nil || field == nil) return;
-  GPBSetRetainedObjectIvarWithFieldPrivate(self, field, [value retain]);
-}
-
-// This exists only for bridging some aliased types, nothing else should use it.
-static void GPBSetCopyObjectIvarWithField(GPBMessage *self, GPBFieldDescriptor *field, id value) {
-  if (self == nil || field == nil) return;
-  GPBSetRetainedObjectIvarWithFieldPrivate(self, field, [value copy]);
 }
 
 void GPBSetObjectIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, id value) {
@@ -567,39 +485,7 @@ void GPBSetRetainedObjectIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescript
 
   if (oldValue) {
     if (isMapOrArray) {
-      if (field.fieldType == GPBFieldTypeRepeated) {
-        // If the old array was autocreated by us, then clear it.
-        if (GPBDataTypeIsObject(fieldType)) {
-          if ([oldValue isKindOfClass:[GPBAutocreatedArray class]]) {
-            GPBAutocreatedArray *autoArray = oldValue;
-            if (autoArray->_autocreator == self) {
-              autoArray->_autocreator = nil;
-            }
-          }
-        } else {
-          // Type doesn't matter, it is a GPB*Array.
-          GPBInt32Array *gpbArray = oldValue;
-          if (gpbArray->_autocreator == self) {
-            gpbArray->_autocreator = nil;
-          }
-        }
-      } else {  // GPBFieldTypeMap
-        // If the old map was autocreated by us, then clear it.
-        if ((field.mapKeyDataType == GPBDataTypeString) && GPBDataTypeIsObject(fieldType)) {
-          if ([oldValue isKindOfClass:[GPBAutocreatedDictionary class]]) {
-            GPBAutocreatedDictionary *autoDict = oldValue;
-            if (autoDict->_autocreator == self) {
-              autoDict->_autocreator = nil;
-            }
-          }
-        } else {
-          // Type doesn't matter, it is a GPB*Dictionary.
-          GPBInt32Int32Dictionary *gpbDict = oldValue;
-          if (gpbDict->_autocreator == self) {
-            gpbDict->_autocreator = nil;
-          }
-        }
-      }
+      GPBClearAutocreatorForMapOrArray(self, field, oldValue);
     } else if (fieldIsMessage) {
       // If the old message value was autocreated by us, then clear it.
       GPBMessage *oldMessageValue = oldValue;
@@ -618,8 +504,8 @@ id GPBGetObjectIvarWithFieldNoAutocreate(GPBMessage *self, GPBFieldDescriptor *f
     return nil;
   }
   uint8_t *storage = (uint8_t *)self->messageStorage_;
-  id *typePtr = (id *)&storage[field->description_->offset];
-  return *typePtr;
+  _Atomic(id) *typePtr = (_Atomic(id) *)(void *)&storage[field->description_->offset];
+  return atomic_load_explicit(typePtr, memory_order_acquire);
 }
 
 // Only exists for public api, no core code should use this.
@@ -731,23 +617,15 @@ void GPBSetBoolIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field,
   GPBBecomeVisibleToAutocreator(self);
 }
 
-// clang-format off
-
-//%PDDM-EXPAND IVAR_POD_ACCESSORS_DEFN(Int32, int32_t)
-// This block of code is generated, do not edit it directly.
-
-int32_t GPBGetMessageInt32Field(GPBMessage *self,
-                                GPBFieldDescriptor *field) {
+// @@protoc_objc_exemplar: GPBUtilities.m:ivar_pod_accessors(Int32)
+int32_t GPBGetMessageInt32Field(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeInt32),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeInt32),
             @"Attempting to get value of int32_t from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   if (GPBGetHasIvarField(self, field)) {
     uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -759,35 +637,27 @@ int32_t GPBGetMessageInt32Field(GPBMessage *self,
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageInt32Field(GPBMessage *self,
-                             GPBFieldDescriptor *field,
-                             int32_t value) {
+void GPBSetMessageInt32Field(GPBMessage *self, GPBFieldDescriptor *field, int32_t value) {
   if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeInt32),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeInt32),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type int32_t.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   GPBSetInt32IvarWithFieldPrivate(self, field, value);
 }
 
-void GPBSetInt32IvarWithFieldPrivate(GPBMessage *self,
-                                     GPBFieldDescriptor *field,
-                                     int32_t value) {
+void GPBSetInt32IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, int32_t value) {
   GPBOneofDescriptor *oneof = field->containingOneof_;
   GPBMessageFieldDescription *fieldDesc = field->description_;
   if (oneof) {
     GPBMaybeClearOneofPrivate(self, oneof, fieldDesc->hasIndex, fieldDesc->number);
   }
 #if defined(DEBUG) && DEBUG
-  NSCAssert(self->messageStorage_ != NULL,
-            @"%@: All messages should have storage (from init)",
+  NSCAssert(self->messageStorage_ != NULL, @"%@: All messages should have storage (from init)",
             [self class]);
 #endif
   uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -795,27 +665,23 @@ void GPBSetInt32IvarWithFieldPrivate(GPBMessage *self,
   *typePtr = value;
   // If the value is zero, then we only count the field as "set" if the field
   // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (int32_t)0)
-                   || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  BOOL hasValue = ((value != (int32_t)0) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
+// @@protoc_objc_exemplar_end
 
-//%PDDM-EXPAND IVAR_POD_ACCESSORS_DEFN(UInt32, uint32_t)
+// @@protoc_objc_autogen: GPBUtilities.m:ivar_pod_accessors
 // This block of code is generated, do not edit it directly.
 
-uint32_t GPBGetMessageUInt32Field(GPBMessage *self,
-                                  GPBFieldDescriptor *field) {
+uint32_t GPBGetMessageUInt32Field(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeUInt32),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeUInt32),
             @"Attempting to get value of uint32_t from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   if (GPBGetHasIvarField(self, field)) {
     uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -827,35 +693,27 @@ uint32_t GPBGetMessageUInt32Field(GPBMessage *self,
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageUInt32Field(GPBMessage *self,
-                              GPBFieldDescriptor *field,
-                              uint32_t value) {
+void GPBSetMessageUInt32Field(GPBMessage *self, GPBFieldDescriptor *field, uint32_t value) {
   if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeUInt32),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeUInt32),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type uint32_t.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   GPBSetUInt32IvarWithFieldPrivate(self, field, value);
 }
 
-void GPBSetUInt32IvarWithFieldPrivate(GPBMessage *self,
-                                      GPBFieldDescriptor *field,
-                                      uint32_t value) {
+void GPBSetUInt32IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, uint32_t value) {
   GPBOneofDescriptor *oneof = field->containingOneof_;
   GPBMessageFieldDescription *fieldDesc = field->description_;
   if (oneof) {
     GPBMaybeClearOneofPrivate(self, oneof, fieldDesc->hasIndex, fieldDesc->number);
   }
 #if defined(DEBUG) && DEBUG
-  NSCAssert(self->messageStorage_ != NULL,
-            @"%@: All messages should have storage (from init)",
+  NSCAssert(self->messageStorage_ != NULL, @"%@: All messages should have storage (from init)",
             [self class]);
 #endif
   uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -863,27 +721,20 @@ void GPBSetUInt32IvarWithFieldPrivate(GPBMessage *self,
   *typePtr = value;
   // If the value is zero, then we only count the field as "set" if the field
   // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (uint32_t)0)
-                   || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  BOOL hasValue =
+      ((value != (uint32_t)0) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
 
-//%PDDM-EXPAND IVAR_POD_ACCESSORS_DEFN(Int64, int64_t)
-// This block of code is generated, do not edit it directly.
-
-int64_t GPBGetMessageInt64Field(GPBMessage *self,
-                                GPBFieldDescriptor *field) {
+int64_t GPBGetMessageInt64Field(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeInt64),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeInt64),
             @"Attempting to get value of int64_t from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   if (GPBGetHasIvarField(self, field)) {
     uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -895,35 +746,27 @@ int64_t GPBGetMessageInt64Field(GPBMessage *self,
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageInt64Field(GPBMessage *self,
-                             GPBFieldDescriptor *field,
-                             int64_t value) {
+void GPBSetMessageInt64Field(GPBMessage *self, GPBFieldDescriptor *field, int64_t value) {
   if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeInt64),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeInt64),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type int64_t.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   GPBSetInt64IvarWithFieldPrivate(self, field, value);
 }
 
-void GPBSetInt64IvarWithFieldPrivate(GPBMessage *self,
-                                     GPBFieldDescriptor *field,
-                                     int64_t value) {
+void GPBSetInt64IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, int64_t value) {
   GPBOneofDescriptor *oneof = field->containingOneof_;
   GPBMessageFieldDescription *fieldDesc = field->description_;
   if (oneof) {
     GPBMaybeClearOneofPrivate(self, oneof, fieldDesc->hasIndex, fieldDesc->number);
   }
 #if defined(DEBUG) && DEBUG
-  NSCAssert(self->messageStorage_ != NULL,
-            @"%@: All messages should have storage (from init)",
+  NSCAssert(self->messageStorage_ != NULL, @"%@: All messages should have storage (from init)",
             [self class]);
 #endif
   uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -931,27 +774,19 @@ void GPBSetInt64IvarWithFieldPrivate(GPBMessage *self,
   *typePtr = value;
   // If the value is zero, then we only count the field as "set" if the field
   // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (int64_t)0)
-                   || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  BOOL hasValue = ((value != (int64_t)0) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
 
-//%PDDM-EXPAND IVAR_POD_ACCESSORS_DEFN(UInt64, uint64_t)
-// This block of code is generated, do not edit it directly.
-
-uint64_t GPBGetMessageUInt64Field(GPBMessage *self,
-                                  GPBFieldDescriptor *field) {
+uint64_t GPBGetMessageUInt64Field(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeUInt64),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeUInt64),
             @"Attempting to get value of uint64_t from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   if (GPBGetHasIvarField(self, field)) {
     uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -963,35 +798,27 @@ uint64_t GPBGetMessageUInt64Field(GPBMessage *self,
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageUInt64Field(GPBMessage *self,
-                              GPBFieldDescriptor *field,
-                              uint64_t value) {
+void GPBSetMessageUInt64Field(GPBMessage *self, GPBFieldDescriptor *field, uint64_t value) {
   if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeUInt64),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeUInt64),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type uint64_t.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   GPBSetUInt64IvarWithFieldPrivate(self, field, value);
 }
 
-void GPBSetUInt64IvarWithFieldPrivate(GPBMessage *self,
-                                      GPBFieldDescriptor *field,
-                                      uint64_t value) {
+void GPBSetUInt64IvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, uint64_t value) {
   GPBOneofDescriptor *oneof = field->containingOneof_;
   GPBMessageFieldDescription *fieldDesc = field->description_;
   if (oneof) {
     GPBMaybeClearOneofPrivate(self, oneof, fieldDesc->hasIndex, fieldDesc->number);
   }
 #if defined(DEBUG) && DEBUG
-  NSCAssert(self->messageStorage_ != NULL,
-            @"%@: All messages should have storage (from init)",
+  NSCAssert(self->messageStorage_ != NULL, @"%@: All messages should have storage (from init)",
             [self class]);
 #endif
   uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -999,27 +826,25 @@ void GPBSetUInt64IvarWithFieldPrivate(GPBMessage *self,
   *typePtr = value;
   // If the value is zero, then we only count the field as "set" if the field
   // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (uint64_t)0)
-                   || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  BOOL hasValue =
+      ((value != (uint64_t)0) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
+// @@protoc_objc_autogen_end
 
-//%PDDM-EXPAND IVAR_POD_ACCESSORS_DEFN(Float, float)
-// This block of code is generated, do not edit it directly.
+GPB_INLINE BOOL GPBFloatIsNonZero(float value) { return GPBConvertFloatToInt32(value) != 0; }
+GPB_INLINE BOOL GPBDoubleIsNonZero(double value) { return GPBConvertDoubleToInt64(value) != 0; }
 
-float GPBGetMessageFloatField(GPBMessage *self,
-                              GPBFieldDescriptor *field) {
+// @@protoc_objc_exemplar: GPBUtilities.m:ivar_float_accessors(Float)
+float GPBGetMessageFloatField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeFloat),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeFloat),
             @"Attempting to get value of float from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   if (GPBGetHasIvarField(self, field)) {
     uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -1031,63 +856,53 @@ float GPBGetMessageFloatField(GPBMessage *self,
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageFloatField(GPBMessage *self,
-                             GPBFieldDescriptor *field,
-                             float value) {
+void GPBSetMessageFloatField(GPBMessage *self, GPBFieldDescriptor *field, float value) {
   if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeFloat),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeFloat),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type float.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   GPBSetFloatIvarWithFieldPrivate(self, field, value);
 }
 
-void GPBSetFloatIvarWithFieldPrivate(GPBMessage *self,
-                                     GPBFieldDescriptor *field,
-                                     float value) {
+void GPBSetFloatIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, float value) {
   GPBOneofDescriptor *oneof = field->containingOneof_;
   GPBMessageFieldDescription *fieldDesc = field->description_;
   if (oneof) {
     GPBMaybeClearOneofPrivate(self, oneof, fieldDesc->hasIndex, fieldDesc->number);
   }
 #if defined(DEBUG) && DEBUG
-  NSCAssert(self->messageStorage_ != NULL,
-            @"%@: All messages should have storage (from init)",
+  NSCAssert(self->messageStorage_ != NULL, @"%@: All messages should have storage (from init)",
             [self class]);
 #endif
   uint8_t *storage = (uint8_t *)self->messageStorage_;
   float *typePtr = (float *)&storage[fieldDesc->offset];
   *typePtr = value;
-  // If the value is zero, then we only count the field as "set" if the field
-  // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (float)0)
-                   || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  // If the value is positive zero, then we only count the field as "set" if the
+  // field shouldn't auto clear on zero. Negative zero (-0.0) has a non-zero
+  // sign bit and must be preserved on implicit-presence fields.
+  BOOL hasValue =
+      (GPBFloatIsNonZero(value) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
+// @@protoc_objc_exemplar_end
 
-//%PDDM-EXPAND IVAR_POD_ACCESSORS_DEFN(Double, double)
+// @@protoc_objc_autogen: GPBUtilities.m:ivar_float_accessors
 // This block of code is generated, do not edit it directly.
 
-double GPBGetMessageDoubleField(GPBMessage *self,
-                                GPBFieldDescriptor *field) {
+double GPBGetMessageDoubleField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeDouble),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeDouble),
             @"Attempting to get value of double from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   if (GPBGetHasIvarField(self, field)) {
     uint8_t *storage = (uint8_t *)self->messageStorage_;
@@ -1099,188 +914,141 @@ double GPBGetMessageDoubleField(GPBMessage *self,
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageDoubleField(GPBMessage *self,
-                              GPBFieldDescriptor *field,
-                              double value) {
+void GPBSetMessageDoubleField(GPBMessage *self, GPBFieldDescriptor *field, double value) {
   if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   NSCAssert([[self descriptor] fieldWithNumber:field.number] == field,
-            @"FieldDescriptor %@ doesn't appear to be for %@ messages.",
-            field.name, [self class]);
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeDouble),
+            @"FieldDescriptor %@ doesn't appear to be for %@ messages.", field.name, [self class]);
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeDouble),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type double.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   GPBSetDoubleIvarWithFieldPrivate(self, field, value);
 }
 
-void GPBSetDoubleIvarWithFieldPrivate(GPBMessage *self,
-                                      GPBFieldDescriptor *field,
-                                      double value) {
+void GPBSetDoubleIvarWithFieldPrivate(GPBMessage *self, GPBFieldDescriptor *field, double value) {
   GPBOneofDescriptor *oneof = field->containingOneof_;
   GPBMessageFieldDescription *fieldDesc = field->description_;
   if (oneof) {
     GPBMaybeClearOneofPrivate(self, oneof, fieldDesc->hasIndex, fieldDesc->number);
   }
 #if defined(DEBUG) && DEBUG
-  NSCAssert(self->messageStorage_ != NULL,
-            @"%@: All messages should have storage (from init)",
+  NSCAssert(self->messageStorage_ != NULL, @"%@: All messages should have storage (from init)",
             [self class]);
 #endif
   uint8_t *storage = (uint8_t *)self->messageStorage_;
   double *typePtr = (double *)&storage[fieldDesc->offset];
   *typePtr = value;
-  // If the value is zero, then we only count the field as "set" if the field
-  // shouldn't auto clear on zero.
-  BOOL hasValue = ((value != (double)0)
-                   || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
+  // If the value is positive zero, then we only count the field as "set" if the
+  // field shouldn't auto clear on zero. Negative zero (-0.0) has a non-zero
+  // sign bit and must be preserved on implicit-presence fields.
+  BOOL hasValue =
+      (GPBDoubleIsNonZero(value) || ((fieldDesc->flags & GPBFieldClearHasIvarOnZero) == 0));
   GPBSetHasIvar(self, fieldDesc->hasIndex, fieldDesc->number, hasValue);
   GPBBecomeVisibleToAutocreator(self);
 }
-
-//%PDDM-EXPAND-END (6 expansions)
+// @@protoc_objc_autogen_end
 
 // Aliases are function calls that are virtually the same.
 
-//%PDDM-EXPAND IVAR_ALIAS_DEFN_COPY_OBJECT(String, NSString)
-// This block of code is generated, do not edit it directly.
-
 // Only exists for public api, no core code should use this.
-NSString *GPBGetMessageStringField(GPBMessage *self,
-                                   GPBFieldDescriptor *field) {
+NSString *GPBGetMessageStringField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeString),
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeString),
             @"Attempting to get value of NSString from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   return (NSString *)GPBGetObjectIvarWithField(self, field);
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageStringField(GPBMessage *self,
-                              GPBFieldDescriptor *field,
-                              NSString *value) {
+void GPBSetMessageStringField(GPBMessage *self, GPBFieldDescriptor *field, NSString *value) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeString),
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeString),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type NSString.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
-  GPBSetCopyObjectIvarWithField(self, field, (id)value);
+  GPBSetRetainedObjectIvarWithFieldPrivate(self, field, [value copy]);
 }
 
-//%PDDM-EXPAND IVAR_ALIAS_DEFN_COPY_OBJECT(Bytes, NSData)
-// This block of code is generated, do not edit it directly.
-
 // Only exists for public api, no core code should use this.
-NSData *GPBGetMessageBytesField(GPBMessage *self,
-                                GPBFieldDescriptor *field) {
+NSData *GPBGetMessageBytesField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeBytes),
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeBytes),
             @"Attempting to get value of NSData from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   return (NSData *)GPBGetObjectIvarWithField(self, field);
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageBytesField(GPBMessage *self,
-                             GPBFieldDescriptor *field,
-                             NSData *value) {
+void GPBSetMessageBytesField(GPBMessage *self, GPBFieldDescriptor *field, NSData *value) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeBytes),
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeBytes),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type NSData.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
-  GPBSetCopyObjectIvarWithField(self, field, (id)value);
+  GPBSetRetainedObjectIvarWithFieldPrivate(self, field, [value copy]);
 }
 
-//%PDDM-EXPAND IVAR_ALIAS_DEFN_OBJECT(Message, GPBMessage)
-// This block of code is generated, do not edit it directly.
-
 // Only exists for public api, no core code should use this.
-GPBMessage *GPBGetMessageMessageField(GPBMessage *self,
-                                      GPBFieldDescriptor *field) {
+GPBMessage *GPBGetMessageMessageField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeMessage),
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeMessage),
             @"Attempting to get value of GPBMessage from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   return (GPBMessage *)GPBGetObjectIvarWithField(self, field);
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageMessageField(GPBMessage *self,
-                               GPBFieldDescriptor *field,
-                               GPBMessage *value) {
+void GPBSetMessageMessageField(GPBMessage *self, GPBFieldDescriptor *field, GPBMessage *value) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeMessage),
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeMessage),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type GPBMessage.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
-  GPBSetObjectIvarWithField(self, field, (id)value);
+  GPBSetObjectIvarWithFieldPrivate(self, field, value);
 }
 
-//%PDDM-EXPAND IVAR_ALIAS_DEFN_OBJECT(Group, GPBMessage)
-// This block of code is generated, do not edit it directly.
-
 // Only exists for public api, no core code should use this.
-GPBMessage *GPBGetMessageGroupField(GPBMessage *self,
-                                    GPBFieldDescriptor *field) {
+GPBMessage *GPBGetMessageGroupField(GPBMessage *self, GPBFieldDescriptor *field) {
 #if defined(DEBUG) && DEBUG
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeGroup),
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeGroup),
             @"Attempting to get value of GPBMessage from field %@ "
             @"of %@ which is of type %@.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
   return (GPBMessage *)GPBGetObjectIvarWithField(self, field);
 }
 
 // Only exists for public api, no core code should use this.
-void GPBSetMessageGroupField(GPBMessage *self,
-                             GPBFieldDescriptor *field,
-                             GPBMessage *value) {
+void GPBSetMessageGroupField(GPBMessage *self, GPBFieldDescriptor *field, GPBMessage *value) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
-  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field),
-                                GPBDataTypeGroup),
+  NSCAssert(DataTypesEquivalent(GPBGetFieldDataType(field), GPBDataTypeGroup),
             @"Attempting to set field %@ of %@ which is of type %@ with "
             @"value of type GPBMessage.",
-            [self class], field.name,
-            TypeToString(GPBGetFieldDataType(field)));
+            [self class], field.name, TypeToString(GPBGetFieldDataType(field)));
 #endif
-  GPBSetObjectIvarWithField(self, field, (id)value);
+  GPBSetObjectIvarWithFieldPrivate(self, field, value);
 }
-
-//%PDDM-EXPAND-END (4 expansions)
-
-// clang-format on
 
 // GPBGetMessageRepeatedField is defined in GPBMessage.m
 
 // Only exists for public api, no core code should use this.
 void GPBSetMessageRepeatedField(GPBMessage *self, GPBFieldDescriptor *field, id array) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   if (field.fieldType != GPBFieldTypeRepeated) {
     [NSException raise:NSInvalidArgumentException
@@ -1331,7 +1099,7 @@ void GPBSetMessageRepeatedField(GPBMessage *self, GPBFieldDescriptor *field, id 
                        expectedClass, [array class]];
   }
 #endif
-  GPBSetObjectIvarWithField(self, field, array);
+  GPBSetObjectIvarWithFieldPrivate(self, field, array);
 }
 
 static GPBDataType BaseDataType(GPBDataType type) {
@@ -1403,6 +1171,7 @@ static NSString *TypeToString(GPBDataType dataType) {
 
 // Only exists for public api, no core code should use this.
 void GPBSetMessageMapField(GPBMessage *self, GPBFieldDescriptor *field, id dictionary) {
+  if (self == nil || field == nil) return;
 #if defined(DEBUG) && DEBUG
   if (field.fieldType != GPBFieldTypeMap) {
     [NSException raise:NSInvalidArgumentException
@@ -1431,7 +1200,7 @@ void GPBSetMessageMapField(GPBMessage *self, GPBFieldDescriptor *field, id dicti
     }
   }
 #endif
-  GPBSetObjectIvarWithField(self, field, dictionary);
+  GPBSetObjectIvarWithFieldPrivate(self, field, dictionary);
 }
 
 #pragma mark - Misc Dynamic Runtime Utils
@@ -1447,6 +1216,61 @@ const char *GPBMessageEncodingForSelector(SEL selector, BOOL instanceSel) {
 }
 
 #pragma mark - Text Format Support
+
+// FLT_DECIMAL_DIG / DBL_DECIMAL_DIG are C11 macros and unavailable under strict -std=c99
+// (used by the Objective-C Xcode projects); fall back to FLT_DIG + 3 (9) / DBL_DIG + 2 (17).
+#if defined(FLT_DECIMAL_DIG)
+static const int kFloatRoundTripDigits = FLT_DECIMAL_DIG;
+#else
+static const int kFloatRoundTripDigits = FLT_DIG + 3;
+#endif
+#if defined(DBL_DECIMAL_DIG)
+static const int kDoubleRoundTripDigits = DBL_DECIMAL_DIG;
+#else
+static const int kDoubleRoundTripDigits = DBL_DIG + 2;
+#endif
+
+static void AppendFloatValue(float value, NSMutableString *destStr) {
+  // Match C++ SimpleFtoa: try FLT_DIG first for compact output, and fall back to
+  // kFloatRoundTripDigits if parsing back does not reproduce the exact float value.
+  // Pass NULL locale_t to use the C/POSIX locale regardless of LC_NUMERIC.
+  char buffer[32];
+  snprintf_l(buffer, sizeof(buffer), NULL, "%.*g", FLT_DIG, value);
+  if (isfinite(value)) {
+    char *endptr = NULL;
+    errno = 0;
+    float parsed = strtof_l(buffer, &endptr, NULL);
+    if (endptr == buffer || *endptr != '\0' || errno != 0 || parsed != value) {
+      snprintf_l(buffer, sizeof(buffer), NULL, "%.*g", kFloatRoundTripDigits, value);
+    }
+  }
+  [destStr appendFormat:@"%s", buffer];
+}
+
+static void AppendDoubleValue(double value, NSMutableString *destStr) {
+  // Match C++ SimpleDtoa: try DBL_DIG first for compact output, and fall back to
+  // kDoubleRoundTripDigits if parsing back does not reproduce the exact double value.
+  // Pass NULL locale_t to use the C/POSIX locale regardless of LC_NUMERIC.
+  char buffer[32];
+  snprintf_l(buffer, sizeof(buffer), NULL, "%.*lg", DBL_DIG, value);
+  if (isfinite(value)) {
+    char *endptr = NULL;
+    errno = 0;
+    double parsed = strtod_l(buffer, &endptr, NULL);
+    if (endptr == buffer || *endptr != '\0' || errno != 0 || parsed != value) {
+      snprintf_l(buffer, sizeof(buffer), NULL, "%.*lg", kDoubleRoundTripDigits, value);
+    }
+  }
+  [destStr appendFormat:@"%s", buffer];
+}
+
+static unichar AsciiToUpper(unichar c) {
+  return (c >= 'a' && c <= 'z') ? (unichar)(c - ('a' - 'A')) : c;
+}
+
+static unichar AsciiToLower(unichar c) {
+  return (c >= 'A' && c <= 'Z') ? (unichar)(c + ('a' - 'A')) : c;
+}
 
 static void AppendStringEscaped(NSString *toPrint, NSMutableString *destStr) {
   [destStr appendString:@"\""];
@@ -1511,16 +1335,19 @@ static void AppendBufferAsString(NSData *buffer, NSMutableString *destStr) {
       case '\\':
         [destStr appendString:@"\\\\"];
         break;
-      default:
-        if (isprint(*src)) {
-          [destStr appendFormat:@"%c", *src];
+      default: {
+        unsigned char byte = (unsigned char)*src;
+        // Printable ASCII range: 0x20 (' ') through 0x7e ('~').
+        if (byte >= ' ' && byte <= '~') {
+          [destStr appendFormat:@"%c", byte];
         } else {
           // NOTE: doing hex means you have to worry about the letter after
           // the hex being another hex char and forcing that to be escaped, so
           // use octal to keep it simple.
-          [destStr appendFormat:@"\\%03o", (uint8_t)(*src)];
+          [destStr appendFormat:@"\\%03o", byte];
         }
         break;
+      }
     }
   }
   [destStr appendString:@"\""];
@@ -1616,6 +1443,14 @@ static void AppendTextFormatForMapMessageField(id map, GPBFieldDescriptor *field
           NSString *subIndent = [lineIndent stringByAppendingString:@"    "];
           AppendTextFormatForMessage(valueObj, toStr, subIndent);
           [toStr appendFormat:@"%@  }", lineIndent];
+          break;
+
+        case GPBDataTypeFloat:
+          AppendFloatValue([valueObj floatValue], toStr);
+          break;
+
+        case GPBDataTypeDouble:
+          AppendDoubleValue([valueObj doubleValue], toStr);
           break;
 
         case GPBDataTypeEnum: {
@@ -1733,10 +1568,18 @@ static void AppendTextFormatForMessageField(GPBMessage *message, GPBFieldDescrip
       case GPBDataTypeUInt64:
       case GPBDataTypeFixed64:
         FIELD_BODY(uint64_t, UInt64, @"%llu")
-      case GPBDataTypeFloat:
-        FIELD_BODY(float, Float, @"%.*g", FLT_DIG)
-      case GPBDataTypeDouble:
-        FIELD_BODY(double, Double, @"%.*lg", DBL_DIG)
+      case GPBDataTypeFloat: {
+        float v = (isRepeated ? [(GPBFloatArray *)array valueAtIndex:j]
+                              : GPBGetMessageFloatField(message, field));
+        AppendFloatValue(v, toStr);
+        break;
+      }
+      case GPBDataTypeDouble: {
+        double v = (isRepeated ? [(GPBDoubleArray *)array valueAtIndex:j]
+                               : GPBGetMessageDoubleField(message, field));
+        AppendDoubleValue(v, toStr);
+        break;
+      }
 
 #undef FIELD_BODY
 
@@ -1867,9 +1710,11 @@ static void AppendTextFormatForMessageExtensionRange(GPBMessage *message, NSArra
         case GPBDataTypeFixed64:
           FIELD_BODY(uint64_t, unsignedLongLongValue, @"%llu")
         case GPBDataTypeFloat:
-          FIELD_BODY(float, floatValue, @"%.*g", FLT_DIG)
+          AppendFloatValue([(NSNumber *)curValue floatValue], toStr);
+          break;
         case GPBDataTypeDouble:
-          FIELD_BODY(double, doubleValue, @"%.*lg", DBL_DIG)
+          AppendDoubleValue([(NSNumber *)curValue doubleValue], toStr);
+          break;
 
 #undef FIELD_BODY
 
@@ -2130,12 +1975,12 @@ NSString *GPBDecodeTextFormatName(const uint8_t *decodeData, int32_t key, NSStri
     // Do op specific handling of the first character.
     if (decodeOp == kOpFirstUpper) {
       unichar c = [inputStr characterAtIndex:i];
-      [result appendFormat:@"%c", toupper((char)c)];
+      [result appendFormat:@"%C", AsciiToUpper(c)];
       ++i;
       --segmentLen;
     } else if (decodeOp == kOpFirstLower) {
       unichar c = [inputStr characterAtIndex:i];
-      [result appendFormat:@"%c", tolower((char)c)];
+      [result appendFormat:@"%C", AsciiToLower(c)];
       ++i;
       --segmentLen;
     }
@@ -2145,7 +1990,7 @@ NSString *GPBDecodeTextFormatName(const uint8_t *decodeData, int32_t key, NSStri
     for (NSUInteger x = 0; x < segmentLen; ++x) {
       unichar c = [inputStr characterAtIndex:(i + x)];
       if (decodeOp == kOpAllUpper) {
-        [result appendFormat:@"%c", toupper((char)c)];
+        [result appendFormat:@"%C", AsciiToUpper(c)];
       } else {
         [result appendFormat:@"%C", c];
       }

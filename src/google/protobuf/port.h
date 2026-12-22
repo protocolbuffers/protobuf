@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <limits>
 #include <new>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <typeinfo>
@@ -36,7 +37,6 @@
 #include "absl/numeric/bits.h"
 #include "absl/numeric/int128.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 
 #if defined(ABSL_HAVE_ADDRESS_SANITIZER)
 #include <sanitizer/asan_interface.h>
@@ -245,11 +245,11 @@ inline ToRef DownCast(From& f) {
 
 // Looks up the name of `T` via RTTI, if RTTI is available.
 template <typename T>
-inline absl::optional<absl::string_view> RttiTypeName() {
+inline std::optional<absl::string_view> RttiTypeName() {
 #if PROTOBUF_RTTI
   return typeid(T).name();
 #else
-  return absl::nullopt;
+  return std::nullopt;
 #endif
 }
 
@@ -316,12 +316,15 @@ constexpr bool EnableExperimentalMicroString() {
   return EnableStableExperiments();
 }
 
+// Correctness-testing-only; do not benchmark or optimize for this mode.
 constexpr bool ForceInlineStringInProtoc() { return EnableStableExperiments(); }
 
+// Correctness-testing-only; do not benchmark or optimize for this mode.
 constexpr bool ForceEagerlyVerifiedLazyInProtoc() {
   return EnableStableExperiments();
 }
 
+// Correctness-testing-only; do not benchmark or optimize for this mode.
 constexpr bool ForceSplitFieldsInProtoc() {
 #if defined(PROTOBUF_FORCE_SPLIT)
   return true;
@@ -340,10 +343,30 @@ constexpr bool DebugHardenClearOneofMessageOnArena() {
 #endif
 }
 
+// Returns true if Clear() avoids retaining or reusing memory/objects.
+constexpr bool ClearDoesNotReuse() {
+#if defined(PROTOBUF_CLEAR_NO_REUSE)
+  return true;
+#else
+  return false;
+#endif
+}
+
 constexpr bool HasAnySanitizer() {
 #if defined(ABSL_HAVE_ADDRESS_SANITIZER) ||   \
     defined(ABSL_HAVE_HWADDRESS_SANITIZER) || \
     defined(ABSL_HAVE_MEMORY_SANITIZER) || defined(ABSL_HAVE_THREAD_SANITIZER)
+  return true;
+#else
+  return false;
+#endif
+}
+
+// TODO: b/595222554 - Remove this helper and all call sites once Linux aarch64
+// GitHub Actions jobs run on native ARM runners instead of QEMU emulation. Do
+// not add new callers; this is a temporary workaround to be burned down.
+constexpr bool SkipSlowTestsOnEmulatedAarch64() {
+#if defined(__aarch64__) && defined(__linux__)
   return true;
 #else
   return false;
@@ -355,7 +378,10 @@ constexpr bool RunLargeMemoryTests() {
   // platform.
   // And we also check we are not using sanitizers. They increase memory
   // requirements and can be too slow for those tests.
-  return sizeof(void*) == 8 && !HasAnySanitizer();
+  // TODO: b/595222554 - Remove SkipSlowTestsOnEmulatedAarch64() once Linux
+  // aarch64 GHA jobs run on native ARM runners.
+  return sizeof(void*) == 8 && !HasAnySanitizer() &&
+         !SkipSlowTestsOnEmulatedAarch64();
 }
 
 constexpr bool PerformDebugChecks() {
@@ -1007,6 +1033,29 @@ inline int CheckedAdd(ScalarType1 a, ScalarType2 b) {
 }
 #endif
 
+// Converts `value` to `T` if representable; otherwise returns `std::nullopt`.
+template <typename T, typename U>
+[[nodiscard]] inline std::optional<T> TryNarrow(U value) {
+  static_assert(std::is_integral_v<T> && std::is_integral_v<U>);
+  static_assert(!std::is_same_v<std::remove_cv_t<T>, bool> &&
+                !std::is_same_v<std::remove_cv_t<U>, bool>);
+  static_assert(sizeof(T) <= 8 && sizeof(U) <= 8);
+#if ABSL_HAVE_BUILTIN(__builtin_add_overflow)
+  T result;
+  if (__builtin_add_overflow(value, 0, &result)) {
+    return std::nullopt;
+  }
+  return result;
+#else
+  const absl::int128 v128 = absl::int128(value);
+  const T result = static_cast<T>(value);
+  if (v128 != absl::int128(result)) {
+    return std::nullopt;
+  }
+  return result;
+#endif
+}
+
 [[noreturn]] PROTOBUF_EXPORT PROTOBUF_NOINLINE void HandleNarrowOverflow(
     absl::int128 value, absl::int128 min, absl::int128 max);
 
@@ -1019,24 +1068,11 @@ template <typename T, typename U>
 
 template <typename T, typename U>
 inline T CheckedNarrow(U value) {
-  static_assert(std::is_integral_v<T> && std::is_integral_v<U>);
-  static_assert(!std::is_same_v<std::remove_cv_t<T>, bool> &&
-                !std::is_same_v<std::remove_cv_t<U>, bool>);
-  static_assert(sizeof(T) <= 8 && sizeof(U) <= 8);
-#if ABSL_HAVE_BUILTIN(__builtin_add_overflow)
-  T result;
-  if (ABSL_PREDICT_FALSE(__builtin_add_overflow(value, 0, &result))) {
-    HandleNarrowOverflow<T>(value);
+  if (std::optional<T> result = TryNarrow<T>(value);
+      ABSL_PREDICT_TRUE(result.has_value())) {
+    return *result;
   }
-  return result;
-#else
-  const absl::int128 v128 = absl::int128(value);
-  const T result = static_cast<T>(value);
-  if (ABSL_PREDICT_FALSE(v128 != absl::int128(result))) {
-    HandleNarrowOverflow<T>(value);
-  }
-  return result;
-#endif
+  HandleNarrowOverflow<T>(value);
 }
 
 enum class BoundsCheckMode { kNoEnforcement, kReturnDefault, kAbort };
@@ -1060,8 +1096,8 @@ static_assert(PROTOBUF_MSC_VER_MIN(1910),
 #endif
 static_assert(PROTOBUF_CPLUSPLUS_MIN(201703L),
               "Protobuf only supports C++17 and newer.");
-static_assert(PROTOBUF_ABSL_MIN(20230125, 3),
-              "Protobuf only supports Abseil version 20230125.3 and newer.");
+static_assert(PROTOBUF_ABSL_MIN(20250814, 0),
+              "Protobuf only supports Abseil version 20250814.0 and newer.");
 
 }  // namespace internal
 }  // namespace protobuf

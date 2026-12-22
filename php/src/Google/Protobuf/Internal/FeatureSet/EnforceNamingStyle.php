@@ -8,23 +8,39 @@ namespace Google\Protobuf\Internal\FeatureSet;
 use UnexpectedValueException;
 
 /**
+ * Possible style-enforcement levels for `.proto` identifier names.
+ * See https://protobuf.dev/editions/features/#enforce_naming
+ *
  * Protobuf type <code>google.protobuf.FeatureSet.EnforceNamingStyle</code>
  */
 class EnforceNamingStyle
 {
     /**
+     * Unknown or unspecified naming style; do not use explicitly.
+     *
      * Generated from protobuf enum <code>ENFORCE_NAMING_STYLE_UNKNOWN = 0;</code>
      */
     const ENFORCE_NAMING_STYLE_UNKNOWN = 0;
     /**
+     * Enforces strict adherence to the Edition 2024 Protobuf naming style
+     * guide (`TitleCase` messages/enums/services, `lower_snake_case` fields,
+     * `UPPER_SNAKE_CASE` enum values).
+     *
      * Generated from protobuf enum <code>STYLE2024 = 1;</code>
      */
     const STYLE2024 = 1;
     /**
+     * Applies legacy pre-Edition 2024 naming enforcement, allowing
+     * non-conformant identifier names.
+     *
      * Generated from protobuf enum <code>STYLE_LEGACY = 2;</code>
      */
     const STYLE_LEGACY = 2;
     /**
+     * Enforces the Edition 2026 naming style guide, adding checks that
+     * discourage common generated-accessor field-name collisions (e.g. `x` and
+     * `has_x`).
+     *
      * Generated from protobuf enum <code>STYLE2026 = 3;</code>
      */
     const STYLE2026 = 3;

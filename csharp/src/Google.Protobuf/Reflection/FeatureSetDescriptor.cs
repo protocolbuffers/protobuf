@@ -26,7 +26,9 @@ namespace Google.Protobuf.Reflection;
 /// </remarks>
 internal sealed partial class FeatureSetDescriptor
 {
-    private static readonly ConcurrentDictionary<FeatureSet, FeatureSetDescriptor> cache = new();
+    // Visible for testing.
+    internal static readonly ExtensionRegistry DefaultExtensionRegistry = new() { CSharpFeaturesExtensions.Csharp };
+    private static FeatureSetCache cache = new(DefaultExtensionRegistry);
 
     private static readonly IReadOnlyDictionary<Edition, FeatureSetDescriptor> descriptorsByEdition = BuildEditionDefaults();
 
@@ -106,18 +108,81 @@ internal sealed partial class FeatureSetDescriptor
     /// <param name="overrides">The proto representation of the "child" feature set to merge with this
     /// one. May be null, in which case this descriptor is returned.</param>
     /// <returns>A descriptor based on the current one, with the given set of overrides.</returns>
-    public FeatureSetDescriptor MergedWith(FeatureSet overrides)
+    public FeatureSetDescriptor MergedWith(FeatureSet overrides) =>
+        overrides is null ? this : cache.GetOrAdd(this, overrides);
+
+    // Visible for testing.
+    internal static int CacheCount => cache.Count;
+
+    // Visible for testing.
+    internal static void SetTestExtensionRegistry(ExtensionRegistry registry) =>
+        cache = new FeatureSetCache(registry);
+
+    private sealed class FeatureSetCache
     {
-        if (overrides is null)
+        private readonly MessageParser<FeatureSet> cleanParser;
+        private readonly ConcurrentDictionary<FeatureSet, FeatureSetDescriptor> entries = new();
+
+        internal FeatureSetCache(ExtensionRegistry extensionRegistry) =>
+            cleanParser = FeatureSet.Parser
+                .WithDiscardUnknownFields(true)
+                .WithExtensionRegistry(extensionRegistry);
+
+        internal int Count => entries.Count;
+
+        internal FeatureSetDescriptor GetOrAdd(FeatureSetDescriptor parent, FeatureSet overrides)
         {
-            return this;
+            var merged = parent.Proto.Clone();
+            merged.MergeFrom(overrides);
+            if (entries.TryGetValue(merged, out var existing))
+            {
+                return existing;
+            }
+
+            var cleanOverrides = cleanParser.ParseFrom(overrides.ToByteArray());
+            ClearUnrecognizedEnumValues(cleanOverrides);
+            if (cleanOverrides.CalculateSize() == 0)
+            {
+                return parent;
+            }
+
+            var clean = parent.Proto.Clone();
+            clean.MergeFrom(cleanOverrides);
+            return entries.GetOrAdd(clean, p => new FeatureSetDescriptor(p));
         }
 
-        // Note: It would be nice if we could avoid cloning unless
-        // there are actual changes, but this won't happen that often;
-        // it'll be temporary garbage.
-        var clone = Proto.Clone();
-        clone.MergeFrom(overrides);
-        return cache.GetOrAdd(clone, clone => new FeatureSetDescriptor(clone));
+        private static void ClearUnrecognizedEnumValues(FeatureSet featureSet)
+        {
+            // DescriptorReflection static init calls MergedWith via FieldDescriptor.InferFeatures before Descriptor is assigned.
+            if (DescriptorReflection.Descriptor is null)
+            {
+                return;
+            }
+            ClearUnrecognizedEnumValues((IMessage)featureSet);
+            if (featureSet._extensions is not null)
+            {
+                foreach (var extensionValue in featureSet._extensions.ValuesByNumber.Values)
+                {
+                    if (extensionValue.GetValue() is IMessage extensionMessage)
+                    {
+                        ClearUnrecognizedEnumValues(extensionMessage);
+                    }
+                }
+            }
+        }
+
+        private static void ClearUnrecognizedEnumValues(IMessage message)
+        {
+            foreach (var field in message.Descriptor.Fields.InDeclarationOrder())
+            {
+                if (field.FieldType == FieldType.Enum
+                    && !field.IsRepeated
+                    && (!field.HasPresence || field.Accessor.HasValue(message))
+                    && field.EnumType.FindValueByNumber((int)field.Accessor.GetValue(message)) is null)
+                {
+                    field.Accessor.Clear(message);
+                }
+            }
+        }
     }
 }

@@ -24,6 +24,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <thread>  // NOLINT
@@ -55,6 +56,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
 #include "absl/strings/substitute.h"
+#include "absl/synchronization/barrier.h"
 #include "absl/synchronization/notification.h"
 #include "google/protobuf/compiler/importer.h"
 #include "google/protobuf/compiler/parser.h"
@@ -571,6 +573,380 @@ TEST(DescriptorPoolTest, OptionsUnderlayAndFallbackDatabase) {
   EXPECT_EQ(ext101->file()->pool(), &pool);
   EXPECT_EQ(ext101->containing_type(), mid_msg);
 }
+
+void RunConcurrently(int num_threads, absl::AnyInvocable<void(int) const> fn) {
+  absl::Barrier barrier(num_threads);
+  std::vector<std::thread> threads;
+  threads.reserve(num_threads);
+  for (int t = 0; t < num_threads; ++t) {
+    threads.emplace_back([&, t] {
+      barrier.Block();
+      fn(t);
+    });
+  }
+  for (std::thread& thread : threads) {
+    thread.join();
+  }
+}
+
+FileDescriptorProto MakeSimpleFile(absl::string_view file_name,
+                                   absl::string_view message_name) {
+  FileDescriptorProto proto;
+  proto.set_name(file_name);
+  AddMessage(&proto, std::string(message_name));
+  return proto;
+}
+
+class CountingErrorCollector : public DescriptorPool::ErrorCollector {
+ public:
+  void RecordError(absl::string_view filename, absl::string_view element_name,
+                   const Message* descriptor, ErrorLocation location,
+                   absl::string_view message) override {
+    error_count_.fetch_add(1, std::memory_order_relaxed);
+  }
+  int error_count() const {
+    return error_count_.load(std::memory_order_relaxed);
+  }
+
+ private:
+  std::atomic<int> error_count_{0};
+};
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileAndFind) {
+  DescriptorPool::Options options;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+
+  constexpr int kNumThreads = 10;
+  constexpr int kFilesPerThread = 10;
+  RunConcurrently(kNumThreads, [&](int t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      std::string file_name = absl::StrCat("file_", t, "_", i, ".proto");
+      std::string msg_name = absl::StrCat("Msg_", t, "_", i);
+      const FileDescriptor* file =
+          pool.BuildFile(MakeSimpleFile(file_name, msg_name));
+      ASSERT_NE(file, nullptr);
+      EXPECT_TRUE(pool.InternalIsFileLoaded(file_name));
+      EXPECT_EQ(pool.FindFileByName(file_name), file);
+      EXPECT_EQ(pool.FindFileContainingSymbol(msg_name), file);
+      EXPECT_NE(pool.FindMessageTypeByName(msg_name), nullptr);
+    }
+  });
+
+  for (int t = 0; t < kNumThreads; ++t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      EXPECT_NE(pool.FindFileByName(absl::StrCat("file_", t, "_", i, ".proto")),
+                nullptr);
+      EXPECT_NE(pool.FindMessageTypeByName(absl::StrCat("Msg_", t, "_", i)),
+                nullptr);
+    }
+  }
+}
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileWithUnderlay) {
+  DescriptorPool::Options underlay_options;
+  underlay_options.thread_safe = true;
+  DescriptorPool underlay(underlay_options);
+  ASSERT_NE(underlay.BuildFile(MakeSimpleFile("base.proto", "BaseMsg")),
+            nullptr);
+  const Descriptor* expected_base = underlay.FindMessageTypeByName("BaseMsg");
+  ASSERT_NE(expected_base, nullptr);
+
+  DescriptorPool::Options options;
+  options.underlay = &underlay;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+
+  constexpr int kNumUnderlayThreads = 4;
+  constexpr int kNumOverlayThreads = 6;
+  constexpr int kFilesPerThread = 10;
+  RunConcurrently(kNumUnderlayThreads + kNumOverlayThreads, [&](int t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      if (t < kNumUnderlayThreads) {
+        std::string msg_name = absl::StrCat("UnderlayMsg_", t, "_", i);
+        const FileDescriptor* file = underlay.BuildFile(MakeSimpleFile(
+            absl::StrCat("underlay_", t, "_", i, ".proto"), msg_name));
+        ASSERT_NE(file, nullptr);
+        EXPECT_EQ(underlay.FindMessageTypeByName(msg_name)->file(), file);
+      } else {
+        int ot = t - kNumUnderlayThreads;
+        ASSERT_EQ(pool.FindMessageTypeByName("BaseMsg"), expected_base);
+        std::string msg_name = absl::StrCat("SubMsg_", ot, "_", i);
+        FileDescriptorProto proto = MakeSimpleFile(
+            absl::StrCat("sub_", ot, "_", i, ".proto"), msg_name);
+        proto.add_dependency("base.proto");
+        AddField(proto.mutable_message_type(0), "base_field", 1,
+                 FieldDescriptorProto::LABEL_OPTIONAL,
+                 FieldDescriptorProto::TYPE_MESSAGE)
+            ->set_type_name(".BaseMsg");
+
+        const FileDescriptor* file = pool.BuildFile(proto);
+        ASSERT_NE(file, nullptr);
+        const Descriptor* desc = pool.FindMessageTypeByName(msg_name);
+        ASSERT_NE(desc, nullptr);
+        EXPECT_EQ(desc->FindFieldByName("base_field")->message_type(),
+                  expected_base);
+      }
+    }
+  });
+
+  for (int t = 0; t < kNumUnderlayThreads; ++t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      const Descriptor* desc =
+          pool.FindMessageTypeByName(absl::StrCat("UnderlayMsg_", t, "_", i));
+      ASSERT_NE(desc, nullptr);
+      EXPECT_EQ(desc->file()->pool(), &underlay);
+    }
+  }
+  for (int t = 0; t < kNumOverlayThreads; ++t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      const Descriptor* desc =
+          pool.FindMessageTypeByName(absl::StrCat("SubMsg_", t, "_", i));
+      ASSERT_NE(desc, nullptr);
+      EXPECT_EQ(desc->file()->pool(), &pool);
+    }
+  }
+}
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileFailuresAndRollback) {
+  DescriptorPool::Options options;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+  CountingErrorCollector error_collector;
+
+  constexpr int kNumThreads = 10;
+  constexpr int kFilesPerThread = 10;
+  RunConcurrently(kNumThreads, [&](int t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      if (t % 2 == 0) {
+        std::string msg_name = absl::StrCat("ValidMsg_", t, "_", i);
+        ASSERT_NE(pool.BuildFile(MakeSimpleFile(
+                      absl::StrCat("valid_", t, "_", i, ".proto"), msg_name)),
+                  nullptr);
+        EXPECT_NE(pool.FindMessageTypeByName(msg_name), nullptr);
+      } else {
+        // Include a valid message before the broken field so rollback must
+        // clean up partially inserted symbols.
+        FileDescriptorProto proto =
+            MakeSimpleFile(absl::StrCat("invalid_", t, "_", i, ".proto"),
+                           absl::StrCat("PartialMsg_", t, "_", i));
+        DescriptorProto* broken =
+            AddMessage(&proto, absl::StrCat("BrokenMsg_", t, "_", i));
+        AddField(broken, "bad_field", 1, FieldDescriptorProto::LABEL_OPTIONAL,
+                 FieldDescriptorProto::TYPE_MESSAGE)
+            ->set_type_name(".MissingType");
+        EXPECT_EQ(pool.BuildFileCollectingErrors(proto, &error_collector),
+                  nullptr);
+      }
+    }
+  });
+
+  EXPECT_GE(error_collector.error_count(), (kNumThreads / 2) * kFilesPerThread);
+  for (int t = 0; t < kNumThreads; ++t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      if (t % 2 == 0) {
+        EXPECT_NE(
+            pool.FindMessageTypeByName(absl::StrCat("ValidMsg_", t, "_", i)),
+            nullptr);
+      } else {
+        EXPECT_FALSE(pool.InternalIsFileLoaded(
+            absl::StrCat("invalid_", t, "_", i, ".proto")));
+        EXPECT_EQ(
+            pool.FindMessageTypeByName(absl::StrCat("PartialMsg_", t, "_", i)),
+            nullptr);
+      }
+    }
+  }
+}
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileDuplicateAndConflictingNames) {
+  DescriptorPool::Options options;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+
+  constexpr int kNumThreads = 8;
+
+  // Identical protos: all threads should receive the same FileDescriptor*.
+  {
+    FileDescriptorProto proto = MakeSimpleFile("dup_same.proto", "DupSameMsg");
+    std::vector<const FileDescriptor*> results(kNumThreads, nullptr);
+    RunConcurrently(kNumThreads,
+                    [&](int t) { results[t] = pool.BuildFile(proto); });
+
+    ASSERT_NE(results[0], nullptr);
+    for (int t = 1; t < kNumThreads; ++t) {
+      EXPECT_EQ(results[t], results[0]);
+    }
+  }
+
+  // Conflicting protos with the same filename: exactly one should win.
+  {
+    CountingErrorCollector error_collector;
+    std::vector<const FileDescriptor*> results(kNumThreads, nullptr);
+    RunConcurrently(kNumThreads, [&](int t) {
+      FileDescriptorProto proto =
+          MakeSimpleFile("dup_conflict.proto", absl::StrCat("ConflictMsg_", t));
+      results[t] = pool.BuildFileCollectingErrors(proto, &error_collector);
+    });
+
+    int winner = -1;
+    int success_count = 0;
+    for (int t = 0; t < kNumThreads; ++t) {
+      if (results[t] != nullptr) {
+        winner = t;
+        ++success_count;
+      }
+    }
+    ASSERT_EQ(success_count, 1);
+    EXPECT_EQ(pool.FindFileByName("dup_conflict.proto"), results[winner]);
+    EXPECT_GE(error_collector.error_count(), kNumThreads - 1);
+    for (int t = 0; t < kNumThreads; ++t) {
+      EXPECT_EQ(pool.FindMessageTypeByName(absl::StrCat("ConflictMsg_", t)) !=
+                    nullptr,
+                t == winner);
+    }
+  }
+}
+
+TEST(DescriptorPoolTest, ConcurrentBuildFileAndExtensions) {
+  DescriptorPool::Options options;
+  options.thread_safe = true;
+  DescriptorPool pool(options);
+
+  FileDescriptorProto extendee_proto =
+      MakeSimpleFile("extendee.proto", "ExtendeeMsg");
+  AddExtensionRange(extendee_proto.mutable_message_type(0), 100, 1000);
+  ASSERT_NE(pool.BuildFile(extendee_proto), nullptr);
+  const Descriptor* extendee = pool.FindMessageTypeByName("ExtendeeMsg");
+  ASSERT_NE(extendee, nullptr);
+
+  constexpr int kNumThreads = 8;
+  constexpr int kFilesPerThread = 8;
+  RunConcurrently(kNumThreads, [&](int t) {
+    for (int i = 0; i < kFilesPerThread; ++i) {
+      int field_number = 100 + t * kFilesPerThread + i;
+      std::string ext_name = absl::StrCat("ext_", t, "_", i);
+      FileDescriptorProto proto;
+      proto.set_name(absl::StrCat("ext_", t, "_", i, ".proto"));
+      proto.add_dependency("extendee.proto");
+      AddExtension(&proto, ".ExtendeeMsg", ext_name, field_number,
+                   FieldDescriptorProto::LABEL_OPTIONAL,
+                   FieldDescriptorProto::TYPE_INT32);
+
+      ASSERT_NE(pool.BuildFile(proto), nullptr);
+      const FieldDescriptor* ext =
+          pool.FindExtensionByNumber(extendee, field_number);
+      ASSERT_NE(ext, nullptr);
+      EXPECT_EQ(pool.FindExtensionByName(ext_name), ext);
+      EXPECT_EQ(pool.FindExtensionByPrintableName(extendee, ext_name), ext);
+
+      std::vector<const FieldDescriptor*> all_extensions;
+      pool.FindAllExtensions(extendee, &all_extensions);
+      EXPECT_FALSE(all_extensions.empty());
+    }
+  });
+
+  std::vector<const FieldDescriptor*> all_extensions;
+  pool.FindAllExtensions(extendee, &all_extensions);
+  EXPECT_THAT(all_extensions, SizeIs(kNumThreads * kFilesPerThread));
+}
+
+TEST(DescriptorPoolTest, ThreadSafeUnderlayAndFallbackCombinations) {
+  // Generated pool underlay with cross-linking.
+  {
+    DescriptorPool::Options options;
+    options.underlay = DescriptorPool::generated_pool();
+    options.thread_safe = true;
+    DescriptorPool pool(options);
+
+    const Descriptor* generated_desc =
+        proto2_unittest::TestAllTypes::descriptor();
+    FileDescriptorProto overlay =
+        MakeSimpleFile("overlay_using_generated.proto", "OverlayMsg");
+    overlay.add_dependency(std::string(generated_desc->file()->name()));
+    AddField(overlay.mutable_message_type(0), "gen_field", 1,
+             FieldDescriptorProto::LABEL_OPTIONAL,
+             FieldDescriptorProto::TYPE_MESSAGE)
+        ->set_type_name(absl::StrCat(".", generated_desc->full_name()));
+
+    const FileDescriptor* file = pool.BuildFile(overlay);
+    ASSERT_NE(file, nullptr);
+    EXPECT_EQ(
+        file->message_type(0)->FindFieldByName("gen_field")->message_type(),
+        generated_desc);
+  }
+
+  // Database-backed underlay layered over generated_pool().
+  {
+    SimpleDescriptorDatabase db;
+    ASSERT_TRUE(db.Add(MakeSimpleFile("db_over_gen.proto", "DbOverGenMsg")));
+
+    DescriptorPool::Options mid_options;
+    mid_options.underlay = DescriptorPool::generated_pool();
+    mid_options.fallback_database = &db;
+    DescriptorPool mid_pool(mid_options);
+
+    DescriptorPool::Options top_options;
+    top_options.underlay = &mid_pool;
+    top_options.thread_safe = true;
+    DescriptorPool top_pool(top_options);
+
+    const Descriptor* desc = top_pool.FindMessageTypeByName("DbOverGenMsg");
+    ASSERT_NE(desc, nullptr);
+    EXPECT_EQ(desc->file()->pool(), &mid_pool);
+  }
+
+  // fallback_database + thread_safe = true with concurrent lookups.
+  {
+    SimpleDescriptorDatabase db;
+    constexpr int kNumFiles = 8;
+    for (int i = 0; i < kNumFiles; ++i) {
+      ASSERT_TRUE(db.Add(MakeSimpleFile(absl::StrCat("ts_db_", i, ".proto"),
+                                        absl::StrCat("TsDbMsg_", i))));
+    }
+
+    DescriptorPool::Options options;
+    options.fallback_database = &db;
+    options.underlay = DescriptorPool::generated_pool();
+    options.thread_safe = true;
+    DescriptorPool pool(options);
+
+    RunConcurrently(kNumFiles, [&](int i) {
+      const Descriptor* desc =
+          pool.FindMessageTypeByName(absl::StrCat("TsDbMsg_", i));
+      ASSERT_NE(desc, nullptr);
+      EXPECT_EQ(desc->file()->pool(), &pool);
+    });
+  }
+}
+
+#if GTEST_HAS_DEATH_TEST
+TEST(DescriptorPoolDeathTest, ThreadSafeRejectsNonThreadSafeUnderlay) {
+  DescriptorPool non_thread_safe;
+
+  DescriptorPool::Options direct;
+  direct.underlay = &non_thread_safe;
+  direct.thread_safe = true;
+  EXPECT_DEATH((void)DescriptorPool(direct), "underlay is not thread-safe");
+
+  SimpleDescriptorDatabase db;
+  DescriptorPool::Options with_db;
+  with_db.fallback_database = &db;
+  with_db.underlay = &non_thread_safe;
+  with_db.thread_safe = true;
+  EXPECT_DEATH((void)DescriptorPool(with_db), "underlay is not thread-safe");
+
+  DescriptorPool::Options mid_options;
+  mid_options.underlay = &non_thread_safe;
+  mid_options.fallback_database = &db;
+  DescriptorPool mid_pool(mid_options);
+
+  DescriptorPool::Options transitive;
+  transitive.underlay = &mid_pool;
+  transitive.thread_safe = true;
+  EXPECT_DEATH((void)DescriptorPool(transitive), "underlay is not thread-safe");
+}
+#endif  // GTEST_HAS_DEATH_TEST
 
 // Test simple files.
 class FileDescriptorTest : public testing::Test {
@@ -1276,6 +1652,11 @@ TEST(PublicImportClosureTest, LazyDependenciesResolveOnDemandAndHandleCycles) {
 }
 
 TEST(PublicImportClosureTest, DeepChainDoesNotOverflowStack) {
+  // TODO: b/595222554 - Remove once Linux aarch64 GHA jobs run on native ARM
+  // runners.
+  if (internal::SkipSlowTestsOnEmulatedAarch64()) {
+    GTEST_SKIP() << "Test is too slow on emulated Linux aarch64.";
+  }
   constexpr int kChainLength = 4000;
   DescriptorPool pool;
   const FileDescriptor* prev = nullptr;
@@ -5550,6 +5931,165 @@ extend .google.protobuf.FileOptions {
       descriptor->DebugString());
 }
 
+TEST(CustomOptions, SelfReferentialOptions) {
+  const Descriptor* msg = proto2_unittest::SelfRefMessage::descriptor();
+  const FileDescriptor* file = msg->file();
+
+  // File option.
+  EXPECT_EQ(file->options().GetExtension(proto2_unittest::self_file_option).x(),
+            1);
+
+  // Direct scalar self-reference.
+  const FieldDescriptor* self_ref_option =
+      file->FindExtensionByName("self_ref_option");
+  ASSERT_NE(self_ref_option, nullptr);
+  EXPECT_EQ(
+      self_ref_option->options().GetExtension(proto2_unittest::self_ref_option),
+      99999);
+
+  // Mutually recursive scalar FieldOptions.
+  const FieldDescriptor* mutual_a =
+      file->FindExtensionByName("mutual_option_a");
+  ASSERT_NE(mutual_a, nullptr);
+  EXPECT_EQ(mutual_a->options().GetExtension(proto2_unittest::mutual_option_b),
+            10);
+
+  const FieldDescriptor* mutual_b =
+      file->FindExtensionByName("mutual_option_b");
+  ASSERT_NE(mutual_b, nullptr);
+  EXPECT_EQ(mutual_b->options().GetExtension(proto2_unittest::mutual_option_a),
+            20);
+
+  // Message-typed self-referential FieldOptions (aggregate and sub-field).
+  const FieldDescriptor* self_msg_option =
+      file->FindExtensionByName("self_msg_option");
+  ASSERT_NE(self_msg_option, nullptr);
+  EXPECT_EQ(self_msg_option->options()
+                .GetExtension(proto2_unittest::self_msg_option)
+                .x(),
+            123);
+  EXPECT_EQ(self_msg_option->options()
+                .GetExtension(proto2_unittest::self_msg_option)
+                .GetExtension(proto2_unittest::ext_x),
+            456);
+
+  const FieldDescriptor* self_msg_sub =
+      file->FindExtensionByName("self_msg_sub");
+  ASSERT_NE(self_msg_sub, nullptr);
+  EXPECT_EQ(
+      self_msg_sub->options().GetExtension(proto2_unittest::self_msg_sub).x(),
+      77);
+
+  // Parent-wrapped self-referential FieldOptions (aggregate and sub-field).
+  const FieldDescriptor* self_parent_field_option =
+      file->FindExtensionByName("self_parent_field_option");
+  ASSERT_NE(self_parent_field_option, nullptr);
+  EXPECT_EQ(self_parent_field_option->options()
+                .GetExtension(proto2_unittest::self_parent_field_option)
+                .self_ref_message()
+                .x(),
+            27);
+  EXPECT_EQ(self_parent_field_option->options()
+                .GetExtension(proto2_unittest::self_parent_field_option)
+                .self_ref_message()
+                .GetExtension(proto2_unittest::ext_x),
+            28);
+
+  const FieldDescriptor* self_parent_field_sub =
+      file->FindExtensionByName("self_parent_field_sub");
+  ASSERT_NE(self_parent_field_sub, nullptr);
+  EXPECT_EQ(self_parent_field_sub->options()
+                .GetExtension(proto2_unittest::self_parent_field_sub)
+                .self_ref_message()
+                .x(),
+            29);
+
+  // Extension of SelfRefMessage referencing itself in its own FieldOptions.
+  const FieldDescriptor* ext_x = file->FindExtensionByName("ext_x");
+  ASSERT_NE(ext_x, nullptr);
+  EXPECT_EQ(ext_x->options()
+                .GetExtension(proto2_unittest::self_msg_option)
+                .GetExtension(proto2_unittest::ext_x),
+            99);
+
+  // Message, field, oneof, and extension-range options.
+  EXPECT_EQ(
+      msg->options().GetExtension(proto2_unittest::self_message_option).x(), 7);
+  EXPECT_EQ(msg->options()
+                .GetExtension(proto2_unittest::self_parent_message_option)
+                .self_ref_message()
+                .x(),
+            17);
+  EXPECT_EQ(msg->options()
+                .GetExtension(proto2_unittest::self_parent_message_option)
+                .self_ref_message()
+                .GetExtension(proto2_unittest::ext_x),
+            18);
+
+  const FieldDescriptor* x_field = msg->FindFieldByName("x");
+  ASSERT_NE(x_field, nullptr);
+  EXPECT_EQ(
+      x_field->options().GetExtension(proto2_unittest::self_msg_option).x(),
+      42);
+  EXPECT_EQ(x_field->options()
+                .GetExtension(proto2_unittest::self_msg_option)
+                .GetExtension(proto2_unittest::ext_x),
+            55);
+
+  const OneofDescriptor* my_oneof = msg->FindOneofByName("my_oneof");
+  ASSERT_NE(my_oneof, nullptr);
+  EXPECT_EQ(
+      my_oneof->options().GetExtension(proto2_unittest::self_oneof_option).y(),
+      11);
+
+  ASSERT_EQ(msg->extension_range_count(), 1);
+  EXPECT_EQ(msg->extension_range(0)
+                ->options()
+                .GetExtension(proto2_unittest::self_ext_range_option)
+                .GetExtension(proto2_unittest::ext_x),
+            88);
+
+  // Enum and enum-value options.
+  const EnumDescriptor* enm = proto2_unittest::SelfRefEnum_descriptor();
+  ASSERT_NE(enm, nullptr);
+  EXPECT_EQ(enm->options().GetExtension(proto2_unittest::self_enum_option),
+            proto2_unittest::SELF_REF_SECOND);
+  EXPECT_EQ(enm->options()
+                .GetExtension(proto2_unittest::self_parent_enum_option)
+                .self_ref_enum(),
+            proto2_unittest::SELF_REF_SECOND);
+
+  const EnumValueDescriptor* first =
+      enm->FindValueByName("SELF_REF_UNSPECIFIED");
+  ASSERT_NE(first, nullptr);
+  EXPECT_TRUE(
+      first->options().HasExtension(proto2_unittest::self_enum_val_option));
+  EXPECT_EQ(
+      first->options().GetExtension(proto2_unittest::self_enum_val_option),
+      proto2_unittest::SELF_REF_UNSPECIFIED);
+
+  const EnumValueDescriptor* second = enm->FindValueByName("SELF_REF_SECOND");
+  ASSERT_NE(second, nullptr);
+  EXPECT_TRUE(
+      second->options().HasExtension(proto2_unittest::self_enum_val_option));
+  EXPECT_EQ(
+      second->options().GetExtension(proto2_unittest::self_enum_val_option),
+      proto2_unittest::SELF_REF_SECOND);
+
+  // Service and method options.
+  const ServiceDescriptor* service = file->FindServiceByName("SelfRefService");
+  ASSERT_NE(service, nullptr);
+  EXPECT_EQ(
+      service->options().GetExtension(proto2_unittest::self_service_option).x(),
+      2);
+
+  const MethodDescriptor* method = service->FindMethodByName("Call");
+  ASSERT_NE(method, nullptr);
+  EXPECT_EQ(
+      method->options().GetExtension(proto2_unittest::self_method_option).x(),
+      3);
+}
+
 TEST(CustomOptions, FeatureSupportInvalidDeprecatedAfterRemoved) {
   DescriptorPool pool;
   pool.EnforceFeatureSupportValidation(true);
@@ -6188,6 +6728,17 @@ TEST_F(ValidationErrorTest, ReservedNameRedundant) {
       "foo.proto: foo: NAME: Field name \"foo\" is reserved multiple times.\n");
 }
 
+TEST_F(ValidationErrorTest, ReservedNameEmbeddedNull) {
+  BuildFileWithErrors(
+      R"pb(
+        name: "foo.proto"
+        package: "foo"
+        message_type { name: "Foo" reserved_name: "embedded\000null" }
+      )pb",
+      "foo.proto: foo.Foo: NAME: Reserved name cannot have embedded null "
+      "characters.\n");
+}
+
 TEST_F(ValidationErrorTest, ReservedFieldsDebugString) {
   const FileDescriptor* file = BuildFile(
       R"pb(
@@ -6423,6 +6974,21 @@ TEST_F(ValidationErrorTest, EnumReservedNameRedundant) {
       )pb",
 
       "foo.proto: foo: NAME: Enum value \"foo\" is reserved multiple times.\n");
+}
+
+TEST_F(ValidationErrorTest, EnumReservedNameEmbeddedNull) {
+  BuildFileWithErrors(
+      R"pb(
+        name: "foo.proto"
+        package: "foo"
+        enum_type {
+          name: "Foo"
+          value { name: "FOO" number: 0 }
+          reserved_name: "embedded\000null"
+        }
+      )pb",
+      "foo.proto: foo.Foo: NAME: Reserved name cannot have embedded null "
+      "characters.\n");
 }
 
 TEST_F(ValidationErrorTest, EnumReservedFieldsDebugString) {
@@ -8045,6 +8611,35 @@ TEST_F(ValidationErrorTest, OutputTypeNotAMessage) {
 }
 
 
+TEST_F(ValidationErrorTest, WeakOnNonOptionalSubmessageField) {
+  constexpr absl::string_view kExtraErrors = "";
+  constexpr absl::string_view kError =
+      "foo.proto: Foo.bar: TYPE: [weak = true] can only be specified for "
+      "optional submessage fields.\n";
+
+  // Non-message field.
+  BuildFileWithErrors(
+      "name: \"foo.proto\" "
+      "message_type { "
+      "  name: \"Foo\" "
+      "  field { name:\"bar\" number:1 label:LABEL_OPTIONAL "
+      "          type:TYPE_INT32 "
+      "          options { weak: true } } "
+      "} ",
+      absl::StrCat(kError, kExtraErrors));
+
+  // Repeated message field.
+  BuildFileWithErrors(
+      "name: \"foo.proto\" "
+      "message_type { "
+      "  name: \"Foo\" "
+      "  field { name:\"bar\" number:1 label:LABEL_REPEATED "
+      "          type:TYPE_MESSAGE type_name:\"Foo\" "
+      "          options { weak: true } } "
+      "} ",
+      absl::StrCat(kError, kExtraErrors));
+}
+
 TEST_F(ValidationErrorTest, IllegalPackedField) {
   BuildFileWithErrors(
       R"pb(
@@ -8205,6 +8800,32 @@ TEST_F(ValidationErrorTest, InvalidOptionName) {
 
       "foo.proto: TestMessage.foo: OPTION_NAME: Option must not use "
       "reserved name \"uninterpreted_option\".\n");
+}
+
+TEST_F(ValidationErrorTest, DeeplyNestedOptionsRejected) {
+  FileDescriptorProto file_proto;
+  file_proto.set_name("foo.proto");
+  UnknownFieldSet* ufs = file_proto.mutable_options()->mutable_unknown_fields();
+  for (int i = 0; i < io::CodedInputStream::GetDefaultRecursionLimit() + 5;
+       ++i) {
+    ufs = ufs->AddGroup(50000);
+  }
+
+  BuildFileWithErrors(
+      file_proto, "foo.proto: foo.proto: OTHER: Failed to parse options.\n");
+}
+
+TEST_F(ValidationErrorTest, MalformedOptionsRejected) {
+  FileDescriptorProto file_proto;
+  file_proto.set_name("foo.proto");
+  DescriptorProto* msg = file_proto.add_message_type();
+  msg->set_name("Foo");
+  msg->mutable_options()->mutable_unknown_fields()->AddLengthDelimited(
+      MessageOptions::kUninterpretedOptionFieldNumber,
+      "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff");
+
+  BuildFileWithErrors(file_proto,
+                      "foo.proto: Foo: OTHER: Failed to parse options.\n");
 }
 
 TEST_F(ValidationErrorTest, RepeatedMessageOption) {
@@ -15987,6 +16608,18 @@ TEST_F(DescriptorPoolFeaturesTest,
   EXPECT_TRUE(DescriptorPool::generated_pool()->ResolvesFeaturesFor(pb::cpp));
 }
 
+TEST(GeneratedDescriptorPoolTest,
+     RegistersAllLazilyInitializedBootstrapProtos) {
+  const DescriptorPool* pool = DescriptorPool::generated_pool();
+  EXPECT_NE(pool->FindMessageTypeByName("pb.CppFeatures"), nullptr);
+  EXPECT_NE(pool->FindExtensionByName("pb.cpp"), nullptr);
+  EXPECT_NE(pool->FindMessageTypeByName("pb.file.CppFileOptions"), nullptr);
+  EXPECT_NE(pool->FindExtensionByName("pb.file.cpp"), nullptr);
+  EXPECT_NE(pool->FindMessageTypeByName("pb.enumvalue.JsonEnumValueOptions"),
+            nullptr);
+  EXPECT_NE(pool->FindExtensionByName("pb.enumvalue.json"), nullptr);
+}
+
 TEST_F(DescriptorPoolFeaturesTest,
        ResolvesFeaturesForBeforeSetFeatureSetDefaults) {
   SimpleDescriptorDatabase database;
@@ -17079,6 +17712,29 @@ TEST_F(ValidationErrorTest, PackageTooLong) {
       "aaaaaaaa: NAME: Package name is too long\n");
 }
 
+TEST_F(DescriptorTest, PackagePeriodLimit) {
+  auto dotted_pkg = [](int dots) {
+    std::string pkg = "a";
+    for (int i = 0; i < dots; ++i) {
+      absl::StrAppend(&pkg, ".a");
+    }
+    return pkg;
+  };
+
+  DescriptorPool pool;
+  FileDescriptorProto ok_pkg;
+  ok_pkg.set_name("ok_pkg.proto");
+  ok_pkg.set_package(dotted_pkg(64));
+  EXPECT_NE(pool.BuildFile(ok_pkg), nullptr);
+
+  FileDescriptorProto too_deep;
+  too_deep.set_name("too_deep.proto");
+  too_deep.set_package(dotted_pkg(65));
+  MockErrorCollector errors;
+  EXPECT_EQ(pool.BuildFileCollectingErrors(too_deep, &errors), nullptr);
+  EXPECT_THAT(errors.text_, HasSubstr("Exceeds Maximum Package Depth"));
+}
+
 TEST_F(ValidationErrorTest, TooManyFieldsInMessage) {
   FileDescriptorProto file = ParseTextOrDie(R"pb(
     name: "foo.proto"
@@ -17208,27 +17864,32 @@ class DatabaseBackedPoolTest : public testing::Test {
 
     DescriptorDatabase* wrapped_db_;
 
-    int call_count_;
+    std::atomic<int> call_count_{0};
 
-    void Clear() { call_count_ = 0; }
+    void Clear() { call_count_.store(0, std::memory_order_relaxed); }
 
     // implements DescriptorDatabase ---------------------------------
     bool FindFileByName(absl::string_view filename,
                         FileDescriptorProto* output) override {
-      ++call_count_;
+      call_count_.fetch_add(1, std::memory_order_relaxed);
       return wrapped_db_->FindFileByName(filename, output);
     }
     bool FindFileContainingSymbol(absl::string_view symbol_name,
                                   FileDescriptorProto* output) override {
-      ++call_count_;
+      call_count_.fetch_add(1, std::memory_order_relaxed);
       return wrapped_db_->FindFileContainingSymbol(symbol_name, output);
     }
     bool FindFileContainingExtension(absl::string_view containing_type,
                                      int field_number,
                                      FileDescriptorProto* output) override {
-      ++call_count_;
+      call_count_.fetch_add(1, std::memory_order_relaxed);
       return wrapped_db_->FindFileContainingExtension(containing_type,
                                                       field_number, output);
+    }
+    bool FindAllExtensionNumbers(absl::string_view extendee_type,
+                                 std::vector<int>* output) override {
+      call_count_.fetch_add(1, std::memory_order_relaxed);
+      return wrapped_db_->FindAllExtensionNumbers(extendee_type, output);
     }
   };
 
@@ -17361,6 +18022,37 @@ TEST_F(DatabaseBackedPoolTest, FindAllExtensions) {
     ASSERT_EQ(1, extensions.size());
     EXPECT_EQ(5, extensions[0]->number());
   }
+}
+
+TEST_F(DatabaseBackedPoolTest, FindAllExtensionsConcurrentAndNonExtendable) {
+  CallCountingDatabase call_counter(&database_);
+  DescriptorPool pool(&call_counter);
+
+  const Descriptor* foo = pool.FindMessageTypeByName("Foo");
+  ASSERT_THAT(foo, NotNull());
+  call_counter.Clear();
+
+  // Race threads on initial fallback load and subsequent reader-lock reads.
+  RunConcurrently(8, [&](int) {
+    for (int i = 0; i < 10; ++i) {
+      std::vector<const FieldDescriptor*> extensions;
+      pool.FindAllExtensions(foo, &extensions);
+      ASSERT_THAT(extensions, SizeIs(1));
+      EXPECT_EQ(extensions[0]->number(), 5);
+    }
+  });
+  // Only one thread loads from the fallback DB (FindAllExtensionNumbers +
+  // FindFileContainingExtension); all remaining calls hit the reader-lock path.
+  EXPECT_EQ(call_counter.call_count_, 2);
+
+  // Non-extendable messages skip the fallback database entirely.
+  const Descriptor* bar = pool.FindMessageTypeByName("Bar");
+  ASSERT_THAT(bar, NotNull());
+  call_counter.Clear();
+  std::vector<const FieldDescriptor*> bar_extensions;
+  pool.FindAllExtensions(bar, &bar_extensions);
+  EXPECT_TRUE(bar_extensions.empty());
+  EXPECT_EQ(call_counter.call_count_, 0);
 }
 
 TEST_F(DatabaseBackedPoolTest, ErrorWithoutErrorCollector) {
@@ -18050,6 +18742,67 @@ TEST_F(SourceLocationTest, GetSourceLocation) {
   EXPECT_TRUE(m_desc->GetSourceLocation(&loc));
   EXPECT_THAT(loc, MatchesSubstring(kSourceLocationTestInput,
                                     "rpc Method(A) returns (A.B);"));
+}
+
+TEST_F(SourceLocationTest, GetSourceLocationConcurrentAndEdgeCases) {
+  DescriptorPool local_pool;
+  const FileDescriptor* missing_sci = local_pool.BuildFile(
+      MakeFile(R"pb(name: "missing.proto"
+                    message_type { name: "MissingMsg" })pb"));
+  const FileDescriptor* empty_sci =
+      local_pool.BuildFile(MakeFile(R"pb(name: "empty.proto"
+                                         message_type { name: "EmptyMsg" }
+                                         source_code_info {})pb"));
+  const FileDescriptor* dup_file = local_pool.BuildFile(MakeFile(R"pb(
+    name: "dup.proto"
+    message_type { name: "DupMsg" }
+    source_code_info {
+      location {
+        path: 4
+        path: 0
+        span: 1
+        span: 0
+        span: 5
+        leading_comments: " First\n"
+      }
+      location {
+        path: 4
+        path: 0
+        span: 42
+        span: 0
+        span: 10
+        leading_comments: " Second\n"
+      }
+    }
+  )pb"));
+  ASSERT_NE(missing_sci, nullptr);
+  ASSERT_NE(empty_sci, nullptr);
+  ASSERT_NE(dup_file, nullptr);
+
+  constexpr int kNumThreads = 8;
+  absl::Notification start;
+  std::vector<std::thread> threads;
+  threads.reserve(kNumThreads);
+  for (int t = 0; t < kNumThreads; ++t) {
+    threads.emplace_back([t, missing_sci, empty_sci, dup_file, &start] {
+      start.WaitForNotification();
+      SourceLocation loc;
+      EXPECT_FALSE(missing_sci->message_type(0)->GetSourceLocation(&loc));
+      EXPECT_FALSE(empty_sci->message_type(0)->GetSourceLocation(&loc));
+      if (t % 2 == 0) {
+        EXPECT_TRUE(dup_file->message_type(0)->GetSourceLocation(&loc));
+        EXPECT_EQ(loc.start_line, 42);
+        EXPECT_EQ(loc.leading_comments, " Second\n");
+      } else {
+        DebugStringOptions opts;
+        opts.include_comments = true;
+        EXPECT_THAT(dup_file->DebugStringWithOptions(opts),
+                    HasSubstr("// Second"));
+      }
+    });
+  }
+  start.Notify();
+  for (std::thread& thread : threads) thread.join();
 }
 
 TEST_F(SourceLocationTest, AggregateOptionSourceLocation) {

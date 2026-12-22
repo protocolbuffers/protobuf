@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,7 +20,6 @@
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/dynamic_message.h"
@@ -97,7 +97,10 @@ class DescriptorBuilder {
 
   friend class OptionInterpreter;
 
-  // Non-recursive part of BuildFile functionality.
+  // Non-recursive parts of BuildFile functionality. Kept out-of-line so
+  // BuildFile's stack frame stays small across recursive fallback-database
+  // dependency loading.
+  const FileDescriptor* PlanAndBuildFile(const FileDescriptorProto& proto);
   FileDescriptor* BuildFileImpl(const FileDescriptorProto& proto,
                                 internal::FlatAllocator& alloc);
 
@@ -107,7 +110,7 @@ class DescriptorBuilder {
   DescriptorPool::Tables* tables_;  // for convenience
   DescriptorPool::ErrorCollector* error_collector_;
 
-  absl::optional<FeatureResolver> feature_resolver_ = absl::nullopt;
+  std::optional<FeatureResolver> feature_resolver_ = std::nullopt;
 
   // As we build descriptors we store copies of the options messages in
   // them. We put pointers to those copies in this vector, as we build, so we
@@ -163,13 +166,6 @@ class DescriptorBuilder {
   // record the resolved name.  This is only used by AddNotDefinedError()
   // to report a more useful error message.
   std::string undefine_resolved_name_;
-
-  // Tracker for current recursion depth to implement recursion protection.
-  //
-  // Counts down to 0 when there is no depth remaining.
-  //
-  // Maximum recursion depth corresponds to 32 nested message declarations.
-  int recursion_depth_ = internal::cpp::MaxMessageDeclarationNestingDepth();
 
   // Note: Both AddError and AddWarning functions are extremely sensitive to
   // the *caller* stack space used. We call these functions many times in
@@ -464,6 +460,8 @@ class DescriptorBuilder {
                        const OneofDescriptorProto& proto);
   void ValidateOptions(const FieldDescriptor* field,
                        const FieldDescriptorProto& proto);
+  void ValidateMessageSetField(const FieldDescriptor* field,
+                               const FieldDescriptorProto& proto);
   void ValidateFieldFeatures(const FieldDescriptor* field,
                              const FieldDescriptorProto& proto);
   void ValidateOptions(const EnumDescriptor* enm,

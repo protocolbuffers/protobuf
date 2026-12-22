@@ -437,6 +437,7 @@ class PROTOBUF_EXPORT TcParser final {
       MessageLite* msg, const char* ptr, ParseContext* ctx,
       const TcParseTableBase* table);
 
+
   // Functions referenced by generated fast tables (numeric types):
   //   F: fixed      V: varint     Z: zigzag
   //   8/32/64: storage type width (bits)
@@ -1039,6 +1040,7 @@ class PROTOBUF_EXPORT TcParser final {
                           const TcParseTableBase::FieldEntry& entry,
                           uint32_t field_num, ParseContext* ctx,
                           MessageLite* msg);
+
 
   // UTF-8 validation:
   static void ReportFastUtf8Error(uint32_t decoded_tag,

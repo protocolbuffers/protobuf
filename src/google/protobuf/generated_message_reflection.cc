@@ -586,13 +586,6 @@ UnknownFieldSet* Reflection::MutableUnknownFields(Message* message) const {
       ->mutable_unknown_fields<UnknownFieldSet>();
 }
 
-bool Reflection::IsLazyExtension(const Message& message,
-                                 const FieldDescriptor* field) const {
-  USAGE_CHECK_MESSAGE(IsLazyExtension, &message);
-  return field->is_extension() &&
-         GetExtensionSet(message).HasLazy(field->number());
-}
-
 bool Reflection::IsLazilyVerifiedLazyField(const FieldDescriptor* field) const {
   return false;
 }
@@ -1305,11 +1298,8 @@ void Reflection::SwapOneofField(Message* lhs, Message* rhs,
   } else if (!unsafe_shallow_swap) {
     ClearOneof(rhs, oneof_descriptor);
   }
-
-  if (unsafe_shallow_swap) {
-    *MutableOneofCase(lhs, oneof_descriptor) = oneof_case_rhs;
-    *MutableOneofCase(rhs, oneof_descriptor) = oneof_case_lhs;
-  }
+  // Each InternalMoveOneofField<true> call already clears the source's
+  // oneof_case and sets the destination's.
 }
 
 void Reflection::Swap(Message* lhs, Message* rhs) const {
@@ -2544,7 +2534,7 @@ int Reflection::GetEnumValue(const Message& message,
 
 void Reflection::SetEnum(Message* message, const FieldDescriptor* field,
                          const EnumValueDescriptor* value) const {
-  // Usage checked by SetEnumValue.
+  USAGE_MUTABLE_CHECK_ALL(SetEnum, SINGULAR, ENUM);
   USAGE_CHECK_ENUM_VALUE(SetEnum);
   SetEnumValueInternal(message, field, value->number());
 }
@@ -2600,7 +2590,7 @@ int Reflection::GetRepeatedEnumValue(const Message& message,
 void Reflection::SetRepeatedEnum(Message* message, const FieldDescriptor* field,
                                  int index,
                                  const EnumValueDescriptor* value) const {
-  // Usage checked by SetRepeatedEnumValue.
+  USAGE_MUTABLE_CHECK_ALL(SetRepeatedEnum, REPEATED, ENUM);
   USAGE_CHECK_ENUM_VALUE(SetRepeatedEnum);
   SetRepeatedEnumValueInternal(message, field, index, value->number());
 }
@@ -2635,7 +2625,7 @@ void Reflection::SetRepeatedEnumValueInternal(Message* message,
 
 void Reflection::AddEnum(Message* message, const FieldDescriptor* field,
                          const EnumValueDescriptor* value) const {
-  // Usage checked by AddEnumValue.
+  USAGE_MUTABLE_CHECK_ALL(AddEnum, REPEATED, ENUM);
   USAGE_CHECK_ENUM_VALUE(AddEnum);
   AddEnumValueInternal(message, field, value->number());
 }
@@ -4091,13 +4081,14 @@ class AssignDescriptorsHelper {
       // If there is no descriptor_table in the class data, then it is not
       // interested in receiving reflection information either.
       if (class_data.descriptor_table() != nullptr) {
-        class_data.set_descriptor(descriptor);
-
         class_data.set_reflection(OnShutdownDelete(new Reflection(
             descriptor,
             ReflectionSchema::MigrationToReflectionSchema(message_globals_data_,
                                                           offsets_, *schemas_),
             DescriptorPool::internal_generated_pool(), factory_)));
+        // Release-store descriptor after reflection (paired with acquire in
+        // GetMetadataImpl).
+        class_data.set_descriptor(descriptor);
       }
     }
     for (int i = 0; i < descriptor->enum_type_count(); i++) {
@@ -4164,6 +4155,18 @@ void AssignDescriptorsImpl(const DescriptorTable* table, bool eager) {
 
   MessageFactory* factory = MessageFactory::generated_factory();
 
+  // `cc_generic_services` alone doesn't mean protoc generated services (see
+  // `allow_legacy_generic_services`), so check the table from the gencode.
+  // Any file-level state read without calling AssignDescriptors() (such as
+  // file_level_service_descriptors in Service::CallMethod) must be populated
+  // before the first message's release-store in set_descriptor(). Enum
+  // descriptors are assigned after and still require AssignDescriptors().
+  if (table->file_level_service_descriptors != nullptr) {
+    for (int i = 0; i < file->service_count(); i++) {
+      table->file_level_service_descriptors[i] = file->service(i);
+    }
+  }
+
   AssignDescriptorsHelper helper(factory, table->file_level_enum_descriptors,
                                  table->schemas, table->message_globals,
                                  table->offsets);
@@ -4174,11 +4177,6 @@ void AssignDescriptorsImpl(const DescriptorTable* table, bool eager) {
 
   for (int i = 0; i < file->enum_type_count(); i++) {
     helper.AssignEnumDescriptor(file->enum_type(i));
-  }
-  if (file->options().cc_generic_services()) {
-    for (int i = 0; i < file->service_count(); i++) {
-      table->file_level_service_descriptors[i] = file->service(i);
-    }
   }
 }
 

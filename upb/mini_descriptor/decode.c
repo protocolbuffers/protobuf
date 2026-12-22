@@ -614,6 +614,13 @@ static void upb_MtDecoder_CalculateAlignments(upb_MtDecoder* d) {
       base += upb_MtDecoder_SizeOfRep(rep, d->platform) * count;
     }
   }
+  // Since messages are always allocated on arenas, we can save repeatedly
+  // realigning by doing alignment at minitable construction time. We don't want
+  // to align to UPB_MALLOC_ALIGN because it can change with sanitizers, and if
+  // we're generating code we don't want to calculate size differently depending
+  // on the proto compiler's host or build configuration.
+  base = UPB_ALIGN_UP(base, kUpb_Message_Align);
+
   static const size_t max = UINT16_MAX;
   if (base > max) {
     upb_MdDecoder_ErrorJmp(
@@ -701,14 +708,6 @@ static void upb_MtDecoder_AssignOffsets(upb_MtDecoder* d) {
       f = &d->fields[next_offset - kOneofBase];
     }
   }
-
-  // Since messages are always allocated on arenas, we can save repeatedly
-  // realigning by doing alignment at minitable construction time. We don't want
-  // to align to UPB_MALLOC_ALIGN because it can change with sanitizers, and if
-  // we're generating code we don't want to calculate size differently depending
-  // on the proto compiler's host or build configuration.
-  d->table.UPB_PRIVATE(size) =
-      UPB_ALIGN_UP(d->table.UPB_PRIVATE(size), kUpb_Message_Align);
 }
 
 static void upb_MtDecoder_ValidateEntryField(upb_MtDecoder* d,
@@ -951,6 +950,13 @@ static const char* upb_MtDecoder_DoBuildMiniTableExtension(
   f->presence = 0;
 
   if (UPB_PRIVATE(_upb_MiniTableField_HasSub)(f)) {
+    if (upb_MiniTableField_IsSubMessage(f)) {
+      const upb_MiniTable* submsg = upb_MiniTableSub_Message(sub);
+      if (submsg && (submsg->UPB_PRIVATE(ext) & kUpb_ExtMode_IsMapEntry)) {
+        upb_MdDecoder_ErrorJmp(&decoder->base,
+                               "Extension cannot be a map entry");
+      }
+    }
     // The sub is stored immediately after the upb_MiniTableExtension, whose
     // layout is `field` followed by the pointer-sized `extendee`. Compute the
     // offset for the target platform, since the generator emits it into

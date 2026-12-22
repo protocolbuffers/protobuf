@@ -563,10 +563,11 @@ class PROTOBUF_EXPORT MessageDifferencer {
   }
 
   // Tells the differencer whether or not to unpack google.protobuf.Any
-  // messages and compare their payloads field by field. When false, Any
-  // messages are compared as regular messages (i.e. by their raw type_url and
-  // value bytes). This method must be called before Compare. The default for a
-  // new differencer is true.
+  // messages and compare their payloads field by field. When false (or when an
+  // Any payload cannot be unpacked, including when it exceeds the recursion
+  // limit), Any messages are compared as regular messages (i.e. by their raw
+  // type_url and value bytes). This method must be called before Compare. The
+  // default for a new differencer is true.
   void set_unpack_any(bool unpack_any) { unpack_any_ = unpack_any; }
 
   // Sets the scope of the comparison (as defined in the Scope enumeration
@@ -653,9 +654,16 @@ class PROTOBUF_EXPORT MessageDifferencer {
     UnpackAnyField() = default;
     ~UnpackAnyField() = default;
     // If "any" is of type google.protobuf.Any, extract its payload using
-    // DynamicMessageFactory and store in "data".
-    bool UnpackAny(const Message& any, std::unique_ptr<Message>* data);
+    // DynamicMessageFactory and store in "data". The payload is parsed with a
+    // wire recursion limit of "recursion_limit" (negative values fail parsing
+    // immediately).
+    bool UnpackAny(const Message& any, std::unique_ptr<Message>* data,
+                   int recursion_limit);
   };
+
+  // Tracks the active recursion budget across Compare() and
+  // CompareWithFields() calls.
+  class RecursionBudgetScope;
 
  public:
   // An implementation of the MessageDifferencer Reporter that outputs
@@ -973,6 +981,10 @@ class PROTOBUF_EXPORT MessageDifferencer {
   bool report_ignores_;
   bool force_compare_no_presence_ = false;
   bool unpack_any_ = true;
+  static constexpr int kDefaultRecursionLimit = 100;
+  int recursion_limit_ = kDefaultRecursionLimit;
+  int current_recursion_budget_ = 0;
+  int compare_depth_ = 0;
 
   std::string* output_string_;
 

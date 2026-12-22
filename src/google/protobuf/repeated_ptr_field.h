@@ -358,19 +358,23 @@ class PROTOBUF_EXPORT RepeatedPtrFieldBase {
     ABSL_DCHECK_EQ(GetArena(), nullptr);
 
     using H = CommonHandler<TypeHandler>;
-    int n = allocated_size();
-    ABSL_DCHECK_LE(n, Capacity());
-    void** elems = elements();
-    for (int i = 0; i < n; i++) {
-      if (i + 5 < n) {
-        absl::PrefetchToLocalCacheNta(elems[i + 5]);
-      }
+    if (using_sso()) {
+      Delete<H>(tagged_rep_or_elem_);
+      return;
+    }
+    Rep* r = rep();
+    int n = r->allocated_size;
+    ABSL_DCHECK_LE(n, r->capacity);
+    void** elems = r->elements;
+    int i = 0;
+    for (; i < n - 5; i++) {
+      absl::PrefetchToLocalCacheNta(elems[i + 5]);
       Delete<H>(elems[i]);
     }
-    if (!using_sso()) {
-      internal::SizedDelete(rep(),
-                            Capacity() * sizeof(elems[0]) + kRepHeaderSize);
+    for (; i < n; i++) {
+      Delete<H>(elems[i]);
     }
+    internal::SizedDelete(r, r->capacity * sizeof(elems[0]) + kRepHeaderSize);
   }
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
@@ -379,7 +383,10 @@ class PROTOBUF_EXPORT RepeatedPtrFieldBase {
   void DebugAssertAllSameType(const ClassData* class_data) const;
 
   // Specialized destructor routine for repeated message objects.
-  void DestroyMessageLites(const ClassDataPrefix* class_data);
+  void DestroyMessageLites(const ClassData* class_data);
+
+  template <bool kCheckElementType>
+  void DestroyMessageLitesImpl(const ClassData* class_data);
 #endif  // PROTOBUF_CUSTOM_VTABLE
 
   bool NeedsDestroy() const {
@@ -1224,8 +1231,13 @@ class GenericTypeHandler<std::string> {
   }
   static constexpr auto GetSerialArenaNewFunc() {
     return [](SerialArena* arena, void*& ptr) {
-      void* mem = arena == nullptr ? Allocate(sizeof(Type))
-                                   : arena->AllocateFromStringBlock();
+      void* mem;
+      if (arena == nullptr) {
+        mem = Allocate(sizeof(Type));
+      } else {
+        auto res = arena->AllocateFromStringBlock();
+        mem = res.ptr;
+      }
       ptr = new (mem) Type();
     };
   }
@@ -2235,11 +2247,12 @@ class RustRepeatedMessageHelper {
 
   static const MessageLite& At(const RepeatedPtrFieldBase& field,
                                size_t index) {
-    return field.at<GenericTypeHandler<MessageLite>>(static_cast<int>(index));
+    return field.Get<GenericTypeHandler<MessageLite>>(static_cast<int>(index));
   }
 
   static MessageLite& At(RepeatedPtrFieldBase& field, size_t index) {
-    return field.at<GenericTypeHandler<MessageLite>>(static_cast<int>(index));
+    return *field.Mutable<GenericTypeHandler<MessageLite>>(
+        static_cast<int>(index));
   }
 };
 

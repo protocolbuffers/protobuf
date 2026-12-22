@@ -14,6 +14,7 @@
 #ifndef GOOGLE_PROTOBUF_CLASS_DATA_H__
 #define GOOGLE_PROTOBUF_CLASS_DATA_H__
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -22,6 +23,8 @@
 
 #include "absl/log/absl_check.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/port.h"
 
 // Must be included last.
@@ -95,18 +98,28 @@ class MessageCreator {
       const MessageLite* PROTOBUF_NONNULL prototype_for_copy,
       void* PROTOBUF_NONNULL mem, Arena* PROTOBUF_NULLABLE arena) const;
 
-  // Defined in arena.h
-  void* PROTOBUF_NONNULL AllocateMessage(Arena* PROTOBUF_NULLABLE arena) const;
-  void* PROTOBUF_NONNULL
-  AllocateMessage(SerialArena* PROTOBUF_NULLABLE arena) const;
+  // Defined in message_lite.h
+  inline MessageAllocationResult AllocateMessage(
+      Arena* PROTOBUF_NULLABLE arena) const;
+  inline MessageAllocationResult AllocateMessage(
+      SerialArena* PROTOBUF_NULLABLE arena) const;
 
   Tag tag() const { return tag_; }
 
-  uint32_t allocation_size() const { return allocation_size_; }
+  uint32_t allocation_size() const {
+    // MessageLite contains a pointer member, so it must be at least
+    // alignof(void*)-aligned.
+    PROTOBUF_ASSUME(MemoryAlign::Of<void*>().IsAligned(allocation_size_));
+    return allocation_size_;
+  }
 
   uint8_t alignment() const { return alignment_; }
 
  private:
+  // The size to allocate for the message on an arena: `allocation_size_`,
+  // aligned up to the default arena alignment. Defined in message_lite.h.
+  inline size_t ArenaAllocationSize() const;
+
   uint32_t allocation_size_;
   Tag tag_;
   uint8_t alignment_;
@@ -130,11 +143,11 @@ struct PROTOBUF_EXPORT ReflectionData {
         descriptor_methods(descriptor_methods),
         get_metadata_tracker(get_metadata_tracker) {}
 
-  // Accesses are protected by the once_flag in `descriptor_table`. When the
-  // table is null these are populated from the beginning and need to
-  // protection.
+  // `descriptor` is release-stored after `reflection` (and service descriptors)
+  // in `AssignDescriptorsImpl` for an acquire-load fast path in
+  // `GetMetadataImpl`. Populated eagerly when `descriptor_table` is null.
   const Reflection* PROTOBUF_NULLABLE reflection;
-  const Descriptor* PROTOBUF_NULLABLE descriptor;
+  std::atomic<const Descriptor * PROTOBUF_NULLABLE> descriptor;
 
   // Codegen types will provide a DescriptorTable to do lazy
   // registration/initialization of the reflection objects.
@@ -205,14 +218,14 @@ struct PROTOBUF_EXPORT ClassDataPrefix {
     return reflection_data()->reflection;
   }
   const Descriptor* PROTOBUF_NULLABLE descriptor() const {
-    return reflection_data()->descriptor;
+    return reflection_data()->descriptor.load(std::memory_order_acquire);
   }
 
   void set_reflection(const Reflection* PROTOBUF_NULLABLE reflection) const {
     reflection_data()->reflection = reflection;
   }
   void set_descriptor(const Descriptor* PROTOBUF_NULLABLE descriptor) const {
-    reflection_data()->descriptor = descriptor;
+    reflection_data()->descriptor.store(descriptor, std::memory_order_release);
   }
 
   const DescriptorTable* PROTOBUF_NULLABLE descriptor_table() const {

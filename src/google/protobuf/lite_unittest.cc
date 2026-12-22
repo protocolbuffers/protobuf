@@ -34,6 +34,7 @@
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/only_one_enum_test.pb.h"
 #include "google/protobuf/parse_context.h"
+#include "google/protobuf/port.h"
 #include "google/protobuf/test_util_lite.h"
 #include "google/protobuf/unittest_lite.pb.h"
 #include "google/protobuf/wire_format_lite.h"
@@ -1596,6 +1597,60 @@ TEST(LiteTest, FileWithOnlyAnEnumGeneratesProperValidationHooks) {
   EXPECT_TRUE(internal::ValidateEnum(10, data));
   EXPECT_FALSE(internal::ValidateEnum(6, data));
 }
+
+// Each -1 int32 encodes as a 10-byte varint; smallest count > INT32_MAX bytes
+// (0x80000002 bytes, in [2 GiB, 4 GiB)).
+constexpr int kNegativeInt32WireSize = 10;
+constexpr int kPackedInt32TwoToFourGiBCount =
+    std::numeric_limits<int32_t>::max() / kNegativeInt32WireSize + 1;
+// Smallest count whose packed fixed64 payload exceeds INT32_MAX (0x80000000
+// bytes, in [2 GiB, 4 GiB)).
+constexpr int kPackedFixed64TwoToFourGiBCount =
+    std::numeric_limits<int32_t>::max() / static_cast<int>(sizeof(uint64_t)) +
+    1;
+
+TEST(LiteTest, PackedInt32TwoToFourGiB) {
+  if (!internal::RunLargeMemoryTests() || internal::HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  proto2_unittest::TestPackedTypesLite msg;
+  msg.mutable_packed_int32()->resize(kPackedInt32TwoToFourGiBCount, -1);
+
+  const size_t tag_size =
+      io::CodedOutputStream::VarintSize32(internal::WireFormatLite::MakeTag(
+          proto2_unittest::TestPackedTypesLite::kPackedInt32FieldNumber,
+          internal::WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+  // Unsigned 32-bit varint length prefix for [2 GiB, 4 GiB) is 5 bytes (not 10
+  // as for a sign-extended int32).
+  constexpr size_t kLengthPrefixSize = 5;
+  constexpr size_t kPayloadBytes =
+      size_t{kPackedInt32TwoToFourGiBCount} * size_t{kNegativeInt32WireSize};
+  EXPECT_EQ(msg.ByteSizeLong(), tag_size + kLengthPrefixSize + kPayloadBytes);
+}
+
+TEST(LiteTest, PackedFixed64TwoToFourGiB) {
+  if (!internal::RunLargeMemoryTests() || internal::HasAnySanitizer()) {
+    GTEST_SKIP() << "Skipping large-memory test";
+  }
+
+  proto2_unittest::TestPackedTypesLite msg;
+  msg.mutable_packed_fixed64()->resize(kPackedFixed64TwoToFourGiBCount,
+                                       0x0102030405060708ULL);
+
+  const size_t tag_size =
+      io::CodedOutputStream::VarintSize32(internal::WireFormatLite::MakeTag(
+          proto2_unittest::TestPackedTypesLite::kPackedFixed64FieldNumber,
+          internal::WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+  // Unsigned 32-bit varint length prefix for [2 GiB, 4 GiB) is 5 bytes (not 10
+  // as for a sign-extended int32).
+  constexpr size_t kLengthPrefixSize = 5;
+  constexpr size_t kPayloadBytes =
+      size_t{kPackedFixed64TwoToFourGiBCount} * sizeof(uint64_t);
+  EXPECT_EQ(msg.ByteSizeLong(), tag_size + kLengthPrefixSize + kPayloadBytes);
+}
+
+
 
 }  // namespace
 }  // namespace protobuf

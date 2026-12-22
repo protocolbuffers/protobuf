@@ -14,10 +14,11 @@
 #include <stddef.h>
 
 #include <algorithm>
-#include <cctype>
+#include <cstdint>
 #include <string>
 #include <vector>
 
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/compiler/java/options.h"
@@ -123,6 +124,20 @@ static std::string EscapeKdoc(absl::string_view input) {
   return result;
 }
 
+static std::string KdocCodeFence(absl::string_view input) {
+  size_t max_run = 0;
+  size_t current_run = 0;
+  for (char c : input) {
+    if (c == '`') {
+      current_run++;
+      max_run = std::max(max_run, current_run);
+    } else {
+      current_run = 0;
+    }
+  }
+  return std::string(std::max<size_t>(3, max_run + 1), '`');
+}
+
 static void WriteDocCommentBodyForLocation(io::Printer* printer,
                                            const SourceLocation& location,
                                            const Options options,
@@ -148,31 +163,52 @@ static void WriteDocCommentBodyForLocation(io::Printer* printer,
       lines.pop_back();
     }
 
+    // Find the longest common leading whitespace prefix across non-blank lines
+    // so relative indentation inside <pre> / KDoc fences is preserved without
+    // corrupting mixed tabs and spaces.
+    bool has_non_blank = false;
+    absl::string_view common_indent;
+    for (const std::string& line : lines) {
+      size_t first_non_space = line.find_first_not_of(" \t\r");
+      if (first_non_space == std::string::npos) {
+        continue;
+      }
+      absl::string_view indent =
+          absl::string_view(line).substr(0, first_non_space);
+      if (!has_non_blank) {
+        common_indent = indent;
+        has_non_blank = true;
+      } else {
+        size_t shared = 0;
+        while (shared < common_indent.size() && shared < indent.size() &&
+               common_indent[shared] == indent[shared]) {
+          ++shared;
+        }
+        common_indent = common_indent.substr(0, shared);
+      }
+    }
+
+    std::string fence = kdoc ? KdocCodeFence(comments) : "";
     if (kdoc) {
-      printer->Print(" * ```\n");
+      printer->Print(" * $fence$\n", "fence", fence);
     } else {
       printer->Print(" * <pre>\n");
     }
 
     for (size_t i = 0; i < lines.size(); i++) {
-      // Lines should start with a single space and any extraneous leading
-      // spaces should be stripped. For lines starting with a /, the leading
-      // space will prevent putting it right after the leading asterisk from
-      // closing the comment.
+      // Strip only the common leading indentation, keeping a single space
+      // after `*` so lines starting with `/` cannot close the comment.
       std::string line = lines[i];
-      line.erase(line.begin(),
-                 std::find_if(line.begin(), line.end(), [](unsigned char ch) {
-                   return !std::isspace(ch);
-                 }));
-      if (!line.empty()) {
-        printer->Print(" * $line$\n", "line", line);
-      } else {
+      if (line.find_first_not_of(" \t\r") == std::string::npos) {
         printer->Print(" *\n");
+      } else {
+        line.erase(0, common_indent.size());
+        printer->Print(" * $line$\n", "line", line);
       }
     }
 
     if (kdoc) {
-      printer->Print(" * ```\n");
+      printer->Print(" * $fence$\n", "fence", fence);
     } else {
       printer->Print(" * </pre>\n");
     }
@@ -261,7 +297,8 @@ void WriteDeprecatedJavadoc(io::Printer* printer, const FieldDescriptor* field,
   std::string startLine = "0";
   SourceLocation location;
   if (field->GetSourceLocation(&location)) {
-    startLine = std::to_string(location.start_line);
+    // SourceLocation::start_line is 0-based; Code Search `;l=` is 1-based.
+    startLine = absl::StrCat(static_cast<int64_t>(location.start_line) + 1);
   }
 
   printer->Print(" * @deprecated $name$ is deprecated.\n", "name",
@@ -272,6 +309,44 @@ void WriteDeprecatedJavadoc(io::Printer* printer, const FieldDescriptor* field,
   }
 }
 
+namespace {
+
+// Streams Javadoc block tags directly to an io::Printer, lazily emitting the
+// blank `*` separator line before the first tag (if any).
+class BlockTagWriter {
+ public:
+  explicit BlockTagWriter(io::Printer* printer) : printer_(printer) {}
+
+  template <typename... Args>
+  void Print(const char* text, const Args&... args) {
+    EmitSeparatorIfNeeded();
+    printer_->Print(text, args...);
+  }
+
+  void WriteDeprecated(const FieldDescriptor* field,
+                       const FieldAccessorType type, const Options options,
+                       bool kdoc, bool is_private) {
+    if (kdoc || is_private || !field->options().deprecated()) {
+      return;
+    }
+    EmitSeparatorIfNeeded();
+    WriteDeprecatedJavadoc(printer_, field, type, options);
+  }
+
+ private:
+  void EmitSeparatorIfNeeded() {
+    if (!emitted_separator_) {
+      printer_->Print(" *\n");
+      emitted_separator_ = true;
+    }
+  }
+
+  io::Printer* printer_;
+  bool emitted_separator_ = false;
+};
+
+}  // namespace
+
 void WriteFieldAccessorDocComment(io::Printer* printer,
                                   const FieldDescriptor* field,
                                   const FieldAccessorType type,
@@ -280,71 +355,65 @@ void WriteFieldAccessorDocComment(io::Printer* printer,
   printer->Print("/**\n");
   WriteDocCommentBody(printer, field, options, kdoc);
   WriteDebugString(printer, field, options, kdoc);
-  if (!kdoc && !is_private) {
-    WriteDeprecatedJavadoc(printer, field, type, options);
-  }
+  BlockTagWriter tags(printer);
+  bool throws_on_unrecognized = false;
+  const bool is_open_enum =
+      field->enum_type() != nullptr && !field->enum_type()->is_closed();
   switch (type) {
     case HAZZER:
-      printer->Print(" * @return Whether the $name$ field is set.\n", "name",
-                     field->camelcase_name());
+      tags.Print(" * @return Whether the $name$ field is set.\n", "name",
+                 field->camelcase_name());
       break;
     case GETTER:
-      printer->Print(" * @return The $name$.\n", "name",
-                     field->camelcase_name());
+      tags.Print(" * @return The $name$.\n", "name", field->camelcase_name());
       break;
     case SETTER:
-      printer->Print(" * @param value The $name$ to set.\n", "name",
-                     field->camelcase_name());
-      if (field->enum_type() != nullptr && !field->enum_type()->is_closed()) {
-        printer->Print(
-            " * @throws IllegalArgumentException if UNRECOGNIZED is "
-            "provided.\n");
-      }
+      tags.Print(" * @param value The $name$ to set.\n", "name",
+                 field->camelcase_name());
+      throws_on_unrecognized = is_open_enum;
       break;
     case CLEARER:
       // Print nothing
       break;
     // Repeated
     case LIST_COUNT:
-      printer->Print(" * @return The count of $name$.\n", "name",
-                     field->camelcase_name());
+      tags.Print(" * @return The count of $name$.\n", "name",
+                 field->camelcase_name());
       break;
     case LIST_GETTER:
-      printer->Print(" * @return A list containing the $name$.\n", "name",
-                     field->camelcase_name());
+      tags.Print(" * @return A list containing the $name$.\n", "name",
+                 field->camelcase_name());
       break;
     case LIST_INDEXED_GETTER:
-      printer->Print(" * @param index The index of the element to return.\n");
-      printer->Print(" * @return The $name$ at the given index.\n", "name",
-                     field->camelcase_name());
+      tags.Print(" * @param index The index of the element to return.\n");
+      tags.Print(" * @return The $name$ at the given index.\n", "name",
+                 field->camelcase_name());
       break;
     case LIST_INDEXED_SETTER:
-      printer->Print(" * @param index The index to set the value at.\n");
-      printer->Print(" * @param value The $name$ to set.\n", "name",
-                     field->camelcase_name());
-      if (field->enum_type() != nullptr && !field->enum_type()->is_closed()) {
-        printer->Print(
-            " * @throws IllegalArgumentException if UNRECOGNIZED is "
-            "provided.\n");
-      }
+      tags.Print(" * @param index The index to set the value at.\n");
+      tags.Print(" * @param value The $name$ to set.\n", "name",
+                 field->camelcase_name());
+      throws_on_unrecognized = is_open_enum;
       break;
     case LIST_ADDER:
-      printer->Print(" * @param value The $name$ to add.\n", "name",
-                     field->camelcase_name());
+      tags.Print(" * @param value The $name$ to add.\n", "name",
+                 field->camelcase_name());
+      throws_on_unrecognized = is_open_enum;
       break;
     case LIST_MULTI_ADDER:
-      printer->Print(" * @param values The $name$ to add.\n", "name",
-                     field->camelcase_name());
-      if (field->enum_type() != nullptr && !field->enum_type()->is_closed()) {
-        printer->Print(
-            " * @throws IllegalArgumentException if UNRECOGNIZED is "
-            "provided.\n");
-      }
+      tags.Print(" * @param values The $name$ to add.\n", "name",
+                 field->camelcase_name());
+      throws_on_unrecognized = is_open_enum;
       break;
   }
   if (builder) {
-    printer->Print(" * @return This builder for chaining.\n");
+    tags.Print(" * @return This builder for chaining.\n");
   }
+  if (throws_on_unrecognized) {
+    tags.Print(
+        " * @throws IllegalArgumentException if UNRECOGNIZED is provided.\n");
+  }
+  tags.WriteDeprecated(field, type, options, kdoc, is_private);
   printer->Print(" */\n");
 }
 
@@ -357,20 +426,17 @@ void WriteFieldEnumValueAccessorDocComment(io::Printer* printer,
   printer->Print("/**\n");
   WriteDocCommentBody(printer, field, options, /* kdoc = */ false);
   WriteDebugString(printer, field, options, /* kdoc = */ false);
-  if (!is_private) {
-    WriteDeprecatedJavadoc(printer, field, type, options);
-  }
+  BlockTagWriter tags(printer);
   switch (type) {
     case HAZZER:
       // Should never happen
       break;
     case GETTER:
-      printer->Print(
-          " * @return The enum numeric value on the wire for $name$.\n", "name",
-          field->camelcase_name());
+      tags.Print(" * @return The enum numeric value on the wire for $name$.\n",
+                 "name", field->camelcase_name());
       break;
     case SETTER:
-      printer->Print(
+      tags.Print(
           " * @param value The enum numeric value on the wire for $name$ to "
           "set.\n",
           "name", field->camelcase_name());
@@ -383,41 +449,42 @@ void WriteFieldEnumValueAccessorDocComment(io::Printer* printer,
       // Should never happen
       break;
     case LIST_GETTER:
-      printer->Print(
+      tags.Print(
           " * @return A list containing the enum numeric values on the wire "
           "for $name$.\n",
           "name", field->camelcase_name());
       break;
     case LIST_INDEXED_GETTER:
-      printer->Print(" * @param index The index of the value to return.\n");
-      printer->Print(
+      tags.Print(" * @param index The index of the value to return.\n");
+      tags.Print(
           " * @return The enum numeric value on the wire of $name$ at the "
           "given index.\n",
           "name", field->camelcase_name());
       break;
     case LIST_INDEXED_SETTER:
-      printer->Print(" * @param index The index to set the value at.\n");
-      printer->Print(
+      tags.Print(" * @param index The index to set the value at.\n");
+      tags.Print(
           " * @param value The enum numeric value on the wire for $name$ to "
           "set.\n",
           "name", field->camelcase_name());
       break;
     case LIST_ADDER:
-      printer->Print(
+      tags.Print(
           " * @param value The enum numeric value on the wire for $name$ to "
           "add.\n",
           "name", field->camelcase_name());
       break;
     case LIST_MULTI_ADDER:
-      printer->Print(
+      tags.Print(
           " * @param values The enum numeric values on the wire for $name$ to "
           "add.\n",
           "name", field->camelcase_name());
       break;
   }
   if (builder) {
-    printer->Print(" * @return This builder for chaining.\n");
+    tags.Print(" * @return This builder for chaining.\n");
   }
+  tags.WriteDeprecated(field, type, options, /* kdoc = */ false, is_private);
   printer->Print(" */\n");
 }
 
@@ -428,20 +495,18 @@ void WriteFieldStringBytesAccessorDocComment(
   printer->Print("/**\n");
   WriteDocCommentBody(printer, field, options, kdoc);
   WriteDebugString(printer, field, options, kdoc);
-  if (!kdoc && !is_private) {
-    WriteDeprecatedJavadoc(printer, field, type, options);
-  }
+  BlockTagWriter tags(printer);
   switch (type) {
     case HAZZER:
       // Should never happen
       break;
     case GETTER:
-      printer->Print(" * @return The bytes for $name$.\n", "name",
-                     field->camelcase_name());
+      tags.Print(" * @return The bytes for $name$.\n", "name",
+                 field->camelcase_name());
       break;
     case SETTER:
-      printer->Print(" * @param value The bytes for $name$ to set.\n", "name",
-                     field->camelcase_name());
+      tags.Print(" * @param value The bytes for $name$ to set.\n", "name",
+                 field->camelcase_name());
       break;
     case CLEARER:
       // Print nothing
@@ -451,31 +516,32 @@ void WriteFieldStringBytesAccessorDocComment(
       // Should never happen
       break;
     case LIST_GETTER:
-      printer->Print(" * @return A list containing the bytes for $name$.\n",
-                     "name", field->camelcase_name());
+      tags.Print(" * @return A list containing the bytes for $name$.\n", "name",
+                 field->camelcase_name());
       break;
     case LIST_INDEXED_GETTER:
-      printer->Print(" * @param index The index of the value to return.\n");
-      printer->Print(" * @return The bytes of the $name$ at the given index.\n",
-                     "name", field->camelcase_name());
+      tags.Print(" * @param index The index of the value to return.\n");
+      tags.Print(" * @return The bytes for $name$ at the given index.\n",
+                 "name", field->camelcase_name());
       break;
     case LIST_INDEXED_SETTER:
-      printer->Print(" * @param index The index to set the value at.\n");
-      printer->Print(" * @param value The bytes of the $name$ to set.\n",
-                     "name", field->camelcase_name());
+      tags.Print(" * @param index The index to set the value at.\n");
+      tags.Print(" * @param value The bytes for $name$ to set.\n", "name",
+                 field->camelcase_name());
       break;
     case LIST_ADDER:
-      printer->Print(" * @param value The bytes of the $name$ to add.\n",
-                     "name", field->camelcase_name());
+      tags.Print(" * @param value The bytes for $name$ to add.\n", "name",
+                 field->camelcase_name());
       break;
     case LIST_MULTI_ADDER:
-      printer->Print(" * @param values The bytes of the $name$ to add.\n",
-                     "name", field->camelcase_name());
+      tags.Print(" * @param values The bytes for $name$ to add.\n", "name",
+                 field->camelcase_name());
       break;
   }
   if (builder) {
-    printer->Print(" * @return This builder for chaining.\n");
+    tags.Print(" * @return This builder for chaining.\n");
   }
+  tags.WriteDeprecated(field, type, options, kdoc, is_private);
   printer->Print(" */\n");
 }
 
@@ -501,15 +567,15 @@ void WriteEnumDocComment(io::Printer* printer, const EnumDescriptor* enum_,
 void WriteEnumValueDocComment(io::Printer* printer,
                               const EnumValueDescriptor* value,
                               const Options options) {
+  if (options.strip_nonfunctional_codegen) {
+    return;
+  }
   printer->Print("/**\n");
   WriteDocCommentBody(printer, value, options, /* kdoc */ false);
-
-  if (!options.strip_nonfunctional_codegen) {
-    printer->Print(
-        " * <code>$def$</code>\n"
-        " */\n",
-        "def", EscapeJavadoc(FirstLineOf(value->DebugString())));
-  }
+  printer->Print(
+      " * <code>$def$</code>\n"
+      " */\n",
+      "def", EscapeJavadoc(FirstLineOf(value->DebugString())));
 }
 
 void WriteServiceDocComment(io::Printer* printer,

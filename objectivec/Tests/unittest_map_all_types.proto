@@ -241,3 +241,20 @@ message TestMapAllTypes {
   map<string, NestedMessage> map_string_message = 203;
   map<string, NestedEnum> map_string_enum = 204;
 }
+
+// Exercises map serialization across all GPBDictionary writer families with
+// field numbers >= 2^28 (wire tag bit 31 set).
+message TestHugeFieldNumberMaps {
+  map<int32, int32> map_int32_int32 = 536870900;
+  map<string, int32> map_string_int32 = 536870901;
+  map<int32, TestMapAllTypes.NestedEnum> map_int32_enum = 536870902;
+  map<bool, uint64> map_bool_uint64 = 536870903;
+  map<bool, int32> map_bool_int32 = 536870904;
+  map<bool, bool> map_bool_bool = 536870905;
+  map<bool, float> map_bool_float = 536870906;
+  map<bool, double> map_bool_double = 536870907;
+  map<bool, string> map_bool_string = 536870908;
+  map<bool, TestMapAllTypes.NestedEnum> map_bool_enum = 536870909;
+  map<int32, string> map_int32_string = 536870910;
+  map<string, string> map_string_string = 536870911;
+}

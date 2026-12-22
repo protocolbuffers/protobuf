@@ -32,6 +32,7 @@ from io import BytesIO
 import math
 import struct
 import sys
+import warnings
 import weakref
 
 from google.protobuf import descriptor as descriptor_mod
@@ -596,6 +597,11 @@ def _AddInitMethod(message_descriptor, cls):
                 type(value).__name__,
             )
         )
+
+    # Calling __init__() again on an existing message resets it, which a frozen
+    # message does not allow.
+    if getattr(self, '_frozen', False):
+      raise message_mod.FrozenInstanceError('Message is immutable')
 
     self._cached_byte_size = 0
     self._cached_byte_size_dirty = len(kwargs) > 0
@@ -1482,7 +1488,19 @@ def _AddMergeFromMethod(cls):
           )
       )
 
-    assert msg is not self
+    if msg is self:
+      raise AssertionError('Cannot merge a message into itself.')
+    if containers._IsDescendantOf(self, msg):  # pylint: disable=protected-access
+      raise AssertionError(
+          'Cannot merge a message into a submessage of itself.'
+      )
+    if containers._IsDescendantOf(msg, self):  # pylint: disable=protected-access
+      warnings.warn(
+          'Merging a submessage into an ancestor of itself will raise'
+          ' AssertionError in a future release.',
+          category=FutureWarning,
+          stacklevel=2,
+      )
     self._Modified()
 
     fields = self._fields
@@ -1514,6 +1532,32 @@ def _AddMergeFromMethod(cls):
       self._unknown_fields.extend(msg._unknown_fields)
 
   cls.MergeFrom = MergeFrom
+
+
+def _AddCopyFromMethod(cls):
+  """Helper for _AddMessageMethods()."""
+
+  def CopyFrom(self, other_msg):
+    if self is other_msg:
+      return
+    # pylint: disable=protected-access
+    self._AssureWritable()
+    if not isinstance(other_msg, cls):
+      raise TypeError(
+          'Parameter to CopyFrom() must be instance of same class: '
+          'expected %s got %s.'
+          % (
+              _FullyQualifiedClassName(cls),
+              _FullyQualifiedClassName(other_msg.__class__),
+          )
+      )
+    if containers._IsDescendantOf(self, other_msg):
+      raise AssertionError('Cannot copy a message into a submessage of itself.')
+    # pylint: enable=protected-access
+    self.Clear()
+    self.MergeFrom(other_msg)
+
+  cls.CopyFrom = CopyFrom
 
 
 def _AddWhichOneofMethod(message_descriptor, cls):
@@ -1607,6 +1651,7 @@ def _AddMessageMethods(message_descriptor, cls):
   _AddMergeFromStringMethod(message_descriptor, cls)
   _AddIsInitializedMethod(message_descriptor, cls)
   _AddMergeFromMethod(cls)
+  _AddCopyFromMethod(cls)
   _AddWhichOneofMethod(message_descriptor, cls)
   # Adds methods which do not depend on cls.
   cls.Clear = _Clear

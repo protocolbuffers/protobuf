@@ -32,9 +32,6 @@ typedef enum {
 // the msgdef |m|, which must be from the same pool.
 PyObject* PyUpb_Descriptor_GetClass(PyObject* pool, const upb_MessageDef* m);
 
-// Set the message descriptor's meta class.
-void PyUpb_Descriptor_SetClass(PyObject* py_descriptor, PyObject* meta);
-
 // Returns a Python wrapper object for the given def. This will return an
 // existing object if one already exists, otherwise a new object will be
 // created.  The caller always owns a ref on the returned object.
@@ -50,6 +47,9 @@ PyObject* PyUpb_EnumValueDescriptor_Get(PyObject* pool,
 PyObject* PyUpb_Descriptor_GetOrCreateWrapper(const upb_MessageDef* msg);
 PyObject* PyUpb_ServiceDescriptor_Get(PyObject* pool, const upb_ServiceDef* s);
 PyObject* PyUpb_MethodDescriptor_Get(PyObject* pool, const upb_MethodDef* s);
+
+// Returns true if `obj` is a message Descriptor object.
+bool PyUpb_Descriptor_Check(PyObject* obj);
 
 // Returns the underlying |def| for a given wrapper object. The caller must
 // have already verified that the given Python object is of the expected type.

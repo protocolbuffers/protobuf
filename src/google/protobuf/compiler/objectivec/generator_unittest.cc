@@ -7,12 +7,12 @@
 
 #include "google/protobuf/compiler/objectivec/generator.h"
 
-#include <gtest/gtest.h>
-
 #include <memory>
+#include <string>
 
-#include "google/protobuf/compiler/command_line_interface_tester.h"
 #include "google/protobuf/descriptor.pb.h"
+#include <gtest/gtest.h>
+#include "google/protobuf/compiler/command_line_interface_tester.h"
 
 namespace google {
 namespace protobuf {
@@ -117,6 +117,65 @@ TEST_F(ObjectiveCGeneratorTest, ObjCClassPrefixWithUnderscoreAccepted) {
       "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir foo.proto");
 
   ExpectNoErrors();
+}
+
+TEST_F(ObjectiveCGeneratorTest,
+       StripCustomOptionsRecognizesStandardDescriptorProtoPath) {
+  CreateTempFile("custom_opts.proto",
+                 R"schema(
+    syntax = "proto2";
+    import "google/protobuf/descriptor.proto";
+    extend google.protobuf.MessageOptions {
+      optional string my_custom_option = 50001;
+    }
+    message Regular {
+      extensions 100 to 199;
+    }
+    extend Regular {
+      optional string my_regular_extension = 100;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir "
+      "--objc_opt=strip_custom_options=yes,"
+      "extension_generation_mode=c_function custom_opts.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentNotContainsSubstring("CustomOpts.pbobjc.h",
+                                        "MyCustomOption");
+  ExpectFileContentNotContainsSubstring("CustomOpts.pbobjc.h",
+                                        "myCustomOption");
+  ExpectFileContentContainsSubstring("CustomOpts.pbobjc.h",
+                                     "_extension_MyRegularExtension");
+}
+
+TEST_F(ObjectiveCGeneratorTest, EnumExtraTextFormatInfoEscapesTrigraphs) {
+  // Construct an enum whose TextFormatDecodeData starts with bytes
+  // [0x3f ('?'), 0x3f ('?'), 0x21 ('!'), 0x00]:
+  // - 63 entries total (varint 0x3f)
+  // - First entry at index 63 (varint 0x3f), where value name "a" has short
+  //   name "A", producing op 0x21 (kOpFirstLower | 1) followed by NUL.
+  std::string proto = "syntax = \"proto3\";\nenum TrigraphEnum {\n";
+  for (int i = 0; i < 63; ++i) {
+    proto += "  V" + std::to_string(i) + " = " + std::to_string(i) + ";\n";
+  }
+  proto += "  a = 63;\n";
+  for (int i = 64; i < 126; ++i) {
+    proto += "  e_" + std::to_string(i) + " = " + std::to_string(i) + ";\n";
+  }
+  proto += "}\n";
+
+  CreateTempFile("trigraph.proto", proto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir "
+      "trigraph.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring(
+      "Trigraph.pbobjc.m",
+      "static const char *extraTextFormatInfo = \"\\?\\?!\\000");
+  ExpectFileContentNotContainsSubstring("Trigraph.pbobjc.m", "?\?!");
 }
 
 }  // namespace

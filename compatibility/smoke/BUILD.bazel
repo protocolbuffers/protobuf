@@ -1,5 +1,33 @@
-load("@rules_java//java:defs.bzl", "java_test")
+load("//:protobuf.bzl", "internal_gen_well_known_protos_java")
+load("//bazel:proto_library.bzl", "proto_library")
 load("//compatibility/smoke:stale_gencode_smoke_test.bzl", "stale_gencode_smoke_test")
+
+proto_library(
+    name = "proto3_gencode_test_proto",
+    srcs = ["proto3_gencode_test.proto"],
+    strip_import_prefix = "/compatibility/smoke",
+)
+
+proto_library(
+    name = "importing_stale_gencode_test_proto",
+    srcs = ["importing_stale_gencode_test.proto"],
+    strip_import_prefix = "/compatibility/smoke",
+    deps = [":proto3_gencode_test_proto"],
+)
+
+# Generate Java source for importing_stale_gencode_test.proto with the current
+# protoc (without proto3_gencode_test.proto in the same invocation) so it can
+# be compiled against each checked-in stale version of Proto3GencodeTestProto.
+internal_gen_well_known_protos_java(
+    name = "gen_importing_stale_gencode_test_java",
+    deps = [":importing_stale_gencode_test_proto"],
+)
+
+internal_gen_well_known_protos_java(
+    name = "gen_importing_stale_gencode_test_javalite",
+    javalite = True,
+    deps = [":importing_stale_gencode_test_proto"],
+)
 
 stale_gencode_smoke_test("3.0.0")
 

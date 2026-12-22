@@ -35,9 +35,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <sstream>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -66,6 +70,14 @@
 
 #include "google/protobuf/test_util.h"
 
+
+#ifndef _WIN32
+namespace {
+// Capture SOCK_STREAM before port_def.inc (via os_macros_undef.inc) #undefs it,
+// so it can be used within the range covered by port_def.inc / port_undef.inc.
+constexpr int kSockStream = SOCK_STREAM;
+}  // namespace
+#endif
 
 // Must be included last.
 #include "google/protobuf/port_def.inc"
@@ -997,6 +1009,67 @@ TEST_F(IoTest, GzipInputByteCountBackUpSkip) {
     EXPECT_EQ(gz_input.ByteCount(), golden.size());
   }
 }
+
+TEST_F(IoTest, GzipInputSkipOnErrorAndEof) {
+  // Corrupt trailing bytes after a valid gzip member: iteration 1 returns
+  // 60 bytes (decreasing count from 100 to 40), iteration 2 resets
+  // output_position_ to output_buffer_ and fails with Z_DATA_ERROR without
+  // updating size. Skip must not call BackUp(size - count) when Next fails.
+  {
+    std::string golden(60, 'a');
+    std::string compressed =
+        Compress(golden, GzipOutputStream::Options()) + "corrupt gzip data";
+
+    ArrayInputStream arr_input(compressed.data(), compressed.size());
+    GzipInputStream gz_input(&arr_input);
+
+    EXPECT_FALSE(gz_input.Skip(100));
+    EXPECT_LT(gz_input.ZlibErrorCode(), 0);
+    EXPECT_EQ(gz_input.ByteCount(), golden.size());
+
+    const void* buffer;
+    int size = 0;
+    EXPECT_FALSE(gz_input.Next(&buffer, &size));
+  }
+
+  // Single gzip stream with a corrupted trailer and small output buffer:
+  // iteration 1 fills the 60-byte buffer, iteration 2 fails CRC/ISIZE check.
+  {
+    std::string golden(100, 'b');
+    std::string compressed = Compress(golden, GzipOutputStream::Options());
+    ASSERT_GE(compressed.size(), 4);
+    compressed.back() ^= 0xff;
+
+    ArrayInputStream arr_input(compressed.data(), compressed.size());
+    GzipInputStream gz_input(&arr_input, GzipInputStream::AUTO,
+                             /*buffer_size=*/60);
+
+    EXPECT_FALSE(gz_input.Skip(100));
+    EXPECT_LT(gz_input.ZlibErrorCode(), 0);
+    EXPECT_EQ(gz_input.ByteCount(), 60);
+
+    const void* buffer;
+    int size = 0;
+    EXPECT_FALSE(gz_input.Next(&buffer, &size));
+  }
+
+  // Valid gzip stream where Skip exceeds EOF with size > remaining count.
+  {
+    std::string golden(60, 'c');
+    std::string compressed = Compress(golden, GzipOutputStream::Options());
+
+    ArrayInputStream arr_input(compressed.data(), compressed.size());
+    GzipInputStream gz_input(&arr_input);
+
+    EXPECT_FALSE(gz_input.Skip(100));
+    EXPECT_EQ(gz_input.ByteCount(), golden.size());
+
+    const void* buffer;
+    int size = 0;
+    EXPECT_FALSE(gz_input.Next(&buffer, &size));
+    EXPECT_EQ(gz_input.ByteCount(), golden.size());
+  }
+}
 #endif
 
 // There is no string input, only string output.  Also, it doesn't support
@@ -1826,7 +1899,7 @@ TEST_F(IoTest, BlockingFileIoWithTimeout) {
   int fd[2];
 
   for (int i = 0; i < kBlockSizeCount; i++) {
-    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fd), 0);
+    ASSERT_EQ(socketpair(AF_UNIX, kSockStream, 0, fd), 0);
     struct timeval tv {
       .tv_sec = 0, .tv_usec = 5000
     };

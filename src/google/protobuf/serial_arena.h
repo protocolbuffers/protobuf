@@ -14,16 +14,21 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <new>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
-#include "absl/base/attributes.h"
 #include "absl/base/optimization.h"
 #include "absl/base/prefetch.h"
 #include "absl/log/absl_check.h"
 #include "absl/numeric/bits.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/arena_allocation_policy.h"
 #include "google/protobuf/arena_cleanup.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/memory_align.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/string_block.h"
@@ -38,27 +43,93 @@ class Arena;
 
 namespace internal {
 
+struct ArenaBlock;
+
+struct ArenaBlockBase64Bit {
+  ArenaBlock* const next = nullptr;
+
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  const size_t is_arena_seeded : 1;
+  const size_t size : sizeof(size_t) * 8 - 1;
+
+  constexpr ArenaBlockBase64Bit() : is_arena_seeded(0), size(0) {}
+  ArenaBlockBase64Bit(ArenaBlock* next, size_t size, bool is_arena_seeded)
+      : next(next), is_arena_seeded(is_arena_seeded), size(size) {}
+#else
+  const size_t size = 0;
+
+  constexpr ArenaBlockBase64Bit() : size(0) {}
+  ArenaBlockBase64Bit(ArenaBlock* next, size_t size,
+                      [[maybe_unused]] bool is_arena_seeded)
+      : next(next), size(size) {}
+#endif
+};
+
+struct ArenaBlockBase32Bit {
+  ArenaBlock* const next = nullptr;
+  const size_t size = 0;
+
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  const bool is_arena_seeded = false;
+
+  ArenaBlockBase32Bit(ArenaBlock* next, size_t size, bool is_arena_seeded)
+      : next(next), size(size), is_arena_seeded(is_arena_seeded) {}
+#else
+  ArenaBlockBase32Bit(ArenaBlock* next, size_t size,
+                      [[maybe_unused]] bool is_arena_seeded)
+      : next(next), size(size) {}
+#endif
+
+  constexpr ArenaBlockBase32Bit() = default;
+};
+
+using ArenaBlockBase =
+    std::conditional_t<PtrIsAtLeast8BAligned(), ArenaBlockBase64Bit,
+                       ArenaBlockBase32Bit>;
+
 // Arena blocks are variable length malloc-ed objects.  The following structure
 // describes the common header for all blocks.
-struct alignas(ArenaAlignDefault::kAlign) ArenaBlock {
+struct alignas(ArenaAlignDefault::kAlign) ArenaBlock : ArenaBlockBase {
   // For the sentry block with zero-size where ptr_/limit_ both point to `this`.
-  constexpr ArenaBlock() : next(nullptr), size(0) {}
+  constexpr ArenaBlock() = default;
 
-  ArenaBlock(ArenaBlock* next, size_t size) : next(next), size(size) {
+  ArenaBlock(ArenaBlock* next_block, size_t size_param, bool is_arena_seeded)
+      : ArenaBlockBase(next_block, size_param, is_arena_seeded) {
     ABSL_DCHECK_GT(size, sizeof(ArenaBlock));
+    ABSL_DCHECK(ArenaSeedPolicy::kEnableArenaSeeding || !is_arena_seeded);
+  }
+
+  size_t allocation_size() const {
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+    return size + is_arena_seeded * ArenaSeedPolicy::kArenaPtrSize;
+#else
+    return size;
+#endif
+  }
+
+  SizedPtr MemPtr() {
+    char* ptr = reinterpret_cast<char*>(this);
+    size_t mem_size = size;
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+    // If the block has an arena seed, that arena seed is placed at the
+    // beginning of the block (so that it lies on an aligned address), before
+    // this `ArenaBlock` header.
+    if (is_arena_seeded) {
+      ptr -= ArenaSeedPolicy::kArenaPtrSize;
+      ABSL_DCHECK(ArenaSeedPolicy::kMinArenaSeedAlignment.IsAligned(ptr));
+      mem_size += ArenaSeedPolicy::kArenaPtrSize;
+    }
+#endif
+    return {ptr, mem_size};
   }
 
   char* Pointer(size_t n) {
     ABSL_DCHECK_LE(n, size);
     return reinterpret_cast<char*>(this) + n;
   }
-  char* Limit() { return Pointer(size & static_cast<size_t>(-8)); }
+  char* Limit() { return Pointer(ArenaAlignDefault{}.Floor(size)); }
 
   bool IsSentry() const { return size == 0; }
-
-  ArenaBlock* const next;
-  const size_t size;
-  // data follows
 };
 
 enum class AllocationClient { kDefault, kArray };
@@ -87,6 +158,11 @@ class PROTOBUF_EXPORT SerialArena {
       ArenaAlignDefault{}.Ceil(sizeof(ArenaBlock));
   static constexpr size_t kMinimumReturnedArraySize = 16;
 
+  template <bool needs_arena_ptr>
+  using AllocResult =
+      std::conditional_t<needs_arena_ptr, MessageAllocationResult,
+                         AllocationResult>;
+
   void CleanupList() { cleanup_list_.Cleanup(*this); }
   uint64_t SpaceAllocated() const {
     return space_allocated_.load(std::memory_order_relaxed);
@@ -94,21 +170,22 @@ class PROTOBUF_EXPORT SerialArena {
   uint64_t SpaceUsed() const;
 
   // See comments on `cached_blocks_` member for details.
-  PROTOBUF_ALWAYS_INLINE void* TryAllocateFromCachedBlock(size_t size) {
-    if (ABSL_PREDICT_FALSE(size < kMinimumReturnedArraySize)) return nullptr;
+  PROTOBUF_ALWAYS_INLINE AllocationResult
+  TryAllocateFromCachedBlock(size_t size) {
+    if (ABSL_PREDICT_FALSE(size < kMinimumReturnedArraySize)) return {nullptr};
     // We round up to the next larger block in case the memory doesn't match
     // the pattern we are looking for.
     const size_t index = absl::bit_width(size - 1) -
                          absl::bit_width(kMinimumReturnedArraySize - 1);
 
-    if (ABSL_PREDICT_FALSE(index >= cached_block_length_)) return nullptr;
+    if (ABSL_PREDICT_FALSE(index >= cached_block_length_)) return {nullptr};
     auto& cached_head = cached_blocks_[index];
-    if (cached_head == nullptr) return nullptr;
+    if (cached_head == nullptr) return {nullptr};
 
     void* ret = cached_head;
     internal::UnpoisonMemoryRegion(ret, size);
     cached_head = cached_head->next;
-    return ret;
+    return {ret};
   }
 
   // In kArray mode we look through cached blocks.
@@ -119,17 +196,17 @@ class PROTOBUF_EXPORT SerialArena {
   // the right size. We can statically know if the allocation size can benefit
   // from it.
   template <AllocationClient alloc_client = AllocationClient::kDefault>
-  void* AllocateDefaultAligned(size_t n) {
+  AllocationResult AllocateDefaultAligned(size_t n) {
     ABSL_DCHECK(internal::ArenaAlignDefault{}.IsAligned(n));
     ABSL_DCHECK_GE(limit_, ptr());
 
     if constexpr (alloc_client == AllocationClient::kArray) {
-      if (void* res = TryAllocateFromCachedBlock(n)) {
+      if (auto res = TryAllocateFromCachedBlock(n); res.ptr != nullptr) {
         return res;
       }
     }
 
-    return AllocateImpl<AllocationMode::kDefault>(n);
+    return AllocateNonMessageImpl<AllocationMode::kDefault>(n);
   }
 
   // See comments on `cached_blocks_` member for details.
@@ -211,12 +288,103 @@ class PROTOBUF_EXPORT SerialArena {
     static constexpr size_t MaxSize();
   };
 
+  // The fast path for allocations within a seeded region which don't cross an
+  // alignment boundary.
+  template <bool needs_arena_ptr = false, typename Align = ArenaAlignDefault,
+            typename Cleanup = NoCleanup>
+  PROTOBUF_ALWAYS_INLINE AllocResult<needs_arena_ptr> AllocateFast(
+      char* ptr, size_t n, Align align, Cleanup cleanup) {
+    ABSL_DCHECK_EQ(ptr, this->ptr());
+
+    ptr = align.CeilDefaultAligned(ptr);
+    Commit(ptr, n, cleanup);
+
+    PROTOBUF_ASSUME(ptr != nullptr);
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+    if constexpr (needs_arena_ptr) {
+      return {ptr, encoded_arena_alignment_};
+    } else {
+      return {ptr};
+    }
+#else
+    return {ptr};
+#endif
+  }
+
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  // Places an `Arena*` seed at `ptr` and returns the next available address
+  // after the seed.
+  inline char* SeedArena(char* ptr);
+
+  // Handles an allocation request of `n` bytes that doesn't fit in the current
+  // block, according to `mode`: allocates it in a new block for `kDefault`, or
+  // returns `nullptr` for `kNoFallback`. `mode` must not be `kUnchecked`.
+  template <bool needs_arena_ptr, typename Align, typename Cleanup>
+  inline AllocResult<needs_arena_ptr> AllocateFallback(size_t n,
+                                                       AllocationMode mode,
+                                                       Align align,
+                                                       Cleanup cleanup);
+
+  // Fallback allocation function for non-message allocations that might cross
+  // `alignment_limit_`, or if we are currently in an unseeded region.
+  template <typename Align, typename Cleanup>
+  AllocationResult AllocateSlowNonMessage(size_t n, AllocationMode mode,
+                                          Align align, Cleanup cleanup);
+
+  // Fallback allocation function for when this message allocation request might
+  // cross `alignment_limit_`, or when we are currently in an unseeded region.
+  MessageAllocationResult AllocateSlowMessage(size_t n, AllocationMode mode);
+
+  // Core arena allocation function. Configurable based on alignment and
+  // cleanup registration.
+  template <AllocationMode mode, bool needs_arena_ptr, typename Align,
+            typename Cleanup>
+  PROTOBUF_ALWAYS_INLINE AllocResult<needs_arena_ptr> AllocateImpl(
+      size_t n, Align align, Cleanup cleanup) {
+    static_assert(
+        !needs_arena_ptr || (std::is_same_v<Align, ArenaAlignDefault> &&
+                             std::is_same_v<Cleanup, NoCleanup>),
+        "Message allocations don't support custom alignments or cleanup "
+        "registration.");
+
+    // The fast path below requires a non-zero allocation size to work correctly
+    // when `needs_arena_ptr` is true. If we allowed n == 0, the code would
+    // enter the fast path in an unseeded region (alignment_limit_ == ptr_),
+    // failing to place an arena seed.
+    ABSL_DCHECK(!needs_arena_ptr || n != 0);
+    ABSL_DCHECK(align.IsAligned(n));
+    ABSL_DCHECK_LE(alignment_limit_, limit_);
+    ABSL_DCHECK_LE(ptr(), alignment_limit_);
+    DebugAssertCachedAlignmentLimitIsCorrect();
+
+    char* ptr = this->ptr();
+
+    // Comparing `alignment_limit_` to aligned `ptr` is precarious because
+    // aligning `ptr` may overflow. Instead, we conservatively compare the total
+    // remaining space against `n` plus the maximum possible padding we might
+    // incur from aligning `ptr`. Doing it this way is slightly faster than
+    // calculating how much alignment padding we need before doing the
+    // comparison.
+    const size_t max_alignment_padding =
+        align.align() - ArenaAlignDefault{}.align();
+    if (ABSL_PREDICT_TRUE(n + max_alignment_padding <=
+                          static_cast<size_t>(alignment_limit_ - ptr))) {
+      return AllocateFast<needs_arena_ptr>(ptr, n, align, cleanup);
+    }
+
+    if constexpr (needs_arena_ptr) {
+      return AllocateSlowMessage(n, mode);
+    } else {
+      return AllocateSlowNonMessage(n, mode, align, cleanup);
+    }
+  }
+#else
+
   // Core arena allocation function. Configurable based on overflow handling,
   // alignment, and cleanup registration.
-  template <AllocationMode mode, typename Align = ArenaAlignDefault,
-            typename Cleanup = NoCleanup>
-  PROTOBUF_ALWAYS_INLINE void* AllocateImpl(size_t n, Align align = {},
-                                            Cleanup cleanup = {}) {
+  template <AllocationMode mode, typename Align, typename Cleanup>
+  PROTOBUF_ALWAYS_INLINE AllocationResult AllocateImpl(size_t n, Align align,
+                                                       Cleanup cleanup) {
     static_assert(std::is_same_v<Align, ArenaAlignDefault> ||
                   std::is_same_v<Align, MemoryAlign>);
     static_assert(std::is_same_v<Cleanup, NoCleanup> ||
@@ -224,26 +392,27 @@ class PROTOBUF_EXPORT SerialArena {
     ABSL_DCHECK(align.IsAligned(n));
     ABSL_DCHECK_GE(limit_, ptr());
 
-    char* ret = ptr();
+    char* ptr = this->ptr();
 
-    // Comparing `limit_` to aligned `ret` is precarious because aligning `ret`
+    // Comparing `limit_` to aligned `ptr` is precarious because aligning `ptr`
     // may overflow. Instead, we conservatively compare the total remaining
     // space against `n` plus the maximum possible padding we might incur from
-    // aligning `ret`. Doing it this way is slightly faster than calculating how
+    // aligning `ptr`. Doing it this way is slightly faster than calculating how
     // much alignment padding we need before doing the comparison.
     const size_t max_alignment_padding =
         align.align() - ArenaAlignDefault{}.align();
     const bool enough_space =
-        n + max_alignment_padding <= static_cast<size_t>(limit_ - ret);
+        n + max_alignment_padding <= static_cast<size_t>(limit_ - ptr);
     switch (mode) {
       case AllocationMode::kDefault:
         if (ABSL_PREDICT_FALSE(!enough_space)) {
-          PROTOBUF_MUSTTAIL return AllocateFallbackImpl(n, align, cleanup);
+          PROTOBUF_MUSTTAIL return AllocateFallbackImpl<
+              /*needs_arena_ptr=*/false>(n, align, cleanup);
         }
         break;
       case AllocationMode::kNoFallback:
         if (ABSL_PREDICT_FALSE(!enough_space)) {
-          return nullptr;
+          return {nullptr};
         }
         break;
       case AllocationMode::kUnchecked:
@@ -251,15 +420,34 @@ class PROTOBUF_EXPORT SerialArena {
         break;
     }
 
-    ret = align.CeilDefaultAligned(ret);
+    return AllocateFast(ptr, n, align, cleanup);
+  }
+#endif
 
-    internal::UnpoisonMemoryRegion(ret, n);
-    char* next = ret + n;
-    set_ptr(next);
-    cleanup.AddCleanup(*this, ret);
-    MaybePrefetchData(next);
-    PROTOBUF_ASSUME(ret != nullptr);
-    return ret;
+  template <AllocationMode mode>
+  PROTOBUF_ALWAYS_INLINE MessageAllocationResult AllocateMessageImpl(size_t n) {
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+    auto res = AllocateImpl<mode, /*needs_arena_ptr=*/true>(
+        n, ArenaAlignDefault{}, NoCleanup{});
+    if (mode != AllocationMode::kNoFallback || res.ptr != nullptr) {
+      ABSL_DCHECK_EQ(res.encoded_arena_alignment.FindArena(res.ptr), parent());
+    }
+    return res;
+#else
+    auto res = AllocateImpl<mode>(n, ArenaAlignDefault{}, NoCleanup{});
+    return {res.ptr};
+#endif
+  }
+
+  template <AllocationMode mode, typename Align = ArenaAlignDefault,
+            typename Cleanup = NoCleanup>
+  PROTOBUF_ALWAYS_INLINE AllocationResult
+  AllocateNonMessageImpl(size_t n, Align align = {}, Cleanup cleanup = {}) {
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+    return AllocateImpl<mode, /*needs_arena_ptr=*/false>(n, align, cleanup);
+#else
+    return AllocateImpl<mode>(n, align, cleanup);
+#endif
   }
 
   PROTOBUF_ALWAYS_INLINE
@@ -268,7 +456,7 @@ class PROTOBUF_EXPORT SerialArena {
     MaybePrefetchCleanup();
   }
 
-  ABSL_ATTRIBUTE_RETURNS_NONNULL void* AllocateFromStringBlock();
+  AllocationResult AllocateFromStringBlock();
 
   std::vector<void*> PeekCleanupListForTesting();
 
@@ -286,6 +474,12 @@ class PROTOBUF_EXPORT SerialArena {
     }
     internal::UnpoisonMemoryRegion(tail, desired_growth);
     set_ptr(tail + desired_growth);
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+    if (tail + desired_growth > alignment_limit_) {
+      UpdateCachedAlignments(tail + desired_growth,
+                             /*arena_alignment=*/std::nullopt);
+    }
+#endif
     return true;
   }
 
@@ -306,6 +500,16 @@ class PROTOBUF_EXPORT SerialArena {
     ABSL_DCHECK_LE(static_cast<void*>(head()), desired_end);
     char* desired = static_cast<char*>(desired_end);
     internal::PoisonMemoryRegion(desired, tail - desired);
+
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+    // If this block lies within a seeded region, then shrinking the block can't
+    // have moved `ptr_` to an unseeded region. Because `alignment_limit_ ==
+    // ptr_` in unseeded regions, we need to update `alignment_limit_` only if
+    // we are in an unseeded region.
+    if (ABSL_PREDICT_FALSE(encoded_arena_alignment_.is_unseeded())) {
+      alignment_limit_ = desired;
+    }
+#endif
     set_ptr(desired);
     return true;
   }
@@ -330,13 +534,50 @@ class PROTOBUF_EXPORT SerialArena {
   static constexpr ptrdiff_t kPrefetchCleanupDegree = ABSL_CACHELINE_SIZE * 6;
 
   // Constructor is private as only New() should be used.
-  inline SerialArena(ArenaBlock* b, ThreadSafeArena& parent);
+  inline SerialArena(ArenaBlock* b, ThreadSafeArena& parent,
+                     std::optional<uint32_t> arena_alignment);
 
+  // Constructor for the first SerialArena. `policy` must be null iff the
+  // default allocation policy is used.
   inline SerialArena(FirstSerialArena, SizedPtr mem,
-                     const AllocationPolicy& policy, ThreadSafeArena& parent);
+                     const AllocationPolicy* policy, ThreadSafeArena& parent);
 
-  void* MaybeAllocateString();
-  ABSL_ATTRIBUTE_RETURNS_NONNULL void* AllocateFromStringBlockFallback();
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  // Debug-only function to verify that `alignment_limit_` is set correctly.
+  void DebugAssertCachedAlignmentLimitIsCorrect() {
+    if constexpr (PerformDebugChecks()) {
+      char* expected_alignment_limit =
+          encoded_arena_alignment_.is_unseeded()
+              ? ptr()
+              : MemoryAlign{encoded_arena_alignment_.alignment()}.CeilUpToLimit(
+                    ptr(), limit_);
+      ABSL_CHECK_EQ(alignment_limit_, expected_alignment_limit);
+    }
+  }
+
+  PROTOBUF_ALWAYS_INLINE void UpdateCachedAlignments(
+      char* ptr, std::optional<uint32_t> arena_alignment) {
+    if (!arena_alignment.has_value()) {
+      encoded_arena_alignment_ = EncodedArenaAlignment::ArenaPrefix();
+      alignment_limit_ = ptr;
+    } else {
+      ABSL_DCHECK_NE(arena_alignment.value(), uint32_t{0});
+      encoded_arena_alignment_ = EncodedArenaAlignment::FromAlignment(
+          std::align_val_t{arena_alignment.value()});
+      alignment_limit_ =
+          MemoryAlign{arena_alignment.value()}.CeilUpToLimit(ptr, limit_);
+    }
+  }
+#else
+  PROTOBUF_ALWAYS_INLINE void UpdateCachedAlignments(
+      char* ptr, std::optional<uint32_t> arena_alignment) {
+    (void)ptr;
+    (void)arena_alignment;
+  }
+#endif
+
+  AllocationResult MaybeAllocateString();
+  AllocationResult AllocateFromStringBlockFallback();
 
   // Prefetch the next prefetch_degree bytes after `prefetch_ptr` and
   // up to `limit`, if `next` is within prefetch_degree bytes of `prefetch_ptr`.
@@ -363,6 +604,23 @@ class PROTOBUF_EXPORT SerialArena {
     prefetch_ptr_ =
         MaybePrefetchImpl(kPrefetchDataDegree, next, limit_, prefetch_ptr_);
   }
+
+  // Commits an allocation of `n` bytes at `ptr` in the current block: unpoisons
+  // it, advances `ptr_` past it, registers its cleanup, and prefetches ahead.
+  template <typename Cleanup>
+  PROTOBUF_ALWAYS_INLINE void Commit(char* ptr, size_t n, Cleanup cleanup) {
+    ABSL_DCHECK_LE(this->ptr(), ptr);
+    ABSL_DCHECK_LE(ptr + n, limit_);
+
+    internal::UnpoisonMemoryRegion(ptr, n);
+    char* next = ptr + n;
+
+    set_ptr(next);
+    cleanup.AddCleanup(*this, ptr);
+
+    MaybePrefetchData(next);
+  }
+
   PROTOBUF_ALWAYS_INLINE
   void MaybePrefetchCleanup() {
     ABSL_DCHECK(static_cast<const void*>(cleanup_list_.prefetch_ptr_) ==
@@ -416,16 +674,22 @@ class PROTOBUF_EXPORT SerialArena {
   char* ptr() { return ptr_.load(std::memory_order_relaxed); }
   const char* ptr() const { return ptr_.load(std::memory_order_relaxed); }
   void set_ptr(char* ptr) { return ptr_.store(ptr, std::memory_order_relaxed); }
-  PROTOBUF_ALWAYS_INLINE void set_range(char* ptr, char* limit) {
+  PROTOBUF_ALWAYS_INLINE void set_range(
+      char* ptr, char* limit, std::optional<uint32_t> arena_alignment) {
     set_ptr(ptr);
     prefetch_ptr_ = ptr;
     limit_ = limit;
+
+    UpdateCachedAlignments(ptr, arena_alignment);
   }
 
-  template <typename Align, typename Cleanup>
-  void* AllocateFallbackImpl(size_t n, Align align, Cleanup cleanup);
+  template <bool needs_arena_ptr, typename Align = ArenaAlignDefault,
+            typename Cleanup = NoCleanup>
+  AllocResult<needs_arena_ptr> AllocateFallbackImpl(size_t n, Align align = {},
+                                                    Cleanup cleanup = {});
   inline void AllocateNewBlock(size_t n);
-  inline void Init(ArenaBlock* b, size_t offset);
+  inline void Init(ArenaBlock* b, size_t offset, size_t allocation_size,
+                   std::optional<uint32_t> arena_alignment);
 
   // Members are declared here to track sizeof(SerialArena) and hotness
   // centrally. They are (roughly) laid out in descending order of hotness.
@@ -451,6 +715,14 @@ class PROTOBUF_EXPORT SerialArena {
   // On average, it works out because the free list tends to be mostly empty.
   uint8_t cached_block_length_ = 0;
 
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  // If at least `kMinArenaSeedAlignment`, there's an arena pointer at
+  // `encoded_arena_alignment_` alignment below `ptr_`. Otherwise, we are in an
+  // unseeded region, and this value is `EncodedArenaAlignment::ArenaPrefix()`.
+  EncodedArenaAlignment encoded_arena_alignment_ =
+      EncodedArenaAlignment::ArenaPrefix();
+#endif
+
   // Current prefetch positions. Data from `ptr_` up to but not including
   // `prefetch_ptr_` is software prefetched.
   const char* prefetch_ptr_ = ArbitraryInternalPointerForInit();
@@ -464,6 +736,16 @@ class PROTOBUF_EXPORT SerialArena {
 
   // Limiting address up to which memory can be allocated from the head block.
   char* limit_ = ArbitraryInternalPointerForInit();
+
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+  // The next point at which we need to consider re-seeding the arena. Before
+  // this point, we know we are within the range of the current arena seed.
+  //
+  // If we are in an unseeded region, this value is `ptr_`.
+  //
+  // This value is never greater than `limit_`.
+  char* alignment_limit_ = ArbitraryInternalPointerForInit();
+#endif
 
   std::atomic<size_t> space_allocated_{0};
 
@@ -484,11 +766,11 @@ class PROTOBUF_EXPORT SerialArena {
   std::atomic<size_t> space_used_{0};  // Necessary for metrics.
 };
 
-PROTOBUF_ALWAYS_INLINE void* SerialArena::MaybeAllocateString() {
+PROTOBUF_ALWAYS_INLINE AllocationResult SerialArena::MaybeAllocateString() {
   // Check how many unused instances are in the current block.
   size_t unused_bytes = string_block_unused_.load(std::memory_order_relaxed);
   if (ABSL_PREDICT_FALSE(unused_bytes == 0)) {
-    return nullptr;
+    return {nullptr};
   }
 
   unused_bytes -= sizeof(std::string);
@@ -496,13 +778,12 @@ PROTOBUF_ALWAYS_INLINE void* SerialArena::MaybeAllocateString() {
   void* p =
       string_block_.load(std::memory_order_relaxed)->AtOffset(unused_bytes);
   PROTOBUF_ASSUME(p != nullptr);
-  return p;
+  return {p};
 }
 
-ABSL_ATTRIBUTE_RETURNS_NONNULL PROTOBUF_ALWAYS_INLINE void*
-SerialArena::AllocateFromStringBlock() {
-  if (void* p = MaybeAllocateString(); ABSL_PREDICT_TRUE(p != nullptr)) {
-    return p;
+PROTOBUF_ALWAYS_INLINE AllocationResult SerialArena::AllocateFromStringBlock() {
+  if (auto res = MaybeAllocateString(); ABSL_PREDICT_TRUE(res.ptr != nullptr)) {
+    return res;
   }
   return AllocateFromStringBlockFallback();
 }
@@ -512,14 +793,34 @@ inline Arena* ParentArena(SerialArena* arena) {
   return arena->parent();
 }
 
-extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE void*
-SerialArena::AllocateFallbackImpl(size_t, ArenaAlignDefault, NoCleanup);
-extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE void*
-SerialArena::AllocateFallbackImpl(size_t, MemoryAlign, NoCleanup);
-extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE void*
-SerialArena::AllocateFallbackImpl(size_t, ArenaAlignDefault, WithCleanup);
-extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE void*
-SerialArena::AllocateFallbackImpl(size_t, MemoryAlign, WithCleanup);
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE AllocationResult
+SerialArena::AllocateSlowNonMessage(size_t, AllocationMode, ArenaAlignDefault,
+                                    NoCleanup);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE AllocationResult
+SerialArena::AllocateSlowNonMessage(size_t, AllocationMode, MemoryAlign,
+                                    NoCleanup);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE AllocationResult
+SerialArena::AllocateSlowNonMessage(size_t, AllocationMode, ArenaAlignDefault,
+                                    WithCleanup);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE AllocationResult
+SerialArena::AllocateSlowNonMessage(size_t, AllocationMode, MemoryAlign,
+                                    WithCleanup);
+#endif
+
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<false>
+SerialArena::AllocateFallbackImpl<false>(size_t, ArenaAlignDefault, NoCleanup);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<false>
+SerialArena::AllocateFallbackImpl<false>(size_t, MemoryAlign, NoCleanup);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<false>
+SerialArena::AllocateFallbackImpl<false>(size_t, ArenaAlignDefault,
+                                         WithCleanup);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<false>
+SerialArena::AllocateFallbackImpl<false>(size_t, MemoryAlign, WithCleanup);
+#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<true>
+SerialArena::AllocateFallbackImpl<true>(size_t, ArenaAlignDefault, NoCleanup);
+#endif
 
 }  // namespace internal
 }  // namespace protobuf

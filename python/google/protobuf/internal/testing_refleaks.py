@@ -15,6 +15,7 @@ If sys.gettotalrefcount() is not available (because Python was built without
 the Py_DEBUG option), then this module is a no-op and tests will run normally.
 """
 
+import array
 import copyreg
 import gc
 import sys
@@ -68,30 +69,35 @@ class ReferenceLeakCheckerMixin(object):
 
     local_result = LocalTestResult(result)
     num_flakes = 0
-    refcount_deltas = []
-
-    # Observe the refcount, then create oldrefcount which actually makes the
-    # refcount 1 higher than the recorded value immediately
-    oldrefcount = self._getRefcounts()
-    while len(refcount_deltas) < self.NB_RUNS:
-      oldrefcount = self._getRefcounts()
+    # Store raw C ints so recording refcounts and deltas does not keep
+    # heap-allocated Python int objects alive across _getRefcounts() calls or
+    # perturb subsequent deltas.
+    refcount_deltas = array.array("q", [0] * self.NB_RUNS)
+    refcounts = array.array("q", [0, 0])
+    run_index = 0
+    refcounts[0] = self._getRefcounts()
+    while run_index < self.NB_RUNS:
       super(ReferenceLeakCheckerMixin, self).run(result=local_result)
-      newrefcount = self._getRefcounts()
+      refcounts[1] = self._getRefcounts()
       # If the GC was able to collect some objects after the call to run() that
       # it could not collect before the call, then the counts won't match.
-      if newrefcount < oldrefcount and num_flakes < 2:
+      if refcounts[1] < refcounts[0] and num_flakes < 2:
         # This result is (probably) a flake -- garbage collectors aren't very
         # predictable, but a lower ending refcount is the opposite of the
         # failure we are testing for. If the result is repeatable, then we will
         # eventually report it, but not after trying to eliminate it.
         num_flakes += 1
+        refcounts[0] = refcounts[1]
         continue
       num_flakes = 0
-      refcount_deltas.append(newrefcount - oldrefcount)
-    print(refcount_deltas, self)
+      refcount_deltas[run_index] = refcounts[1] - refcounts[0]
+      refcounts[0] = refcounts[1]
+      run_index += 1
+    deltas = list(refcount_deltas)
+    print(deltas, self)
 
     try:
-      self.assertEqual(refcount_deltas, [0] * self.NB_RUNS)
+      self.assertEqual(deltas, [0] * self.NB_RUNS)
     except Exception:  # pylint: disable=broad-except
       result.addError(self, sys.exc_info())
 
@@ -103,10 +109,11 @@ class ReferenceLeakCheckerMixin(object):
     copyreg.dispatch_table.clear()
     copyreg.dispatch_table.update(self._saved_pickle_registry)
     # It is sometimes necessary to gc.collect() multiple times, to ensure
-    # that all objects can be collected.
-    gc.collect()
-    gc.collect()
-    gc.collect()
+    # that all objects can be collected. Stop early once a pass collects
+    # nothing, since subsequent passes are no-ops.
+    for _ in range(3):
+      if not gc.collect():
+        break
     return sys.gettotalrefcount()
 
 

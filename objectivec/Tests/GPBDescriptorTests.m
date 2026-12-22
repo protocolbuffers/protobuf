@@ -5,6 +5,7 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
+#import <locale.h>
 #import <objc/runtime.h>
 
 #import "GPBDescriptor.h"
@@ -18,6 +19,23 @@
 @end
 
 @implementation DescriptorTests
+
+- (void)testDescriptor_file {
+  // unittest.proto specifies `option objc_class_prefix = ""`.
+  GPBDescriptor *testAllTypesDesc = [TestAllTypes descriptor];
+  GPBFileDescriptor *file1 = testAllTypesDesc.file;
+  XCTAssertNotNil(file1);
+  XCTAssertEqualObjects(file1.package, @"objc.protobuf.tests");
+  XCTAssertEqualObjects(file1.objcPrefix, @"");
+  XCTAssertEqual(testAllTypesDesc.file, file1);  // Ptr comparison
+
+  GPBDescriptor *prefixedDesc = [GPBTESTPrefixedParentMessage descriptor];
+  GPBFileDescriptor *prefixedFile = prefixedDesc.file;
+  XCTAssertNotNil(prefixedFile);
+  XCTAssertEqualObjects(prefixedFile.package, @"objc.protobuf.tests.options");
+  XCTAssertEqualObjects(prefixedFile.objcPrefix, @"GPBTEST");
+  XCTAssertEqual(prefixedDesc.file, prefixedFile);  // Ptr comparison
+}
 
 - (void)testDescriptor_containingType {
   GPBDescriptor *testAllTypesDesc = [TestAllTypes descriptor];
@@ -241,7 +259,7 @@
   NSString *textFormatName;
   int32_t value;
 
-  XCTAssertEqual(descriptor.enumNameCount, 5U);
+  XCTAssertEqual(descriptor.enumNameCount, 11U);
 
   XCTAssertEqualObjects([descriptor getEnumNameForIndex:0], @"TestEnumObjCNameCollision_Foo");
   textFormatName = [descriptor getEnumTextFormatNameForIndex:0];
@@ -272,6 +290,75 @@
   XCTAssertEqualObjects(textFormatName, @"MUMBLE");
   XCTAssertTrue([descriptor getValue:&value forEnumTextFormatName:textFormatName]);
   XCTAssertEqual(value, 2);
+
+  XCTAssertEqualObjects([descriptor getEnumNameForIndex:5], @"TestEnumObjCNameCollision_FooBar");
+  textFormatName = [descriptor getEnumTextFormatNameForIndex:5];
+  XCTAssertEqualObjects(textFormatName, @"FOO_BAR");
+  XCTAssertTrue([descriptor getValue:&value forEnumTextFormatName:textFormatName]);
+  XCTAssertEqual(value, 3);
+
+  XCTAssertEqualObjects([descriptor getEnumNameForIndex:6], @"TestEnumObjCNameCollision_Canon");
+  textFormatName = [descriptor getEnumTextFormatNameForIndex:6];
+  XCTAssertEqualObjects(textFormatName, @"CANON");
+  XCTAssertTrue([descriptor getValue:&value forEnumTextFormatName:textFormatName]);
+  XCTAssertEqual(value, 4);
+
+  XCTAssertEqualObjects([descriptor getEnumNameForIndex:7], @"TestEnumObjCNameCollision_Canon");
+  textFormatName = [descriptor getEnumTextFormatNameForIndex:7];
+  XCTAssertEqualObjects(textFormatName, @"FooBar");
+  XCTAssertTrue([descriptor getValue:&value forEnumTextFormatName:textFormatName]);
+  XCTAssertEqual(value, 4);
+
+  XCTAssertEqualObjects([descriptor getEnumNameForIndex:8], @"TestEnumObjCNameCollision_EarlyBase");
+  textFormatName = [descriptor getEnumTextFormatNameForIndex:8];
+  XCTAssertEqualObjects(textFormatName, @"EARLY_BASE");
+  XCTAssertTrue([descriptor getValue:&value forEnumTextFormatName:textFormatName]);
+  XCTAssertEqual(value, 5);
+
+  XCTAssertEqualObjects([descriptor getEnumNameForIndex:9], @"TestEnumObjCNameCollision_EarlyBase");
+  textFormatName = [descriptor getEnumTextFormatNameForIndex:9];
+  XCTAssertEqualObjects(textFormatName, @"BAZ_QUX");
+  XCTAssertTrue([descriptor getValue:&value forEnumTextFormatName:textFormatName]);
+  XCTAssertEqual(value, 5);
+
+  XCTAssertEqualObjects([descriptor getEnumNameForIndex:10], @"TestEnumObjCNameCollision_BazQux");
+  textFormatName = [descriptor getEnumTextFormatNameForIndex:10];
+  XCTAssertEqualObjects(textFormatName, @"BazQux");
+  XCTAssertTrue([descriptor getValue:&value forEnumTextFormatName:textFormatName]);
+  XCTAssertEqual(value, 6);
+  XCTAssertEqual(TestEnumObjCNameCollision_BazQux, 6);
+
+  // Objective-C enum name reflection must map every emitted enumerator name to
+  // its own numeric value, even when an earlier alias collided with it.
+  XCTAssertEqualObjects([descriptor enumNameForValue:3], @"TestEnumObjCNameCollision_FooBar");
+  XCTAssertTrue([descriptor getValue:&value forEnumName:@"TestEnumObjCNameCollision_FooBar"]);
+  XCTAssertEqual(value, 3);
+  XCTAssertEqualObjects([descriptor enumNameForValue:4], @"TestEnumObjCNameCollision_Canon");
+  XCTAssertTrue([descriptor getValue:&value forEnumName:@"TestEnumObjCNameCollision_Canon"]);
+  XCTAssertEqual(value, 4);
+  XCTAssertEqualObjects([descriptor enumNameForValue:5], @"TestEnumObjCNameCollision_EarlyBase");
+  XCTAssertTrue([descriptor getValue:&value forEnumName:@"TestEnumObjCNameCollision_EarlyBase"]);
+  XCTAssertEqual(value, 5);
+  XCTAssertEqualObjects([descriptor enumNameForValue:6], @"TestEnumObjCNameCollision_BazQux");
+  XCTAssertTrue([descriptor getValue:&value forEnumName:@"TestEnumObjCNameCollision_BazQux"]);
+  XCTAssertEqual(value, 6);
+
+  // Field and extension defaults targeting cross-number colliding aliases must
+  // resolve to the alias's numeric value, not the colliding enumerator.
+  TestEnumObjCNameCollisionMessage *msg = [TestEnumObjCNameCollisionMessage message];
+  XCTAssertEqual(msg.defaultAlias, TestEnumObjCNameCollision_Canon);
+  XCTAssertEqual(msg.defaultAlias, 4);
+  XCTAssertEqual(msg.defaultEarlyAlias, TestEnumObjCNameCollision_EarlyBase);
+  XCTAssertEqual(msg.defaultEarlyAlias, 5);
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *ext = Objc_Protobuf_Tests_extension_ExtDefaultAlias();
+  GPBExtensionDescriptor *earlyExt = Objc_Protobuf_Tests_extension_ExtDefaultEarlyAlias();
+#else
+  GPBExtensionDescriptor *ext = [UnittestObjcRoot extDefaultAlias];
+  GPBExtensionDescriptor *earlyExt = [UnittestObjcRoot extDefaultEarlyAlias];
+#endif
+  XCTAssertEqualObjects(ext.defaultValue, @(TestEnumObjCNameCollision_Canon));
+  XCTAssertEqualObjects(earlyExt.defaultValue, @(TestEnumObjCNameCollision_EarlyBase));
 }
 
 - (void)testEnumValueValidator {
@@ -490,6 +577,32 @@
   XCTAssertEqual([ext1 compareByFieldNumber:ext2], NSOrderedAscending);
   XCTAssertEqual([ext2 compareByFieldNumber:ext1], NSOrderedDescending);
   XCTAssertEqual([ext1 compareByFieldNumber:ext1], NSOrderedSame);
+}
+
+- (void)testEnumTextFormatNameFallbackLocaleIndependentASCII {
+  // Foo_EnumDescriptor() uses the fallback camelCase -> UPPER_SNAKE_CASE path
+  // (extraTextFormatInfo_ == NULL) and contains lowercase 'i' in SerializedSize and Size.
+  GPBEnumDescriptor *descriptor = Foo_EnumDescriptor();
+  XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_SerializedSize], @"SERIALIZED_SIZE");
+  XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_Size], @"SIZE");
+  XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_Other], @"OTHER");
+
+  char *savedLocale = setlocale(LC_CTYPE, NULL);
+  NSString *savedLocaleCopy = savedLocale ? [NSString stringWithUTF8String:savedLocale] : nil;
+  @try {
+    if (setlocale(LC_CTYPE, "tr_TR.ISO8859-9") == NULL &&
+        setlocale(LC_CTYPE, "tr_TR.UTF-8") == NULL) {
+      XCTSkip(@"Turkish LC_CTYPE locale is unavailable on this runner.");
+    }
+    XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_SerializedSize],
+                          @"SERIALIZED_SIZE");
+    XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_Size], @"SIZE");
+    XCTAssertEqualObjects([descriptor textFormatNameForValue:Foo_Other], @"OTHER");
+  } @finally {
+    if (savedLocaleCopy) {
+      setlocale(LC_CTYPE, [savedLocaleCopy UTF8String]);
+    }
+  }
 }
 
 @end

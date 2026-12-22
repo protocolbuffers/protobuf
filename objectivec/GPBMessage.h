@@ -154,9 +154,10 @@ CF_EXTERN_C_END
  * be interpreted as. If there is an error the method returns nil and the error
  * is returned in errorPtr (when provided).
  *
- * @note Unlike the parseFrom... methods, this never checks to see if all of
- *       the required fields are set. So this method can be used to reload
- *       messages that may not be complete.
+ * @note In DEBUG builds, the parsed message is checked to be sure all required
+ *       fields were provided, and the parse will fail if some are missing
+ *       (unless the stream is already at the end, in which case an empty
+ *       message is returned).
  *
  * @note The errors returned are likely coming from the domain and codes listed
  *       at the top of this file and GPBCodedInputStream.h.
@@ -222,9 +223,8 @@ CF_EXTERN_C_END
  * be interpreted as. If there is an error the method returns nil and the error
  * is returned in errorPtr (when provided).
  *
- * @note Unlike the parseFrom... methods, this never checks to see if all of
- *       the required fields are set. So this method can be used to reload
- *       messages that may not be complete.
+ * @note In DEBUG builds, the parsed message is checked to be sure all required
+ *       fields were provided, and the parse will fail if some are missing.
  *
  * @note The errors returned are likely coming from the domain and codes listed
  *       at the top of this file and GPBCodedInputStream.h.
@@ -261,7 +261,11 @@ CF_EXTERN_C_END
  * Merges the fields from another message (of the same type) into this
  * message.
  *
- * @param other Message to merge into this message.
+ * @param other Message to merge into this message. Must not be the receiver
+ *              itself (nor share a nested submessage instance with it).
+ *
+ * @note Raises NSInvalidArgumentException if @c other is the same instance as
+ *       the receiver or has an incompatible class.
  **/
 - (void)mergeFrom:(GPBMessage *)other;
 
@@ -337,7 +341,9 @@ CF_EXTERN_C_END
  * @note The most common cause of this failing is from one thread calling this
  *       while another thread has a reference to this message or a message used
  *       within a field and that other thread mutating the message while this
- *       serialization is taking place.
+ *       serialization is taking place. It can also fail if a string field
+ *       contains invalid UTF-16 (such as unpaired surrogates) that cannot be
+ *       encoded as UTF-8.
  *
  * @return The binary representation of the message.
  **/
@@ -353,7 +359,9 @@ CF_EXTERN_C_END
  * @note The most common cause of this failing is from one thread calling this
  *       while another thread has a reference to this message or a message used
  *       within a field and that other thread mutating the message while this
- *       serialization is taking place.
+ *       serialization is taking place. It can also fail if a string field
+ *       contains invalid UTF-16 (such as unpaired surrogates) that cannot be
+ *       encoded as UTF-8.
  *
  * @return The binary representation of the size along with the message.
  **/

@@ -17,10 +17,13 @@
 
 #include <atomic>
 #include <type_traits>
+#include <utility>
 
 #include "absl/base/optimization.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/log/absl_check.h"
 #include "google/protobuf/pyext/free_threading/access_guard.h"
+#include "google/protobuf/pyext/free_threading/guarded.h"
 #include "google/protobuf/pyext/message_tree.h"
 
 namespace google {
@@ -32,17 +35,34 @@ class Message;
 namespace python {
 
 struct CMessage;
+struct ContainerBase;
+
+// The source of a call to TreeLockable::WithWriteRead(dst, src, ...): `source`,
+// is readable through `access`. Code that mutates `dst` may consequently detach
+// the subtree that contains `src` onto a new MessageTree, which splits the
+// destination's write lock. Passing the WriteReadSource down to the code that
+// detaches (WithSplitTree()) lets `access` follow `source` to the new tree, so
+// `source` stays readable through `access` for the rest of the WithWriteRead()
+// call.
+struct WriteReadSource {
+  const ContainerBase* source;
+  const ReadAccess& access;
+};
 
 namespace cmessage {
 // Defined in message.cc. Promotes self (and its ancestors) to mutable.
 Message* AssureWritable(CMessage* self, const WriteAccess& lock);
+// As above, from inside TreeLockable::WithWriteRead(): promoting may release
+// an overlapping oneof and so detach `src.source`.
+Message* AssureWritable(CMessage* self, const WriteAccess& lock,
+                        const WriteReadSource& src);
 }  // namespace cmessage
 
 struct ContainerBase {
   // clang-format off
   PyObject_HEAD
 
-  // Strong reference to a parent message object.
+  // Strong reference to a parent message object, protected by the tree guard.
   // For a CMessage there are three cases:
   // - For a top-level message, this pointer is NULL.
   // - For a sub-message, this points to the parent message.
@@ -50,12 +70,10 @@ struct ContainerBase {
   //
   // For all other types: repeated containers, maps, it always point to a
   // valid parent CMessage.
-  struct CMessage* parent;
+  Guarded<CMessage*> parent;
   // clang-format on
 
   MessageTree* GetTree() const { return tree.load(std::memory_order_acquire); }
-
-  void SetTree(MessageTree* t) { tree.store(t, std::memory_order_release); }
 
   // If this object belongs to a parent message, describes which field it comes
   // from.
@@ -65,12 +83,8 @@ struct ContainerBase {
 
   PyObject* AsPyObject() { return reinterpret_cast<PyObject*>(this); }
 
-  // The two methods below are only used by Repeated containers, and Maps.
-
-  // This implementation works for all containers which have a parent.
-  PyObject* DeepCopy();
-  // Delete this container object from its parent. Does not work for messages.
-  void RemoveFromParentCache();
+ protected:
+  void SetTree(MessageTree* t) { tree.store(t, std::memory_order_release); }
 
  private:
   // Shared pointer to the message tree containing the AccessGuard for the
@@ -79,6 +93,35 @@ struct ContainerBase {
   // updated when it is detached or reparented from its parent.
   std::atomic<MessageTree*> tree;
 };
+
+// Detaches a subtree from `prev` onto a new MessageTree, as a split of the
+// write lock `prev_lock` (see MessageTree::WithSplit()):
+//
+//   1. Creates the new tree, born write-locked, so the subtree is never
+//      unlocked while it moves and no other thread can see it half-moved.
+//   2. Invokes f(MessageTree* new_tree, const WriteAccess& new_lock), which
+//      moves the subtree (MoveToTree()). f must hand new_tree's initial
+//      reference to the root of the detached subtree, which must stay alive
+//      until WithSplitTree() returns.
+//   3. If `src` is non-null and f moved `src->source` to new_tree, downgrades
+//      new_lock to a read lock held by `src->access` (the lock it would hold
+//      had the source been on another tree all along); otherwise releases it.
+//
+// Returns f's result.
+template <typename F>
+auto WithSplitTree(MessageTree* prev, const WriteAccess& prev_lock,
+                   const WriteReadSource* src, F&& f) {
+  return MessageTree::WithSplit(
+      prev, prev_lock, std::forward<F>(f),
+      [&](MessageTree* new_tree) -> const ReadAccess* {
+        if (src == nullptr || src->source->GetTree() != new_tree) {
+          return nullptr;
+        }
+        // Only a source on the split guard can have moved off it.
+        ABSL_DCHECK_EQ(src->access.guard(), prev_lock.guard());
+        return &src->access;
+      });
+}
 
 // Scoped access to the MessageTree that an object belongs to. Messages and
 // containers work the same way: both lock the MessageTree they belong to.
@@ -109,9 +152,24 @@ struct TreeLockable : public ContainerBase {
   template <typename F>
   bool WithWrite(F&& f);
 
+  // Like WithWrite(), but runs `pre_check(const ReadAccess&)` under the write
+  // lock *before* promoting Owner() via AssureWritable(). If `pre_check`
+  // returns false, returns `on_fail` without promoting Owner() or invoking `f`.
+  // Passing ReadAccess to `pre_check` prevents calling
+  // TargetMessage(WriteAccess) before AssureWritable().
+  template <typename OnFail, typename PreCheck, typename F>
+  auto WithWriteIf(OnFail&& on_fail, PreCheck&& pre_check, F&& f);
+
   // Acquires write access to dst's tree and read access to src's tree (a
   // single write lock if they share a tree), promotes dst->Owner() to mutable,
-  // and invokes f(const WriteAccess&, const ReadAccess&).
+  // and invokes f(const WriteAccess& w, const ReadAccess& r).
+  //
+  // `r` reads `src` for the whole call, even if mutating `dst` through `w`
+  // detaches the subtree containing `src` onto a new MessageTree. That tree is
+  // born write-locked as a split of `w`, and `r` follows `src` to it
+  // (WithSplitTree()), so there is no instant at which `src` is unlocked. For
+  // that, any call in `f` that can detach part of `dst`'s tree must be passed
+  // WriteReadSource{src, r}.
   template <typename OnFail, typename F>
   static auto WithWriteRead(Derived* dst, const ContainerBase* src,
                             OnFail&& on_fail, F&& f);
@@ -131,6 +189,18 @@ struct TreeLockable : public ContainerBase {
   // yields Message*.
   const Message* TargetMessage(const ReadAccess& access) const;
   Message* TargetMessage(const WriteAccess& access);
+
+  // Reading a const wrapper with a WriteAccess is deleted. This deletion
+  // causes the compiler to reject buggy code like:
+  //
+  //   CMessage::WithWriteRead(self, other, nullptr,
+  //       [&](const WriteAccess& w, const ReadAccess& r) -> PyObject* {
+  //         if (InternalClear(self, w, ...) < 0) return nullptr;
+  //         self->TargetMessage(w)->CopyFrom(
+  //             *other->TargetMessage(w));  // error: `other` must use `r`
+  //         ...
+  //       });
+  const Message* TargetMessage(const WriteAccess&) const = delete;
 
   // Sets this object's tree and binds all of its Guarded<T> fields to the
   // tree's guard. Only for objects not reachable from other threads (newly
@@ -178,7 +248,13 @@ auto TreeLockable<Derived>::WithTreeAccess(OnFail&& on_fail, F&& f) const {
       AccessGuard::ReportConcurrentAccess();
       return free_threading_internal::Fail<RetT>(on_fail);
     }
-    return f(access);
+    if constexpr (std::is_same_v<Access, WriteAccess>) {
+      // Count the write section once f is done, whether or not it succeeded.
+      absl::Cleanup note_write = [&] { t->NoteWriteDone(access); };
+      return f(access);
+    } else {
+      return f(access);
+    }
   };
   if constexpr (std::is_same_v<Access, WriteAccess>) {
     return t->guard().WithWrite(on_fail, checked);
@@ -202,6 +278,25 @@ bool TreeLockable<Derived>::WithRead(F&& f) const {
     f(a);
     return true;
   });
+}
+
+template <typename Derived>
+template <typename OnFail, typename PreCheck, typename F>
+auto TreeLockable<Derived>::WithWriteIf(OnFail&& on_fail, PreCheck&& pre_check,
+                                        F&& f) {
+  using RetT = std::invoke_result_t<F, const WriteAccess&>;
+  return WithTreeAccess<WriteAccess>(
+      on_fail, [&](const WriteAccess& access) -> RetT {
+        const ReadAccess& read_access = access;
+        if (!pre_check(read_access)) {
+          return free_threading_internal::Fail<RetT>(on_fail);
+        }
+        using cmessage::AssureWritable;
+        if (AssureWritable(derived()->Owner(access), access) == nullptr) {
+          return free_threading_internal::Fail<RetT>(on_fail);
+        }
+        return f(access);
+      });
 }
 
 template <typename Derived>
@@ -245,8 +340,18 @@ auto TreeLockable<Derived>::WithWriteRead(Derived* dst,
           AccessGuard::ReportConcurrentAccess();
           return free_threading_internal::Fail<RetT>(on_fail);
         }
+        // Count the write section once f is done, whether or not it succeeded.
+        absl::Cleanup note_write = [&] { dst_tree->NoteWriteDone(dst_access); };
+        // src may only move to a tree split off from dst_access, which
+        // src_access follows (see WithSplitTree()).
+        absl::Cleanup check_src_followed = [&] {
+          ABSL_DCHECK_EQ(&src->GetTree()->guard(), src_access.guard())
+              << "Source moved to a tree not split from the destination's "
+                 "write lock";
+        };
         using cmessage::AssureWritable;
-        if (AssureWritable(dst->Owner(dst_access), dst_access) == nullptr) {
+        if (AssureWritable(dst->Owner(dst_access), dst_access,
+                           WriteReadSource{src, src_access}) == nullptr) {
           return free_threading_internal::Fail<RetT>(on_fail);
         }
         return f(dst_access, src_access);
@@ -318,6 +423,7 @@ template <typename Derived>
 void TreeLockable<Derived>::InitTreeQuiescent(MessageTree* t) {
   SetTree(t);
   if (t == nullptr) return;
+  parent.BindQuiescent(t->guard());
   derived()->BindDerivedFieldsQuiescent(t->guard());
 }
 
@@ -326,6 +432,7 @@ void TreeLockable<Derived>::MoveToTree(MessageTree* new_tree,
                                        const WriteAccess& old_access,
                                        const WriteAccess& new_access) {
   ABSL_DCHECK_EQ(new_access.guard(), &new_tree->guard());
+  parent.UpdateGuard(old_access, new_access);
   derived()->UpdateDerivedFieldsGuard(old_access, new_access);
   SetTree(new_tree);
   derived()->UpdateSubtreeChildrenTree(new_tree, old_access, new_access);

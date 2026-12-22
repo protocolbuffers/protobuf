@@ -5,6 +5,9 @@ build:macos --cxxopt=-std=c++17 --host_cxxopt=-std=c++17
 
 common:windows --cxxopt=/std:c++17 --host_cxxopt=/std:c++17 --enable_runfiles
 
+# Mirror of module source archives on BCR to avoid upstream download flakes.
+common --module_mirrors=https://bcr.cloudflaremirrors.com
+
 # Import Bazel 9 specific flags (such as --repo_contents_cache)
 # TODO: Remove it when --repo_contents_cache issue has been resolved in bazel
 try-import-if-bazel-version >=9.0.0 %workspace%/../bazel9.bazelrc

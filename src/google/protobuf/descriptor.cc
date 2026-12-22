@@ -26,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <new>  // IWYU pragma: keep
+#include <optional>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -64,11 +65,11 @@
 #include "absl/strings/strip.h"
 #include "absl/strings/substitute.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/any.h"
 #include "google/protobuf/cpp_edition_defaults.h"
 #include "google/protobuf/cpp_features.pb.h"
+#include "google/protobuf/cpp_file_options.pb.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/descriptor_builder.h"
 #include "google/protobuf/descriptor_database.h"
@@ -89,6 +90,7 @@
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/naming_style.h"
+#include "google/protobuf/numeric.h"
 #include "google/protobuf/offset_ptr.h"
 #include "google/protobuf/option_interpreter.h"
 #include "google/protobuf/parse_context.h"
@@ -115,10 +117,11 @@ using ::google::protobuf::internal::SourceCodePath;
 using ::google::protobuf::internal::Symbol;
 using ::google::protobuf::internal::ToCamelCase;
 using ::google::protobuf::internal::ToJsonName;
+using ::google::protobuf::internal::UInteger;
 
 namespace {
 
-constexpr int kPackageLimit = 100;
+constexpr int kPackageLimit = 64;
 
 #ifdef PROTOBUF_UNSAFE_DISABLE_MAX_FIELD_COUNT_CHECK
 constexpr int kMaxFieldsPerMessage = std::numeric_limits<int32_t>::max();
@@ -151,13 +154,12 @@ template <typename T>
 constexpr size_t EffectiveAlignof() {
   // `char` is special in that it gets aligned to 8. It is where we drop the
   // trivial structs.
-  return std::is_same<T, char>::value ? 8 : alignof(T);
+  return std::is_same_v<T, char> ? 8 : alignof(T);
 }
 
 template <int align, typename U, typename... T>
-using AppendIfAlign =
-    typename std::conditional<EffectiveAlignof<U>() == align, void (*)(T..., U),
-                              void (*)(T...)>::type;
+using AppendIfAlign = std::conditional_t<EffectiveAlignof<U>() == align,
+                                         void (*)(T..., U), void (*)(T...)>;
 
 // Metafunction to sort types in descending order of alignment.
 // Useful for the flat allocator to ensure proper alignment of all elements
@@ -203,7 +205,7 @@ constexpr int FindTypeIndex() {
 
 template <typename T, typename T1, typename... Ts>
 constexpr int FindTypeIndex() {
-  return std::is_same<T, T1>::value ? 0 : FindTypeIndex<T, Ts...>() + 1;
+  return std::is_same_v<T, T1> ? 0 : FindTypeIndex<T, Ts...>() + 1;
 }
 
 // A type to value map, where the possible keys as specified in `Keys...`.
@@ -233,6 +235,8 @@ class TypeMap {
 template <typename T>
 using IntT = int;
 template <typename T>
+using UIntegerT = UInteger;
+template <typename T>
 using PointerT = T*;
 
 // State that we gather during EstimatedMemoryUsed while on the lock, but we
@@ -254,9 +258,6 @@ class FlatAllocation {
   static constexpr size_t kMaxAlign = Max(alignof(T)...);
 
   explicit FlatAllocation(const TypeMap<IntT, T...>& ends) : ends_(ends) {
-    // The arrays start just after FlatAllocation, so adjust the ends.
-    ((ends_.template Get<T>() += RoundUpTo<kMaxAlign>(sizeof(FlatAllocation))),
-     ...);
     (Init<T>(), ...);
   }
 
@@ -271,7 +272,7 @@ class FlatAllocation {
   }
 
   template <int I>
-  using type = typename std::tuple_element<I, std::tuple<T...>>::type;
+  using type = std::tuple_element_t<I, std::tuple<T...>>;
 
   // Gets a tuple of the head pointers for the arrays
   TypeMap<PointerT, T...> Pointers() const {
@@ -285,8 +286,8 @@ class FlatAllocation {
   // Total number of bytes used by all arrays.
   int total_bytes() const {
     // Get the last end.
-    return ends_.template Get<typename std::tuple_element<
-        sizeof...(T) - 1, std::tuple<T...>>::type>();
+    return ends_.template Get<
+        std::tuple_element_t<sizeof...(T) - 1, std::tuple<T...>>>();
   }
 
 
@@ -295,8 +296,7 @@ class FlatAllocation {
     constexpr int type_index = FindTypeIndex<U, T...>();
     // Avoid a negative value here to keep it compiling when type_index == 0
     constexpr int prev_type_index = type_index == 0 ? 0 : type_index - 1;
-    using PrevType =
-        typename std::tuple_element<prev_type_index, std::tuple<T...>>::type;
+    using PrevType = std::tuple_element_t<prev_type_index, std::tuple<T...>>;
     // Ensure the types are properly aligned.
     static_assert(EffectiveAlignof<PrevType>() >= EffectiveAlignof<U>(), "");
     return type_index == 0 ? RoundUpTo<kMaxAlign>(sizeof(FlatAllocation))
@@ -329,7 +329,7 @@ class FlatAllocation {
   template <typename U>
   bool Init() {
     // Skip for the `char` block. No need to zero initialize it.
-    if (std::is_same<U, char>::value) return true;
+    if (std::is_same_v<U, char>) return true;
     for (char *p = data() + BeginOffset<U>(), *end = data() + EndOffset<U>();
          p != end; p += sizeof(U)) {
       ::new (p) U{};
@@ -339,7 +339,7 @@ class FlatAllocation {
 
   template <typename U>
   bool Destroy() {
-    if (std::is_trivially_destructible<U>::value) return true;
+    if (std::is_trivially_destructible_v<U>) return true;
     for (U *it = Begin<U>(), *end = End<U>(); it != end; ++it) {
       it->~U();
     }
@@ -354,14 +354,19 @@ class FlatAllocation {
 };
 
 template <typename... T>
-absl::optional<TypeMap<IntT, T...>> CalculateEnds(
-    const TypeMap<IntT, T...>& sizes) {
-  int64_t total = 0;
-  TypeMap<IntT, T...> out;
-  ((out.template Get<T>() = total +=
-    static_cast<int64_t>(sizeof(T)) * sizes.template Get<T>()),
+std::optional<TypeMap<IntT, T...>> CalculateEnds(
+    const TypeMap<UIntegerT, T...>& sizes, size_t header_size) {
+  UInteger total = header_size;
+  TypeMap<UIntegerT, T...> ends;
+  ((ends.template Get<T>() = total += sizeof(T) * sizes.template Get<T>()),
    ...);
-  if (total > std::numeric_limits<int>::max()) return absl::nullopt;
+  if (!total.FitsIn<int>()) return std::nullopt;
+  // Safe: `UInteger` rejects negative sizes, so `ends` is monotonically
+  // non-decreasing unless overflowed (which fails `FitsIn<int>()`).
+  TypeMap<IntT, T...> out;
+  ((out.template Get<T>() =
+        ends.template Get<T>().template TryAs<int>().value()),
+   ...);
   return out;
 }
 
@@ -376,40 +381,27 @@ class FlatAllocatorImpl {
   absl::string_view buffer() const { return flat_alloc_->buffer(); }
 
   template <typename U>
-  void PlanArray(int array_size) {
+  void PlanArray(UInteger array_size) {
     // We can't call PlanArray after FinalizePlanning has been called.
     ABSL_CHECK(!has_allocated());
-    ABSL_DCHECK_GE(array_size, 0);
-    if (std::is_trivially_destructible<U>::value) {
+    if (std::is_trivially_destructible_v<U>) {
       // Trivial types are aligned to 8 bytes.
       static_assert(alignof(U) <= 8, "");
-      int64_t bytes =
-          RoundUpTo<8>(static_cast<int64_t>(array_size) * sizeof(U));
-      int& total_char = total_.template Get<char>();
-      int64_t sum = static_cast<int64_t>(total_char) + bytes;
-      if (sum > std::numeric_limits<int>::max()) {
-        overflow_ = true;
-      }
-      total_char = static_cast<int>(sum);
+      total_.template Get<char>() +=
+          internal::RoundUpTo(array_size * sizeof(U), 8);
     } else {
       // Since we can't use `if constexpr`, just make the expression compile
       // when this path is not taken.
       using TypeToUse =
-          typename std::conditional<std::is_trivially_destructible<U>::value,
-                                    char, U>::type;
-      int& total_type = total_.template Get<TypeToUse>();
-      int64_t sum = static_cast<int64_t>(total_type) + array_size;
-      if (sum > std::numeric_limits<int>::max()) {
-        overflow_ = true;
-      }
-      total_type = static_cast<int>(sum);
+          std::conditional_t<std::is_trivially_destructible_v<U>, char, U>;
+      total_.template Get<TypeToUse>() += array_size;
     }
   }
 
   template <typename U>
   U* AllocateArray(int array_size) {
-    constexpr bool trivial = std::is_trivially_destructible<U>::value;
-    using TypeToUse = typename std::conditional<trivial, char, U>::type;
+    constexpr bool trivial = std::is_trivially_destructible_v<U>;
+    using TypeToUse = std::conditional_t<trivial, char, U>;
 
     // We can only allocate after FinalizePlanning has been called.
     ABSL_CHECK(has_allocated());
@@ -418,48 +410,54 @@ class FlatAllocatorImpl {
     int& used = used_.template Get<TypeToUse>();
     U* res = reinterpret_cast<U*>(data + used);
     used += trivial ? RoundUpTo<8>(array_size * sizeof(U)) : array_size;
-    ABSL_CHECK_LE(used, total_.template Get<TypeToUse>());
+    ABSL_CHECK_LE(
+        used, total_.template Get<TypeToUse>().template TryAs<int>().value());
     return res;
   }
 
-  absl::optional<internal::DescriptorNames::Input> CreateDescriptorNames(
+  std::optional<internal::DescriptorNames::Input> CreateDescriptorNames(
       std::initializer_list<absl::string_view> bytes,
-      std::initializer_list<size_t> sizes) {
-    for (size_t size : sizes) {
+      std::initializer_list<UInteger> sizes) {
+    for (UInteger size : sizes) {
       // Name too long.
-      if (size != static_cast<uint16_t>(size)) {
-        return absl::nullopt;
+      if (!size.FitsIn<uint16_t>()) {
+        return std::nullopt;
       }
     }
 
-    size_t total_size = 0;
+    UInteger total_size;
     for (auto b : bytes) total_size += b.size();
-    total_size += sizes.size() * sizeof(uint16_t);
-    char* out = AllocateArray<char>(total_size);
+    total_size += UInteger(sizes.size()) * sizeof(uint16_t);
+    const std::optional<int> alloc_size = total_size.TryAs<int>();
+    if (!alloc_size.has_value()) {
+      return std::nullopt;
+    }
+    char* out = AllocateArray<char>(*alloc_size);
     for (absl::string_view b : bytes) {
       memcpy(out, b.data(), b.size());
       out += b.size();
     }
     auto res = internal::DescriptorNames::Input{out};
-    for (size_t size : sizes) {
-      uint16_t size16 = static_cast<uint16_t>(size);
+    for (UInteger size : sizes) {
+      uint16_t size16 = size.TryAs<uint16_t>().value();
       memcpy(out, &size16, sizeof(size16));
       out += sizeof(size16);
     }
     return res;
   }
 
-  void PlanEntityNames(size_t full_name_size) {
+  void PlanEntityNames(UInteger full_name_size) {
     PlanArray<char>(internal::DescriptorNames::AllocationSizeForSimpleNames(
         full_name_size));
   }
-  absl::optional<internal::DescriptorNames::Input> AllocateEntityNames(
+  std::optional<internal::DescriptorNames::Input> AllocateEntityNames(
       absl::string_view scope, absl::string_view name) {
     if (scope.empty()) {
       return CreateDescriptorNames({name}, {name.size(), name.size()});
     } else {
       return CreateDescriptorNames(
-          {scope, ".", name}, {name.size(), scope.size() + 1 + name.size()});
+          {scope, ".", name},
+          {name.size(), UInteger(scope.size()) + 1 + name.size()});
     }
   }
 
@@ -489,7 +487,7 @@ class FlatAllocatorImpl {
   // Allocate all 5 names of the field:
   // name, full name, lowercase, camelcase and json.
   // It will dedup the strings when following the naming style guide.
-  void PlanFieldNames(size_t parent_scope_size, const absl::string_view name,
+  void PlanFieldNames(UInteger parent_prefix_size, const absl::string_view name,
                       const std::string* opt_json_name) {
     ABSL_CHECK(!has_allocated());
 
@@ -497,10 +495,7 @@ class FlatAllocatorImpl {
     // camelcase (offset, size), json (offset, size),
     constexpr int kIndexSize = 8 * sizeof(uint16_t);
 
-    size_t total_bytes = kIndexSize + name.size();
-    if (parent_scope_size != 0) {
-      total_bytes += parent_scope_size + /* '.' */ 1;
-    }
+    UInteger total_bytes = parent_prefix_size + kIndexSize + name.size();
 
     // Fast path for snake_case names, which follow the style guide.
     if (opt_json_name == nullptr) {
@@ -526,13 +521,14 @@ class FlatAllocatorImpl {
     PlanArray<char>(total_bytes);
   }
 
-  absl::optional<internal::DescriptorNames::Input> AllocateFieldNames(
+  std::optional<internal::DescriptorNames::Input> AllocateFieldNames(
       const absl::string_view name, const absl::string_view scope,
       const std::string* opt_json_name) {
     ABSL_CHECK(has_allocated());
 
     const absl::string_view scope_dot = scope.empty() ? "" : ".";
-    const size_t full_name_size = scope.size() + scope_dot.size() + name.size();
+    const UInteger full_name_size =
+        UInteger(scope.size()) + scope_dot.size() + name.size();
 
     if (opt_json_name == nullptr) {
       switch (GetFieldNameCase(name)) {
@@ -550,7 +546,7 @@ class FlatAllocatorImpl {
           // Case 2: name==lower, camel==json
           std::string camelcase_name =
               ToCamelCase(name, /* lower_first = */ true);
-          const size_t camelcase_offset =
+          const UInteger camelcase_offset =
               full_name_size + camelcase_name.size();
           return CreateDescriptorNames(
               {camelcase_name, scope, scope_dot, name},
@@ -572,7 +568,7 @@ class FlatAllocatorImpl {
     const std::string json_name =
         opt_json_name != nullptr ? *opt_json_name : ToJsonName(name);
 
-    size_t offset = full_name_size;
+    UInteger offset = full_name_size;
     return CreateDescriptorNames(
         {json_name, camelcase_name, lowercase_name, scope, scope_dot, name},
         {name.size(), full_name_size,  //
@@ -584,7 +580,6 @@ class FlatAllocatorImpl {
   template <typename Alloc>
   [[nodiscard]] bool FinalizePlanning(Alloc& alloc) {
     ABSL_CHECK(!has_allocated());
-    if (overflow_) return false;
 
     flat_alloc_ = alloc->CreateFlatAlloc(total_);
     if (flat_alloc_ == nullptr) {
@@ -625,15 +620,15 @@ class FlatAllocatorImpl {
 
   template <typename U>
   bool ExpectConsumed() const {
-    ABSL_CHECK_EQ(total_.template Get<U>(), used_.template Get<U>());
+    ABSL_CHECK_EQ(total_.template Get<U>().template TryAs<int>().value(),
+                  used_.template Get<U>());
     return true;
   }
 
   const FlatAllocation<T...>* flat_alloc_;
   TypeMap<PointerT, T...> pointers_;
-  TypeMap<IntT, T...> total_;
+  TypeMap<UIntegerT, T...> total_;
   TypeMap<IntT, T...> used_;
-  bool overflow_ = false;
 };
 
 static auto DisableTracking() {
@@ -1002,26 +997,6 @@ std::pair<const void*, int> ObjectToParentNumber(ParentNumberQuery query,
                                                  const void* = nullptr) {
   return query.query;
 }
-struct ParentNumberHash {
-  using is_transparent = void;
-
-  template <typename T>
-  size_t operator()(const T& t) const {
-    return absl::HashOf(ObjectToParentNumber(t));
-  }
-};
-struct ParentNumberEq {
-  using is_transparent = void;
-
-  template <typename T, typename U>
-  bool operator()(const T& a, const U& b) const {
-    return ObjectToParentNumber(a) == ObjectToParentNumber(b);
-  }
-};
-
-using EnumValuesByNumberSet =
-    absl::flat_hash_set<const EnumValueDescriptor*, ParentNumberHash,
-                        ParentNumberEq>;
 
 template <typename T>
 std::pair<const void*, int> ObjectToParentNumber(
@@ -1240,11 +1215,6 @@ class FileDescriptorTables {
   bool AddFieldByNumber(FieldDescriptor* field);
   bool AddEnumValueByNumber(EnumValueDescriptor* value);
 
-  // Populates p->first->locations_by_path_ from p->second.
-  // Unusual signature dictated by absl::call_once.
-  static void BuildLocationsByPath(
-      std::pair<const FileDescriptorTables*, const SourceCodeInfo*>* p);
-
   // Returns the location denoted by the specified path through info,
   // or nullptr if not found.
   // The value of info must be that of the corresponding FileDescriptor.
@@ -1283,10 +1253,48 @@ class FileDescriptorTables {
     return Symbol(v.Resolve(flat_buffer_.data()));
   }
 
+  class UnknownEnumValue {
+   public:
+    UnknownEnumValue(const EnumDescriptor* parent, int number) {
+      names_[0] =
+          absl::StrFormat("UNKNOWN_ENUM_VALUE_%s_%d", parent->name(), number);
+      names_[1] = absl::StrCat(parent->full_name(), ".", names_[0]);
+      desc_.all_names_ = names_;
+      desc_.number_ = number;
+      desc_.type_ = parent;
+      desc_.options_ = nullptr;
+    }
+
+    UnknownEnumValue(const UnknownEnumValue&) = delete;
+    UnknownEnumValue& operator=(const UnknownEnumValue&) = delete;
+
+    const EnumValueDescriptor* descriptor() const { return &desc_; }
+
+   private:
+    // `desc_.all_names_` is an OffsetPtr into `names_`, so both must share this
+    // allocation.
+    EnumValueDescriptor desc_;
+    std::string names_[2];
+  };
+
+  struct UnknownEnumValueProjection {
+    std::pair<const void*, int> operator()(
+        const std::unique_ptr<UnknownEnumValue>& v) const {
+      return {v->descriptor()->type(), v->descriptor()->number()};
+    }
+    std::pair<const void*, int> operator()(ParentNumberQuery q) const {
+      return q.query;
+    }
+  };
+  using UnknownEnumValuesByNumberSet =
+      ProjectedSet<std::unique_ptr<UnknownEnumValue>,
+                   UnknownEnumValueProjection>;
+
   absl::string_view flat_buffer_;
   SymbolsByParentSet symbols_by_parent_;
   mutable absl::once_flag fields_by_lowercase_name_once_;
   mutable absl::once_flag fields_by_camelcase_name_once_;
+  mutable absl::once_flag locations_by_path_once_;
   // Make these fields atomic to avoid race conditions with
   // GetEstimatedOwnedMemoryBytesSize. Once the pointer is set the map won't
   // change anymore.
@@ -1294,14 +1302,11 @@ class FileDescriptorTables {
       fields_by_lowercase_name_{};
   mutable std::atomic<const FieldsByCamelcaseNameSet*>
       fields_by_camelcase_name_{};
+  mutable std::atomic<const LocationsByPathMap*> locations_by_path_{};
   FieldsByNumberSet fields_by_number_;  // Not including extensions.
   EnumValuesByNumberSetOffsetPtr enum_values_by_number_;
-  mutable EnumValuesByNumberSet unknown_enum_values_by_number_
+  mutable UnknownEnumValuesByNumberSet unknown_enum_values_by_number_
       ABSL_GUARDED_BY(unknown_enum_values_mu_);
-
-  // Populated on first request to save space, hence constness games.
-  mutable absl::once_flag locations_by_path_once_;
-  mutable LocationsByPathMap locations_by_path_;
 
   // Mutex to protect the unknown-enum-value map due to dynamic
   // EnumValueDescriptor creation on unknown values.
@@ -1576,7 +1581,7 @@ class DescriptorPool::Tables {
   // destroyed with the pool.
   template <typename... T>
   internal::FlatAllocator::Allocation* CreateFlatAlloc(
-      const TypeMap<IntT, T...>& sizes);
+      const TypeMap<UIntegerT, T...>& sizes);
 
 
  private:
@@ -1703,8 +1708,7 @@ DescriptorPool::Tables::Tables() = default;
 DescriptorPool::Tables::~Tables() { ABSL_DCHECK(build_state_ == nullptr); }
 
 absl::Mutex* DescriptorPool::mutex() const {
-  return fallback_database_ != nullptr ? &tables_->mutex_dont_use_directly_
-                                       : nullptr;
+  return thread_safe_ ? &tables_->mutex_dont_use_directly_ : nullptr;
 }
 
 void DescriptorPool::AssertHeld() const {
@@ -1724,6 +1728,7 @@ FileDescriptorTables::FileDescriptorTables() = default;
 FileDescriptorTables::~FileDescriptorTables() {
   delete fields_by_lowercase_name_.load(std::memory_order_acquire);
   delete fields_by_camelcase_name_.load(std::memory_order_acquire);
+  delete locations_by_path_.load(std::memory_order_acquire);
 }
 
 inline const FileDescriptorTables& FileDescriptorTables::GetEmptyInstance() {
@@ -1996,6 +2001,7 @@ FileDescriptorTables::FindEnumValueByNumberCreatingIfUnknown(
     }
   }
 
+  ABSL_DCHECK_NE(this, &GetEmptyInstance());
   const ParentNumberQuery query{{parent, number}};
 
   // Second try, with reader lock held on unknown enum values: common case.
@@ -2003,7 +2009,7 @@ FileDescriptorTables::FindEnumValueByNumberCreatingIfUnknown(
     absl::ReaderMutexLock l(unknown_enum_values_mu_);
     auto it = unknown_enum_values_by_number_.find(query);
     if (it != unknown_enum_values_by_number_.end()) {
-      return *it;
+      return (*it)->descriptor();
     }
   }
   // If not found, try again with writer lock held, and create new descriptor if
@@ -2012,34 +2018,16 @@ FileDescriptorTables::FindEnumValueByNumberCreatingIfUnknown(
     absl::WriterMutexLock l(unknown_enum_values_mu_);
     auto it = unknown_enum_values_by_number_.find(query);
     if (it != unknown_enum_values_by_number_.end()) {
-      return *it;
+      return (*it)->descriptor();
     }
 
     // Create an EnumValueDescriptor dynamically. We don't insert it into the
     // EnumDescriptor (it's not a part of the enum as originally defined), but
-    // we do insert it into the table so that we can return the same pointer
-    // later.
-    std::string enum_value_name =
-        absl::StrFormat("UNKNOWN_ENUM_VALUE_%s_%d", parent->name(), number);
-    auto* pool = DescriptorPool::generated_pool();
-    auto* tables = const_cast<DescriptorPool::Tables*>(pool->tables_.get());
-    internal::FlatAllocator alloc;
-    alloc.PlanArray<EnumValueDescriptor>(1);
-    alloc.PlanArray<std::string>(2);
-
-    {
-      // Must lock the pool because we will do allocations in the shared arena.
-      absl::MutexLockMaybe l2(pool->mutex());
-      ABSL_CHECK(alloc.FinalizePlanning(tables));
-    }
-    EnumValueDescriptor* result = alloc.AllocateArray<EnumValueDescriptor>(1);
-    result->all_names_ = alloc.AllocateStrings(
-        enum_value_name,
-        absl::StrCat(parent->full_name(), ".", enum_value_name));
-    result->number_ = number;
-    result->type_ = parent;
-    result->options_ = nullptr;
-    unknown_enum_values_by_number_.insert(result);
+    // we do own it in this table so its lifetime matches the owning
+    // DescriptorPool and we can return the same pointer later.
+    auto entry = std::make_unique<UnknownEnumValue>(parent, number);
+    const EnumValueDescriptor* result = entry->descriptor();
+    unknown_enum_values_by_number_.insert(std::move(entry));
     return result;
   }
 }
@@ -2156,7 +2144,7 @@ const FeatureSet* DescriptorPool::Tables::InternFeatureSet(
 
 template <typename Type>
 Type* DescriptorPool::Tables::Allocate() {
-  static_assert(std::is_trivially_destructible<Type>::value, "");
+  static_assert(std::is_trivially_destructible_v<Type>, "");
   static_assert(alignof(Type) <= 8, "");
   return ::new (AllocateBytes(sizeof(Type))) Type{};
 }
@@ -2172,23 +2160,14 @@ void* DescriptorPool::Tables::AllocateBytes(int size) {
 
 template <typename... T>
 internal::FlatAllocator::Allocation* DescriptorPool::Tables::CreateFlatAlloc(
-    const TypeMap<IntT, T...>& sizes) {
-  auto ends = CalculateEnds(sizes);
-  if (!ends.has_value()) {
-    return nullptr;
-  }
-
+    const TypeMap<UIntegerT, T...>& sizes) {
   using FlatAlloc = internal::FlatAllocator::Allocation;
+  auto ends =
+      CalculateEnds(sizes, RoundUpTo<FlatAlloc::kMaxAlign>(sizeof(FlatAlloc)));
+  if (!ends.has_value()) return nullptr;
 
-  int last_end = ends->template Get<
-      typename std::tuple_element<sizeof...(T) - 1, std::tuple<T...>>::type>();
-  int64_t total_size = static_cast<int64_t>(last_end) +
-                       RoundUpTo<FlatAlloc::kMaxAlign>(sizeof(FlatAlloc));
-
-  if (total_size > std::numeric_limits<int>::max()) {
-    return nullptr;
-  }
-
+  int total_size = ends->template Get<
+      std::tuple_element_t<sizeof...(T) - 1, std::tuple<T...>>>();
   char* data = static_cast<char*>(internal::Allocate(total_size));
   auto* res = ::new (data) FlatAlloc(*ends);
   flat_allocs_.emplace_back(res);
@@ -2196,22 +2175,20 @@ internal::FlatAllocator::Allocation* DescriptorPool::Tables::CreateFlatAlloc(
   return res;
 }
 
-void FileDescriptorTables::BuildLocationsByPath(
-    std::pair<const FileDescriptorTables*, const SourceCodeInfo*>* p) {
-  for (int i = 0, len = p->second->location_size(); i < len; ++i) {
-    const SourceCodeInfo_Location* loc = &p->second->location().Get(i);
-    p->first->locations_by_path_[absl::StrJoin(loc->path(), ",")] = loc;
-  }
-}
-
 const SourceCodeInfo_Location* FileDescriptorTables::GetSourceLocation(
-    const std::vector<int>& path, const SourceCodeInfo* info) const {
-  std::pair<const FileDescriptorTables*, const SourceCodeInfo*> p(
-      std::make_pair(this, info));
-  absl::call_once(locations_by_path_once_,
-                  FileDescriptorTables::BuildLocationsByPath, &p);
-  auto it = locations_by_path_.find(absl::StrJoin(path, ","));
-  if (it == locations_by_path_.end()) return nullptr;
+    const SourceCodePath& path, const SourceCodeInfo* info) const {
+  if (info == nullptr || info->location().empty()) return nullptr;
+  absl::call_once(locations_by_path_once_, [this, info] {
+    auto map = std::make_unique<LocationsByPathMap>();
+    for (const SourceCodeInfo_Location& loc : info->location()) {
+      (*map)[absl::StrJoin(loc.path(), ",")] = &loc;
+    }
+    locations_by_path_.store(map.release(), std::memory_order_release);
+  });
+  const LocationsByPathMap* locations =
+      locations_by_path_.load(std::memory_order_acquire);
+  auto it = locations->find(absl::StrJoin(path, ","));
+  if (it == locations->end()) return nullptr;
   return it->second;
 }
 
@@ -2275,7 +2252,18 @@ DescriptorPool::DescriptorPool(const Options& options)
     : fallback_database_(options.fallback_database),
       default_error_collector_(options.error_collector),
       underlay_(options.underlay),
-      tables_(new Tables) {}
+      tables_(new Tables),
+      thread_safe_(options.thread_safe ||
+                   options.fallback_database != nullptr) {
+  if (options.thread_safe) {
+    for (const DescriptorPool* underlay = underlay_; underlay != nullptr;
+         underlay = underlay->underlay_) {
+      ABSL_CHECK(underlay->thread_safe_)
+          << "Cannot enable thread_safe on a DescriptorPool whose underlay is "
+             "not thread-safe.";
+    }
+  }
+}
 
 DescriptorPool::~DescriptorPool() = default;
 
@@ -2346,7 +2334,7 @@ DescriptorPool* DescriptorPool::internal_generated_pool() {
 
 const DescriptorPool* DescriptorPool::generated_pool() {
   const DescriptorPool* pool = internal_generated_pool();
-  // Ensure that descriptor.proto and cpp_features.proto get registered in the
+  // Ensure that lazily-initialized bootstrap protos get registered in the
   // generated pool. They're special cases because they're included in the full
   // runtime. We have to avoid registering it pre-main, because we need to
   // ensure that the linker --gc-sections step can strip out the full runtime if
@@ -2355,6 +2343,8 @@ const DescriptorPool* DescriptorPool::generated_pool() {
   (void)DescriptorProto::descriptor();
   // TODO: Remove this suppression.
   (void)pb::CppFeatures::descriptor();
+  (void)pb::file::CppFileOptions::descriptor();
+  (void)pb::enumvalue::JsonEnumValueOptions::descriptor();
   return pool;
 }
 
@@ -2524,6 +2514,24 @@ const FieldDescriptor* DescriptorPool::FindExtensionByPrintableName(
 void DescriptorPool::FindAllExtensions(
     const Descriptor* extendee,
     std::vector<const FieldDescriptor*>* out) const {
+  if (extendee->extension_range_count() == 0) return;
+
+  bool found = false;
+  {
+    ReaderMutexLockMaybe lock(mutex());
+    if (fallback_database_ == nullptr ||
+        tables_->extensions_loaded_from_db_.contains(extendee)) {
+      tables_->FindAllExtensions(extendee, out);
+      found = true;
+    }
+  }
+  if (found) {
+    if (underlay_ != nullptr) {
+      underlay_->FindAllExtensions(extendee, out);
+    }
+    return;
+  }
+
   DeferredValidation deferred_validation(this);
   std::vector<const FieldDescriptor*> extensions;
   {
@@ -4772,6 +4780,7 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
   if (placeholder_type == PLACEHOLDER_ENUM) {
     alloc.PlanArray<EnumDescriptor>(1);
     alloc.PlanArray<EnumValueDescriptor>(1);
+    alloc.PlanArray<FileDescriptorTables>(1);
     // names for the descriptor.
     alloc.PlanEntityNames(placeholder_full_name.size());
     alloc.PlanArray<std::string>(2);  // names for the value.
@@ -4800,6 +4809,10 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
   placeholder_file->package_ = placeholder_package;
 
   if (placeholder_type == PLACEHOLDER_ENUM) {
+    // Placeholder enums need their own tables to store unknown enum values.
+    FileDescriptorTables* tables = alloc.AllocateArray<FileDescriptorTables>(1);
+    tables->SetFlatBuffer(alloc.buffer());
+    placeholder_file->tables_ = tables;
     placeholder_file->enum_type_count_ = 1;
     placeholder_file->enum_types_ = alloc.AllocateArray<EnumDescriptor>(1);
 
@@ -5085,9 +5098,23 @@ internal::DescriptorBuilder::AllocateOptionsImpl(
     return &DescriptorT::OptionsType::default_instance();
   }
 
+  std::string serialized_options;
+  const bool serialized_success =
+      orig_options.SerializeToString(&serialized_options);
+  if (!serialized_success) {
+    AddError(element_name, orig_options, DescriptorPool::ErrorCollector::OTHER,
+             "Failed to serialize options.");
+    return &DescriptorT::OptionsType::default_instance();
+  }
+
   const bool parse_success =
-      internal::ParseNoReflection(orig_options.SerializeAsString(), *options);
-  ABSL_DCHECK(parse_success);
+      internal::ParseNoReflection(serialized_options, *options);
+  if (!parse_success) {
+    options->Clear();
+    AddError(element_name, orig_options, DescriptorPool::ErrorCollector::OTHER,
+             "Failed to parse options.");
+    return &DescriptorT::OptionsType::default_instance();
+  }
 
   // Don't add to options_to_interpret_ unless there were uninterpreted
   // options.  This not only avoids unnecessary work, but prevents a
@@ -5349,7 +5376,8 @@ static void PlanAllocationSize(
     const RepeatedPtrField<EnumValueDescriptorProto>& values,
     internal::FlatAllocator& alloc) {
   alloc.PlanArray<EnumValueDescriptor>(values.size());
-  alloc.PlanArray<std::string>(2 * values.size());  // name + full_name
+  // name + full_name
+  alloc.PlanArray<std::string>(UInteger(values.size()) * 2);
   for (const auto& v : values) {
     if (v.has_options()) alloc.PlanArray<EnumValueOptions>(1);
   }
@@ -5357,12 +5385,10 @@ static void PlanAllocationSize(
 
 static void PlanAllocationSize(
     const RepeatedPtrField<EnumDescriptorProto>& enums,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<EnumDescriptor>(enums.size());
   for (const auto& e : enums) {
-    alloc.PlanEntityNames(parent_scope_size
-                              ? parent_scope_size + 1 + e.name().size()
-                              : e.name().size());
+    alloc.PlanEntityNames(parent_prefix_size + e.name().size());
     if (e.has_options()) alloc.PlanArray<EnumOptions>(1);
     PlanAllocationSize(e.value(), alloc);
     alloc.PlanArray<EnumDescriptor::ReservedRange>(e.reserved_range_size());
@@ -5373,23 +5399,21 @@ static void PlanAllocationSize(
 
 static void PlanAllocationSize(
     const RepeatedPtrField<OneofDescriptorProto>& oneofs,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<OneofDescriptor>(oneofs.size());
   for (const auto& oneof : oneofs) {
-    alloc.PlanEntityNames(parent_scope_size
-                              ? parent_scope_size + 1 + oneof.name().size()
-                              : oneof.name().size());
+    alloc.PlanEntityNames(parent_prefix_size + oneof.name().size());
     if (oneof.has_options()) alloc.PlanArray<OneofOptions>(1);
   }
 }
 
 static void PlanAllocationSize(
     const RepeatedPtrField<FieldDescriptorProto>& fields,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<FieldDescriptor>(fields.size());
   for (const auto& field : fields) {
     if (field.has_options()) alloc.PlanArray<FieldOptions>(1);
-    alloc.PlanFieldNames(parent_scope_size, field.name(),
+    alloc.PlanFieldNames(parent_prefix_size, field.name(),
                          field.has_json_name() ? &field.json_name() : nullptr);
     if (field.has_default_value() && field.has_type() &&
         (field.type() == FieldDescriptorProto::TYPE_STRING ||
@@ -5409,66 +5433,85 @@ static void PlanAllocationSize(
   }
 }
 
-static void PlanAllocationSize(
-    const RepeatedPtrField<DescriptorProto>& messages, size_t parent_scope_size,
-    internal::FlatAllocator& alloc) {
+// Plans allocations for `messages` and their nested declarations. Returns false
+// and appends the offending message path (innermost first) to `error_path` if
+// nesting reaches `MaxMessageDeclarationNestingDepth()`.
+[[nodiscard]] static bool PlanAllocationSize(
+    const RepeatedPtrField<DescriptorProto>& messages,
+    UInteger parent_prefix_size, int recursion_depth,
+    internal::FlatAllocator& alloc,
+    std::vector<const DescriptorProto*>& error_path) {
+  if (messages.empty()) return true;
+  if (recursion_depth <= 1) {
+    error_path.push_back(&messages[0]);
+    return false;
+  }
   alloc.PlanArray<Descriptor>(messages.size());
 
   for (const auto& message : messages) {
-    const size_t full_name_size =
-        parent_scope_size ? parent_scope_size + 1 + message.name().size()
-                          : message.name().size();
+    const UInteger full_name_size = parent_prefix_size + message.name().size();
     alloc.PlanEntityNames(full_name_size);
+    const UInteger prefix_size = full_name_size + 1;
 
     if (message.has_options()) alloc.PlanArray<MessageOptions>(1);
-    PlanAllocationSize(message.nested_type(), full_name_size, alloc);
-    PlanAllocationSize(message.field(), full_name_size, alloc);
-    PlanAllocationSize(message.extension(), full_name_size, alloc);
+    if (!PlanAllocationSize(message.nested_type(), prefix_size,
+                            recursion_depth - 1, alloc, error_path)) {
+      error_path.push_back(&message);
+      return false;
+    }
+    PlanAllocationSize(message.field(), prefix_size, alloc);
+    PlanAllocationSize(message.extension(), prefix_size, alloc);
     PlanAllocationSize(message.extension_range(), alloc);
     alloc.PlanArray<Descriptor::ReservedRange>(message.reserved_range_size());
     alloc.PlanArray<const std::string*>(message.reserved_name_size());
     alloc.PlanArray<std::string>(message.reserved_name_size());
-    PlanAllocationSize(message.enum_type(), full_name_size, alloc);
-    PlanAllocationSize(message.oneof_decl(), full_name_size, alloc);
+    PlanAllocationSize(message.enum_type(), prefix_size, alloc);
+    PlanAllocationSize(message.oneof_decl(), prefix_size, alloc);
   }
+  return true;
 }
 
 static void PlanAllocationSize(
     const RepeatedPtrField<MethodDescriptorProto>& methods,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<MethodDescriptor>(methods.size());
   for (const auto& m : methods) {
-    alloc.PlanEntityNames(parent_scope_size + 1 + m.name().size());
+    alloc.PlanEntityNames(parent_prefix_size + m.name().size());
     if (m.has_options()) alloc.PlanArray<MethodOptions>(1);
   }
 }
 
 static void PlanAllocationSize(
     const RepeatedPtrField<ServiceDescriptorProto>& services,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<ServiceDescriptor>(services.size());
   for (const auto& service : services) {
     if (service.has_options()) alloc.PlanArray<ServiceOptions>(1);
-    const size_t full_name_size =
-        parent_scope_size ? parent_scope_size + 1 + service.name().size()
-                          : service.name().size();
+    const UInteger full_name_size = parent_prefix_size + service.name().size();
     alloc.PlanEntityNames(full_name_size);
-    PlanAllocationSize(service.method(), full_name_size, alloc);
+    PlanAllocationSize(service.method(), full_name_size + 1, alloc);
   }
 }
 
-static void PlanAllocationSize(const FileDescriptorProto& proto,
-                               internal::FlatAllocator& alloc) {
+[[nodiscard]] static bool PlanAllocationSize(
+    const FileDescriptorProto& proto, internal::FlatAllocator& alloc,
+    std::vector<const DescriptorProto*>& error_path) {
   alloc.PlanArray<FileDescriptor>(1);
   alloc.PlanArray<FileDescriptorTables>(1);
   alloc.PlanArray<std::string>(2);  // name + package
   if (proto.has_options()) alloc.PlanArray<FileOptions>(1);
   if (proto.has_source_code_info()) alloc.PlanArray<SourceCodeInfo>(1);
 
-  PlanAllocationSize(proto.service(), proto.package().size(), alloc);
-  PlanAllocationSize(proto.message_type(), proto.package().size(), alloc);
-  PlanAllocationSize(proto.enum_type(), proto.package().size(), alloc);
-  PlanAllocationSize(proto.extension(), proto.package().size(), alloc);
+  const UInteger package_prefix_size =
+      proto.package().empty() ? 0 : UInteger(proto.package().size()) + 1;
+  PlanAllocationSize(proto.service(), package_prefix_size, alloc);
+  if (!PlanAllocationSize(proto.message_type(), package_prefix_size,
+                          internal::cpp::MaxMessageDeclarationNestingDepth(),
+                          alloc, error_path)) {
+    return false;
+  }
+  PlanAllocationSize(proto.enum_type(), package_prefix_size, alloc);
+  PlanAllocationSize(proto.extension(), package_prefix_size, alloc);
 
   alloc.PlanArray<int>(proto.weak_dependency_size());
   alloc.PlanArray<int>(proto.public_dependency_size());
@@ -5477,6 +5520,7 @@ static void PlanAllocationSize(const FileDescriptorProto& proto,
   for (int i = 0; i < proto.option_dependency_size(); i++) {
     alloc.PlanArray<char>(proto.option_dependency(i).size());
   }
+  return true;
 }
 
 template <typename OptionT>
@@ -5570,13 +5614,28 @@ const FileDescriptor* internal::DescriptorBuilder::BuildFile(
     }
   }
 
+  PROTOBUF_MUSTTAIL return PlanAndBuildFile(proto);
+}
+
+PROTOBUF_NOINLINE const FileDescriptor*
+internal::DescriptorBuilder::PlanAndBuildFile(
+    const FileDescriptorProto& proto) {
   // Checkpoint the tables so that we can roll back if something goes wrong.
   tables_->AddCheckpoint();
 
   auto alloc = std::make_unique<internal::FlatAllocator>();
-  PlanAllocationSize(proto, *alloc);
+  std::vector<const DescriptorProto*> recursion_error_path;
   FileDescriptor* result = nullptr;
-  if (!alloc->FinalizePlanning(tables_)) {
+  if (!PlanAllocationSize(proto, *alloc, recursion_error_path)) {
+    absl::c_reverse(recursion_error_path);
+    std::string full_name = proto.package();
+    for (const DescriptorProto* msg : recursion_error_path) {
+      absl::StrAppend(&full_name, full_name.empty() ? "" : ".", msg->name());
+    }
+    AddError(full_name, *recursion_error_path.back(),
+             DescriptorPool::ErrorCollector::OTHER,
+             "Reached maximum recursion limit for nested messages.");
+  } else if (!alloc->FinalizePlanning(tables_)) {
     AddError(proto.name(), proto, DescriptorPool::ErrorCollector::OTHER,
              "The file is too large.");
   } else {
@@ -5898,9 +5957,8 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
           *result, proto, [&](const auto& descriptor, const auto& proto) {
             using OptionsT = std::remove_const_t<
                 std::decay_t<decltype(*descriptor.options_)>>;
-            using DescriptorT =
-                typename std::remove_const<typename std::remove_reference<
-                    decltype(descriptor)>::type>::type;
+            using DescriptorT = std::remove_const_t<
+                std::remove_reference_t<decltype(descriptor)>>;
 
             ResolveFeatures(
                 proto, const_cast<DescriptorT*>(&descriptor),
@@ -5930,10 +5988,18 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
 
   // Validate options. See comments at InternalSetLazilyBuildDependencies about
   // error checking and lazy import building.
-  if (!has_errors() && !pool_->lazily_build_dependencies_) {
+  if (!has_errors()) {
     internal::VisitDescriptors(
         *result, proto, [&](const auto& descriptor, const auto& desc_proto) {
-          ValidateOptions(&descriptor, desc_proto);
+          if (!pool_->lazily_build_dependencies_) {
+            ValidateOptions(&descriptor, desc_proto);
+          } else if constexpr (std::is_same_v<
+                                   std::decay_t<decltype(descriptor)>,
+                                   FieldDescriptor>) {
+            // Validating MessageSet extensions needs neither lazily resolved
+            // types nor imports, so do it for lazily built files too.
+            ValidateMessageSetField(&descriptor, desc_proto);
+          }
         });
   }
 
@@ -6027,16 +6093,6 @@ auto internal::DescriptorBuilder::AllocateNameStrings(
 }
 
 namespace {
-
-// Helper for BuildMessage below.
-struct IncrementWhenDestroyed {
-  ~IncrementWhenDestroyed() { ++to_increment; }
-  int& to_increment;
-};
-
-}  // namespace
-
-namespace {
 bool IsNonMessageType(absl::string_view type) {
   static const auto* non_message_types =
       new absl::flat_hash_set<absl::string_view>(
@@ -6093,15 +6149,7 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
   AllocateOptions(proto, result, DescriptorProto::kOptionsFieldNumber,
                   "google.protobuf.MessageOptions", alloc);
 
-  // Before building submessages, check recursion limit.
-  --recursion_depth_;
-  IncrementWhenDestroyed revert{recursion_depth_};
-  if (recursion_depth_ <= 0) {
-    AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::OTHER,
-             "Reached maximum recursion limit for nested messages.");
-    result->nested_type_count_ = 0;
-    return;
-  }
+  // Nesting depth is enforced earlier by PlanAllocationSize.
   BUILD_ARRAY(proto, result, nested_type, BuildMessage, result);
 
   // Copy reserved names.
@@ -6113,6 +6161,10 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
     if (proto.reserved_name(i).size() > internal::NameLimits::kReservedName) {
       AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Reserved name too long.");
+    }
+    if (absl::StrContains(proto.reserved_name(i), '\0')) {
+      AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "Reserved name cannot have embedded null characters.");
     }
     result->reserved_names_[i] = alloc.AllocateStrings(proto.reserved_name(i));
   }
@@ -6776,19 +6828,19 @@ void internal::DescriptorBuilder::CheckEnumValueUniqueness(
 namespace {
 
 // Returns the custom JSON string configured via `(pb.enumvalue.json).string`
-// on `ev`, or `absl::nullopt` if unset. The returned view borrows from
+// on `ev`, or `std::nullopt` if unset. The returned view borrows from
 // `ev->options()` and remains valid for `ev`'s lifetime.
-absl::optional<absl::string_view> GetCustomEnumJsonString(
+std::optional<absl::string_view> GetCustomEnumJsonString(
     const EnumValueDescriptor* ev) {
   const EnumValueOptions& options = ev->options();
   if (IsDefaultInstance(options) ||
       !options.HasExtension(pb::enumvalue::json)) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   const pb::enumvalue::JsonEnumValueOptions& ext =
       options.GetExtension(pb::enumvalue::json);
   if (!ext.has_string()) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   return ext.string();
 }
@@ -6803,7 +6855,7 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
 
   for (int i = 0; i < result->value_count(); ++i) {
     const EnumValueDescriptor* value = result->value(i);
-    absl::optional<absl::string_view> current_custom =
+    std::optional<absl::string_view> current_custom =
         GetCustomEnumJsonString(value);
 
     // If we allow aliases and custom json strings are used, we need to ensure
@@ -6813,7 +6865,7 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
           first_value_by_number.try_emplace(value->number(), value);
       if (!inserted) {
         const EnumValueDescriptor* primary = it->second;
-        absl::optional<absl::string_view> primary_custom =
+        std::optional<absl::string_view> primary_custom =
             GetCustomEnumJsonString(primary);
 
         if (primary_custom != current_custom) {
@@ -6920,6 +6972,10 @@ void internal::DescriptorBuilder::BuildEnum(const EnumDescriptorProto& proto,
     if (proto.reserved_name(i).size() > internal::NameLimits::kReservedName) {
       AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Reserved name too long.");
+    }
+    if (absl::StrContains(proto.reserved_name(i), '\0')) {
+      AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "Reserved name cannot have embedded null characters.");
     }
     result->reserved_names_[i] = alloc.AllocateStrings(proto.reserved_name(i));
   }
@@ -7951,6 +8007,17 @@ void internal::DescriptorBuilder::ValidateOptions(
     }
   }
 
+  // Only optional message type fields may be weak.
+  PROTOBUF_IGNORE_DEPRECATION_START
+  if (field->options().weak() &&
+      (field->type() != FieldDescriptor::TYPE_MESSAGE ||
+       field->label_ != FieldDescriptor::LABEL_OPTIONAL)) {
+    AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::TYPE,
+             "[weak = true] can only be specified for optional submessage "
+             "fields.");
+  }
+  PROTOBUF_IGNORE_DEPRECATION_STOP
+
   // Only repeated primitive fields may be packed.
   if (field->options().packed() && !field->is_packable()) {
     AddError(
@@ -7958,24 +8025,7 @@ void internal::DescriptorBuilder::ValidateOptions(
         "[packed = true] can only be specified for repeated primitive fields.");
   }
 
-  // Note:  Default instance may not yet be initialized here, so we have to
-  //   avoid reading from it.
-  if (field->containing_type_ != nullptr &&
-      &field->containing_type()->options() !=
-          &MessageOptions::default_instance() &&
-      field->containing_type()->options().message_set_wire_format()) {
-    if (field->is_extension()) {
-      if ((field->is_required() || field->is_repeated()) ||
-          field->type() != FieldDescriptor::TYPE_MESSAGE) {
-        AddError(field->full_name(), proto,
-                 DescriptorPool::ErrorCollector::TYPE,
-                 "Extensions of MessageSets must be optional messages.");
-      }
-    } else {
-      AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
-               "MessageSets cannot have fields, only extensions.");
-    }
-  }
+  ValidateMessageSetField(field, proto);
 
   // Lite extensions can only be of Lite types.
   if (IsLite(field->file()) && field->containing_type_ != nullptr &&
@@ -8162,6 +8212,28 @@ void internal::DescriptorBuilder::ValidateFileFeatures(
   }
 }
 
+void internal::DescriptorBuilder::ValidateMessageSetField(
+    const FieldDescriptor* field, const FieldDescriptorProto& proto) {
+  // Note:  Default instance may not yet be initialized here, so we have to
+  //   avoid reading from it.
+  if (field->containing_type_ != nullptr &&
+      &field->containing_type()->options() !=
+          &MessageOptions::default_instance() &&
+      field->containing_type()->options().message_set_wire_format()) {
+    if (field->is_extension()) {
+      if ((field->is_required() || field->is_repeated()) ||
+          field->type() != FieldDescriptor::TYPE_MESSAGE) {
+        AddError(field->full_name(), proto,
+                 DescriptorPool::ErrorCollector::TYPE,
+                 "Extensions of MessageSets must be optional messages.");
+      }
+    } else {
+      AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "MessageSets cannot have fields, only extensions.");
+    }
+  }
+}
+
 void internal::DescriptorBuilder::ValidateFieldFeatures(
     const FieldDescriptor* field, const FieldDescriptorProto& proto) {
   // Rely on our legacy validation for proto2/proto3 files.
@@ -8324,7 +8396,7 @@ void internal::DescriptorBuilder::ValidateOptions(
                   DescriptorPool::ErrorCollector::OPTION_NAME);
   }
 
-  if (absl::optional<absl::string_view> custom_string =
+  if (std::optional<absl::string_view> custom_string =
           GetCustomEnumJsonString(enum_value);
       custom_string.has_value()) {
     if (absl::StrContains(*custom_string, '\0')) {
@@ -8354,7 +8426,7 @@ void internal::DescriptorBuilder::ValidateOptions(
 namespace {
 // Validates that a fully-qualified symbol for extension declaration must
 // have a leading dot and valid identifiers.
-absl::optional<std::string> ValidateSymbolForDeclaration(
+std::optional<std::string> ValidateSymbolForDeclaration(
     absl::string_view symbol) {
   if (!absl::StartsWith(symbol, ".")) {
     return absl::StrCat("\"", symbol,
@@ -8364,7 +8436,7 @@ absl::optional<std::string> ValidateSymbolForDeclaration(
   if (!ValidateQualifiedName(symbol)) {
     return absl::StrCat("\"", symbol, "\" contains invalid identifiers.");
   }
-  return absl::nullopt;
+  return std::nullopt;
 }
 }  // namespace
 
@@ -8418,7 +8490,7 @@ void internal::DescriptorBuilder::ValidateExtensionDeclaration(
             });
         return;
       }
-      absl::optional<std::string> err =
+      std::optional<std::string> err =
           ValidateSymbolForDeclaration(declaration.full_name());
       if (err.has_value()) {
         AddError(full_name, proto, DescriptorPool::ErrorCollector::NAME,

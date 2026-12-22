@@ -111,7 +111,6 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
@@ -422,10 +421,6 @@ class PROTOBUF_EXPORT Message : public MessageLite {
   }
 
  protected:
-#if !defined(PROTOBUF_CUSTOM_VTABLE)
-  constexpr Message() {}
-#endif  // PROTOBUF_CUSTOM_VTABLE
-
 #if defined(PROTOBUF_PROTECTED_MESSAGE_BASE_DESTRUCTOR)
   // Explicitly define the destructor as protected so it can't be called
   // directly.
@@ -1234,11 +1229,6 @@ class PROTOBUF_EXPORT Reflection final {
     return IsLazilyVerifiedLazyField(field) ||
            IsEagerlyVerifiedLazyField(field);
   }
-
-  // Returns true if the field is lazy extension. It is meant to allow python
-  // reparse lazy field until b/157559327 is fixed.
-  bool IsLazyExtension(const Message& message,
-                       const FieldDescriptor* field) const;
 
   bool IsLazilyVerifiedLazyField(const FieldDescriptor* field) const;
   bool IsEagerlyVerifiedLazyField(const FieldDescriptor* field) const;

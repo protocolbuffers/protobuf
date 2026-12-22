@@ -657,8 +657,12 @@ PHP_METHOD(Message, __construct) {
  */
 PHP_METHOD(Message, discardUnknownFields) {
   Message* intern = (Message*)Z_OBJ_P(getThis());
-  upb_Message_DiscardUnknown(intern->msg, intern->desc->msgdef,
-                             DescriptorPool_GetSymbolTable(), 64);
+  int max_depth = (int)upb_EncodeOptions_GetEffectiveMaxDepth(0);
+  if (!upb_Message_DiscardUnknown(intern->msg, intern->desc->msgdef,
+                                  DescriptorPool_GetSymbolTable(), max_depth)) {
+    zend_throw_exception_ex(NULL, 0, "Max nesting exceeded");
+    return;
+  }
 }
 
 /**
@@ -906,12 +910,18 @@ PHP_METHOD(Message, serializeToJsonString) {
   }
 
   if (size >= sizeof(buf)) {
-    char* buf2 = malloc(size + 1);
+    zend_string* str = zend_string_safe_alloc(1, size, 0, 0);
     upb_JsonEncode(intern->msg, intern->desc->msgdef,
-                   DescriptorPool_GetSymbolTable(), options, buf2, size + 1,
-                   &status);
-    RETVAL_STRINGL(buf2, size);
-    free(buf2);
+                   DescriptorPool_GetSymbolTable(), options, ZSTR_VAL(str),
+                   size + 1, &status);
+    if (!upb_Status_IsOk(&status)) {
+      zend_string_release(str);
+      zend_throw_exception_ex(NULL, 0,
+                              "Error occurred during JSON serialization: %s",
+                              upb_Status_ErrorMessage(&status));
+      return;
+    }
+    RETVAL_NEW_STR(str);
   } else {
     RETVAL_STRINGL(buf, size);
   }
@@ -1316,7 +1326,7 @@ PHP_METHOD(google_protobuf_Any, unpack) {
   Message* msg = (Message*)obj;
   ZVAL_OBJ(&ret, obj);
   if (!Message_Initialize(msg, desc)) {
-    zval_dtor(&ret);
+    zval_ptr_dtor_nogc(&ret);
     return;
   }
 
@@ -1327,12 +1337,12 @@ PHP_METHOD(google_protobuf_Any, unpack) {
                  Arena_Get(&msg->arena));
   if (status == kUpb_DecodeStatus_OutOfMemory) {
     OutOfMemory();
-    zval_dtor(&ret);
+    zval_ptr_dtor_nogc(&ret);
     return;
   }
   if (status != kUpb_DecodeStatus_Ok) {
     zend_throw_exception_ex(NULL, 0, "Error occurred during parsing");
-    zval_dtor(&ret);
+    zval_ptr_dtor_nogc(&ret);
     return;
   }
 
@@ -1441,8 +1451,8 @@ PHP_METHOD(google_protobuf_Timestamp, fromDateTime) {
       return;
     }
 
-    zval_dtor(&retval);
-    zval_dtor(&function_name);
+    zval_ptr_dtor_nogc(&retval);
+    zval_ptr_dtor_nogc(&function_name);
   }
 
   upb_MessageValue timestamp_nanos;
@@ -1469,9 +1479,9 @@ PHP_METHOD(google_protobuf_Timestamp, fromDateTime) {
 
     timestamp_nanos.int32_val *= 1000;
 
-    zval_dtor(&retval);
-    zval_dtor(&function_name);
-    zval_dtor(&format_string);
+    zval_ptr_dtor_nogc(&retval);
+    zval_ptr_dtor_nogc(&function_name);
+    zval_ptr_dtor_nogc(&format_string);
   }
 
   if (!Message_setval(intern, "seconds", timestamp_seconds) ||
@@ -1518,9 +1528,9 @@ PHP_METHOD(google_protobuf_Timestamp, toDateTime) {
   int res = call_user_function(EG(function_table), NULL, &function_name,
                                &datetime, 2, params);
 
-  zval_dtor(&function_name);
-  zval_dtor(&format_string);
-  zval_dtor(&formatted_time_php);
+  zval_ptr_dtor_nogc(&function_name);
+  zval_ptr_dtor_nogc(&format_string);
+  zval_ptr_dtor_nogc(&formatted_time_php);
 
   if (res == FAILURE || Z_TYPE(datetime) != IS_OBJECT) {
     zval_ptr_dtor(&datetime);

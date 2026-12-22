@@ -383,6 +383,77 @@ public class ArrayDecodersTest {
         () -> ArrayDecoders.skipField(0x0B, data, 1, data.length, registers));
   }
 
+  @Test
+  public void testDecodeLengthPrefixVarint_rejectsFiveByteOverflow() {
+    byte[] data =
+        new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x10, 'a', 'b', 'c'};
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> ArrayDecoders.decodeString(data, 0, registers));
+  }
+
+  @Test
+  public void testDecodeLengthPrefixVarint_rejectsFiveByteNegative() {
+    byte[] data =
+        new byte[] {(byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x08, 'a', 'b', 'c'};
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> ArrayDecoders.decodeString(data, 0, registers));
+  }
+
+  @Test
+  public void testDecodeLengthPrefixVarint_rejectsSixByteOverflowAndOverlong() {
+    byte[] data =
+        new byte[] {
+          (byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x01, 'a', 'b', 'c'
+        };
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> ArrayDecoders.decodeString(data, 0, registers));
+  }
+
+  @Test
+  public void testDecodeLengthPrefixVarint_rejectsSixByteOverlong() {
+    byte[] data =
+        new byte[] {
+          (byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x00, 'a', 'b', 'c'
+        };
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> ArrayDecoders.decodeString(data, 0, registers));
+  }
+
+  @Test
+  public void testDecodeLengthPrefixVarint_rejectsElevenByteOverlong() {
+    byte[] data =
+        new byte[] {
+          (byte) 0x83,
+          (byte) 0x80,
+          (byte) 0x80,
+          (byte) 0x80,
+          (byte) 0x80,
+          (byte) 0x80,
+          (byte) 0x80,
+          (byte) 0x80,
+          (byte) 0x80,
+          (byte) 0x80,
+          0x01,
+          'a',
+          'b',
+          'c'
+        };
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> ArrayDecoders.decodeString(data, 0, registers));
+  }
+
+  @Test
+  public void testDecodeLengthPrefixVarint_truncatedAtLimit() {
+    byte[] data = new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x10};
+    InvalidProtocolBufferException truncated =
+        assertThrows(
+            InvalidProtocolBufferException.class,
+            () -> ArrayDecoders.decodeLengthPrefixVarint(data, 0, 3, registers));
+    assertThat(truncated)
+        .hasMessageThat()
+        .isEqualTo(InvalidProtocolBufferException.truncatedMessage().getMessage());
+  }
+
   // Encodes a single varint without a tag prefix.
   // For use when testing decoding of packed primitive lists.
   // e.g. size = -1 is not a proper byte size for a list.

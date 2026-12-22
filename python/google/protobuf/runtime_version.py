@@ -27,8 +27,8 @@ class Domain(Enum):
 # the Protobuf release process. Do not edit them manually.
 # These OSS versions are not stripped to avoid merging conflicts.
 OSS_DOMAIN = Domain.PUBLIC
-OSS_MAJOR = 7
-OSS_MINOR = 38
+OSS_MAJOR = 8
+OSS_MINOR = 39
 OSS_PATCH = 0
 OSS_SUFFIX = '-dev'
 

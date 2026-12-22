@@ -29,6 +29,88 @@
 }
 @end
 
+// Custom NSString subclass to exercise fast-path getBytes: failure and slow-path
+// dataUsingEncoding: failure / length mismatch in -writeStringNoTag:.
+@interface GPBTestFailingUTF8String : NSString
+@property(nonatomic, assign) NSUInteger reportedUTF8Length;
+@property(nonatomic, assign) BOOL failGetBytes;
+@property(nonatomic, assign) NSUInteger wrongUsedLength;
+@property(nonatomic, retain) NSData* customData;
+- (instancetype)initWithBacking:(NSString*)backing;
+@end
+
+@implementation GPBTestFailingUTF8String {
+  NSString* _backing;
+}
+
+@synthesize reportedUTF8Length = _reportedUTF8Length;
+@synthesize failGetBytes = _failGetBytes;
+@synthesize wrongUsedLength = _wrongUsedLength;
+@synthesize customData = _customData;
+
+- (instancetype)initWithBacking:(NSString*)backing {
+  self = [super init];
+  if (self) {
+    _backing = [backing copy];
+  }
+  return self;
+}
+
+- (void)dealloc {
+  [_backing release];
+  [_customData release];
+  [super dealloc];
+}
+
+- (NSUInteger)length {
+  return _backing.length;
+}
+
+- (unichar)characterAtIndex:(NSUInteger)index {
+  return [_backing characterAtIndex:index];
+}
+
+- (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)enc {
+  if (enc == NSUTF8StringEncoding && _reportedUTF8Length > 0) {
+    return _reportedUTF8Length;
+  }
+  return [_backing lengthOfBytesUsingEncoding:enc];
+}
+
+- (BOOL)getBytes:(void*)buffer
+         maxLength:(NSUInteger)maxBufferCount
+        usedLength:(NSUInteger*)usedBufferCount
+          encoding:(NSStringEncoding)encoding
+           options:(NSStringEncodingConversionOptions)options
+             range:(NSRange)range
+    remainingRange:(NSRangePointer)leftover {
+  if (_failGetBytes) {
+    return NO;
+  }
+  if (_wrongUsedLength > 0) {
+    if (usedBufferCount) {
+      *usedBufferCount = _wrongUsedLength;
+    }
+    return YES;
+  }
+  return [_backing getBytes:buffer
+                  maxLength:maxBufferCount
+                 usedLength:usedBufferCount
+                   encoding:encoding
+                    options:options
+                      range:range
+             remainingRange:leftover];
+}
+
+- (NSData*)dataUsingEncoding:(NSStringEncoding)encoding {
+  if (encoding == NSUTF8StringEncoding) {
+    return _customData;
+  }
+  return [_backing dataUsingEncoding:encoding];
+}
+
+@end
+
 @interface CodedOutputStreamTests : GPBTestCase
 @end
 
@@ -119,6 +201,7 @@
 
     // Also try computing size.
     XCTAssertEqual(GPBComputeRawVarint32Size((int32_t)value), (size_t)data.length);
+    XCTAssertEqual(GPBComputeSizeTSizeAsInt32NoTag((size_t)value), (size_t)data.length);
   }
 
   {
@@ -419,6 +502,159 @@
 
   // -dealloc must not throw when it flushes, even if a previous flush failed.
   XCTAssertNoThrow([codedOutput release]);
+}
+
+- (void)testWriteStringRejectsInvalidUTF16Surrogates {
+  const unichar kLoneHigh[] = {0xD800};
+  const unichar kLoneHighMax[] = {0xDBFF};
+  const unichar kLoneLow[] = {0xDC00};
+  const unichar kLoneLowMax[] = {0xDFFF};
+  const unichar kReversedPair[] = {0xDC00, 0xD800};
+  const unichar kMixedSurrogate[] = {'h', 'e', 'l', 'l', 'o', 0xD800, 'w', 'o', 'r', 'l', 'd'};
+  const unichar kHighBeforeValidPair[] = {0xD800, 0xD83D, 0xDE00};
+
+  NSMutableString* longWithSurrogate = [NSMutableString stringWithCapacity:5000];
+  for (int i = 0; i < 500; ++i) {
+    [longWithSurrogate appendString:@"0123456789"];
+  }
+  [longWithSurrogate appendString:[NSString stringWithCharacters:kLoneHigh length:1]];
+
+  NSArray<NSString*>* invalidStrings = @[
+    [NSString stringWithCharacters:kLoneHigh length:1],
+    [NSString stringWithCharacters:kLoneHighMax length:1],
+    [NSString stringWithCharacters:kLoneLow length:1],
+    [NSString stringWithCharacters:kLoneLowMax length:1],
+    [NSString stringWithCharacters:kReversedPair length:2],
+    [NSString stringWithCharacters:kMixedSurrogate length:11],
+    [NSString stringWithCharacters:kHighBeforeValidPair length:3],
+    longWithSurrogate,
+  ];
+
+  for (NSString* bad in invalidStrings) {
+    NSMutableData* buffer = [NSMutableData dataWithLength:64];
+    GPBCodedOutputStream* stream = [GPBCodedOutputStream streamWithData:buffer];
+    XCTAssertThrowsSpecificNamed([stream writeStringNoTag:bad], NSException,
+                                 GPBCodedOutputStreamException_WriteFailed);
+    XCTAssertEqual([stream bytesWritten], (size_t)0);
+  }
+
+  // Valid Unicode edge cases (empty, embedded NUL, valid surrogate pair, U+FFFF, and a long
+  // non-ASCII string exceeding PAGE_SIZE) must still serialize cleanly across both the fast
+  // in-buffer path and the NSOutputStream slow path.
+  const unichar kValidPair[] = {0xD83D, 0xDE00};  // U+1F600
+  const unichar kNonChar[] = {0xFFFF};
+  NSMutableString* longValid = [NSMutableString stringWithCapacity:6000];
+  NSString* emoji = [NSString stringWithCharacters:kValidPair length:2];
+  for (int i = 0; i < 1500; ++i) {
+    [longValid appendString:emoji];
+  }
+  NSArray<NSString*>* validStrings = @[
+    @"",
+    [NSString stringWithCharacters:(const unichar[]){0x0000} length:1],
+    emoji,
+    [NSString stringWithCharacters:kNonChar length:1],
+    longValid,
+  ];
+  for (NSString* good in validStrings) {
+    NSData* expectedUTF8 = [good dataUsingEncoding:NSUTF8StringEncoding];
+    XCTAssertNotNil(expectedUTF8);
+    size_t expectedSize = GPBComputeStringSizeNoTag(good);
+    size_t lengthPrefixSize = GPBComputeRawVarint32SizeForInteger(expectedUTF8.length);
+    XCTAssertEqual(expectedSize, lengthPrefixSize + expectedUTF8.length);
+
+    // Fast path (single NSMutableData buffer with enough space).
+    NSMutableData* buffer = [NSMutableData dataWithLength:expectedSize];
+    GPBCodedOutputStream* stream = [GPBCodedOutputStream streamWithData:buffer];
+    XCTAssertNoThrow([stream writeStringNoTag:good]);
+    XCTAssertEqual([stream bytesWritten], expectedSize);
+    XCTAssertEqualObjects(
+        [buffer subdataWithRange:NSMakeRange(lengthPrefixSize, expectedUTF8.length)], expectedUTF8);
+
+    // Slow path (NSOutputStream with a small buffer so longValid exceeds bufferBytesLeft).
+    NSOutputStream* outStream = [NSOutputStream outputStreamToMemory];
+    GPBCodedOutputStream* slowStream =
+        [[GPBCodedOutputStream alloc] initWithOutputStream:outStream
+                                                      data:[NSMutableData dataWithLength:8]];
+    XCTAssertNoThrow([slowStream writeStringNoTag:good]);
+    [slowStream flush];
+    XCTAssertEqual([slowStream bytesWritten], expectedSize);
+    NSData* slowBytes = [outStream propertyForKey:NSStreamDataWrittenToMemoryStreamKey];
+    XCTAssertEqual(slowBytes.length, expectedSize);
+    XCTAssertEqualObjects(
+        [slowBytes subdataWithRange:NSMakeRange(lengthPrefixSize, expectedUTF8.length)],
+        expectedUTF8);
+    [slowStream release];
+  }
+
+  // nil string remains backward-compatible and writes length 0 without throwing.
+  {
+    NSMutableData* buffer = [NSMutableData dataWithLength:4];
+    GPBCodedOutputStream* stream = [GPBCodedOutputStream streamWithData:buffer];
+    NSString* nilStr = nil;
+    XCTAssertNoThrow([stream writeStringNoTag:nilStr]);
+    XCTAssertEqual([stream bytesWritten], (size_t)1);
+    XCTAssertEqual(((const uint8_t*)buffer.bytes)[0], (uint8_t)0);
+  }
+}
+
+- (void)testWriteStringRejectsGetBytesAndDataUsingEncodingFailures {
+  // Fast path (bufferBytesLeft >= length): getBytes: returns NO.
+  {
+    GPBTestFailingUTF8String* str =
+        [[[GPBTestFailingUTF8String alloc] initWithBacking:@"hello"] autorelease];
+    str.reportedUTF8Length = 5;
+    str.failGetBytes = YES;
+
+    NSMutableData* buffer = [NSMutableData dataWithLength:32];
+    GPBCodedOutputStream* stream = [GPBCodedOutputStream streamWithData:buffer];
+    XCTAssertThrowsSpecificNamed([stream writeStringNoTag:str], NSException,
+                                 GPBCodedOutputStreamException_WriteFailed);
+  }
+
+  // Fast path (bufferBytesLeft >= length): getBytes: reports mismatched usedLength.
+  {
+    GPBTestFailingUTF8String* str =
+        [[[GPBTestFailingUTF8String alloc] initWithBacking:@"hello"] autorelease];
+    str.reportedUTF8Length = 5;
+    str.wrongUsedLength = 3;
+
+    NSMutableData* buffer = [NSMutableData dataWithLength:32];
+    GPBCodedOutputStream* stream = [GPBCodedOutputStream streamWithData:buffer];
+    XCTAssertThrowsSpecificNamed([stream writeStringNoTag:str], NSException,
+                                 GPBCodedOutputStreamException_WriteFailed);
+  }
+
+  // Slow path (bufferBytesLeft < length): dataUsingEncoding: returns nil.
+  {
+    GPBTestFailingUTF8String* str =
+        [[[GPBTestFailingUTF8String alloc] initWithBacking:@"hello world"] autorelease];
+    str.reportedUTF8Length = 11;
+    str.customData = nil;
+
+    NSOutputStream* output = [NSOutputStream outputStreamToMemory];
+    GPBCodedOutputStream* stream =
+        [[GPBCodedOutputStream alloc] initWithOutputStream:output
+                                                      data:[NSMutableData dataWithLength:4]];
+    XCTAssertThrowsSpecificNamed([stream writeStringNoTag:str], NSException,
+                                 GPBCodedOutputStreamException_WriteFailed);
+    [stream release];
+  }
+
+  // Slow path (bufferBytesLeft < length): dataUsingEncoding: returns mismatched length.
+  {
+    GPBTestFailingUTF8String* str =
+        [[[GPBTestFailingUTF8String alloc] initWithBacking:@"hello world"] autorelease];
+    str.reportedUTF8Length = 11;
+    str.customData = [@"hi" dataUsingEncoding:NSUTF8StringEncoding];
+
+    NSOutputStream* output = [NSOutputStream outputStreamToMemory];
+    GPBCodedOutputStream* stream =
+        [[GPBCodedOutputStream alloc] initWithOutputStream:output
+                                                      data:[NSMutableData dataWithLength:4]];
+    XCTAssertThrowsSpecificNamed([stream writeStringNoTag:str], NSException,
+                                 GPBCodedOutputStreamException_WriteFailed);
+    [stream release];
+  }
 }
 
 @end

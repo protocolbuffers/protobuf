@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -26,13 +27,12 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/json/internal/lexer.h"
+#include "google/protobuf/json/internal/status_macros.h"
 #include "google/protobuf/json/internal/untyped_message.h"
 #include "google/protobuf/json_enumvalue_options.pb.h"
-#include "google/protobuf/stubs/status_macros.h"
 
 
 // Must be included last.
@@ -145,11 +145,11 @@ struct Proto2Descriptor {
 
   static absl::string_view TypeName(const Desc& d) { return d.full_name(); }
 
-  static absl::optional<Field> FieldByNumber(const Desc& d, int32_t number) {
+  static std::optional<Field> FieldByNumber(const Desc& d, int32_t number) {
     if (const auto* field = d.FindFieldByNumber(number)) {
       return field;
     }
-    return absl::nullopt;
+    return std::nullopt;
   }
 
   static Field MustHaveField(const Desc& d, int32_t number,
@@ -167,8 +167,8 @@ struct Proto2Descriptor {
     return *f;
   }
 
-  static absl::optional<Field> FieldByName(const Desc& d,
-                                           absl::string_view name) {
+  static std::optional<Field> FieldByName(const Desc& d,
+                                          absl::string_view name) {
     if (const auto* field = d.FindFieldByCamelcaseName(name)) {
       return field;
     }
@@ -184,7 +184,7 @@ struct Proto2Descriptor {
       }
     }
 
-    return absl::nullopt;
+    return std::nullopt;
   }
 
   static Field KeyField(const Desc& d) { return d.map_key(); }
@@ -203,11 +203,11 @@ struct Proto2Descriptor {
 
   static Field FieldByIndex(const Desc& d, size_t idx) { return d.field(idx); }
 
-  static absl::optional<Field> ExtensionByName(const Desc& d,
-                                               absl::string_view name) {
+  static std::optional<Field> ExtensionByName(const Desc& d,
+                                              absl::string_view name) {
     auto* field = d.file()->pool()->FindExtensionByName(name);
     if (field == nullptr) {
-      return absl::nullopt;
+      return std::nullopt;
     }
     return field;
   }
@@ -297,8 +297,7 @@ struct Proto2Descriptor {
 
   static absl::StatusOr<std::string> EnumNameByNumber(Field f, int32_t number) {
     if (const auto* ev = f->enum_type()->FindValueByNumber(number)) {
-      if (absl::optional<absl::string_view> custom_name =
-              CustomEnumJsonName(ev);
+      if (std::optional<absl::string_view> custom_name = CustomEnumJsonName(ev);
           custom_name.has_value()) {
         return std::string(*custom_name);
       }
@@ -318,44 +317,59 @@ struct Proto2Descriptor {
     return body(*f->message_type());
   }
 
-  // Like WithFieldType, but using dynamic lookup by type URL.
-  template <typename F>
-  static absl::Status WithDynamicType(const Desc& desc,
-                                      const std::string& type_url, F body) {
+  static absl::StatusOr<const Desc*> FindDynamicType(
+      const Desc& desc, absl::string_view type_url) {
     size_t slash = type_url.rfind('/');
     if (slash == absl::string_view::npos || slash == 0) {
-      return absl::InvalidArgumentError(absl::StrCat(
-          "@type must contain at least one / and a nonempty host; got: ",
-          type_url));
+      return MakeInvalidTypeUrlError(type_url);
     }
-    absl::string_view type_name(type_url);
-    type_name = type_name.substr(slash + 1);
+    absl::string_view type_name = type_url.substr(slash + 1);
 
     const Descriptor* dyn_desc =
         desc.file()->pool()->FindMessageTypeByName(type_name);
     if (dyn_desc == nullptr) {
-      return absl::InvalidArgumentError(
-          absl::StrFormat("could not find @type '%s'", type_url));
+      return MakeUnknownTypeUrlError(type_url);
     }
 
+    return dyn_desc;
+  }
+
+  // Like WithFieldType, but using dynamic lookup by type URL.
+  template <typename F>
+  static absl::Status WithDynamicType(const Desc& desc,
+                                      absl::string_view type_url, F body) {
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(dyn_desc,
+                                      FindDynamicType(desc, type_url));
     return body(*dyn_desc);
   }
 
  private:
+  PROTOBUF_NOINLINE static absl::Status MakeInvalidTypeUrlError(
+      absl::string_view type_url) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "@type must contain at least one / and a nonempty host; got: ",
+        type_url));
+  }
+
+  PROTOBUF_NOINLINE static absl::Status MakeUnknownTypeUrlError(
+      absl::string_view type_url) {
+    return absl::InvalidArgumentError(
+        absl::StrFormat("could not find @type '%s'", type_url));
+  }
   // Returns the custom JSON name configured via `(pb.enumvalue.json).string`
-  // on `ev`, or `absl::nullopt` if unset. The returned view borrows from
+  // on `ev`, or `std::nullopt` if unset. The returned view borrows from
   // `ev->options()` and remains valid for `ev`'s lifetime.
-  static absl::optional<absl::string_view> CustomEnumJsonName(
+  static std::optional<absl::string_view> CustomEnumJsonName(
       const EnumValueDescriptor* ev) {
     const EnumValueOptions& options = ev->options();
     if (&options == &EnumValueOptions::default_instance() ||
         !options.HasExtension(pb::enumvalue::json)) {
-      return absl::nullopt;
+      return std::nullopt;
     }
     const pb::enumvalue::JsonEnumValueOptions& opts =
         options.GetExtension(pb::enumvalue::json);
     if (!opts.has_string()) {
-      return absl::nullopt;
+      return std::nullopt;
     }
     return opts.string();
   }
@@ -366,8 +380,7 @@ struct Proto2Descriptor {
 
     for (int i = 0; i < e->value_count(); ++i) {
       const EnumValueDescriptor* ev = e->value(i);
-      if (absl::optional<absl::string_view> custom_name =
-              CustomEnumJsonName(ev);
+      if (std::optional<absl::string_view> custom_name = CustomEnumJsonName(ev);
           custom_name.has_value()) {
         alternate_names[*custom_name] = ev->number();
       }
@@ -382,8 +395,7 @@ struct Proto2Descriptor {
 
     for (int i = 0; i < e->value_count(); ++i) {
       const EnumValueDescriptor* ev = e->value(i);
-      if (absl::optional<absl::string_view> custom_name =
-              CustomEnumJsonName(ev);
+      if (std::optional<absl::string_view> custom_name = CustomEnumJsonName(ev);
           custom_name.has_value()) {
         alternate_names[absl::AsciiStrToLower(*custom_name)] = ev->number();
       }
@@ -404,9 +416,9 @@ struct Proto3Type {
   /// Functions for working with descriptors. ///
   static absl::string_view TypeName(const Desc& d) { return d.proto().name(); }
 
-  static absl::optional<Field> FieldByNumber(const Desc& d, int32_t number) {
+  static std::optional<Field> FieldByNumber(const Desc& d, int32_t number) {
     const auto* f = d.FindField(number);
-    return f == nullptr ? absl::nullopt : absl::make_optional(f);
+    return f == nullptr ? std::nullopt : std::make_optional(f);
   }
 
   static Field MustHaveField(const Desc& d, int32_t number,
@@ -424,10 +436,10 @@ struct Proto3Type {
     return *f;
   }
 
-  static absl::optional<Field> FieldByName(const Desc& d,
-                                           absl::string_view name) {
+  static std::optional<Field> FieldByName(const Desc& d,
+                                          absl::string_view name) {
     const auto* f = d.FindField(name);
-    return f == nullptr ? absl::nullopt : absl::make_optional(f);
+    return f == nullptr ? std::nullopt : std::make_optional(f);
   }
 
   static Field KeyField(const Desc& d) { return &d.FieldsByIndex()[0]; }
@@ -449,11 +461,11 @@ struct Proto3Type {
     return &d.FieldsByIndex()[idx];
   }
 
-  static absl::optional<Field> ExtensionByName(const Desc& d,
-                                               absl::string_view name) {
+  static std::optional<Field> ExtensionByName(const Desc& d,
+                                              absl::string_view name) {
     // type.proto cannot represent extensions, so this function always
     // fails.
-    return absl::nullopt;
+    return std::nullopt;
   }
 
   /// Functions for introspecting fields. ///
@@ -552,10 +564,9 @@ struct Proto3Type {
   static absl::StatusOr<int32_t> EnumNumberByName(Field f,
                                                   absl::string_view name,
                                                   bool case_insensitive) {
-    auto e = f->EnumType();
-    RETURN_IF_ERROR(e.status());
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(e, f->EnumType());
 
-    for (const auto& ev : (**e).proto().enumvalue()) {
+    for (const auto& ev : (*e).proto().enumvalue()) {
       if (case_insensitive) {
         // Two ifs to avoid doing operator== twice if the names are not equal.
         if (absl::EqualsIgnoreCase(ev.name(), name)) {
@@ -570,10 +581,9 @@ struct Proto3Type {
   }
 
   static absl::StatusOr<std::string> EnumNameByNumber(Field f, int32_t number) {
-    auto e = f->EnumType();
-    RETURN_IF_ERROR(e.status());
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(e, f->EnumType());
 
-    for (const auto& ev : (**e).proto().enumvalue()) {
+    for (const auto& ev : (*e).proto().enumvalue()) {
       if (ev.number() == number) {
         return ev.name();
       }
@@ -584,17 +594,21 @@ struct Proto3Type {
 
   template <typename F>
   static absl::Status WithFieldType(Field f, F body) {
-    auto m = f->MessageType();
-    RETURN_IF_ERROR(m.status());
-    return body(**m);
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(m, f->MessageType());
+    return body(*m);
+  }
+
+  static absl::StatusOr<const Desc*> FindDynamicType(
+      const Desc& desc, absl::string_view type_url) {
+    return desc.pool()->FindMessage(type_url);
   }
 
   template <typename F>
   static absl::Status WithDynamicType(const Desc& desc,
-                                      const std::string& type_url, F body) {
-    auto dyn_desc = desc.pool()->FindMessage(type_url);
-    RETURN_IF_ERROR(dyn_desc.status());
-    return body(**dyn_desc);
+                                      absl::string_view type_url, F body) {
+    PB_JSON_INTERNAL_DEFINE_OR_RETURN(dyn_desc,
+                                      FindDynamicType(desc, type_url));
+    return body(*dyn_desc);
   }
 };
 }  // namespace json_internal

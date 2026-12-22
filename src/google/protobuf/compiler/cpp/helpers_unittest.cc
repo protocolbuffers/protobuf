@@ -7,6 +7,7 @@
 
 #include "google/protobuf/compiler/cpp/helpers.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
