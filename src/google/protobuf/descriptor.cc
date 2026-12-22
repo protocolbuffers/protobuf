@@ -47,6 +47,7 @@
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/container/internal/layout.h"
 #include "absl/functional/function_ref.h"
 #include "absl/hash/hash.h"
 #include "absl/log/absl_check.h"
@@ -1225,6 +1226,36 @@ class FileDescriptorTables {
   const SourceCodeInfo_Location* GetSourceLocation(
       const SourceCodePath& path, const SourceCodeInfo* info) const;
 
+  // Exact-size sorted side table layout: element count followed by sorted
+  // descriptor pointer keys and parallel FeatureSet* values in one
+  // DescriptorPool::Tables::AllocateBytes allocation.
+  using ProtoFeaturesLayout =
+      // NOLINTNEXTLINE(abseil-no-internal-dependencies)
+      absl::container_internal::Layout<size_t, const void*,
+                                       const FeatureSet*>::WithStaticSizes<1>;
+
+  bool has_proto_features() const { return proto_features_ != nullptr; }
+
+  const FeatureSet& GetProtoFeatures(const void* desc) const {
+    if (proto_features_ != nullptr) {
+      const size_t size =
+          *ProtoFeaturesLayout::Partial().Pointer<size_t>(proto_features_);
+      const ProtoFeaturesLayout layout(size, size);
+      const absl::Span<const void* const> keys =
+          layout.Slice<const void*>(proto_features_);
+      const auto it = absl::c_lower_bound(keys, desc, std::less<>{});
+      if (it != keys.end() && *it == desc) {
+        return *layout.Slice<const FeatureSet*>(
+            proto_features_)[it - keys.begin()];
+      }
+    }
+    return FeatureSet::default_instance();
+  }
+
+  void SetProtoFeatures(
+      absl::Span<const std::pair<const void*, const FeatureSet*>> entries,
+      DescriptorPool::Tables& tables);
+
   // Must be called after BuildFileImpl(), even if the build failed and
   // we are going to roll back to the last checkpoint.
   void FinalizeTables();
@@ -1314,6 +1345,12 @@ class FileDescriptorTables {
   // Mutex to protect the unknown-enum-value map due to dynamic
   // EnumValueDescriptor creation on unknown values.
   mutable absl::Mutex unknown_enum_values_mu_;
+
+  // Exact-size sorted side table (laid out via ProtoFeaturesLayout) for
+  // explicit Editions unresolved proto_features, owned by
+  // DescriptorPool::Tables::misc_allocs_. Stays null for all proto2/proto3
+  // files and Editions files without element-level feature overrides.
+  const char* proto_features_ = nullptr;
 };
 
 namespace internal {
@@ -1576,7 +1613,7 @@ class DescriptorPool::Tables {
 
   // Allocate some bytes which will be reclaimed when the pool is
   // destroyed. Memory is aligned to 8 bytes.
-  void* AllocateBytes(int size);
+  void* AllocateBytes(size_t size);
 
   // Create a FlatAllocation for the corresponding sizes.
   // All objects within it will be default constructed.
@@ -2152,13 +2189,37 @@ Type* DescriptorPool::Tables::Allocate() {
   return ::new (AllocateBytes(sizeof(Type))) Type{};
 }
 
-void* DescriptorPool::Tables::AllocateBytes(int size) {
+void* DescriptorPool::Tables::AllocateBytes(size_t size) {
   if (size == 0) return nullptr;
-  void* p = internal::Allocate(size + RoundUpTo<8>(sizeof(int)));
+  constexpr size_t kHeaderSize = RoundUpTo<8>(sizeof(int));
+  // MiscDeleter frees `*p + 8` using a signed int length prefix, so cap below
+  // INT_MAX - kHeaderSize to avoid signed overflow.
+  ABSL_CHECK_LE(
+      size, static_cast<size_t>(std::numeric_limits<int>::max()) - kHeaderSize);
+  void* p = internal::Allocate(size + kHeaderSize);
   int* sizep = static_cast<int*>(p);
   misc_allocs_.emplace_back(sizep);
-  *sizep = size;
-  return static_cast<char*>(p) + RoundUpTo<8>(sizeof(int));
+  *sizep = static_cast<int>(size);
+  return static_cast<char*>(p) + kHeaderSize;
+}
+
+void FileDescriptorTables::SetProtoFeatures(
+    absl::Span<const std::pair<const void*, const FeatureSet*>> entries,
+    DescriptorPool::Tables& tables) {
+  if (entries.empty()) return;
+  const ProtoFeaturesLayout layout(entries.size(), entries.size());
+  char* raw = static_cast<char*>(tables.AllocateBytes(layout.AllocSize()));
+  layout.PoisonPadding(raw);
+  *layout.Pointer<size_t>(raw) = entries.size();
+  const void** keys = layout.Pointer<const void*>(raw);
+  const FeatureSet** values = layout.Pointer<const FeatureSet*>(raw);
+  for (size_t i = 0; i < entries.size(); ++i) {
+    ABSL_DCHECK(i == 0 ||
+                std::less<>{}(entries[i - 1].first, entries[i].first));
+    keys[i] = entries[i].first;
+    values[i] = entries[i].second;
+  }
+  proto_features_ = raw;
 }
 
 template <typename... T>
@@ -2768,7 +2829,7 @@ void Descriptor::ExtensionRange::CopyTo(
   if (options_ != &ExtensionRangeOptions::default_instance()) {
     *proto->mutable_options() = *options_;
   }
-  RestoreFeaturesToOptions(proto_features_, proto);
+  RestoreFeaturesToOptions(&proto_features(), proto);
 }
 
 const Descriptor::ExtensionRange*
@@ -2935,6 +2996,26 @@ PROTOBUF_DEFINE_OPTIONS_ACCESSOR(ServiceDescriptor, ServiceOptions)
 PROTOBUF_DEFINE_OPTIONS_ACCESSOR(MethodDescriptor, MethodOptions)
 PROTOBUF_DEFINE_OPTIONS_ACCESSOR(FileDescriptor, FileOptions)
 
+#define PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR(CLASS) \
+  const FeatureSet& CLASS::proto_features() const {    \
+    return file()->tables_->GetProtoFeatures(this);    \
+  }
+
+PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR(Descriptor)
+PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR(Descriptor::ExtensionRange)
+PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR(FieldDescriptor)
+PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR(OneofDescriptor)
+PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR(EnumDescriptor)
+PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR(EnumValueDescriptor)
+PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR(ServiceDescriptor)
+PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR(MethodDescriptor)
+
+#undef PROTOBUF_DEFINE_PROTO_FEATURES_ACCESSOR
+
+bool FileDescriptor::HasOutOfLineProtoFeaturesForTesting() const {
+  return tables_->has_proto_features();
+}
+
 bool FieldDescriptor::is_map_message_type() const {
   return message_type()->options().map_entry();
 }
@@ -3043,7 +3124,7 @@ void FileDescriptor::CopyHeadingTo(FileDescriptorProto* proto) const {
   if (&options() != &FileOptions::default_instance()) {
     *proto->mutable_options() = options();
   }
-  RestoreFeaturesToOptions(proto_features_, proto);
+  RestoreFeaturesToOptions(&proto_features(), proto);
 }
 
 void FileDescriptor::CopyJsonNameTo(FileDescriptorProto* proto) const {
@@ -3110,7 +3191,7 @@ void Descriptor::CopyHeadingTo(DescriptorProto* proto) const {
     proto->set_visibility(visibility_keyword());
   }
 
-  RestoreFeaturesToOptions(proto_features_, proto);
+  RestoreFeaturesToOptions(&proto_features(), proto);
 }
 
 void Descriptor::CopyJsonNameTo(DescriptorProto* proto) const {
@@ -3202,7 +3283,7 @@ void FieldDescriptor::CopyTo(FieldDescriptorProto* proto) const {
         static_cast<FieldOptions::CType>(legacy_proto_ctype()));
   }
 
-  RestoreFeaturesToOptions(proto_features_, proto);
+  RestoreFeaturesToOptions(&proto_features(), proto);
 }
 
 void FieldDescriptor::CopyJsonNameTo(FieldDescriptorProto* proto) const {
@@ -3214,7 +3295,7 @@ void OneofDescriptor::CopyTo(OneofDescriptorProto* proto) const {
   if (&options() != &OneofOptions::default_instance()) {
     *proto->mutable_options() = options();
   }
-  RestoreFeaturesToOptions(proto_features_, proto);
+  RestoreFeaturesToOptions(&proto_features(), proto);
 }
 
 void EnumDescriptor::CopyTo(EnumDescriptorProto* proto) const {
@@ -3239,7 +3320,7 @@ void EnumDescriptor::CopyTo(EnumDescriptorProto* proto) const {
   if (&options() != &EnumOptions::default_instance()) {
     *proto->mutable_options() = options();
   }
-  RestoreFeaturesToOptions(proto_features_, proto);
+  RestoreFeaturesToOptions(&proto_features(), proto);
 }
 
 void EnumValueDescriptor::CopyTo(EnumValueDescriptorProto* proto) const {
@@ -3249,7 +3330,7 @@ void EnumValueDescriptor::CopyTo(EnumValueDescriptorProto* proto) const {
   if (&options() != &EnumValueOptions::default_instance()) {
     *proto->mutable_options() = options();
   }
-  RestoreFeaturesToOptions(proto_features_, proto);
+  RestoreFeaturesToOptions(&proto_features(), proto);
 }
 
 void ServiceDescriptor::CopyTo(ServiceDescriptorProto* proto) const {
@@ -3262,7 +3343,7 @@ void ServiceDescriptor::CopyTo(ServiceDescriptorProto* proto) const {
   if (&options() != &ServiceOptions::default_instance()) {
     *proto->mutable_options() = options();
   }
-  RestoreFeaturesToOptions(proto_features_, proto);
+  RestoreFeaturesToOptions(&proto_features(), proto);
 }
 
 void MethodDescriptor::CopyTo(MethodDescriptorProto* proto) const {
@@ -3288,7 +3369,7 @@ void MethodDescriptor::CopyTo(MethodDescriptorProto* proto) const {
   if (server_streaming_) {
     proto->set_server_streaming(true);
   }
-  RestoreFeaturesToOptions(proto_features_, proto);
+  RestoreFeaturesToOptions(&proto_features(), proto);
 }
 
 // DebugString methods ===============================================
@@ -3540,7 +3621,7 @@ std::string FileDescriptor::DebugStringWithOptions(
   }
 
   FileOptions full_options = options();
-  CopyFeaturesToOptions(proto_features_, &full_options);
+  CopyFeaturesToOptions(&proto_features(), &full_options);
   if (FormatLineOptions(0, full_options, pool(), &contents)) {
     contents.append("\n");  // add some space if we had options
   }
@@ -3641,7 +3722,7 @@ void Descriptor::DebugString(int depth, std::string* contents,
   contents->append(" {\n");
 
   MessageOptions full_options = options();
-  CopyFeaturesToOptions(proto_features_, &full_options);
+  CopyFeaturesToOptions(&proto_features(), &full_options);
   FormatLineOptions(depth, full_options, file()->pool(), contents);
 
   // Find all the 'group' types for fields and extensions; we will not output
@@ -3687,7 +3768,8 @@ void Descriptor::DebugString(int depth, std::string* contents,
                                 extension_range(i)->end_number() - 1);
     }
     ExtensionRangeOptions range_options = extension_range(i)->options();
-    CopyFeaturesToOptions(extension_range(i)->proto_features_, &range_options);
+    CopyFeaturesToOptions(&extension_range(i)->proto_features(),
+                          &range_options);
     std::string formatted_options;
     if (FormatBracketedOptions(depth, range_options, file()->pool(),
                                &formatted_options)) {
@@ -3836,7 +3918,7 @@ void FieldDescriptor::DebugString(
   }
 
   FieldOptions full_options = options();
-  CopyFeaturesToOptions(proto_features_, &full_options);
+  CopyFeaturesToOptions(&proto_features(), &full_options);
   if (has_legacy_proto_ctype()) {
     full_options.set_ctype(
         static_cast<FieldOptions::CType>(legacy_proto_ctype()));
@@ -3890,7 +3972,7 @@ void OneofDescriptor::DebugString(
   absl::SubstituteAndAppend(contents, "$0oneof $1 {", prefix, name());
 
   OneofOptions full_options = options();
-  CopyFeaturesToOptions(proto_features_, &full_options);
+  CopyFeaturesToOptions(&proto_features(), &full_options);
   FormatLineOptions(depth, full_options, containing_type()->file()->pool(),
                     contents);
 
@@ -3932,7 +4014,7 @@ void EnumDescriptor::DebugString(
                             VisibilityToKeyword(visibility_keyword()), name());
 
   EnumOptions full_options = options();
-  CopyFeaturesToOptions(proto_features_, &full_options);
+  CopyFeaturesToOptions(&proto_features(), &full_options);
   FormatLineOptions(depth, full_options, file()->pool(), contents);
 
   for (int i = 0; i < value_count(); i++) {
@@ -3995,7 +4077,7 @@ void EnumValueDescriptor::DebugString(
   absl::SubstituteAndAppend(contents, "$0$1 = $2", prefix, name(), number());
 
   EnumValueOptions full_options = options();
-  CopyFeaturesToOptions(proto_features_, &full_options);
+  CopyFeaturesToOptions(&proto_features(), &full_options);
   std::string formatted_options;
   if (FormatBracketedOptions(depth, full_options, type()->file()->pool(),
                              &formatted_options)) {
@@ -4028,7 +4110,7 @@ void ServiceDescriptor::DebugString(
   absl::SubstituteAndAppend(contents, "service $0 {\n", name());
 
   ServiceOptions full_options = options();
-  CopyFeaturesToOptions(proto_features_, &full_options);
+  CopyFeaturesToOptions(&proto_features(), &full_options);
   FormatLineOptions(1, full_options, file()->pool(), contents);
 
   for (int i = 0; i < method_count(); i++) {
@@ -4068,7 +4150,7 @@ void MethodDescriptor::DebugString(
       client_streaming() ? "stream " : "", server_streaming() ? "stream " : "");
 
   MethodOptions full_options = options();
-  CopyFeaturesToOptions(proto_features_, &full_options);
+  CopyFeaturesToOptions(&proto_features(), &full_options);
   std::string formatted_options;
   if (FormatLineOptions(depth, full_options, service()->file()->pool(),
                         &formatted_options)) {
@@ -4835,7 +4917,6 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
         placeholder_full_name, placeholder_name.size()));
     placeholder_enum->file_ = placeholder_file;
     placeholder_enum->options_ = nullptr;
-    placeholder_enum->proto_features_ = &FeatureSet::default_instance();
     placeholder_enum->merged_features_ = &FeatureSet::default_instance();
     placeholder_enum->is_placeholder_ = true;
     placeholder_enum->is_unqualified_placeholder_ = (name[0] != '.');
@@ -4874,7 +4955,6 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
         placeholder_full_name, placeholder_name.size()));
     placeholder_message->file_ = placeholder_file;
     placeholder_message->options_ = nullptr;
-    placeholder_message->proto_features_ = &FeatureSet::default_instance();
     placeholder_message->merged_features_ = &FeatureSet::default_instance();
     placeholder_message->is_placeholder_ = true;
     placeholder_message->is_unqualified_placeholder_ = (name[0] != '.');
@@ -4883,14 +4963,14 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
       placeholder_message->extension_range_count_ = 1;
       placeholder_message->extension_ranges_ =
           alloc.AllocateArray<Descriptor::ExtensionRange>(1);
+      placeholder_message->extension_ranges_[0].containing_type_ =
+          placeholder_message;
       placeholder_message->extension_ranges_[0].start_ = 1;
       // kMaxNumber + 1 because ExtensionRange::end is exclusive.
       placeholder_message->extension_ranges_[0].end_ =
           FieldDescriptor::kMaxNumber + 1;
       placeholder_message->extension_ranges_[0].options_ =
           &ExtensionRangeOptions::default_instance();
-      placeholder_message->extension_ranges_[0].proto_features_ =
-          &FeatureSet::default_instance();
       placeholder_message->extension_ranges_[0].merged_features_ =
           &FeatureSet::default_instance();
     }
@@ -5071,7 +5151,6 @@ void internal::DescriptorBuilder::AllocateOptions(
       descriptor->full_name(), descriptor->full_name(), proto, options_path,
       option_name, alloc);
   descriptor->options_ = options;
-  descriptor->proto_features_ = &FeatureSet::default_instance();
   descriptor->merged_features_ = &FeatureSet::default_instance();
 }
 
@@ -5200,10 +5279,18 @@ void internal::DescriptorBuilder::ResolveFeaturesImpl(
     Edition edition, const typename DescriptorT::Proto& proto,
     DescriptorT* descriptor, typename DescriptorT::OptionsType* options,
     internal::FlatAllocator& alloc,
+    std::vector<std::pair<const void*, const FeatureSet*>>& proto_features_out,
     DescriptorPool::ErrorCollector::ErrorLocation error_location,
     bool force_merge) {
   const FeatureSet& parent_features = GetParentFeatures(descriptor);
-  descriptor->proto_features_ = &FeatureSet::default_instance();
+  const FeatureSet* proto_features = &FeatureSet::default_instance();
+  // Keep FileDescriptor::proto_features_ inline so Editions files with only
+  // file-level features don't allocate a per-file side table.
+  constexpr bool kInlineProtoFeatures =
+      std::is_same_v<DescriptorT, FileDescriptor>;
+  if constexpr (kInlineProtoFeatures) {
+    descriptor->proto_features_ = proto_features;
+  }
   descriptor->merged_features_ = &FeatureSet::default_instance();
 
   ABSL_CHECK(feature_resolver_.has_value());
@@ -5211,16 +5298,21 @@ void internal::DescriptorBuilder::ResolveFeaturesImpl(
   if (options->has_features()) {
     // Remove the features from the child's options proto to avoid leaking
     // internal details.
-    descriptor->proto_features_ =
+    proto_features =
         tables_->InternFeatureSet(std::move(*options->mutable_features()));
+    if constexpr (kInlineProtoFeatures) {
+      descriptor->proto_features_ = proto_features;
+    } else if (proto_features != &FeatureSet::default_instance()) {
+      proto_features_out.emplace_back(descriptor, proto_features);
+    }
     options->clear_features();
   }
 
-  FeatureSet base_features = *descriptor->proto_features_;
+  FeatureSet base_features = *proto_features;
 
   // Handle feature inference from proto2/proto3.
   if (IsLegacyEdition(edition)) {
-    if (descriptor->proto_features_ != &FeatureSet::default_instance()) {
+    if (proto_features != &FeatureSet::default_instance()) {
       AddError(descriptor->name(), proto, error_location,
                "Features are only valid under editions.");
     }
@@ -5248,18 +5340,23 @@ void internal::DescriptorBuilder::ResolveFeaturesImpl(
 template <class DescriptorT>
 void internal::DescriptorBuilder::ResolveFeatures(
     const typename DescriptorT::Proto& proto, DescriptorT* descriptor,
-    typename DescriptorT::OptionsType* options,
-    internal::FlatAllocator& alloc) {
+    typename DescriptorT::OptionsType* options, internal::FlatAllocator& alloc,
+    std::vector<std::pair<const void*, const FeatureSet*>>&
+        proto_features_out) {
   ResolveFeaturesImpl(descriptor->file()->edition(), proto, descriptor, options,
-                      alloc, DescriptorPool::ErrorCollector::NAME);
+                      alloc, proto_features_out,
+                      DescriptorPool::ErrorCollector::NAME);
 }
 
 void internal::DescriptorBuilder::ResolveFeatures(
     const FileDescriptorProto& proto, FileDescriptor* descriptor,
-    FileOptions* options, internal::FlatAllocator& alloc) {
+    FileOptions* options, internal::FlatAllocator& alloc,
+    std::vector<std::pair<const void*, const FeatureSet*>>&
+        proto_features_out) {
   // File descriptors always need their own merged feature set, even without
   // any explicit features.
   ResolveFeaturesImpl(descriptor->edition(), proto, descriptor, options, alloc,
+                      proto_features_out,
                       DescriptorPool::ErrorCollector::EDITIONS,
                       /*force_merge=*/true);
 }
@@ -5851,17 +5948,17 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
   if (need_lazy_deps) {
     // Options dependencies may be missing. They are no longer needed after
     // options interpretation and may be discarded by protoc.
-    int total_char_size = 0;
+    size_t total_char_size = 0;
     for (int i = 0; i < proto.dependency_size(); i++) {
       const FileDescriptor* result_dependency = result->dependencies_[i];
       if (result_dependency == nullptr) {
-        total_char_size += static_cast<int>(proto.dependency(i).size());
+        total_char_size += proto.dependency(i).size();
       }
       ++total_char_size;  // For NUL char
     }
 
-    void* data = tables_->AllocateBytes(
-        static_cast<int>(sizeof(absl::once_flag)) + total_char_size);
+    void* data =
+        tables_->AllocateBytes(sizeof(absl::once_flag) + total_char_size);
     result->dependencies_once_ = ::new (data) absl::once_flag{};
     char* name_data = reinterpret_cast<char*>(result->dependencies_once_ + 1);
     for (int i = 0; i < proto.dependency_size(); i++) {
@@ -5968,6 +6065,7 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
     // but before validation.
     {
       auto cleanup = DisableTracking();
+      std::vector<std::pair<const void*, const FeatureSet*>> proto_features;
       internal::VisitDescriptors(
           *result, proto, [&](const auto& descriptor, const auto& proto) {
             using OptionsT = std::remove_const_t<
@@ -5979,8 +6077,12 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
                 proto, const_cast<DescriptorT*>(&descriptor),
                 const_cast<  // NOLINT(google3-runtime-proto-const-cast)
                     OptionsT*>(+descriptor.options_),
-                alloc);
+                alloc, proto_features);
           });
+      if (!proto_features.empty()) {
+        absl::c_sort(proto_features);
+        file_tables_->SetProtoFeatures(proto_features, *tables_);
+      }
     }
 
     // Post-process cleanup for field features.
@@ -6040,9 +6142,10 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
   if (!has_errors() && !pool_->lazily_build_dependencies_) {
     internal::VisitDescriptors(
         *result, proto, [&](const auto& descriptor, const auto& desc_proto) {
-          if (!IsDefaultInstance(*descriptor.proto_features_)) {
+          const FeatureSet& proto_features = descriptor.proto_features();
+          if (!IsDefaultInstance(proto_features)) {
             tables_->deferred_validation().ValidateFeatureLifetimes(
-                GetFile(descriptor), {descriptor.proto_features_, &desc_proto,
+                GetFile(descriptor), {&proto_features, &desc_proto,
                                       GetFullName(descriptor), proto.name()});
           }
           if (!IsDefaultInstance(*descriptor.options_) &&
@@ -7463,12 +7566,11 @@ void internal::DescriptorBuilder::CrossLinkField(
         // object needed for the accessors.
         const std::string& name = proto.type_name();
 
-        int name_sizes = static_cast<int>(name.size() + 1 +
-                                          proto.default_value().size() + 1);
+        size_t name_sizes = name.size() + 1 + proto.default_value().size() + 1;
 
-        field->type_once_ = ::new (tables_->AllocateBytes(
-            static_cast<int>(sizeof(absl::once_flag)) + name_sizes))
-            absl::once_flag{};
+        field->type_once_ =
+            ::new (tables_->AllocateBytes(sizeof(absl::once_flag) + name_sizes))
+                absl::once_flag{};
         char* names = reinterpret_cast<char*>(field->type_once_ + 1);
 
         memcpy(names, name.c_str(), name.size() + 1);
@@ -8303,7 +8405,8 @@ void internal::DescriptorBuilder::ValidateFieldFeatures(
   }
 
   // Validate explicitly specified features on the field proto.
-  if (field->proto_features_->has_field_presence()) {
+  const FeatureSet& proto_features = field->proto_features();
+  if (proto_features.has_field_presence()) {
     if (field->containing_oneof() != nullptr) {
       AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Oneof fields can't specify field presence.");
@@ -8311,39 +8414,35 @@ void internal::DescriptorBuilder::ValidateFieldFeatures(
       AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Repeated fields can't specify field presence.");
     } else if (field->is_extension() &&
-               field->proto_features_->field_presence() !=
-                   FeatureSet::LEGACY_REQUIRED) {
+               proto_features.field_presence() != FeatureSet::LEGACY_REQUIRED) {
       // Note: required extensions will fail elsewhere, so we skip reporting a
       // second error here.
       AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Extensions can't specify field presence.");
     } else if (field->message_type() != nullptr &&
-               field->proto_features_->field_presence() ==
-                   FeatureSet::IMPLICIT) {
+               proto_features.field_presence() == FeatureSet::IMPLICIT) {
       AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Message fields can't specify implicit presence.");
     }
   }
-  if (!field->is_repeated() &&
-      field->proto_features_->has_repeated_field_encoding()) {
+  if (!field->is_repeated() && proto_features.has_repeated_field_encoding()) {
     AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
              "Only repeated fields can specify repeated field encoding.");
   }
   if (field->type() != FieldDescriptor::TYPE_STRING &&
-      !IsStringMapType(*field) &&
-      field->proto_features_->has_utf8_validation()) {
+      !IsStringMapType(*field) && proto_features.has_utf8_validation()) {
     AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
              "Only string fields can specify utf8 validation.");
   }
   if (!field->is_packable() &&
-      field->proto_features_->repeated_field_encoding() == FeatureSet::PACKED) {
+      proto_features.repeated_field_encoding() == FeatureSet::PACKED) {
     AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
              "Only repeated primitive fields can specify PACKED repeated field "
              "encoding.");
   }
   if ((field->cpp_type() != FieldDescriptor::CPPTYPE_MESSAGE ||
        field->is_map_message_type()) &&
-      field->proto_features_->has_message_encoding()) {
+      proto_features.has_message_encoding()) {
     AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
              "Only message fields can specify message encoding.");
   }
@@ -9190,8 +9289,8 @@ void LazyDescriptor::SetLazy(absl::string_view name,
   ABSL_CHECK(file && file->pool_);
   ABSL_CHECK(file->pool_->lazily_build_dependencies_);
   ABSL_CHECK(!file->finished_building_);
-  once_ = ::new (file->pool_->tables_->AllocateBytes(static_cast<int>(
-      sizeof(absl::once_flag) + name.size() + 1))) absl::once_flag{};
+  once_ = ::new (file->pool_->tables_->AllocateBytes(
+      sizeof(absl::once_flag) + name.size() + 1)) absl::once_flag{};
   char* lazy_name = reinterpret_cast<char*>(once_ + 1);
   memcpy(lazy_name, name.data(), name.size());
   lazy_name[name.size()] = 0;

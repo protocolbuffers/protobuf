@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -315,15 +316,21 @@ class DescriptorBuilder {
   void ResolveFeatures(const typename DescriptorT::Proto& proto,
                        DescriptorT* descriptor,
                        typename DescriptorT::OptionsType* options,
-                       internal::FlatAllocator& alloc);
+                       internal::FlatAllocator& alloc,
+                       std::vector<std::pair<const void*, const FeatureSet*>>&
+                           proto_features_out);
   void ResolveFeatures(const FileDescriptorProto& proto,
                        FileDescriptor* descriptor, FileOptions* options,
-                       internal::FlatAllocator& alloc);
+                       internal::FlatAllocator& alloc,
+                       std::vector<std::pair<const void*, const FeatureSet*>>&
+                           proto_features_out);
   template <class DescriptorT>
   void ResolveFeaturesImpl(
       Edition edition, const typename DescriptorT::Proto& proto,
       DescriptorT* descriptor, typename DescriptorT::OptionsType* options,
       internal::FlatAllocator& alloc,
+      std::vector<std::pair<const void*, const FeatureSet*>>&
+          proto_features_out,
       DescriptorPool::ErrorCollector::ErrorLocation error_location,
       bool force_merge = false);
 
