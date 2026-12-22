@@ -97,7 +97,10 @@ class DescriptorBuilder {
 
   friend class OptionInterpreter;
 
-  // Non-recursive part of BuildFile functionality.
+  // Non-recursive parts of BuildFile functionality. Kept out-of-line so
+  // BuildFile's stack frame stays small across recursive fallback-database
+  // dependency loading.
+  const FileDescriptor* PlanAndBuildFile(const FileDescriptorProto& proto);
   FileDescriptor* BuildFileImpl(const FileDescriptorProto& proto,
                                 internal::FlatAllocator& alloc);
 

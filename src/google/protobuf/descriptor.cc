@@ -5629,6 +5629,12 @@ const FileDescriptor* internal::DescriptorBuilder::BuildFile(
     }
   }
 
+  PROTOBUF_MUSTTAIL return PlanAndBuildFile(proto);
+}
+
+PROTOBUF_NOINLINE const FileDescriptor*
+internal::DescriptorBuilder::PlanAndBuildFile(
+    const FileDescriptorProto& proto) {
   // Checkpoint the tables so that we can roll back if something goes wrong.
   tables_->AddCheckpoint();
 
