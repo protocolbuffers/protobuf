@@ -1624,7 +1624,7 @@ void Reflection::ClearField(Message* message,
   USAGE_CHECK_MESSAGE_TYPE(ClearField);
 
   if (field->is_extension()) {
-    MutableExtensionSet(message)->ClearExtension(field->number());
+    MutableExtensionSet(message)->ClearExtension(*message, field->number());
     return;
   } else if (schema_.InRealOneof(field)) {
     ClearOneofField(message, field);

@@ -293,10 +293,16 @@ FieldType ExtensionSet::ExtensionType(int number) const {
   return ext->type;
 }
 
-void ExtensionSet::ClearExtension(int number) {
+void ExtensionSet::ClearExtension(Arena* arena, int number) {
   Extension* ext = FindOrNull(number);
   if (ext == nullptr) return;
-  ext->Clear();
+  ext->Clear(arena);
+}
+
+void ExtensionSet::ClearExtension(const MessageLite& parent, int number) {
+  Extension* ext = FindOrNull(number);
+  if (ext == nullptr) return;
+  ext->Clear(parent.GetArena());
 }
 
 // ===================================================================
@@ -523,7 +529,7 @@ void ExtensionSet::SetAllocatedMessage(const MessageLite& parent, int number,
                                        const FieldDescriptor* descriptor,
                                        MessageLite* message) {
   if (message == nullptr) {
-    ClearExtension(number);
+    ClearExtension(parent, number);
     return;
   }
   Arena* const arena = parent.GetArena();
@@ -572,7 +578,7 @@ void ExtensionSet::UnsafeArenaSetAllocatedMessage(
     const MessageLite& parent, int number, FieldType type,
     const FieldDescriptor* descriptor, MessageLite* message) {
   if (message == nullptr) {
-    ClearExtension(number);
+    ClearExtension(parent, number);
     return;
   }
   Extension* extension;
@@ -791,8 +797,15 @@ void ExtensionSet::SwapElements(int number, int index1, int index2) {
 
 // ===================================================================
 
-void ExtensionSet::Clear() {
-  ForEach([](int /* number */, Extension& ext) { ext.Clear(); }, Prefetch{});
+void ExtensionSet::Clear(Arena* arena) {
+  ForEach([arena](int /* number */, Extension& ext) { ext.Clear(arena); },
+          Prefetch{});
+}
+
+void ExtensionSet::Clear(const MessageLite& parent) {
+  if (!IsCompletelyEmpty()) {
+    Clear(parent.GetArena());
+  }
 }
 
 namespace {
@@ -1060,9 +1073,9 @@ void ExtensionSet::Swap(Arena* arena, const MessageLite* extendee,
     // the extensions.
     ExtensionSet extension_set;
     extension_set.MergeFrom(/*arena=*/nullptr, extendee, *other, other_arena);
-    other->Clear();
+    other->Clear(other_arena);
     other->MergeFrom(other_arena, extendee, *this, arena);
-    Clear();
+    Clear(arena);
     MergeFrom(arena, extendee, extension_set, /*other_arena=*/nullptr);
   }
 }
@@ -1098,10 +1111,10 @@ void ExtensionSet::SwapExtension(Arena* arena, const MessageLite* extendee,
                                     *other_ext, other_arena);
     Extension* temp_ext = temp.FindOrNull(number);
 
-    other_ext->Clear();
+    other_ext->Clear(other_arena);
     other->InternalExtensionMergeFrom(other_arena, extendee, number, *this_ext,
                                       arena);
-    this_ext->Clear();
+    this_ext->Clear(arena);
     InternalExtensionMergeFrom(arena, extendee, number, *temp_ext,
                                /*other_arena=*/nullptr);
   } else if (this_ext == nullptr) {
@@ -1291,7 +1304,7 @@ ExtensionSet::Extension& ExtensionSet::FindOrCreate(
 // ===================================================================
 // Methods of ExtensionSet::Extension
 
-void ExtensionSet::Extension::Clear() {
+void ExtensionSet::Extension::Clear([[maybe_unused]] Arena* arena) {
   if (is_repeated) {
     switch (cpp_type(type)) {
 #define HANDLE_TYPE(UPPERCASE, LOWERCASE)      \

@@ -40,7 +40,7 @@ bool proto2_rust_Message_has_extension(const google::protobuf::MessageLite* m,
 
 void proto2_rust_Message_clear_extension(google::protobuf::MessageLite* m,
                                          int32_t number) {
-  GetExtensionSet(m)->ClearExtension(number);
+  GetExtensionSet(m)->ClearExtension(*m, number);
 }
 
 #define DEFN_EXT_PRIMITIVE(rust_type, cpp_type)                               \

@@ -324,7 +324,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD int NumExtensions()
       const;  // The number of extensions
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD FieldType ExtensionType(int number) const;
-  void ClearExtension(int number);
+  void ClearExtension(const MessageLite& parent, int number);
 
   // singular fields -------------------------------------------------
 
@@ -372,7 +372,8 @@ class PROTOBUF_EXPORT ExtensionSet {
                               MessageFactory* factory);
   // Adds the given message to the ExtensionSet, taking ownership of the
   // message object. Existing message with the same number will be deleted.
-  // If "message" is nullptr, this is equivalent to "ClearExtension(number)".
+  // If "message" is nullptr, this is equivalent to
+  // "ClearExtension(parent, number)".
   void SetAllocatedMessage(const MessageLite& parent, int number,
                            FieldType type, const FieldDescriptor* descriptor,
                            MessageLite* message);
@@ -480,7 +481,7 @@ class PROTOBUF_EXPORT ExtensionSet {
   // These could all be implemented in terms of the other methods of this
   // class, but providing them here helps keep the generated code size down.
 
-  void Clear();
+  void Clear(const MessageLite& parent);
   void MergeFrom(Arena* arena, const MessageLite* extendee,
                  const ExtensionSet& other, Arena* other_arena);
   void Swap(Arena* arena, const MessageLite* extendee, ExtensionSet* other,
@@ -696,7 +697,7 @@ class PROTOBUF_EXPORT ExtensionSet {
         int number, uint8_t* target, io::EpsCopyOutputStream* stream) const;
     size_t ByteSize(int number) const;
     size_t MessageSetItemByteSize(int number) const;
-    void Clear();
+    void Clear(Arena* arena);
     int GetSize() const;
     void Free();
     bool IsSet() const { return is_repeated ? GetSize() > 0 : !is_cleared; }
@@ -1092,6 +1093,9 @@ class PROTOBUF_EXPORT ExtensionSet {
   // Returns null if the extension is not found.
   static const ClassData* GetClassDataForLazyMessage(
       const MessageLite* extendee, int number);
+
+  void Clear(Arena* arena);
+  void ClearExtension(Arena* arena, int number);
 
   // Gets the extension with the given number, creating it if it does not
   // already exist.  Returns true if the extension did not already exist.
