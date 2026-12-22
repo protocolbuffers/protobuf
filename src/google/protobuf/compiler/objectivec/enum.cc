@@ -240,9 +240,10 @@ void EnumGenerator::GenerateSource(io::Printer* printer) const {
        {"maybe_extra_text_format_decl",
         [&] {
           if (text_format_decode_data.num_entries()) {
-            printer->Emit({{"extraTextFormatInfo",
-                            absl::CEscape(text_format_decode_data.Data())}},
-                          R"objc(
+            printer->Emit(
+                {{"extraTextFormatInfo", EscapeTrigraphs(absl::CEscape(
+                                             text_format_decode_data.Data()))}},
+                R"objc(
                             static const char *extraTextFormatInfo = "$extraTextFormatInfo$";
                           )objc");
           }
