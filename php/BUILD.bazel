@@ -267,7 +267,7 @@ genrule(
         "$(location ext/google/protobuf/template_package.xml)",
         PROTOBUF_PHP_VERSION,
         PROTOC_VERSION,
-        "$$(tar -tf $(location :release_without_package) | sed -z -e 's;\\n;,;g')",
+        "$$(tar -tf $(location :release_without_package) | tr '\\n' ',')",
         "$(location package.xml)",
     ]),
     tools = ["ext/google/protobuf/generate_package_xml.sh"],
