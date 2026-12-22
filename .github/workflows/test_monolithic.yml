@@ -47,3 +47,539 @@ jobs:
             --action_env=PATH --test_env=PATH --test_env=BAZEL=true
             $BAZEL_FLAGS
             -- //...
+
+  # DO NOT SUBMIT: exploratory macOS run of the monolithic `bazel test //...`.
+  macos:
+    name: macOS (monolithic)
+    runs-on: macos-15
+    timeout-minutes: 360
+    steps:
+      - name: Checkout pending changes
+        uses: protocolbuffers/protobuf-ci/checkout@v7
+        with:
+          ref: ${{ inputs.safe-checkout }}
+
+      - name: Report initial disk usage
+        shell: bash
+        run: df -h / | tee "$RUNNER_TEMP/disk_before.txt"
+
+      # Host tools that the Linux monolithic image provides. Keep going if one
+      # fails to install, so the run still reports everything else.
+      - name: Pin Ruby version
+        continue-on-error: true
+        uses: ruby/setup-ruby@6e5d382445ae5590b7449d8b3bc8cb1c2c27f617 # v1.317.0
+        with:
+          ruby-version: "4.0"
+
+      - name: Pin PHP version
+        continue-on-error: true
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        with:
+          php-version: "8.5"
+
+      - name: Setup .NET
+        continue-on-error: true
+        uses: actions/setup-dotnet@baa11fbfe1d6520db94683bd5c7a3818018e4309  # v5.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      # setup-dotnet's problem matcher turns C# compiler warnings in the build
+      # output into annotations, which crowd out the failure annotations.
+      - name: Remove .NET problem matcher
+        shell: bash
+        run: echo "::remove-matcher owner=csc::"
+
+      - name: Report host tools
+        shell: bash
+        run: |
+          set +e
+          {
+            echo "macOS $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) CPUs, $(( $(sysctl -n hw.memsize) / 1073741824 )) GiB RAM"
+            xcodebuild -version | head -1
+            ruby --version
+            php --version | head -1
+            echo "dotnet SDKs: $(dotnet --list-sdks | awk '{print $1}' | tr '\n' ' ')"
+            echo "python3: $(python3 --version 2>&1) at $(which python3)"
+          } 2>&1 | tee "$RUNNER_TEMP/host_tools.txt"
+
+      - name: Run tests
+        timeout-minutes: 330
+        uses: protocolbuffers/protobuf-ci/bazel@v7
+        with:
+          version: 9.2.0 # Bazel version
+          credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
+          bazel-cache: monolithic-macos
+          bash: |
+            set +e
+            # --action_env=PATH puts PATH into every action key, and the runner
+            # PATH has a per-run temp dir (gcloud from the auth step), which
+            # would defeat the remote cache. Drop $RUNNER_TEMP entries.
+            PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v "^$RUNNER_TEMP" | paste -sd: -)"
+            export PATH
+            echo "PATH for bazel: $PATH"
+            date +%s > "$RUNNER_TEMP/bazel_start"
+            bazelisk --host_jvm_args=-Xmx3g test \
+              --config=opt \
+              --//python:use_hermetic_python=true \
+              --@rules_python//python/config_settings:python_version=3.14 \
+              --action_env=PATH --test_env=PATH --test_env=BAZEL=true \
+              $BAZEL_FLAGS \
+              -- //... 2>&1 | tee "$RUNNER_TEMP/bazel_test.log"
+            rc=${PIPESTATUS[0]}
+            date +%s > "$RUNNER_TEMP/bazel_end"
+            echo "$rc" > "$RUNNER_TEMP/bazel_rc"
+            exit $rc
+
+      - name: Report disk usage
+        if: always()
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set +e
+          case "$REPOSITORY_CACHE_PATH" in
+            "") repo_cache="" ;;
+            /*) repo_cache="$REPOSITORY_CACHE_PATH" ;;
+            *) repo_cache="$GITHUB_WORKSPACE/$REPOSITORY_CACHE_PATH" ;;
+          esac
+          {
+            echo "df / before: $(tail -1 "$RUNNER_TEMP/disk_before.txt")"
+            echo "df / after:  $(df -h / | tail -1)"
+            for root in ~/Library/Caches/bazel /private/var/tmp/_bazel_$USER; do
+              [ -d "$root" ] && echo "bazel output root $root: $(du -sh "$root" 2>/dev/null | cut -f1)"
+            done
+            echo "repository cache: $([ -n "$repo_cache" ] && du -sh "$repo_cache" 2>/dev/null | cut -f1)"
+            echo "bazelisk cache: $(du -sh ~/Library/Caches/bazelisk 2>/dev/null | cut -f1)"
+          } 2>&1 | tee "$RUNNER_TEMP/disk.txt"
+
+      # Job logs need GitHub auth, so turn the results into annotations, which
+      # the check-runs API serves without auth. GitHub keeps at most 10
+      # annotations per type per step and 50 per job.
+      - name: Summarize test results
+        if: always()
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/report.py" <<'EOF'
+          """Turns a `bazel test` log into GitHub annotations.
+
+          Usage: report.py summarize | report.py emit START END
+          """
+
+          import json
+          import os
+          import re
+          import shutil
+          import sys
+          import time
+
+          TEMP = os.environ.get("RUNNER_TEMP", "/tmp")
+          WS = os.environ.get("GITHUB_WORKSPACE", os.getcwd())
+          LOG = os.path.join(TEMP, "bazel_test.log")
+          STATE = os.path.join(TEMP, "annotations.json")
+          FAILED_LOGS = os.path.join(TEMP, "failed-logs")
+          # The runner truncates annotation messages at 4096 characters.
+          MAX_MSG = 3900
+          MAX_LIST_CHUNKS = 4
+          MAX_DETAILS = 38
+          OK_STATUSES = ("PASSED", "FLAKY", "SKIPPED")
+
+          STATUS_RE = re.compile(
+              r"^(//\S+|@@?\S+)\s+(?:\(cached\)\s+)?"
+              r"(PASSED|FLAKY|TIMEOUT|FAILED TO BUILD|FAILED|INCOMPLETE|REMOTE FAILURE"
+              r"|NO STATUS|SKIPPED|[A-Z]+ HALTED BEFORE TESTING)(?=$|[\s,])")
+          INLINE_FAIL_RE = re.compile(r"^(FAIL|TIMEOUT): (//\S+|@@?\S+).*\(see (\S+)\)")
+          BLOCK_END_RE = re.compile(
+              r"^(\[[\d,]+ / [\d,]+\]|INFO:|ERROR:|WARNING:|DEBUG:|FAIL:|TIMEOUT:"
+              r"|FLAKY:|PASS:|Target |Loading|Analyzing|Computing|=+ Test output"
+              r"|Executed |//|@)")
+          GENERIC_ERROR_RE = re.compile(
+              r"^ERROR: (Build did NOT complete successfully"
+              r"|command succeeded, but not all targets were analyzed"
+              r"|Couldn't start the build. Unable to run tests)")
+          TEST_OUTPUT_RE = re.compile(r"^=+ Test output for (\S+)(.*):$")
+          ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+          INTERESTING_RE = re.compile(
+              r"error|Error|ERROR|FAIL|Failure|failed|Exception|Traceback|panicked"
+              r"|[Aa]ssert|Expected|[Uu]ndefined|not found|No such|denied|Abort")
+          # Download progress lines (wget/curl) that would crowd out the real errors.
+          PROGRESS_LINE_RE = re.compile(r"^\s*\d+K( \.+)+\s+\d+%")
+
+
+          def esc_data(s):
+            return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+          def esc_prop(s):
+            return esc_data(s).replace(":", "%3A").replace(",", "%2C")
+
+
+          def shorten(s):
+            s = s.replace(WS + "/", "")
+            s = re.sub(r"/\S*?/_bazel_[^/]+/[0-9a-f]{32}/", "<output_base>/", s)
+            return s
+
+
+          def clip(text, limit, keep_tail=False):
+            if len(text) <= limit:
+              return text
+            if keep_tail:
+              return "...[truncated]\n" + text[-(limit - 16):]
+            return text[:limit - 16] + "\n...[truncated]"
+
+
+          def annotate(kind, title, message):
+            print("::%s title=%s::%s" %
+                  (kind, esc_prop(title), esc_data(clip(message, MAX_MSG))),
+                  flush=True)
+
+
+          def read_text(path, limit=None):
+            try:
+              with open(path, "rb") as f:
+                data = f.read()
+            except OSError:
+              return None
+            if limit and len(data) > limit:
+              data = data[-limit:]
+            return ANSI_RE.sub("", data.decode("utf-8", "replace").replace("\r", ""))
+
+
+          def parse(lines):
+            """Returns (summary entries, inline failures, error blocks, test outputs, misc)."""
+            results = []  # [label, status, [log paths]]
+            inline = {}  # label -> [status, [log paths]]
+            errors = {}  # error block text -> count, in order of first occurrence
+            outputs = {}  # label -> [console test output]
+            misc = {}
+            i = 0
+            n = len(lines)
+            while i < n:
+              line = lines[i]
+              m = STATUS_RE.match(line)
+              if m:
+                logs = []
+                j = i + 1
+                while j < n and lines[j].startswith("  "):
+                  cand = lines[j].strip()
+                  if cand.endswith(".log"):
+                    logs.append(cand)
+                  j += 1
+                results.append([m.group(1), m.group(2), logs])
+                i = j
+                continue
+              m = INLINE_FAIL_RE.match(line)
+              if m:
+                entry = inline.setdefault(m.group(2), [m.group(1), []])
+                if m.group(1) == "TIMEOUT":
+                  entry[0] = "TIMEOUT"
+                if m.group(3) not in entry[1]:
+                  entry[1].append(m.group(3))
+                i += 1
+                continue
+              m = TEST_OUTPUT_RE.match(line)
+              if m:
+                j = i + 1
+                while j < n and not re.match(r"^={40,}$", lines[j]):
+                  j += 1
+                outputs.setdefault(m.group(1), []).append("\n".join(lines[i + 1:j]))
+                i = j + 1
+                continue
+              if line.startswith("ERROR: "):
+                block = [line]
+                j = i + 1
+                while j < n and not BLOCK_END_RE.match(lines[j]) and len(block) < 80:
+                  block.append(lines[j])
+                  j += 1
+                text = shorten("\n".join(block).rstrip())
+                if GENERIC_ERROR_RE.match(text):
+                  misc.setdefault("completed", text.splitlines()[0])
+                else:
+                  errors[text] = errors.get(text, 0) + 1
+                i = j
+                continue
+              if line.startswith("Executed "):
+                misc["executed"] = line.strip()
+              elif line.startswith("INFO: Elapsed time"):
+                misc["elapsed"] = line.strip()[len("INFO: "):]
+              elif line.startswith("INFO: Build completed") or line.startswith(
+                  "INFO: Build Event Protocol"):
+                misc["completed"] = line.strip()[len("INFO: "):]
+              elif re.match(r"INFO: [\d,]+ processes", line):
+                misc["processes"] = line.strip()[len("INFO: "):]
+              elif "OutOfMemoryError" in line or "ran out of memory" in line:
+                misc["oom"] = line.strip()
+              i += 1
+            return results, inline, errors, outputs, misc
+
+
+          def snippet(text, limit):
+            """Picks the first interesting lines and the tail of a test log."""
+            lines = [
+                l for l in text.rstrip().splitlines() if not PROGRESS_LINE_RE.match(l)
+            ]
+            keep = set(range(max(0, len(lines) - 30), len(lines)))
+            hits = [k for k, l in enumerate(lines) if INTERESTING_RE.search(l)]
+            windows = set()
+            for k in hits[:3]:
+              windows.update(range(max(0, k - 2), min(len(lines), k + 10)))
+
+            def render(idx):
+              out, prev = [], None
+              for k in sorted(idx):
+                if prev is not None and k != prev + 1:
+                  out.append("[...]")
+                out.append(lines[k])
+                prev = k
+              return "\n".join(out)
+
+            full = render(keep | windows)
+            if len(full) <= limit:
+              return full
+            return clip(render(keep), limit, keep_tail=True)
+
+
+          def read_state():
+            try:
+              with open(STATE) as f:
+                return json.load(f)
+            except (OSError, ValueError):
+              return []
+
+
+          def read_small(name):
+            return (read_text(os.path.join(TEMP, name)) or "").strip()
+
+
+          def summarize():
+            text = read_text(LOG)
+            if text is None:
+              annotate("error", "macOS bazel test", "No bazel log at %s; the bazel step "
+                       "did not run or failed before starting bazel." % LOG)
+              json.dump([], open(STATE, "w"))
+              return
+            results, inline, errors, outputs, misc = parse(text.splitlines())
+
+            counts = {}
+            for _, status, _ in results:
+              counts[status] = counts.get(status, 0) + 1
+            bad = [r for r in results if r[1] not in OK_STATUSES]
+            have_summary = bool(results)
+            if not have_summary:
+              # No test summary (bazel crashed or was killed): use FAIL:/TIMEOUT: lines.
+              bad = [[label, st if st == "TIMEOUT" else "FAILED", logs]
+                     for label, (st, logs) in sorted(inline.items())]
+            else:
+              for r in bad:
+                if not r[2] and r[0] in inline:
+                  r[2] = inline[r[0]][1]
+
+            rc = read_small("bazel_rc") or "unknown (bazel step killed?)"
+            start = read_small("bazel_start")
+            end = read_small("bazel_end")
+            wall = ""
+            if start:
+              secs = int(end or time.time()) - int(start)
+              wall = "%dh%02dm%s" % (secs // 3600, secs % 3600 // 60,
+                                     "" if end else " (no end time; bazel killed?)")
+
+            order = ["PASSED", "FLAKY", "FAILED", "TIMEOUT", "FAILED TO BUILD",
+                     "NO STATUS", "SKIPPED"]
+            count_str = ", ".join("%s %d" % (k.lower(), counts.get(k, 0)) for k in order)
+            others = {k: v for k, v in counts.items() if k not in order}
+            if others:
+              count_str += ", " + ", ".join(
+                  "%s %d" % (k.lower(), v) for k, v in sorted(others.items()))
+            notice = [
+                "bazel exit code: %s; bazel step wall time: %s" % (rc, wall or "unknown"),
+                "Test targets: %d (%s)" % (len(results), count_str)
+                if have_summary else "NO TEST SUMMARY in log; %d FAIL/TIMEOUT lines seen" %
+                len(bad),
+                misc.get("executed", "(no 'Executed' line)"),
+                misc.get("completed", ""),
+                misc.get("elapsed", ""),
+                misc.get("processes", ""),
+                misc.get("oom", ""),
+                "Distinct ERROR blocks: %d" % len(errors),
+                "Disk:\n" + read_small("disk.txt"),
+                "Host:\n" + read_small("host_tools.txt"),
+            ]
+            annotate("notice", "macOS bazel test //... summary",
+                     "\n".join(l for l in notice if l))
+
+            # Every failing target, in as few annotations as possible.
+            rows = ["%s %s" % (status, label) for label, status, _ in bad]
+            chunks, cur = [], ""
+            for row in rows:
+              if len(cur) + len(row) + 1 > MAX_MSG:
+                chunks.append(cur)
+                cur = ""
+              cur += row + "\n"
+            if cur:
+              chunks.append(cur)
+            if len(chunks) > MAX_LIST_CHUNKS:
+              dropped = sum(c.count("\n") for c in chunks[MAX_LIST_CHUNKS:])
+              chunks = chunks[:MAX_LIST_CHUNKS]
+              chunks[-1] = clip(chunks[-1], MAX_MSG - 60) + "\n... and %d more" % dropped
+            for k, chunk in enumerate(chunks):
+              annotate("error", "Failing targets (%d of %s, part %d/%d)" %
+                       (len(bad), len(results) if have_summary else "?", k + 1,
+                        len(chunks)), chunk.rstrip())
+            if not bad and rc not in ("0", "unknown (bazel step killed?)"):
+              annotate("error", "bazel failed without failing tests",
+                       "bazel exited with %s; see the build error annotations." % rc)
+            skipped = [label for label, status, _ in results if status == "SKIPPED"]
+            if skipped:
+              annotate("notice", "Skipped targets (%d)" % len(skipped), "\n".join(skipped))
+
+            # Details: deduplicated ERROR blocks, then failing test logs.
+            items = []  # [title, full text, compact text]
+            for block, count in errors.items():
+              title = "ERROR" + (" (x%d)" % count if count > 1 else "")
+              first = block.splitlines()[:12]
+              items.append([title, block, "\n".join(first)])
+            os.makedirs(FAILED_LOGS, exist_ok=True)
+            for label, status, logs in bad:
+              if status not in ("FAILED", "TIMEOUT", "INCOMPLETE", "REMOTE FAILURE"):
+                continue
+              texts = []
+              for path in logs[:2]:
+                content = read_text(path, limit=4 << 20)
+                if content is None:
+                  continue
+                rel = re.sub(r"^.*/testlogs/", "", path)
+                texts.append(("testlogs/" + rel, content))
+                dest = os.path.join(FAILED_LOGS, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                try:
+                  shutil.copyfile(path, dest)
+                except OSError:
+                  pass
+              if not texts:
+                for out in outputs.get(label, [])[:2]:
+                  texts.append(("console", out))
+              if not texts:
+                texts.append(("", "(no test log found)"))
+              for src, content in texts:
+                items.append([
+                    "%s %s" % (status, label),
+                    src + "\n" + snippet(content, MAX_MSG - len(src) - 1),
+                    src + "\n" + snippet(content, 1000 - len(src) - 1),
+                ])
+
+            if len(items) <= MAX_DETAILS:
+              details = [[t, full] for t, full, _ in items]
+            else:
+              details, cur, part = [], "", 1
+              for title, _, compact in items:
+                piece = "#### %s\n%s\n" % (title, compact)
+                if cur and len(cur) + len(piece) > MAX_MSG:
+                  details.append(["Failure details (packed %d)" % part, cur])
+                  part += 1
+                  cur = ""
+                cur += piece
+              if cur:
+                details.append(["Failure details (packed %d)" % part, cur])
+              if len(details) > MAX_DETAILS:
+                details = details[:MAX_DETAILS]
+                details[-1][1] = clip(details[-1][1], MAX_MSG - 40) + "\n[more dropped]"
+            with open(STATE, "w") as f:
+              json.dump(details, f)
+
+            summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+            if summary_path:
+              with open(summary_path, "a") as f:
+                f.write("## macOS bazel test //...\n\n```\n%s\n```\n\n" %
+                        "\n".join(l for l in notice if l))
+                f.write("### Failing targets\n\n```\n%s\n```\n\n" % "\n".join(rows))
+                for title, full, _ in items:
+                  f.write("### %s\n\n```\n%s\n```\n\n" % (title, clip(full, 20000)))
+
+
+          def emit(start, end):
+            for title, message in read_state()[start:end]:
+              annotate("error", title, message)
+
+
+          def main():
+            try:
+              if sys.argv[1] == "summarize":
+                summarize()
+              else:
+                emit(int(sys.argv[2]), int(sys.argv[3]))
+            except Exception as e:  # pylint: disable=broad-except
+              annotate("warning", "report.py failed", "%s: %r" % (sys.argv[1:], e))
+
+
+          main()
+          EOF
+          python3 "$RUNNER_TEMP/report.py" summarize
+
+      - name: Annotate failure details 1
+        if: always()
+        shell: bash
+        run: python3 "$RUNNER_TEMP/report.py" emit 0 10
+
+      - name: Annotate failure details 2
+        if: always()
+        shell: bash
+        run: python3 "$RUNNER_TEMP/report.py" emit 10 20
+
+      - name: Annotate failure details 3
+        if: always()
+        shell: bash
+        run: python3 "$RUNNER_TEMP/report.py" emit 20 30
+
+      - name: Annotate failure details 4
+        if: always()
+        shell: bash
+        run: python3 "$RUNNER_TEMP/report.py" emit 30 38
+
+      - name: Upload logs
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: macos-monolithic-logs
+          path: |
+            ${{ runner.temp }}/bazel_test.log
+            ${{ runner.temp }}/failed-logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # Measure the warm-cache time: bazel test again from an empty output base,
+      # fed by the remote cache that the run above just filled.
+      - name: Re-run tests with a warm remote cache
+        if: success() || failure()
+        timeout-minutes: 120
+        uses: protocolbuffers/protobuf-ci/bazel@v7
+        with:
+          version: 9.2.0 # Bazel version
+          credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
+          bazel-cache: monolithic-macos
+          bash: |
+            set +e
+            PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v "^$RUNNER_TEMP" | paste -sd: -)"
+            export PATH
+            bazelisk --host_jvm_args=-Xmx3g clean --expunge
+            start=$(date +%s)
+            bazelisk --host_jvm_args=-Xmx3g test \
+              --config=opt \
+              --//python:use_hermetic_python=true \
+              --@rules_python//python/config_settings:python_version=3.14 \
+              --action_env=PATH --test_env=PATH --test_env=BAZEL=true \
+              $BAZEL_FLAGS \
+              -- //... 2>&1 | tee "$RUNNER_TEMP/bazel_test_warm.log"
+            rc=${PIPESTATUS[0]}
+            echo "$rc $(( $(date +%s) - start ))" > "$RUNNER_TEMP/bazel_warm"
+
+      - name: Report warm re-run
+        if: success() || failure()
+        shell: bash
+        run: |
+          set +e
+          read -r rc secs < "$RUNNER_TEMP/bazel_warm"
+          log="$RUNNER_TEMP/bazel_test_warm.log"
+          procs="$(awk '/^INFO: [0-9,]+ processes/ {line = $0} END {print line}' "$log")"
+          executed="$(awk '/^Executed / {line = $0} END {print line}' "$log")"
+          echo "::notice title=Warm re-run::exit code $rc, wall time $((secs / 60))m$((secs % 60))s%0A$procs%0A$executed"
