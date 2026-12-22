@@ -1573,7 +1573,7 @@ class DescriptorPool::Tables {
 
   // Allocate some bytes which will be reclaimed when the pool is
   // destroyed. Memory is aligned to 8 bytes.
-  void* AllocateBytes(int size);
+  void* AllocateBytes(size_t size);
 
   // Create a FlatAllocation for the corresponding sizes.
   // All objects within it will be default constructed.
@@ -1596,11 +1596,13 @@ class DescriptorPool::Tables {
   // All memory allocated in the pool.  Must be first as other objects can
   // point into these.
   struct MiscDeleter {
-    void operator()(int* p) const { internal::SizedDelete(p, *p + 8); }
+    void operator()(size_t* p) const { internal::SizedDelete(p, *p); }
   };
-  // Miscellaneous allocations are length prefixed. The paylaod is 8 bytes after
-  // the `int` that contains the size. This keeps the payload aligned.
-  std::vector<std::unique_ptr<int, MiscDeleter>> misc_allocs_;
+  static constexpr size_t kMiscAllocHeaderSize = RoundUpTo<8>(sizeof(size_t));
+  // Miscellaneous allocations are length prefixed with their total allocated
+  // size. The payload starts `kMiscAllocHeaderSize` bytes after the prefix to
+  // keep the payload aligned.
+  std::vector<std::unique_ptr<size_t, MiscDeleter>> misc_allocs_;
   struct FlatAllocDeleter {
     void operator()(internal::FlatAllocator::Allocation* p) const {
       p->Destroy();
@@ -2149,13 +2151,15 @@ Type* DescriptorPool::Tables::Allocate() {
   return ::new (AllocateBytes(sizeof(Type))) Type{};
 }
 
-void* DescriptorPool::Tables::AllocateBytes(int size) {
+void* DescriptorPool::Tables::AllocateBytes(size_t size) {
   if (size == 0) return nullptr;
-  void* p = internal::Allocate(size + RoundUpTo<8>(sizeof(int)));
-  int* sizep = static_cast<int*>(p);
-  misc_allocs_.emplace_back(sizep);
-  *sizep = size;
-  return static_cast<char*>(p) + RoundUpTo<8>(sizeof(int));
+  ABSL_CHECK_LE(size,
+                std::numeric_limits<size_t>::max() - kMiscAllocHeaderSize);
+  const size_t total_size = size + kMiscAllocHeaderSize;
+  void* p = internal::Allocate(total_size);
+  size_t* sizep = ::new (p) size_t(total_size);
+  misc_allocs_.push_back(std::unique_ptr<size_t, MiscDeleter>(sizep));
+  return static_cast<char*>(p) + kMiscAllocHeaderSize;
 }
 
 template <typename... T>
@@ -5836,17 +5840,16 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
   if (need_lazy_deps) {
     // Options dependencies may be missing. They are no longer needed after
     // options interpretation and may be discarded by protoc.
-    int total_char_size = 0;
+    size_t total_size = sizeof(absl::once_flag);
     for (int i = 0; i < proto.dependency_size(); i++) {
       const FileDescriptor* result_dependency = result->dependencies_[i];
       if (result_dependency == nullptr) {
-        total_char_size += static_cast<int>(proto.dependency(i).size());
+        total_size += proto.dependency(i).size();
       }
-      ++total_char_size;  // For NUL char
+      ++total_size;  // For NUL char
     }
 
-    void* data = tables_->AllocateBytes(
-        static_cast<int>(sizeof(absl::once_flag)) + total_char_size);
+    void* data = tables_->AllocateBytes(total_size);
     result->dependencies_once_ = ::new (data) absl::once_flag{};
     char* name_data = reinterpret_cast<char*>(result->dependencies_once_ + 1);
     for (int i = 0; i < proto.dependency_size(); i++) {
@@ -7448,12 +7451,9 @@ void internal::DescriptorBuilder::CrossLinkField(
         // object needed for the accessors.
         const std::string& name = proto.type_name();
 
-        int name_sizes = static_cast<int>(name.size() + 1 +
-                                          proto.default_value().size() + 1);
-
         field->type_once_ = ::new (tables_->AllocateBytes(
-            static_cast<int>(sizeof(absl::once_flag)) + name_sizes))
-            absl::once_flag{};
+            sizeof(absl::once_flag) + name.size() + 1 +
+            proto.default_value().size() + 1)) absl::once_flag{};
         char* names = reinterpret_cast<char*>(field->type_once_ + 1);
 
         memcpy(names, name.c_str(), name.size() + 1);
@@ -9175,8 +9175,8 @@ void LazyDescriptor::SetLazy(absl::string_view name,
   ABSL_CHECK(file && file->pool_);
   ABSL_CHECK(file->pool_->lazily_build_dependencies_);
   ABSL_CHECK(!file->finished_building_);
-  once_ = ::new (file->pool_->tables_->AllocateBytes(static_cast<int>(
-      sizeof(absl::once_flag) + name.size() + 1))) absl::once_flag{};
+  once_ = ::new (file->pool_->tables_->AllocateBytes(
+      sizeof(absl::once_flag) + name.size() + 1)) absl::once_flag{};
   char* lazy_name = reinterpret_cast<char*>(once_ + 1);
   memcpy(lazy_name, name.data(), name.size());
   lazy_name[name.size()] = 0;

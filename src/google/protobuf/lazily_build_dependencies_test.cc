@@ -7,6 +7,9 @@
 
 #include <limits.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -756,6 +759,74 @@ TEST(DescriptorInitializationTest, NonReflectionOpsDoNotLoadDescriptors) {
   EXPECT_EQ(class_data->descriptor(), nullptr);
   EXPECT_FALSE(
       DescriptorPool::generated_pool()->InternalIsFileLoaded(filename));
+}
+
+TEST(LazilyBuildDependenciesOverflowTest, LargeLazyDependencies) {
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
+  }
+
+  FileDescriptorProto proto;
+  proto.set_name("large_lazy_deps.proto");
+  proto.set_syntax("proto2");
+  constexpr size_t kDepSize = 1100000000;
+  proto.add_dependency(std::string(kDepSize, 'a'));
+  proto.add_dependency(std::string(kDepSize, 'b'));
+
+  DescriptorPool pool;
+  pool.InternalSetLazilyBuildDependencies();
+  const FileDescriptor* file = pool.BuildFile(proto);
+  ASSERT_NE(file, nullptr);
+  EXPECT_EQ(file->dependency_count(), 2);
+}
+
+TEST(LazilyBuildDependenciesOverflowTest, LargeLazyFieldDefaultValue) {
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
+  }
+
+  FileDescriptorProto proto;
+  proto.set_name("large_lazy_field.proto");
+  proto.set_syntax("proto2");
+  DescriptorProto* message = proto.add_message_type();
+  message->set_name("M");
+  FieldDescriptorProto* field = message->add_field();
+  field->set_name("e");
+  field->set_number(1);
+  field->set_label(FieldDescriptorProto::LABEL_OPTIONAL);
+  field->set_type(FieldDescriptorProto::TYPE_ENUM);
+  field->set_type_name("MissingEnum");
+  constexpr size_t kDefaultSize = size_t{std::numeric_limits<int>::max()} + 1;
+  field->set_default_value(std::string(kDefaultSize, 'a'));
+
+  DescriptorPool pool;
+  pool.InternalSetLazilyBuildDependencies();
+  const FileDescriptor* file = pool.BuildFile(proto);
+  ASSERT_NE(file, nullptr);
+  EXPECT_EQ(file->message_type_count(), 1);
+}
+
+TEST(LazilyBuildDependenciesOverflowTest, LargeLazyMethodInputType) {
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
+  }
+
+  FileDescriptorProto proto;
+  proto.set_name("large_lazy_method.proto");
+  proto.set_syntax("proto2");
+  ServiceDescriptorProto* service = proto.add_service();
+  service->set_name("S");
+  MethodDescriptorProto* method = service->add_method();
+  method->set_name("M");
+  constexpr size_t kTypeSize = size_t{std::numeric_limits<int>::max()} + 1;
+  method->set_input_type(std::string(kTypeSize, 'a'));
+  method->set_output_type("Out");
+
+  DescriptorPool pool;
+  pool.InternalSetLazilyBuildDependencies();
+  const FileDescriptor* file = pool.BuildFile(proto);
+  ASSERT_NE(file, nullptr);
+  EXPECT_EQ(file->service_count(), 1);
 }
 
 }  // namespace protobuf
