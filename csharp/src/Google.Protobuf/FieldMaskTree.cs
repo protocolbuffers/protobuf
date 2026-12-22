@@ -10,6 +10,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using Google.Protobuf.Reflection;
 using Google.Protobuf.WellKnownTypes;
 
@@ -40,6 +41,32 @@ namespace Google.Protobuf
         internal sealed class Node
         {
             public Dictionary<string, Node> Children { get; } = new Dictionary<string, Node>();
+        }
+
+        /// <summary>
+        /// A node whose children are still being visited by <see cref="GetFieldPaths"/>.
+        /// </summary>
+        private sealed class PendingNode
+        {
+            // Not readonly: this is a mutable struct.
+            private Dictionary<string, Node>.Enumerator children;
+
+            /// <summary>
+            /// The length of the path of this node.
+            /// </summary>
+            public int PathLength { get; }
+
+            public string ChildName => children.Current.Key;
+
+            public Node Child => children.Current.Value;
+
+            public PendingNode(Node node, int pathLength)
+            {
+                children = node.Children.GetEnumerator();
+                PathLength = pathLength;
+            }
+
+            public bool MoveNextChild() => children.MoveNext();
         }
 
         private readonly Node root = new Node();
@@ -151,10 +178,38 @@ namespace Google.Protobuf
                 return;
             }
 
-            foreach (var entry in node.Children)
+            // The depth of the tree is only limited by the length of the paths in the FieldMask, so this
+            // uses an explicit stack rather than recursion, to be stack-safe even on very deep trees.
+            // All the paths are built in a single buffer, to avoid creating a string for each prefix.
+            var currentPath = new StringBuilder(path);
+            var pendingNodes = new Stack<PendingNode>();
+            pendingNodes.Push(new PendingNode(node, currentPath.Length));
+            while (pendingNodes.Count != 0)
             {
-                var childPath = path.Length == 0 ? entry.Key : path + "." + entry.Key;
-                GetFieldPaths(entry.Value, childPath, paths);
+                var pendingNode = pendingNodes.Peek();
+                if (!pendingNode.MoveNextChild())
+                {
+                    pendingNodes.Pop();
+                    continue;
+                }
+
+                // Backtrack to the path of the parent, then append the name of this child.
+                currentPath.Length = pendingNode.PathLength;
+                if (currentPath.Length != 0)
+                {
+                    currentPath.Append(FIELD_PATH_SEPARATOR);
+                }
+                currentPath.Append(pendingNode.ChildName);
+
+                var child = pendingNode.Child;
+                if (child.Children.Count == 0)
+                {
+                    paths.Add(currentPath.ToString());
+                }
+                else
+                {
+                    pendingNodes.Push(new PendingNode(child, currentPath.Length));
+                }
             }
         }
 
