@@ -466,9 +466,9 @@ bool ObjectiveCGenerator::GenerateAll(
   if (!generation_options.strip_custom_options &&
       !absl::StrContains(options_warnings_suppressions,
                          "strip_custom_options")) {
-    std::cerr << "WARNING: strip_custom_options is disabled, this is deprecated"
-                 "and will be removed in the future. If you have a need for "
-                 "disabling it please file an issue at "
+    std::cerr << "WARNING: strip_custom_options is disabled, this is "
+                 "deprecated and will be removed in the future. If you have a "
+                 "need for disabling it please file an issue at "
                  "https://github.com/protocolbuffers/protobuf/issues with "
                  "your use case."
               << std::endl;
