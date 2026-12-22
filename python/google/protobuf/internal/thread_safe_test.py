@@ -299,9 +299,6 @@ class ThreadSafeTest(unittest.TestCase):
     msg = unittest_pb2.TestAllExtensions()
     msg.Extensions[unittest_pb2.optional_int32_extension] = 42
     barrier = threading.Barrier(8)
-    # Only upb caches the Extensions wrapper; cpp and pure Python return a new
-    # one on every access.
-    expect_same = api_implementation.Type() == 'upb'
 
     def Worker():
       barrier.wait()
@@ -311,8 +308,8 @@ class ThreadSafeTest(unittest.TestCase):
         same = ext1 is ext2
         val = ext1[unittest_pb2.optional_int32_extension]
         del ext1, ext2
-        if expect_same:
-          self.assertTrue(same)
+        # No implementation caches the Extensions wrapper.
+        self.assertFalse(same)
         self.assertEqual(val, 42)
 
     self.RunConcurrently([Worker] * 8)

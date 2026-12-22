@@ -211,7 +211,6 @@ typedef struct PyUpb_Message {
     // when def is fielddef, owning pointer to parent
     struct PyUpb_Message* parent;
   } ptr;
-  uintptr_t ext_dict_cache_key;  // Address used as the arena cache key.
 
   // upb_FieldDef* -> obj dict for non-present msg/map/repeated, NULL if none.
   //
@@ -2307,32 +2306,18 @@ PyObject* PyUpb_Message_Clone(PyObject* _self, PyObject* args) {
   return ret;
 }
 
-void PyUpb_Message_ClearExtensionDict(PyObject* _self, PyObject* wrapper) {
-  PyUpb_Message* self = (void*)_self;
-  PyUpb_Arena_CacheEraseIfEqual(self->arena, &self->ext_dict_cache_key,
-                                wrapper);
-}
-
 static PyObject* PyUpb_Message_GetExtensionDict(PyObject* _self,
                                                 void* closure) {
+  (void)closure;
   PyUpb_Message* self = (void*)_self;
-  PyObject* ext_dict =
-      PyUpb_Arena_CacheGet(self->arena, &self->ext_dict_cache_key);
-  if (ext_dict) return ext_dict;
-
   const upb_MessageDef* m = _PyUpb_Message_GetMsgdef(self);
   if (upb_MessageDef_ExtensionRangeCount(m) == 0) {
     PyErr_SetNone(PyExc_AttributeError);
     return NULL;
   }
-
-  PyObject* ret = PyUpb_ExtensionDict_New(_self);
-  if (!ret) return NULL;
-  if (!PyUpb_Arena_CacheAdd(self->arena, &self->ext_dict_cache_key, &ret)) {
-    Py_DECREF(ret);
-    return NULL;
-  }
-  return ret;
+  // ExtensionDict is a stateless view over `_self`, so return a fresh wrapper
+  // on each access (matching the C++ and pure-Python implementations).
+  return PyUpb_ExtensionDict_New(_self);
 }
 
 static PyGetSetDef PyUpb_Message_Getters[] = {

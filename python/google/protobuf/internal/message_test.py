@@ -2828,6 +2828,44 @@ class Proto2Test(unittest.TestCase):
     base = unittest_pb2.TestAllTypes.__bases__[0]
     self.assertRaises(AttributeError, getattr, base, '_extensions_by_name')
 
+  def testExtensionDictAcrossClearAndPromotion(self):
+    def assert_same_view(a, b):
+      self.assertIsNot(a, b)
+      if api_implementation.Type() != 'python':
+        # Pure Python's _ExtensionDict.__eq__ compares field lists instead of
+        # parent identity and raises AttributeError on non-empty messages.
+        self.assertEqual(a, b)
+
+    m = test_proto2_pb2.OneofTreeTestMessage()
+    m_ext = m.Extensions
+    assert_same_view(m.Extensions, m_ext)
+
+    # Access Extensions on an unset submessage stub, then promote it.
+    sub = m.child
+    sub_ext = sub.Extensions
+    assert_same_view(sub.Extensions, sub_ext)
+    sub_ext[test_proto2_pb2.ext_child].direct_leaf.value = 1
+    assert_same_view(sub.Extensions, sub_ext)
+    self.assertEqual(
+        m.child.Extensions[test_proto2_pb2.ext_child].direct_leaf.value, 1
+    )
+
+    # ClearField, MergeFrom, and Clear keep ExtensionDict attached to `m`.
+    m.ClearField('child')
+    assert_same_view(m.Extensions, m_ext)
+    other = test_proto2_pb2.OneofTreeTestMessage()
+    other.Extensions[test_proto2_pb2.ext_child].direct_leaf.value = 2
+    if api_implementation.Type() != 'python':
+      self.assertNotEqual(other.Extensions, m.Extensions)
+    m.MergeFrom(other)
+    assert_same_view(m.Extensions, m_ext)
+    self.assertEqual(
+        m.Extensions[test_proto2_pb2.ext_child].direct_leaf.value, 2
+    )
+    m.Clear()
+    assert_same_view(m.Extensions, m_ext)
+    self.assertNotIn(test_proto2_pb2.ext_child, m.Extensions)
+
 
 # Class to test proto3-only features/behavior (updated field presence & enums)
 @testing_refleaks.TestCase
