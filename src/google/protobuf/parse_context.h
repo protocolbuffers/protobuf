@@ -18,6 +18,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "absl/base/attributes.h"
 #include "absl/base/casts.h"
 #include "absl/base/config.h"
 #include "absl/base/prefetch.h"
@@ -706,7 +707,7 @@ using LazyEagerVerifyFnRef = std::remove_pointer_t<LazyEagerVerifyFnType>&;
 // importantly it contains the input stream, but also recursion depth and also
 // stores the end group tag, in case a parser ended on a endgroup, to verify
 // matching start/end group tags.
-class PROTOBUF_EXPORT ParseContext : public EpsCopyInputStream {
+class PROTOBUF_EXPORT ParseContext final : public EpsCopyInputStream {
  public:
   struct Data {
     const DescriptorPool* pool = nullptr;
@@ -723,25 +724,7 @@ class PROTOBUF_EXPORT ParseContext : public EpsCopyInputStream {
   struct Spawn {};
   static constexpr Spawn<0> kSpawn = {};
 
-  // Creates a new context from a given "ctx" to inherit a few attributes to
-  // emulate continued parsing. For example, recursion depth or descriptor pools
-  // must be passed down to a new "spawned" context to maintain the same parse
-  // context. Note that the spawned context always disables aliasing (different
-  // input).
-  template <int kDepthReduction, typename... T>
-  ParseContext(Spawn<kDepthReduction>, const ParseContext& ctx,
-               const char** start, T&&... args)
-      : EpsCopyInputStream(false),
-        depth_(ctx.depth_ - kDepthReduction),
-        data_(ctx.data_)
-  {
-    if (kDepthReduction != 0 && depth_ < 0) {
-      // Fail right away.
-      *start = nullptr;
-      return;
-    }
-    *start = InitFrom(std::forward<T>(args)...);
-  }
+  class Spawned;
 
   // Move constructor and assignment operator are not supported because "ptr"
   // for parsing may have pointed to an inlined buffer (patch_buffer_) which can
@@ -813,6 +796,28 @@ class PROTOBUF_EXPORT ParseContext : public EpsCopyInputStream {
   }
 
  private:
+  friend class Spawned;
+
+  // Creates a new context from a given "ctx" to inherit a few attributes to
+  // emulate continued parsing. For example, recursion depth or descriptor pools
+  // must be passed down to a new "spawned" context to maintain the same parse
+  // context. Note that the spawned context always disables aliasing (different
+  // input). Callers must construct `ParseContext::Spawned`.
+  template <int kDepthReduction, typename... T>
+  ParseContext(Spawn<kDepthReduction>, const ParseContext& ctx,
+               const char** start, T&&... args)
+      : EpsCopyInputStream(false),
+        depth_(ctx.depth_ - kDepthReduction),
+        data_(ctx.data_)
+  {
+    if (kDepthReduction != 0 && depth_ < 0) {
+      // Fail right away.
+      *start = nullptr;
+      return;
+    }
+    *start = InitFrom(std::forward<T>(args)...);
+  }
+
   // Out-of-line routine to save space in ParseContext::ParseMessage<T>
   //   LimitToken old;
   //   ptr = ReadSizeAndPushLimitAndDepth(ptr, &old)
@@ -840,6 +845,33 @@ class PROTOBUF_EXPORT ParseContext : public EpsCopyInputStream {
   // is intentionally used to avoid decrementing INT_MIN, which is UB.
   int group_depth_ = std::numeric_limits<int16_t>::min();
   Data data_;
+};
+
+// An RAII wrapper around a child ParseContext bound to a separate input that
+// inherits recursion depth and parse configuration from `parent` (with aliasing
+// disabled) and propagates output flags back to `parent` on destruction.
+class ParseContext::Spawned final {
+ public:
+  template <int kDepthReduction, typename... T>
+  Spawned(Spawn<kDepthReduction> tag,
+          ParseContext& parent ABSL_ATTRIBUTE_LIFETIME_BOUND,
+          const char** start, T&&... args)
+      : ctx_(tag, parent, start, std::forward<T>(args)...), parent_(parent) {}
+
+  ~Spawned() {
+  }
+
+  Spawned(Spawned&&) = delete;
+  Spawned& operator=(Spawned&&) = delete;
+  Spawned& operator=(const Spawned&) = delete;
+
+  ParseContext* get() { return &ctx_; }
+  ParseContext* operator->() { return &ctx_; }
+  ParseContext& operator*() { return ctx_; }
+
+ private:
+  ParseContext ctx_;
+  [[maybe_unused]] ParseContext& parent_;
 };
 
 // Sink types for AdvancePtrMaybeFlush.
