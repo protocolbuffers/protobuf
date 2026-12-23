@@ -537,10 +537,11 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
 
   const char* InitFrom(io::ZeroCopyInputStream* zcis);
 
-  const char* InitFrom(io::ZeroCopyInputStream* zcis, int limit) {
-    if (limit == -1) return InitFrom(zcis);
+  const char* InitFrom(const BoundedZCIS& bounded_zcis) {
+    const int limit = bounded_zcis.limit;
+    ABSL_CHECK_GE(limit, 0);
     overall_limit_ = limit;
-    auto res = InitFrom(zcis);
+    auto res = InitFrom(bounded_zcis.zcis);
     // If the first chunk is copied into the patch buffer, `res` lies past
     // `buffer_end_`, so the new limit can exceed `INT_MAX`. Advance through
     // `NextBuffer` until the relative limit fits in `limit_`.
@@ -557,9 +558,9 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
     return res;
   }
 
-  // TODO Can V1 enjoy a code deduplication benefit by using this?
-  const char* InitFrom(const BoundedZCIS& bounded_zcis) {
-    return InitFrom(bounded_zcis.zcis, bounded_zcis.limit);
+  const char* InitFrom(io::ZeroCopyInputStream* zcis, int limit) {
+    if (limit == -1) return InitFrom(zcis);
+    return InitFrom(BoundedZCIS{zcis, limit});
   }
 
  protected:
