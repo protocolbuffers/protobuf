@@ -21,7 +21,7 @@
 // Precondition: `parent` must be a stub.
 PyObject* PyUpb_RepeatedContainer_NewStub(PyObject* parent,
                                           const upb_FieldDef* f,
-                                          PyObject* arena);
+                                          PyUpb_TreeArena* arena);
 
 // Returns a repeated field object wrapping `arr`, of field type `f` on parent
 // message `parent` (used to look up the element class when `f` is a submessage
@@ -31,7 +31,7 @@ PyObject* PyUpb_RepeatedContainer_NewStub(PyObject* parent,
 PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(PyObject* parent,
                                                      upb_Array* arr,
                                                      const upb_FieldDef* f,
-                                                     PyObject* arena);
+                                                     PyUpb_TreeArena* arena);
 
 // Reifies a repeated field stub to point to the concrete data in `arr`.
 // If `arr` is NULL, an appropriate empty array will be constructed.

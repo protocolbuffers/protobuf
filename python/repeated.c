@@ -46,7 +46,7 @@ static PyObject* PyUpb_RepeatedScalarContainer_Append(PyObject* _self,
 typedef struct {
   // clang-format off
   PyObject_HEAD
-  PyObject* arena;
+  PyUpb_TreeArena* arena;
   // clang-format on
   // The field (const upb_FieldDef*), kept alive by the arena's pool.
   // The low bit indicates whether the container is reified (see ptr below).
@@ -75,7 +75,7 @@ static const upb_FieldDef* PyUpb_RepeatedContainer_GetField(
 
 static PyObject* PyUpb_RepeatedContainer_GetPool(
     PyUpb_RepeatedContainer* self) {
-  return PyUpb_Arena_GetPool(self->arena);
+  return PyUpb_TreeArena_GetPool(self->arena);
 }
 
 // If the repeated field is reified, returns it.  Otherwise, returns NULL.
@@ -105,7 +105,7 @@ upb_Array* PyUpb_RepeatedContainer_Reify(PyObject* _self, upb_Array* arr,
   assert(PyUpb_RepeatedContainer_IsStub(self));
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   if (!arr) {
-    upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+    upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
     arr = upb_Array_New(arena, upb_FieldDef_CType(f));
     if (!arr) {
       PyErr_SetNone(PyExc_MemoryError);
@@ -120,7 +120,7 @@ upb_Array* PyUpb_RepeatedContainer_Reify(PyObject* _self, upb_Array* arr,
       return NULL;
     }
   }
-  if (!PyUpb_Arena_CacheUniqueAdd(self->arena, arr, &self->ob_base)) {
+  if (!PyUpb_TreeArena_CacheUniqueAdd(self->arena, arr, &self->ob_base)) {
     return NULL;
   }
   Py_DECREF(self->ptr.parent);
@@ -141,7 +141,7 @@ bool PyUpb_RepeatedContainer_IsFrozen(PyUpb_RepeatedContainer* self) {
 upb_Array* PyUpb_RepeatedContainer_AssureWritable(PyObject* _self) {
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
   if (PyUpb_RepeatedContainer_IsFrozen(self)) {
-    if (!PyUpb_CheckFrozen(PyUpb_Arena_GetModuleState(self->arena), true,
+    if (!PyUpb_CheckFrozen(PyUpb_TreeArena_GetModuleState(self->arena), true,
                            "Container is immutable")) {
       return NULL;
     }
@@ -160,16 +160,16 @@ static void PyUpb_RepeatedContainer_Dealloc(PyObject* _self) {
                               PyUpb_RepeatedContainer_GetField(self), _self);
     Py_DECREF(self->ptr.parent);
   } else if (self->arena) {
-    PyUpb_Arena_CacheEraseIfEqual(self->arena, self->ptr.arr, _self);
+    PyUpb_TreeArena_CacheEraseIfEqual(self->arena, self->ptr.arr, _self);
   }
-  Py_XDECREF(self->arena);
+  PyUpb_TreeArena_Unref(self->arena);
   PyUpb_Dealloc(self);
 }
 
-static PyTypeObject* PyUpb_RepeatedContainer_GetClass(PyObject* arena,
+static PyTypeObject* PyUpb_RepeatedContainer_GetClass(PyUpb_TreeArena* arena,
                                                       const upb_FieldDef* f) {
   assert(upb_FieldDef_IsRepeated(f) && !upb_FieldDef_IsMap(f));
-  PyUpb_ModuleState* state = PyUpb_Arena_GetModuleState(arena);
+  PyUpb_ModuleState* state = PyUpb_TreeArena_GetModuleState(arena);
   return upb_FieldDef_IsSubMessage(f) ? state->repeated_composite_container_type
                                       : state->repeated_scalar_container_type;
 }
@@ -182,7 +182,7 @@ static Py_ssize_t PyUpb_RepeatedContainer_Length(PyObject* self) {
 
 PyObject* PyUpb_RepeatedContainer_NewStub(PyObject* parent,
                                           const upb_FieldDef* f,
-                                          PyObject* arena) {
+                                          PyUpb_TreeArena* arena) {
   PyObject* elem_class = NULL;
   if (upb_FieldDef_IsSubMessage(f)) {
     elem_class = PyUpb_MessageMeta_GetSubClass(parent, f);
@@ -195,7 +195,7 @@ PyObject* PyUpb_RepeatedContainer_NewStub(PyObject* parent,
   repeated->arena = arena;
   repeated->field = (uintptr_t)f | 1;
   repeated->ptr.parent = parent;
-  Py_INCREF(arena);
+  PyUpb_TreeArena_Ref(arena);
   Py_INCREF(parent);
   return &repeated->ob_base;
 }
@@ -203,8 +203,8 @@ PyObject* PyUpb_RepeatedContainer_NewStub(PyObject* parent,
 PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(PyObject* parent,
                                                      upb_Array* arr,
                                                      const upb_FieldDef* f,
-                                                     PyObject* arena) {
-  PyObject* ret = PyUpb_Arena_CacheGet(arena, arr);
+                                                     PyUpb_TreeArena* arena) {
+  PyObject* ret = PyUpb_TreeArena_CacheGet(arena, arr);
   if (ret) return ret;
 
   PyObject* elem_class = NULL;
@@ -220,8 +220,8 @@ PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(PyObject* parent,
   repeated->field = (uintptr_t)f;
   repeated->ptr.arr = arr;
   ret = &repeated->ob_base;
-  Py_INCREF(arena);
-  if (!PyUpb_Arena_CacheAdd(arena, arr, &ret)) {
+  PyUpb_TreeArena_Ref(arena);
+  if (!PyUpb_TreeArena_CacheAdd(arena, arr, &ret)) {
     Py_DECREF(ret);
     return NULL;
   }
@@ -237,18 +237,18 @@ PyObject* PyUpb_RepeatedContainer_DeepCopy(PyObject* _self, PyObject* value) {
       (void*)PyType_GenericAlloc(Py_TYPE(_self), 0);
   if (clone == NULL) return NULL;
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
-  clone->arena = PyUpb_Arena_New(PyUpb_RepeatedContainer_GetPool(self));
+  clone->arena = PyUpb_TreeArena_New(PyUpb_RepeatedContainer_GetPool(self));
   if (clone->arena == NULL) goto err;
   clone->field = (uintptr_t)f;
   clone->elem_class = self->elem_class;
   clone->ptr.arr =
-      upb_Array_New(PyUpb_Arena_Get(clone->arena), upb_FieldDef_CType(f));
+      upb_Array_New(PyUpb_TreeArena_Get(clone->arena), upb_FieldDef_CType(f));
   if (clone->ptr.arr == NULL) {
     PyErr_SetNone(PyExc_MemoryError);
     goto err;
   }
   PyObject* tmp_clone = (PyObject*)clone;
-  if (!PyUpb_Arena_CacheAdd(clone->arena, clone->ptr.arr, &tmp_clone)) {
+  if (!PyUpb_TreeArena_CacheAdd(clone->arena, clone->ptr.arr, &tmp_clone)) {
     goto err;
   }
   clone = (PyUpb_RepeatedContainer*)tmp_clone;
@@ -555,7 +555,7 @@ PyObject* PyUpb_RepeatedContainer_Extend(PyObject* _self, PyObject* value) {
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
   if (!arr) return NULL;
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
 
   if (upb_FieldDef_IsSubMessage(f)) {
     // Composite fields: iterate and append via MergeFrom.
@@ -595,8 +595,8 @@ PyObject* PyUpb_RepeatedContainer_Extend(PyObject* _self, PyObject* value) {
   }
   size_t old_size = upb_Array_Size(arr);
   PyUpb_ExtendCtx ctx = {arr, arena};
-  if (!PyUpb_IterInput(PyUpb_Arena_GetModuleState(self->arena), value, f, arena,
-                       PyUpb_ExtendSizeCb, PyUpb_ExtendElemCb,
+  if (!PyUpb_IterInput(PyUpb_TreeArena_GetModuleState(self->arena), value, f,
+                       arena, PyUpb_ExtendSizeCb, PyUpb_ExtendElemCb,
                        PyUpb_ExtendBulkCb, &ctx)) {
     bool ok = upb_Array_Resize(arr, old_size, NULL);
     UPB_ASSERT(ok);
@@ -876,7 +876,7 @@ static bool PyUpb_SetSubscriptBulkCb(const void* data, Py_ssize_t count,
 static int PyUpb_RepeatedContainer_SetSubscript(
     PyUpb_RepeatedContainer* self, upb_Array* arr, const upb_FieldDef* f,
     Py_ssize_t idx, Py_ssize_t count, Py_ssize_t step, PyObject* value) {
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
   if (upb_FieldDef_IsSubMessage(f)) {
     PyErr_SetString(PyExc_TypeError, "does not support assignment");
     return -1;
@@ -898,9 +898,10 @@ static int PyUpb_RepeatedContainer_SetSubscript(
     return 0;
   }
   PyUpb_SetSubscriptCtx ctx = {arr, arena, idx, step, count};
-  if (!PyUpb_IterInput(PyUpb_Arena_GetModuleState(self->arena), value, f, arena,
-                       PyUpb_SetSubscriptSizeCb, PyUpb_SetSubscriptElemCb,
-                       PyUpb_SetSubscriptBulkCb, &ctx)) {
+  if (!PyUpb_IterInput(PyUpb_TreeArena_GetModuleState(self->arena), value, f,
+                       arena, PyUpb_SetSubscriptSizeCb,
+                       PyUpb_SetSubscriptElemCb, PyUpb_SetSubscriptBulkCb,
+                       &ctx)) {
     return -1;
   }
   return 0;
@@ -1013,7 +1014,7 @@ static bool PyUpb_RepeatedContainer_Assign(PyObject* _self, PyObject* list) {
   upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
   Py_ssize_t size = PyList_Size(list);
   bool submsg = upb_FieldDef_IsSubMessage(f);
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
   for (Py_ssize_t i = 0; i < size; ++i) {
     PyObject* obj = PyList_GetItem(list, i);
     upb_MessageValue msgval;
@@ -1056,7 +1057,7 @@ static PyObject* PyUpb_RepeatedContainer_Sort(PyObject* pself, PyObject* args,
 
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)pself;
   if (PyUpb_RepeatedContainer_IsFrozen(self)) {
-    if (!PyUpb_CheckFrozen(PyUpb_Arena_GetModuleState(self->arena), true,
+    if (!PyUpb_CheckFrozen(PyUpb_TreeArena_GetModuleState(self->arena), true,
                            "Container is immutable")) {
       return NULL;
     }
@@ -1174,7 +1175,7 @@ PyObject* PyUpb_RepeatedCompositeContainer_Add(PyObject* _self, PyObject* args,
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
   upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
   if (!arr) return NULL;
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
   upb_Message* msg;
   PyObject* py_msg =
       PyUpb_RepeatedCompositeContainer_NewMessage(self, arena, &msg);
@@ -1198,7 +1199,7 @@ static PyObject* PyUpb_RepeatedCompositeContainer_Append(PyObject* _self,
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
   upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
   if (!arr) return NULL;
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
   upb_Message* msg;
   PyObject* py_msg =
       PyUpb_RepeatedCompositeContainer_NewMessage(self, arena, &msg);
@@ -1235,7 +1236,7 @@ static PyObject* PyUpb_RepeatedContainer_Insert(PyObject* _self,
 
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   upb_MessageValue msgval;
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
   if (upb_FieldDef_IsSubMessage(f)) {
     upb_Message* msg;
     PyObject* py_msg =
@@ -1315,7 +1316,7 @@ static PyObject* PyUpb_RepeatedScalarContainer_Append(PyObject* _self,
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
   upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
   if (!arr) return NULL;
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   upb_MessageValue msgval;
   if (!PyUpb_PyToUpb(value, f, &msgval, arena)) {
@@ -1341,7 +1342,7 @@ static int PyUpb_RepeatedScalarContainer_AssignItem(PyObject* _self,
   }
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   upb_MessageValue msgval;
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(self->arena);
   if (!PyUpb_PyToUpb(item, f, &msgval, arena)) {
     return -1;
   }
@@ -1498,7 +1499,7 @@ PyObject* ConstructArrayByIteration(PyObject* _self, PyObject* np_module) {
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   PyObject* nparray =
       PyObject_CallMethod(np_module, "empty", "is", array_length, "O");
-  PyObject* arena = self->arena;
+  PyUpb_TreeArena* arena = self->arena;
   for (Py_ssize_t i = 0; i < array_length; ++i) {
     upb_MessageValue msgval = upb_Array_Get(arr, i);
     PyObject* item = PyUpb_UpbToPy(msgval, f, arena);

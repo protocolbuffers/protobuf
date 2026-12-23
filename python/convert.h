@@ -18,7 +18,7 @@
 // to `arena`. If the conversion cannot be performed, returns NULL and sets a
 // Python error.
 PyObject* PyUpb_UpbToPy(upb_MessageValue val, const upb_FieldDef* f,
-                        PyObject* arena);
+                        PyUpb_TreeArena* arena);
 
 // Converts `obj` to a upb_MessageValue `*val` according to the type information
 // in `f`. If `arena` is provided, any string data will be copied into `arena`,
