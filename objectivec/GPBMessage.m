@@ -3593,6 +3593,7 @@ GPB_INLINE BOOL GPBIsCaseOfSelForOneOf(const char *selName, size_t selNameLength
     // but only one will actually bind it; the other still needs to return true
     // so things will dispatch.
     if (!methodAdded) {
+      imp_removeBlock(result.impToAdd);
       methodAdded = GPBClassHasSel(msgClass, sel);
     }
     return methodAdded;

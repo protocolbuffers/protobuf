@@ -2784,4 +2784,19 @@
   }
 }
 
+- (void)testResolveInstanceMethodAlreadyBound {
+  // Resolve accessors first, then invoke +resolveInstanceMethod: directly again so
+  // class_addMethod returns NO and exercises the lost-race imp_removeBlock cleanup path.
+  TestAllTypes *msg = [TestAllTypes message];
+  msg.optionalInt32 = 123;
+  XCTAssertEqual(msg.optionalInt32, 123);
+  XCTAssertTrue(msg.hasOptionalInt32);
+
+  XCTAssertTrue([TestAllTypes resolveInstanceMethod:@selector(optionalInt32)]);
+  XCTAssertTrue([TestAllTypes resolveInstanceMethod:@selector(setOptionalInt32:)]);
+  XCTAssertTrue([TestAllTypes resolveInstanceMethod:@selector(hasOptionalInt32)]);
+  XCTAssertEqual(msg.optionalInt32, 123);
+  XCTAssertTrue(msg.hasOptionalInt32);
+}
+
 @end
