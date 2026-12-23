@@ -1437,9 +1437,27 @@ class MessageTest(unittest.TestCase):
     self.assertIsInstance(m1.optional_string, str)
     self.assertIsInstance(m1.repeated_string[0], str)
 
+    # Also test a sliced memoryview and an array.array buffer across all impls.
+    prefixed = bytearray(b'prefix') + serialized + bytearray(b'suffix')
+    sliced = memoryview(prefixed)[6 : 6 + len(serialized)]
+    m3 = message_module.TestAllTypes.FromString(sliced)
+    self.assertEqual(m3, m2)
+
+    arr = array.array('B', serialized)
+    m4 = message_module.TestAllTypes.FromString(arr)
+    self.assertEqual(m4, m2)
+
+    if api_implementation.Type() != 'cpp':
+      interleaved = bytearray(len(serialized) * 2)
+      interleaved[0::2] = serialized
+      m5 = message_module.TestAllTypes.FromString(
+          memoryview(interleaved)[::2]
+      )
+      self.assertEqual(m5, m2)
+
   @unittest.skipIf(
-      api_implementation.Type() == 'upb' or sys.version_info < (3, 12),
-      'upb only supports memoryview and 3.12+ needed for buffer protocol',
+      sys.version_info < (3, 12),
+      '3.12+ needed for Python-level buffer protocol (__buffer__)',
   )
   def testMergeFromStringUsingBufferProtocol(self, message_module):
     # A class that implements the buffer protocol and mangles the data when the
@@ -1476,6 +1494,41 @@ class MessageTest(unittest.TestCase):
     self.assertIsInstance(m1.repeated_bytes[0], bytes)
     self.assertIsInstance(m1.optional_string, str)
     self.assertIsInstance(m1.repeated_string[0], str)
+
+    # Verify __release_buffer__ sees already-synced subobjects (and can safely
+    # clear the target) when an unset stub was obtained before MergeFromString.
+    src = message_module.TestAllTypes()
+    src.optional_nested_message.bb = 42
+    nested_bytes = src.SerializeToString()
+
+    class CallbackBuffer:
+
+      def __init__(self, data, on_release):
+        self._data = data
+        self._on_release = on_release
+
+      def __buffer__(self, flags):
+        return memoryview(self._data)
+
+      def __release_buffer__(self, buf):
+        self._on_release()
+
+    seen = []
+    target = message_module.TestAllTypes()
+    stub = target.optional_nested_message
+    target.MergeFromString(
+        CallbackBuffer(
+            nested_bytes,
+            lambda: seen.append((target.optional_nested_message.bb, stub.bb)),
+        )
+    )
+    self.assertEqual(seen, [(42, 42)])
+    self.assertIs(target.optional_nested_message, stub)
+
+    target2 = message_module.TestAllTypes()
+    _ = target2.optional_nested_message
+    target2.MergeFromString(CallbackBuffer(nested_bytes, target2.Clear))
+    self.assertFalse(target2.HasField('optional_nested_message'))
 
   def testMergeFromEmpty(self, message_module):
     m1 = message_module.TestAllTypes()
