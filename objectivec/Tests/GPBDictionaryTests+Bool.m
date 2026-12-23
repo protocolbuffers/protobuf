@@ -11,7 +11,6 @@
 #import "GPBDictionary.h"
 #import "GPBDictionary_PackagePrivate.h"
 #import "GPBTestUtilities.h"
-#import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 
 // @@protoc_objc_autogen: Tests/GPBDictionaryTests+Bool.m:dictionary_tests
 // This block of code is generated, do not edit it directly.
