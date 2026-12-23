@@ -306,8 +306,11 @@ std::vector<std::string>& RecordedTupleTypes() {
   return *v;
 }
 
+int g_standalone_regular_test_runs = 0;
 int g_macro_first_runs = 0;
 int g_macro_second_runs = 0;
+
+TEST(ProtobufStandaloneTest, RegularTest) { ++g_standalone_regular_test_runs; }
 
 PB_TEST(ProtobufStandaloneTest, ThreeDimensions) {
   int x = PB_TEST_CHOOSE_VALUE((1, 2));
@@ -1133,6 +1136,7 @@ class VerificationEnvironment : public ::testing::Environment {
     EXPECT_THAT(RecordedSameLineTypes(),
                 ElementsAre("int32_t/char", "int32_t/bool", "double/char",
                             "double/bool"));
+    EXPECT_EQ(g_standalone_regular_test_runs, 1);
     EXPECT_EQ(g_macro_first_runs, 1);
     EXPECT_EQ(g_macro_second_runs, 1);
     EXPECT_THAT(RecordedParamGeneratorValues(),
@@ -1229,6 +1233,7 @@ TEST(ProtobufTestRegistryTest, RegistersExpectedTestsWithoutDummySuite) {
     test_names.emplace_back(standalone_suite->GetTestInfo(i)->name());
   }
   std::vector<std::string> expected_test_names = {
+      "RegularTest",
       "ThreeDimensions/1/a/100",
       "ThreeDimensions/2/a/100",
       "ThreeDimensions/1/b/100",
