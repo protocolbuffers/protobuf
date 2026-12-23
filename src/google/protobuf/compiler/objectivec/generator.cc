@@ -496,6 +496,19 @@ bool ObjectiveCGenerator::GenerateAll(
 
   // -----------------------------------------------------------------
 
+  if (generation_options.IsMultiSourceGeneration() && !headers_only) {
+    for (const auto& file : files) {
+      if (skip_impls.count(file->name()) == 0 &&
+          IsProtobufLibraryBundledProtoFile(file)) {
+        *error = absl::StrCat(
+            "error: experimental_multi_source_generation is not supported for "
+            "bundled proto file: ",
+            file->name());
+        return false;
+      }
+    }
+  }
+
   if (generation_options.annotation_guard_name.empty() !=
       generation_options.annotation_pragma_name.empty()) {
     *error =

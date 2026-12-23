@@ -7,8 +7,11 @@
 
 #include "google/protobuf/compiler/objectivec/generator.h"
 
+#include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 #include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>
@@ -218,6 +221,95 @@ TEST_F(ObjectiveCGeneratorTest,
                                      "#import \"PrivDep.pbobjc.h\"");
   ExpectFileContentNotContainsSubstring("Main.pbobjc.m",
                                         "#import \"PubDep.pbobjc.h\"");
+}
+
+class ScopedEnvVar {
+ public:
+  ScopedEnvVar(std::string name, const std::string& value)
+      : name_(std::move(name)) {
+    if (const char* old_value = std::getenv(name_.c_str())) {
+      old_value_ = old_value;
+    }
+    Set(value);
+  }
+
+  ~ScopedEnvVar() {
+    if (old_value_.has_value()) {
+      Set(*old_value_);
+    } else {
+      Unset();
+    }
+  }
+
+ private:
+  void Set(const std::string& value) const {
+#ifdef _WIN32
+    _putenv_s(name_.c_str(), value.c_str());
+#else
+    setenv(name_.c_str(), value.c_str(), 1);
+#endif
+  }
+
+  void Unset() const {
+#ifdef _WIN32
+    _putenv_s(name_.c_str(), "");
+#else
+    unsetenv(name_.c_str());
+#endif
+  }
+
+  std::string name_;
+  std::optional<std::string> old_value_;
+};
+
+TEST_F(ObjectiveCGeneratorTest, MultiSourceGenerationRejectsBundledProtoFile) {
+  CreateTempFile("google/protobuf/empty.proto",
+                 R"schema(
+    syntax = "proto3";
+    package google.protobuf;
+    option objc_class_prefix = "GPB";
+    message Empty {})schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir "
+      "--objc_opt=extension_generation_mode=c_function,"
+      "experimental_multi_source_generation=all google/protobuf/empty.proto");
+  ExpectErrorSubstring(
+      "experimental_multi_source_generation is not supported for bundled proto "
+      "file: google/protobuf/empty.proto");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir "
+      "--objc_opt=extension_generation_mode=c_function,"
+      "experimental_multi_source_generation=extensions_only "
+      "google/protobuf/empty.proto");
+  ExpectErrorSubstring(
+      "experimental_multi_source_generation is not supported for bundled proto "
+      "file: google/protobuf/empty.proto");
+
+  {
+    ScopedEnvVar headers_only("GPB_OBJC_HEADERS_ONLY", "1");
+    RunProtoc(
+        "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir "
+        "--objc_opt=extension_generation_mode=c_function,"
+        "experimental_multi_source_generation=all google/protobuf/empty.proto");
+    ExpectNoErrors();
+    ExpectFileContentContainsSubstring("google/protobuf/Empty.pbobjc.h",
+                                       "@interface GPBEmpty");
+  }
+
+  CreateTempFile("skip_impls.txt", "google/protobuf/empty.proto\n");
+  {
+    ScopedEnvVar skip_impls("GPB_OBJC_SKIP_IMPLS_FILE",
+                            temp_directory() + "/skip_impls.txt");
+    RunProtoc(
+        "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir "
+        "--objc_opt=extension_generation_mode=c_function,"
+        "experimental_multi_source_generation=all google/protobuf/empty.proto");
+    ExpectNoErrors();
+    ExpectFileContentContainsSubstring("google/protobuf/Empty.pbobjc.h",
+                                       "@interface GPBEmpty");
+  }
 }
 
 }  // namespace
