@@ -363,7 +363,6 @@ def _create_proto_descriptors(
         srcs,
         descriptor_set,
         source_code_info,
-        transitive_proto_path,
         dependencies_descriptor_sets,
         transitive_extension_declarations,
         proto_compiler,
@@ -376,11 +375,7 @@ def _create_proto_descriptors(
         allowed_public_imports,
         include_source_info_in_primary,
         host_path_separator,
-        toolchain = None,
-        # TODO: Kythe-specific; remove `transitive_sources` parameter
-        # and `transitive_inputs.append(transitive_sources)` below once Kythe moves
-        # to use the new `source_code_info` FileDescriptorSet outputs.
-        transitive_sources = None):
+        toolchain = None):
     """Creates an action to generate descriptor sets from direct proto sources.
 
     Args:
@@ -388,7 +383,6 @@ def _create_proto_descriptors(
       srcs: (list[File]) The direct `.proto` source files.
       descriptor_set: (File) Output primary descriptor set file.
       source_code_info: (File|None) Split descriptor set file containing SourceCodeInfo.
-      transitive_proto_path: (depset[str]) Transitive search paths for imports.
       dependencies_descriptor_sets: (depset[File]) Transitive descriptor sets of dependencies.
       transitive_extension_declarations: (depset[File]) Extension declarations for MessageSet.
       proto_compiler: (File|FilesToRunProvider) The protoc executable.
@@ -402,7 +396,6 @@ def _create_proto_descriptors(
       include_source_info_in_primary: (bool) Whether to include source info in primary descriptor.
       host_path_separator: (str) Separator for PATH-like environment variables on the host.
       toolchain: Toolchain type if toolchain resolution is enabled.
-      transitive_sources: (depset[File]) TODO: Kythe-specific; remove once Kythe uses `source_code_info` outputs.
     """
     if not srcs:
         actions.write(descriptor_set, "")
@@ -431,9 +424,15 @@ def _create_proto_descriptors(
 
     args.add("--retain_options")
 
-    args.add_all(transitive_proto_path, map_each = _import_virtual_proto_path)
-    args.add_all(transitive_proto_path, map_each = _import_repo_proto_path)
-    args.add_all(transitive_proto_path, map_each = _import_main_output_proto_path)
+    # Only include -I roots for files staged as inputs. Dependencies are
+    # supplied via --descriptor_set_in, so their proto roots are not
+    # materialized in the sandbox and passing -I for them causes protoc to warn
+    # "directory does not exist".
+    proto_paths = srcs
+
+    args.add_all(proto_paths, map_each = _import_virtual_proto_path, uniquify = True)
+    args.add_all(proto_paths, map_each = _import_repo_proto_path, uniquify = True)
+    args.add_all(proto_paths, map_each = _import_main_output_proto_path, uniquify = True)
     args.add("-I.")
 
     args.add_all(protoc_opts)
@@ -475,12 +474,6 @@ def _create_proto_descriptors(
         transitive_inputs.append(dependencies_descriptor_sets)
     if transitive_extension_declarations:
         transitive_inputs.append(transitive_extension_declarations)
-
-    # TODO: Kythe-specific; remove this `if transitive_sources:`
-    # block and the `transitive_sources` parameter on `_create_proto_descriptors`
-    # once Kythe moves to use the new `source_code_info` FileDescriptorSet outputs.
-    if transitive_sources:
-        transitive_inputs.append(transitive_sources)
 
     actions.run(
         mnemonic = "GenProtoDescriptorSet",
