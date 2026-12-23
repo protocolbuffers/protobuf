@@ -538,17 +538,36 @@ class PartialTestRegistry {
       auto& t = pf.per_instantiation[kKey<Indices>];
       const auto names = t.GetNames(pf.test_name, i);
 
-      ::testing::RegisterTest(
-          std::string(pf.test_suite_name).c_str(), names.test_name.c_str(),
-          names.type_name.empty() ? nullptr : names.type_name.c_str(),
-          names.value_name.empty() ? nullptr : names.value_name.c_str(),
-          std::string(pf.file).c_str(), pf.line,
-          [this, i]() -> typename Fixture::InternalParent_* {
-            // set it before we start constructing the instance so that it is
-            // available on the fixture already.
-            SetCurrentTest<Fixture, Indices>(i);
-            return new Fixture(static_cast<Indices*>(nullptr), i);
-          });
+      if constexpr (std::is_same_v<typename Fixture::InternalParent_,
+                                   ::testing::Test>) {
+        // ::testing::RegisterTest uses GetTypeId<TestT>() instead of
+        // GetTestTypeId() when TestT is ::testing::Test. On Windows DLL builds
+        // (GTEST_LINKED_AS_SHARED_LIBRARY),
+        // TypeIdHelper<::testing::Test>::dummy_ is not merged across DLL
+        // boundaries, so RegisterTest and TEST() get different fixture TypeIds
+        // and fail HasSameFixtureClass() when sharing a suite.
+        RegisterStandaloneTest(
+            std::string(pf.test_suite_name).c_str(), names.test_name.c_str(),
+            names.type_name.empty() ? nullptr : names.type_name.c_str(),
+            names.value_name.empty() ? nullptr : names.value_name.c_str(),
+            std::string(pf.file).c_str(), pf.line,
+            [this, i]() -> ::testing::Test* {
+              SetCurrentTest<Fixture, Indices>(i);
+              return new Fixture(static_cast<Indices*>(nullptr), i);
+            });
+      } else {
+        ::testing::RegisterTest(
+            std::string(pf.test_suite_name).c_str(), names.test_name.c_str(),
+            names.type_name.empty() ? nullptr : names.type_name.c_str(),
+            names.value_name.empty() ? nullptr : names.value_name.c_str(),
+            std::string(pf.file).c_str(), pf.line,
+            [this, i]() -> typename Fixture::InternalParent_* {
+              // set it before we start constructing the instance so that it is
+              // available on the fixture already.
+              SetCurrentTest<Fixture, Indices>(i);
+              return new Fixture(static_cast<Indices*>(nullptr), i);
+            });
+      }
     };
   }
 
@@ -730,6 +749,11 @@ class PartialTestRegistry {
 
  private:
   PartialTestRegistry() = default;
+
+  static void RegisterStandaloneTest(
+      const char* test_suite_name, const char* test_name,
+      const char* type_param, const char* value_param, const char* file,
+      int line, absl::AnyInvocable<::testing::Test*() const> factory);
 
   template <typename Parent, typename... Bases>
   static std::vector<const void*> MakeParentKeys(std::tuple<Bases*...>*) {
