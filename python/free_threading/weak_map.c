@@ -10,9 +10,9 @@
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdlib.h>
 
 #include "python/free_threading/mutex.h"
+#include "python/free_threading/weak_map_internal.h"
 #include "upb/hash/common.h"
 #include "upb/hash/int_table.h"
 #include "upb/mem/alloc.h"
@@ -21,16 +21,14 @@
 // Must be last.
 #include "upb/port/def.inc"
 
-struct PyUpb_WeakMap {
-  PyUpb_Mutex mutex;
-  upb_inttable table;
-  upb_Arena* arena;
-};
-
 struct PyUpb_WeakMapEntry {
   const void* key;
   PyObject* obj;
 };
+
+// -----------------------------------------------------------------------------
+// Core PyUpb_WeakMap Operations
+// -----------------------------------------------------------------------------
 
 PyUpb_WeakMap* PyUpb_WeakMap_New(void) {
   upb_Arena* arena = upb_Arena_New();
@@ -44,11 +42,7 @@ PyUpb_WeakMap* PyUpb_WeakMap_New(void) {
     upb_Arena_Free(arena);
     return NULL;
   }
-  map->arena = arena;
-  PyUpb_Mutex_Init(&map->mutex);
-  if (!upb_inttable_init(&map->table, map->arena)) {
-    PyErr_SetNone(PyExc_MemoryError);
-    PyUpb_Mutex_Destroy(&map->mutex);
+  if (!PyUpb_WeakMap_Init(map, arena)) {
     upb_Arena_Free(arena);
     return NULL;
   }
@@ -66,40 +60,6 @@ size_t PyUpb_WeakMap_Count(PyUpb_WeakMap* map) {
   size_t count = map->table.t.count;
   PyUpb_Mutex_Unlock(&map->mutex);
   return count;
-}
-
-// To give better entropy in the table key, we shift away low bits that are
-// always zero.
-static const int PyUpb_PtrShift = (sizeof(void*) == 4) ? 2 : 3;
-
-uintptr_t PyUpb_WeakMap_GetKey(const void* key) {
-  uintptr_t n = (uintptr_t)key;
-  assert((n & ((1 << PyUpb_PtrShift) - 1)) == 0);
-  return n >> PyUpb_PtrShift;
-}
-
-static bool PyUpb_WeakMap_TryIncRef(PyUpb_WeakMap* map, uintptr_t key,
-                                    upb_value val) {
-  PyObject* obj = upb_value_getptr(val);
-#ifdef Py_GIL_DISABLED
-  if (!PyUnstable_TryIncRef(obj)) {
-    upb_inttable_remove(&map->table, key, NULL);
-    return false;
-  }
-#else
-  Py_INCREF(obj);
-#endif
-  return true;
-}
-
-static PyObject* PyUpb_WeakMap_GetLocked(PyUpb_WeakMap* map, const void* key) {
-  upb_value val;
-  if (upb_inttable_lookup(&map->table, PyUpb_WeakMap_GetKey(key), &val) &&
-      PyUpb_WeakMap_TryIncRef(map, PyUpb_WeakMap_GetKey(key), val)) {
-    return upb_value_getptr(val);
-  } else {
-    return NULL;
-  }
 }
 
 PyObject* PyUpb_WeakMap_Get(PyUpb_WeakMap* map, const void* key) {
@@ -144,7 +104,7 @@ bool PyUpb_WeakMap_UniqueAdd(PyUpb_WeakMap* map, const void* key,
   PyObject* dst = obj;
   bool ret = PyUpb_WeakMap_Add(map, key, &dst);
   // Function precondition violated: key was already in map.
-  assert(dst == obj);
+  assert(!ret || dst == obj);
   return ret;
 }
 
@@ -155,17 +115,14 @@ void PyUpb_WeakMap_Erase(PyUpb_WeakMap* map, const void* key, PyObject* obj) {
 bool PyUpb_WeakMap_EraseIfEqual(PyUpb_WeakMap* map, const void* key,
                                 PyObject* obj) {
   PyUpb_Mutex_Lock(&map->mutex);
-  const uintptr_t k = PyUpb_WeakMap_GetKey(key);
-  upb_value val;
-  bool ret = false;
-  if (upb_inttable_lookup(&map->table, k, &val) &&
-      upb_value_getptr(val) == obj) {
-    upb_inttable_remove(&map->table, k, NULL);
-    ret = true;
-  }
+  bool ret = PyUpb_WeakMap_EraseIfEqualLocked(map, key, obj);
   PyUpb_Mutex_Unlock(&map->mutex);
   return ret;
 }
+
+// -----------------------------------------------------------------------------
+// Snapshot Iterator (PyUpb_WeakMap)
+// -----------------------------------------------------------------------------
 
 bool PyUpb_WeakMapIter_Begin(PyUpb_WeakMapIter* iter, PyUpb_WeakMap* map) {
   iter->map = map;
@@ -192,16 +149,12 @@ bool PyUpb_WeakMapIter_Begin(PyUpb_WeakMapIter* iter, PyUpb_WeakMap* map) {
   upb_value val;
   while (upb_inttable_next(&map->table, &key, &val, &cursor)) {
     PyObject* obj = upb_value_getptr(val);
-#ifdef Py_GIL_DISABLED
-    if (!PyUnstable_TryIncRef(obj)) {
+    if (!PyUpb_TryIncRefObj(obj)) {
       // Object is being destroyed, remove it from the map and proceed to the
       // next entry.
       upb_inttable_removeiter(&map->table, &cursor);
       continue;
     }
-#else
-    Py_INCREF(obj);
-#endif
     assert(iter->count < cap);
     iter->entries[iter->count++] =
         (PyUpb_WeakMapEntry){(const void*)(key << PyUpb_PtrShift), obj};
@@ -244,3 +197,5 @@ void PyUpb_WeakMapIter_Delete(PyUpb_WeakMapIter* iter) {
   // snapshot entry. The snapshot owns obj until End().
   PyUpb_WeakMap_EraseIfEqual(iter->map, entry->key, entry->obj);
 }
+
+#include "upb/port/undef.inc"

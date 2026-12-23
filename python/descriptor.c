@@ -160,7 +160,7 @@ typedef struct {
 
 static PyObject* PyUpb_DescriptorBase_CreateCachedOptions(void* _args) {
   PyUpb_GetCachedArgs* args = _args;
-  PyObject* py_arena = NULL;
+  PyUpb_TreeArena* py_arena = NULL;
 
   // Load descriptor protos if they are not loaded already. This is kept here as
   // a fallback. We cannot import descriptor_pb2 when _message is initialized,
@@ -183,9 +183,9 @@ static PyObject* PyUpb_DescriptorBase_CreateCachedOptions(void* _args) {
   // the descriptor_pb2 that was loaded at runtime has the same members or
   // layout as the C types that were compiled in.
   size_t size;
-  py_arena = PyUpb_Arena_New(default_pool);
+  py_arena = PyUpb_TreeArena_New(default_pool);
   if (!py_arena) goto err;
-  upb_Arena* arena = PyUpb_Arena_Get(py_arena);
+  upb_Arena* arena = PyUpb_TreeArena_Get(py_arena);
   char* pb;
   upb_EncodeStatus es =
       upb_Encode(args->opts, args->layout, 0, arena, &pb, &size);
@@ -226,11 +226,11 @@ static PyObject* PyUpb_DescriptorBase_CreateCachedOptions(void* _args) {
 
   upb_Message_Freeze(opts2, opts2_layout);
   PyObject* val = PyUpb_Message_Get(default_pool, opts2, m, py_arena);
-  Py_DECREF(py_arena);
+  PyUpb_TreeArena_Unref(py_arena);
   return val;
 
 err:
-  Py_XDECREF(py_arena);
+  if (py_arena) PyUpb_TreeArena_Unref(py_arena);
   return NULL;
 }
 

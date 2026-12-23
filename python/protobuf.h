@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "python/descriptor.h"
+#include "python/free_threading/tree.h"
 #include "python/free_threading/weak_map.h"
 #include "upb/mem/arena.h"
 #include "upb/port/atomic.h"
@@ -80,7 +81,6 @@ typedef struct {
   // From protobuf.c
   UPB_ATOMIC(int32_t) allow_oversize_protos;
   PyObject* wkt_bases;
-  PyTypeObject* arena_type;
 
   // From repeated.c
   PyTypeObject* repeated_composite_container_type;
@@ -105,18 +105,11 @@ PyObject* PyUpb_GetWktBases(PyObject* module);
 // Arena
 // -----------------------------------------------------------------------------
 
-PyObject* PyUpb_Arena_New(PyObject* pool);
-PyObject* PyUpb_Arena_GetPool(PyObject* arena);
-// Returns the module state for the arena's pool (cheap, always valid).
-PyUpb_ModuleState* PyUpb_Arena_GetModuleState(PyObject* arena);
-upb_Arena* PyUpb_Arena_Get(PyObject* arena);
+// Allocates a raw upb_Arena using the module's configured global allocator.
+upb_Arena* PyUpb_NewUpbArena(void);
 
-bool PyUpb_Arena_CacheAdd(PyObject* arena, const void* key, PyObject** py_obj);
-bool PyUpb_Arena_CacheUniqueAdd(PyObject* arena, const void* key,
-                                PyObject* py_obj);
-PyObject* PyUpb_Arena_CacheGet(PyObject* arena, const void* key);
-bool PyUpb_Arena_CacheEraseIfEqual(PyObject* arena, const void* key,
-                                   PyObject* obj);
+// Returns the module state for the arena's pool (cheap, always valid).
+PyUpb_ModuleState* PyUpb_TreeArena_GetModuleState(PyUpb_TreeArena* arena);
 
 // -----------------------------------------------------------------------------
 // Utilities
