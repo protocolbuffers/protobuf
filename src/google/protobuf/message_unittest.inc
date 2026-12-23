@@ -328,6 +328,18 @@ TEST(MESSAGE_TEST_NAME, BoundedStreamDoesNotCallBadBackUp) {
   }
 }
 
+TEST(MESSAGE_TEST_NAME, BoundedStreamZeroSizeConsumesZeroBytes) {
+  constexpr absl::string_view kWire("\x08\x01", 2);  // optional_int32: 1
+  io::ArrayInputStream input(kWire.data(), static_cast<int>(kWire.size()));
+  UNITTEST::TestAllTypes msg;
+  msg.set_optional_int32(42);
+  EXPECT_TRUE(msg.MergeFromBoundedZeroCopyStream(&input, 0));
+  EXPECT_EQ(msg.optional_int32(), 42);
+  EXPECT_TRUE(msg.ParseFromBoundedZeroCopyStream(&input, 0));
+  EXPECT_FALSE(msg.has_optional_int32());
+  EXPECT_EQ(input.ByteCount(), 0);
+}
+
 TEST(MESSAGE_TEST_NAME, ParseFailsIfNotInitialized) {
   UNITTEST::TestRequired message;
 

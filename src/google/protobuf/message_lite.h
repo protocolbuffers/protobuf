@@ -487,7 +487,9 @@ class PROTOBUF_EXPORT MessageLite {
   ParsePartialFromIstream(std::istream* input);
   // Read a protocol buffer from the given zero-copy input stream, expecting
   // the message to be exactly "size" bytes long.  If successful, exactly
-  // this many bytes will have been consumed from the input.
+  // this many bytes will have been consumed from the input.  Returns false
+  // without reading from the input if "size" is negative.  This applies to all
+  // of the *BoundedZeroCopyStream* methods.
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool
   MergePartialFromBoundedZeroCopyStream(io::ZeroCopyInputStream* input,
                                         int size);

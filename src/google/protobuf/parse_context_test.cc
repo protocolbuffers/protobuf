@@ -553,6 +553,37 @@ PB_TEST(ReadPackedFixedTest, HugeLengthReserveIsCapped) {
   EXPECT_EQ(space_allocated(2 * uint32_t{kSafeStringSize}), at_cap);
 }
 
+PB_TEST(ParseContextDeathTest, InitFromCheckFailsOnLimitBelowMinusOne) {
+  const int limit = PB_TEST_CHOOSE_VALUE((INT_MIN, -2), {"int_min", "neg_2"});
+  constexpr absl::string_view kWire("\x08\x01", 2);
+  io::ArrayInputStream input(kWire.data(), static_cast<int>(kWire.size()));
+  const char* ptr = nullptr;
+  EXPECT_DEATH_IF_SUPPORTED(
+      (void)ParseContext(kMaxLimit, false, &ptr, &input, limit), "limit >= 0");
+}
+
+PB_TEST(ParseContextDeathTest, InitFromBoundedZCISCheckFailsOnNegativeLimit) {
+  const int limit = PB_TEST_CHOOSE_VALUE((INT_MIN, -1), {"int_min", "neg_1"});
+  constexpr absl::string_view kWire("\x08\x01", 2);
+  io::ArrayInputStream input(kWire.data(), static_cast<int>(kWire.size()));
+  const char* ptr = nullptr;
+  EXPECT_DEATH_IF_SUPPORTED(
+      (void)ParseContext(kMaxLimit, false, &ptr, BoundedZCIS{&input, limit}),
+      "limit >= 0");
+}
+
+TEST(ParseContextTest, InitFromMinusOneIsUnbounded) {
+  io::internal::TestZeroCopyInputStream stream({"\x08", "\x2a"});
+  const char* ptr = nullptr;
+  ParseContext ctx(kMaxLimit, false, &ptr, &stream, /*limit=*/-1);
+  ASSERT_FALSE(ctx.Done(&ptr));
+  EXPECT_EQ(absl::string_view(ptr, 2), "\x08\x2a");
+  ptr += 2;
+  EXPECT_TRUE(ctx.Done(&ptr));
+  EXPECT_FALSE(ctx.EndedAtLimit());
+  EXPECT_TRUE(ctx.EndedAtEndOfStream());
+}
+
 // Wraps TestZeroCopyInputStream to leave *data untouched or set *data = nullptr
 // on legal size == 0 chunks.
 class EmptyChunkInputStream final : public io::ZeroCopyInputStream {
