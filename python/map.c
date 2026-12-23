@@ -46,7 +46,7 @@ typedef struct {
   int version;
 } PyUpb_MapContainer;
 
-static PyObject* PyUpb_MapIterator_New(PyUpb_MapContainer* map);
+static PyObject* PyUpb_MapIterator_New(PyObject* _map);
 
 static PyObject* PyUpb_MapContainer_AsPyObj(PyUpb_MapContainer* self) {
   return &self->ob_base;
@@ -71,8 +71,8 @@ static const upb_FieldDef* PyUpb_MapContainer_GetField(
   return (const upb_FieldDef*)(self->field & ~(uintptr_t)1);
 }
 
-static void PyUpb_MapContainer_Dealloc(void* _self) {
-  PyUpb_MapContainer* self = _self;
+static void PyUpb_MapContainer_Dealloc(PyObject* _self) {
+  PyUpb_MapContainer* self = (PyUpb_MapContainer*)_self;
   if (PyUpb_MapContainer_IsStub(self)) {
     PyUpb_Message_CacheDelete(self->ptr.parent,
                               PyUpb_MapContainer_GetField(self), _self);
@@ -601,7 +601,8 @@ typedef struct {
   int version;
 } PyUpb_MapIterator;
 
-static PyObject* PyUpb_MapIterator_New(PyUpb_MapContainer* map) {
+static PyObject* PyUpb_MapIterator_New(PyObject* _map) {
+  PyUpb_MapContainer* map = (PyUpb_MapContainer*)_map;
   PyUpb_ModuleState* state = PyUpb_Arena_GetModuleState(map->arena);
   PyUpb_MapIterator* iter =
       (void*)PyType_GenericAlloc(state->map_iterator_type, 0);
@@ -613,7 +614,7 @@ static PyObject* PyUpb_MapIterator_New(PyUpb_MapContainer* map) {
   return &iter->ob_base;
 }
 
-static void PyUpb_MapIterator_Dealloc(void* _self) {
+static void PyUpb_MapIterator_Dealloc(PyObject* _self) {
   PyUpb_MapIterator* self = (PyUpb_MapIterator*)_self;
   Py_DECREF(&self->map->ob_base);
   PyUpb_Dealloc(_self);

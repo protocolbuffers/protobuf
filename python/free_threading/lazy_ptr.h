@@ -98,12 +98,24 @@ static inline void PyUpb_PyObject_Decref(void* obj) {
 
 typedef PyObject* (*PyUpb_PyObjectInitFunc)(void* ctx);
 
+typedef struct {
+  PyUpb_PyObjectInitFunc init_fn;
+  void* ctx;
+} PyUpb_LazyPtr_PyObjInitCtx;
+
+static inline void* PyUpb_LazyPtr_InitPyObjAdapter(void* _ctx) {
+  PyUpb_LazyPtr_PyObjInitCtx* ctx = (PyUpb_LazyPtr_PyObjInitCtx*)_ctx;
+  return ctx->init_fn(ctx->ctx);
+}
+
 // Inline wrapper for PyObject* lazy fields. Automatically INCREFs the returned
 // reference to provide a new reference to the caller.
 static inline PyObject* PyUpb_LazyPtr_LazyInitPyObj(
     void* lazy_ptr, PyUpb_PyObjectInitFunc init_fn, void* ctx) {
+  PyUpb_LazyPtr_PyObjInitCtx adapter_ctx = {init_fn, ctx};
   PyObject* obj = (PyObject*)PyUpb_LazyPtr_LazyInit(
-      lazy_ptr, (PyUpb_PtrInitFunc)init_fn, PyUpb_PyObject_Decref, ctx);
+      lazy_ptr, PyUpb_LazyPtr_InitPyObjAdapter, PyUpb_PyObject_Decref,
+      &adapter_ctx);
   Py_XINCREF(obj);
   return obj;
 }

@@ -378,8 +378,9 @@ const char* PyUpb_VerifyStrData(PyObject* obj) {
   return NULL;
 }
 
-PyObject* PyUpb_Forbidden_New(PyObject* cls, PyObject* args, PyObject* kwds) {
-  PyObject* name = PyObject_GetAttrString(cls, "__name__");
+PyObject* PyUpb_Forbidden_New(PyTypeObject* cls, PyObject* args,
+                              PyObject* kwds) {
+  PyObject* name = PyObject_GetAttrString((PyObject*)cls, "__name__");
   PyErr_Format(PyExc_RuntimeError,
                "Objects of type %U may not be created directly.", name);
   Py_XDECREF(name);

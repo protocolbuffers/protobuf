@@ -140,7 +140,8 @@ PyTypeObject* PyUpb_AddClassWithRegister(PyObject* m, PyType_Spec* spec,
 
 // A function that implements the tp_new slot for types that we do not allow
 // users to create directly. This will immediately fail with an error message.
-PyObject* PyUpb_Forbidden_New(PyObject* cls, PyObject* args, PyObject* kwds);
+PyObject* PyUpb_Forbidden_New(PyTypeObject* cls, PyObject* args,
+                              PyObject* kwds);
 
 // Our standard dealloc func. It follows the guidance defined in:
 //   https://docs.python.org/3/c-api/typeobj.html#c.PyTypeObject.tp_dealloc

@@ -117,9 +117,10 @@ PyUpb_ModuleState* PyUpb_DescriptorPool_GetModuleState(PyObject* pool) {
   return ((PyUpb_DescriptorPool*)pool)->state;
 }
 
-static int PyUpb_DescriptorPool_Traverse(PyUpb_DescriptorPool* self,
-                                         visitproc visit, void* arg) {
-  Py_VISIT(Py_TYPE(&self->ob_base));
+static int PyUpb_DescriptorPool_Traverse(PyObject* _self, visitproc visit,
+                                         void* arg) {
+  PyUpb_DescriptorPool* self = (PyUpb_DescriptorPool*)_self;
+  Py_VISIT(Py_TYPE(_self));
   Py_VISIT(self->db);
   Py_VISIT(self->classes);
   // We deliberately don't clear `module` in tp_clear (it must stay valid until
@@ -130,18 +131,20 @@ static int PyUpb_DescriptorPool_Traverse(PyUpb_DescriptorPool* self,
   return 0;
 }
 
-static int PyUpb_DescriptorPool_Clear(PyUpb_DescriptorPool* self) {
+static int PyUpb_DescriptorPool_Clear(PyObject* _self) {
+  PyUpb_DescriptorPool* self = (PyUpb_DescriptorPool*)_self;
   Py_CLEAR(self->db);
   Py_CLEAR(self->classes);
   return 0;
 }
 
-static void PyUpb_DescriptorPool_Dealloc(PyUpb_DescriptorPool* self) {
+static void PyUpb_DescriptorPool_Dealloc(PyObject* _self) {
+  PyUpb_DescriptorPool* self = (PyUpb_DescriptorPool*)_self;
   PyObject_GC_UnTrack(self);
 #if PYUPB_MIN_PY_VERSION_HEX >= 0x030C0000
-  PyObject_ClearWeakRefs((PyObject*)self);
+  PyObject_ClearWeakRefs(_self);
 #endif
-  PyUpb_DescriptorPool_Clear(self);
+  PyUpb_DescriptorPool_Clear(_self);
   // `symtab` may be NULL if creation failed on OOM before inserting into
   // `obj_cache`.
   PyObject* module = self->module;
@@ -1024,13 +1027,14 @@ static PyMethodDef PyUpb_DescriptorPool_Methods[] = {
      "Gets all known extensions of the given message descriptor."},
     {NULL}};
 
-static PyObject* PyUpb_DescriptorPool_GetObjCacheCount(
-    PyUpb_DescriptorPool* self, void* closure) {
+static PyObject* PyUpb_DescriptorPool_GetObjCacheCount(PyObject* _self,
+                                                       void* closure) {
+  PyUpb_DescriptorPool* self = (PyUpb_DescriptorPool*)_self;
   return PyLong_FromSize_t(PyUpb_WeakMap_Count(self->obj_cache));
 }
 
 static PyGetSetDef PyUpb_DescriptorPool_Getters[] = {
-    {"_obj_cache_count", (getter)PyUpb_DescriptorPool_GetObjCacheCount, NULL,
+    {"_obj_cache_count", PyUpb_DescriptorPool_GetObjCacheCount, NULL,
      "Number of entries in obj_cache.", NULL},
     {NULL}};
 
