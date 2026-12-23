@@ -10615,7 +10615,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return NO;
 }
 
-- (void)enumerateKeysAndRawValuesUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, int32_t value,
+- (void)enumerateKeysAndRawValuesUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, int32_t rawValue,
                                                                  BOOL *stop))block {
   BOOL stop = NO;
   if (_valueSet[0]) {
@@ -10626,8 +10626,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   }
 }
 
-- (void)enumerateKeysAndEnumsUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, int32_t rawValue,
-                                                             BOOL *stop))block {
+- (void)enumerateKeysAndEnumsUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, int32_t value, BOOL *stop))
+                                            block {
   BOOL stop = NO;
   GPBEnumValidationFunc func = _validationFunc;
   int32_t validatedValue;
