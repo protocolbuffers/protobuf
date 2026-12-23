@@ -2618,36 +2618,43 @@ static void PyUpb_MessageMeta_Dealloc(PyObject* self) {
   Py_DECREF(tp);
 }
 
-void PyUpb_MessageMeta_AddFieldNumber(PyObject* self, const upb_FieldDef* f) {
-  PyObject* name =
-      PyUnicode_FromFormat("%s_FIELD_NUMBER", upb_FieldDef_Name(f));
-  if (!name) {
-    PyErr_Clear();
-    return;
+static bool PyUpb_EqualsUpperAscii(const char* upper, const char* str,
+                                   size_t len) {
+  for (size_t i = 0; i < len; i++) {
+    unsigned char c = (unsigned char)str[i];
+    if (c == '\0') return false;
+    if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 'a' + 'A');
+    if ((unsigned char)upper[i] != c) return false;
   }
-  PyObject* upper = PyObject_CallMethod(name, "upper", NULL);
-  if (!upper) {
-    PyErr_Clear();
-    Py_DECREF(name);
-    return;
-  }
-  PyObject* val = PyLong_FromLong(upb_FieldDef_Number(f));
-  if (val) {
-    if (PyObject_SetAttr(self, upper, val) < 0) {
-      PyErr_Clear();
+  return str[len] == '\0';
+}
+
+static const upb_FieldDef* PyUpb_FindFieldByUpperName(
+    const upb_MessageDef* msgdef, const char* upper_name, size_t len) {
+  int n = upb_MessageDef_FieldCount(msgdef);
+  for (int i = 0; i < n; i++) {
+    const upb_FieldDef* f = upb_MessageDef_Field(msgdef, i);
+    if (PyUpb_EqualsUpperAscii(upper_name, upb_FieldDef_Name(f), len)) {
+      return f;
     }
-    Py_DECREF(val);
-  } else {
-    PyErr_Clear();
   }
-  Py_DECREF(name);
-  Py_DECREF(upper);
+  n = upb_MessageDef_NestedExtensionCount(msgdef);
+  for (int i = 0; i < n; i++) {
+    const upb_FieldDef* f = upb_MessageDef_NestedExtension(msgdef, i);
+    if (PyUpb_EqualsUpperAscii(upper_name, upb_FieldDef_Name(f), len)) {
+      return f;
+    }
+  }
+  return NULL;
 }
 
 static PyObject* PyUpb_MessageMeta_GetDynamicAttr(PyObject* self,
                                                   PyObject* name) {
-  const char* name_buf = PyUpb_GetStrData(name);
+  if (!PyUnicode_Check(name)) return NULL;
+  Py_ssize_t name_size;
+  const char* name_buf = PyUnicode_AsUTF8AndSize(name, &name_size);
   if (!name_buf) return NULL;
+  if (memchr(name_buf, '\0', (size_t)name_size) != NULL) return NULL;
   const upb_MessageDef* msgdef = PyUpb_MessageMeta_GetMsgdef(self);
   const upb_FileDef* filedef = upb_MessageDef_File(msgdef);
   const upb_DefPool* symtab = upb_FileDef_Pool(filedef);
@@ -2686,23 +2693,20 @@ static PyObject* PyUpb_MessageMeta_GetDynamicAttr(PyObject* self,
   Py_DECREF(py_key);
   if (ret || PyErr_Occurred()) return ret;
 
-  const char* suffix = "_FIELD_NUMBER";
-  size_t n = strlen(name_buf);
-  size_t suffix_n = strlen(suffix);
+  static const char suffix[] = "_FIELD_NUMBER";
+  size_t n = (size_t)name_size;
+  size_t suffix_n = sizeof(suffix) - 1;
   if (n > suffix_n && memcmp(suffix, name_buf + n - suffix_n, suffix_n) == 0) {
-    // We can't look up field names dynamically, because the <NAME>_FIELD_NUMBER
-    // naming scheme upper-cases the field name and is therefore non-reversible.
-    // So we just add all field numbers.
-    int n = upb_MessageDef_FieldCount(msgdef);
-    for (int i = 0; i < n; i++) {
-      PyUpb_MessageMeta_AddFieldNumber(self, upb_MessageDef_Field(msgdef, i));
+    // We can't look up field names in a hash table, because the
+    // <NAME>_FIELD_NUMBER naming scheme upper-cases the field name and is
+    // therefore non-reversible. Scan fields and nested extensions for the
+    // requested attribute only so we don't bulk-populate and overwrite
+    // colliding nested symbols or cached class attributes.
+    const upb_FieldDef* f =
+        PyUpb_FindFieldByUpperName(msgdef, name_buf, n - suffix_n);
+    if (f) {
+      ret = PyLong_FromLong(upb_FieldDef_Number(f));
     }
-    n = upb_MessageDef_NestedExtensionCount(msgdef);
-    for (int i = 0; i < n; i++) {
-      PyUpb_MessageMeta_AddFieldNumber(
-          self, upb_MessageDef_NestedExtension(msgdef, i));
-    }
-    ret = PyObject_GenericGetAttr(self, name);
   }
 
   return ret;
