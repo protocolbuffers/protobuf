@@ -178,6 +178,48 @@ TEST_F(ObjectiveCGeneratorTest, EnumExtraTextFormatInfoEscapesTrigraphs) {
   ExpectFileContentNotContainsSubstring("Trigraph.pbobjc.m", "?\?!");
 }
 
+TEST_F(ObjectiveCGeneratorTest,
+       MinimalImportsExcludesPublicDepsInSourceWithFwdDecls) {
+  CreateTempFile("pub_dep.proto",
+                 R"schema(
+    syntax = "proto3";
+    message PubMsg {
+      int32 x = 1;
+    })schema");
+  CreateTempFile("priv_dep.proto",
+                 R"schema(
+    syntax = "proto3";
+    message PrivMsg {
+      int32 y = 1;
+    })schema");
+  CreateTempFile("main.proto",
+                 R"schema(
+    syntax = "proto3";
+    import public "pub_dep.proto";
+    import "priv_dep.proto";
+    message MainMsg {
+      PubMsg pub_msg = 1;
+      PrivMsg priv_msg = 2;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir "
+      "--objc_opt=headers_use_forward_declarations=yes,"
+      "generate_minimal_imports=yes main.proto");
+
+  ExpectWarningSubstring("WARNING: headers_use_forward_declarations");
+  ExpectFileContentContainsSubstring("Main.pbobjc.h",
+                                     "#import \"PubDep.pbobjc.h\"");
+  ExpectFileContentNotContainsSubstring("Main.pbobjc.h",
+                                        "#import \"PrivDep.pbobjc.h\"");
+  ExpectFileContentContainsSubstring("Main.pbobjc.m",
+                                     "#import \"Main.pbobjc.h\"");
+  ExpectFileContentContainsSubstring("Main.pbobjc.m",
+                                     "#import \"PrivDep.pbobjc.h\"");
+  ExpectFileContentNotContainsSubstring("Main.pbobjc.m",
+                                        "#import \"PubDep.pbobjc.h\"");
+}
+
 }  // namespace
 }  // namespace objectivec
 }  // namespace compiler

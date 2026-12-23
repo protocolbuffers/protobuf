@@ -1106,7 +1106,7 @@ void FileGenerator::DetermineNeededDeps(
 
   if (public_deps_handling == PublicDepsHandling::kExclude) {
     for (int i = 0; i < file_->public_dependency_count(); i++) {
-      deps->erase(file_);
+      deps->erase(file_->public_dependency(i));
     }
   }
 }
