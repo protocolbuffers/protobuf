@@ -38,6 +38,25 @@ UPB_PRIVATE(_upb_WireReader_LongVarint)
 UPB_PRIVATE(_upb_WireReader_ReadLongSize)(const char* ptr, uint64_t val,
                                           upb_EpsCopyInputStream* stream);
 
+// Requires val == (uint8_t)ptr[0], (val & 0x80) != 0, and 10 readable bytes at
+// ptr.
+UPB_FORCEINLINE UPB_PRIVATE(_upb_WireReader_LongVarint)
+    UPB_PRIVATE(_upb_WireReader_ReadLongVarintInline)(
+        const char* ptr, uint64_t val, upb_EpsCopyInputStream* stream) {
+  UPB_ASSERT(val == (uint8_t)ptr[0] && (val & 0x80) != 0);
+  for (int i = 1; i < 10; i++) {
+    uint64_t byte = (uint8_t)ptr[i];
+    val += (byte - 1) << (i * 7);
+    if (!(byte & 0x80)) {
+      UPB_PRIVATE(_upb_WireReader_LongVarint) ret = {ptr + i + 1, val};
+      return ret;
+    }
+  }
+  UPB_PRIVATE(_upb_WireReader_LongVarint)
+  err = {UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(stream), 0};
+  return err;
+}
+
 UPB_FORCEINLINE const char* upb_WireReader_ReadVarint(
     const char* ptr, uint64_t* val, upb_EpsCopyInputStream* stream) {
   UPB_PRIVATE(upb_EpsCopyInputStream_ConsumeBytes)(stream, 10);
@@ -48,6 +67,22 @@ UPB_FORCEINLINE const char* upb_WireReader_ReadVarint(
   }
   UPB_PRIVATE(_upb_WireReader_LongVarint) res;
   res = UPB_PRIVATE(_upb_WireReader_ReadLongVarint)(ptr, byte, stream);
+  *val = res.val;
+  return UPB_PRIVATE(upb_EpsCopyInputStream_AssumeResult)(stream, res.ptr);
+}
+
+// Variant of upb_WireReader_ReadVarint that keeps the multi-byte loop inline
+// for outlined hot callers such as packed integer decoding.
+UPB_FORCEINLINE const char* UPB_PRIVATE(_upb_WireReader_ReadVarintInline)(
+    const char* ptr, uint64_t* val, upb_EpsCopyInputStream* stream) {
+  UPB_PRIVATE(upb_EpsCopyInputStream_ConsumeBytes)(stream, 10);
+  uint8_t byte = *ptr;
+  if (UPB_LIKELY((byte & 0x80) == 0)) {
+    *val = byte;
+    return ptr + 1;
+  }
+  UPB_PRIVATE(_upb_WireReader_LongVarint) res;
+  res = UPB_PRIVATE(_upb_WireReader_ReadLongVarintInline)(ptr, byte, stream);
   *val = res.val;
   return UPB_PRIVATE(upb_EpsCopyInputStream_AssumeResult)(stream, res.ptr);
 }

@@ -3768,6 +3768,200 @@ TEST(DecodeTest, DelimitedSizeInt32MaxOverflow) {
     }
   }
 }
+
+TEST(PackedVarintTest, GenericDecoderEdgeCases) {
+  auto encode_varints = [](std::initializer_list<uint64_t> vals) {
+    std::string out;
+    for (uint64_t v : vals) {
+      out += ToBinaryPayload(wire_types::Varint{v});
+    }
+    return out;
+  };
+  auto check_ok = [&](auto type_tag, uint32_t field_num,
+                      const std::string& wire, const auto& want) {
+    using Type = decltype(type_tag);
+    using Value = typename Type::Value;
+    Arena mt_arena;
+    auto [mt, field] = MiniTable::MakeSingleFieldTable<Type>(
+        field_num, kUpb_DecodeFast_Packed, mt_arena.ptr());
+    if (field_num >= (1 << 11)) {
+      ASSERT_FALSE(MiniTable::HasFastTableEntry(mt, field));
+    }
+    for (int options : GetDecodeOptionsToTest()) {
+      Arena msg_arena;
+      upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+      ASSERT_EQ(upb_Decode(wire.data(), wire.size(), msg, mt, nullptr, options,
+                           msg_arena.ptr()),
+                kUpb_DecodeStatus_Ok);
+      EXPECT_EQ(GetRepeatedField<Value>(msg, field), want);
+    }
+  };
+  auto check_malformed = [&](auto type_tag, uint32_t field_num,
+                             const std::string& wire) {
+    using Type = decltype(type_tag);
+    Arena mt_arena;
+    auto [mt, field] = MiniTable::MakeSingleFieldTable<Type>(
+        field_num, kUpb_DecodeFast_Packed, mt_arena.ptr());
+    if (field_num >= (1 << 11)) {
+      ASSERT_FALSE(MiniTable::HasFastTableEntry(mt, field));
+    }
+    for (int options : GetDecodeOptionsToTest()) {
+      Arena msg_arena;
+      upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+      EXPECT_EQ(upb_Decode(wire.data(), wire.size(), msg, mt, nullptr, options,
+                           msg_arena.ptr()),
+                kUpb_DecodeStatus_Malformed);
+      EXPECT_LE(GetRepeatedField<typename Type::Value>(msg, field).size(),
+                wire.size());
+    }
+  };
+
+  // Field 3000 stays outside fasttable (2-byte tag limit is < 2048), so it
+  // always exercises the generic packed varint decoder even when fasttable is
+  // enabled. Field 1 exercises fasttable parity and DisableFastTable.
+  for (uint32_t f : {uint32_t{1}, uint32_t{3000}}) {
+    const std::string prefix = ToBinaryPayload(wire_types::WireMessage{
+        {f + 1, wire_types::Delimited{std::string(24, 'p')}}});
+
+    // Empty packed payload.
+    check_ok(field_types::Int32{}, f,
+             ToBinaryPayload(
+                 wire_types::WireMessage{{f, wire_types::Delimited{""}}}),
+             std::vector<int32_t>{});
+
+    // 1-to-5 and 10-byte widths and growth past initial array capacity.
+    std::string widths = encode_varints(
+        {0, 127, 128, 16384, 2097152, static_cast<uint64_t>(INT32_MAX),
+         static_cast<uint64_t>(int64_t{-1}),
+         static_cast<uint64_t>(int64_t{INT32_MIN}), 42,
+         static_cast<uint64_t>(int64_t{-42})});
+    std::vector<int32_t> want_widths = {
+        0, 127, 128, 16384, 2097152, INT32_MAX, -1, INT32_MIN, 42, -42};
+    check_ok(field_types::Int32{}, f,
+             ToBinaryPayload(
+                 wire_types::WireMessage{{f, wire_types::Delimited{widths}}}),
+             want_widths);
+
+    // Crossing the 16-byte EpsCopyInputStream tail patch boundary.
+    check_ok(field_types::Int32{}, f,
+             prefix + ToBinaryPayload(wire_types::WireMessage{
+                          {f, wire_types::Delimited{widths}}}),
+             want_widths);
+
+    // Append to non-empty array (unpacked then packed, plus split packed
+    // chunks).
+    check_ok(field_types::Int32{}, f,
+             ToBinaryPayload(wire_types::WireMessage{
+                 {f, wire_types::Varint{1}},
+                 {f, wire_types::Delimited{encode_varints({2, 3})}},
+                 {f, wire_types::Delimited{encode_varints({4, 5, 6})}},
+             }),
+             std::vector<int32_t>{1, 2, 3, 4, 5, 6});
+
+    // Non-canonical zero-extended varints.
+    check_ok(field_types::Int32{}, f,
+             ToBinaryPayload(
+                 wire_types::WireMessage{{f, wire_types::Delimited{std::string(
+                                                 "\x80\x00\x81\x80\x00", 5)}}}),
+             std::vector<int32_t>{0, 1});
+
+    // Zigzag (including sint32 truncating 2^32 to 0) and 64-bit unsigned.
+    check_ok(field_types::SInt32{}, f,
+             ToBinaryPayload(wire_types::WireMessage{
+                 {f, wire_types::Delimited{encode_varints(
+                         {0, 1, 2, uint64_t{1} << 32, UINT32_MAX})}}}),
+             std::vector<int32_t>{0, -1, 1, 0, INT32_MIN});
+    check_ok(field_types::SInt64{}, f,
+             ToBinaryPayload(wire_types::WireMessage{
+                 {f, wire_types::Delimited{encode_varints(
+                         {0, 1, 2, UINT64_MAX - 1, UINT64_MAX})}}}),
+             std::vector<int64_t>{0, -1, 1, INT64_MAX, INT64_MIN});
+    check_ok(
+        field_types::UInt64{}, f,
+        ToBinaryPayload(wire_types::WireMessage{
+            {f, wire_types::Delimited{encode_varints(
+                    {0, 127, 128, uint64_t{1} << 35, uint64_t{1} << 42,
+                     uint64_t{1} << 49, uint64_t{1} << 56, UINT64_MAX})}}}),
+        std::vector<uint64_t>{0, 127, 128, uint64_t{1} << 35, uint64_t{1} << 42,
+                              uint64_t{1} << 49, uint64_t{1} << 56,
+                              UINT64_MAX});
+
+    // Multi-byte and overlong bool wire encodings (0x80 0x00 -> false, 2^32 ->
+    // true).
+    std::string bool_wire =
+        std::string("\x00\x01\x02\x80\x00\x80\x01", 7) +
+        encode_varints({uint64_t{1} << 32, uint64_t{1} << 63});
+    check_ok(field_types::Bool{}, f,
+             ToBinaryPayload(wire_types::WireMessage{
+                 {f, wire_types::Delimited{bool_wire}}}),
+             std::vector<bool>{false, true, true, false, true, true, true});
+
+    // Malformed: truncated before next field, truncated at EOF, and >10 bytes.
+    std::string trunc = std::string("\x01\x80", 2);
+    std::string overlong = std::string(10, '\xff') + '\x01';
+    check_malformed(field_types::Int32{}, f,
+                    ToBinaryPayload(wire_types::WireMessage{
+                        {f, wire_types::Delimited{trunc}},
+                        {f + 1, wire_types::Delimited{"ok"}},
+                    }));
+    check_malformed(field_types::Int32{}, f,
+                    ToBinaryPayload(wire_types::WireMessage{
+                        {f, wire_types::Delimited{trunc}},
+                    }) + prefix);
+    check_malformed(field_types::Int32{}, f,
+                    prefix + ToBinaryPayload(wire_types::WireMessage{
+                                 {f, wire_types::Delimited{trunc}}}));
+    check_malformed(field_types::Int32{}, f,
+                    ToBinaryPayload(wire_types::WireMessage{
+                        {f, wire_types::Delimited{overlong}}}));
+    check_malformed(field_types::Bool{}, f,
+                    ToBinaryPayload(wire_types::WireMessage{
+                        {f, wire_types::Delimited{trunc}}}));
+    check_malformed(field_types::Bool{}, f,
+                    ToBinaryPayload(wire_types::WireMessage{
+                        {f, wire_types::Delimited{overlong}}}));
+    // Malformed after an array growth realloc inside the packed loop.
+    check_malformed(field_types::Int32{}, f,
+                    ToBinaryPayload(wire_types::WireMessage{
+                        {f, wire_types::Delimited{
+                                encode_varints({1, 2, 3, 4, 5}) + trunc}}}));
+    if (f == 3000) {
+      // 18-byte buffer leaves e->end at offset 2, so the 4-byte tag+length
+      // enters DecodeVarintPacked with ptr > e->end before the patch flip.
+      std::string short_empty = ToBinaryPayload(wire_types::WireMessage{
+          {f, wire_types::Delimited{""}},
+          {f + 1, wire_types::Delimited{std::string(10, 'p')}}});
+      ASSERT_EQ(short_empty.size(), 18u);
+      check_ok(field_types::Int32{}, f, short_empty, std::vector<int32_t>{});
+      std::string short_nonempty = ToBinaryPayload(wire_types::WireMessage{
+          {f, wire_types::Delimited{encode_varints({1, 2})}},
+          {f + 1, wire_types::Delimited{std::string(8, 'p')}}});
+      ASSERT_EQ(short_nonempty.size(), 18u);
+      check_ok(field_types::Int32{}, f, short_nonempty,
+               std::vector<int32_t>{1, 2});
+    }
+  }
+
+  // OOM during array growth on the generic packed varint path.
+  Arena mt_arena;
+  auto [mt, field] = MiniTable::MakeSingleFieldTable<field_types::Int32>(
+      3000, kUpb_DecodeFast_Packed, mt_arena.ptr());
+  ASSERT_FALSE(MiniTable::HasFastTableEntry(mt, field));
+  std::string payload = ToBinaryPayload(wire_types::WireMessage{
+      {3000, wire_types::Delimited{std::string(64, '\x01')}}});
+  alignas(16) char buf[256];
+  upb_Arena* arena = upb_Arena_Init(buf, sizeof(buf), nullptr);
+  ASSERT_NE(arena, nullptr);
+  upb_Message* msg = upb_Message_New(mt, arena);
+  ASSERT_NE(msg, nullptr);
+  EXPECT_EQ(
+      upb_Decode(payload.data(), payload.size(), msg, mt, nullptr, 0, arena),
+      kUpb_DecodeStatus_OutOfMemory);
+  std::vector<int32_t> partial = GetRepeatedField<int32_t>(msg, field);
+  EXPECT_GT(partial.size(), 0u);
+  EXPECT_EQ(partial, std::vector<int32_t>(partial.size(), 1));
+  upb_Arena_Free(arena);
+}
 }  // namespace
 
 }  // namespace test

@@ -19,15 +19,7 @@
 UPB_NOINLINE UPB_PRIVATE(_upb_WireReader_LongVarint)
     UPB_PRIVATE(_upb_WireReader_ReadLongVarint)(
         const char* ptr, uint64_t val, upb_EpsCopyInputStream* stream) {
-  for (int i = 1; i < 10; i++) {
-    uint64_t byte = (uint8_t)ptr[i];
-    val += (byte - 1) << (i * 7);
-    if (!(byte & 0x80)) {
-      return (UPB_PRIVATE(_upb_WireReader_LongVarint)){ptr + i + 1, val};
-    }
-  }
-  return (UPB_PRIVATE(_upb_WireReader_LongVarint)){
-      UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(stream), 0};
+  return UPB_PRIVATE(_upb_WireReader_ReadLongVarintInline)(ptr, val, stream);
 }
 
 UPB_NOINLINE UPB_PRIVATE(_upb_WireReader_LongVarint)

@@ -292,27 +292,51 @@ const char* _upb_Decoder_DecodeFixedPacked(upb_Decoder* d, const char* ptr,
   return ptr;
 }
 
-UPB_FORCEINLINE
-const char* _upb_Decoder_DecodeVarintPacked(upb_Decoder* d, const char* ptr,
-                                            upb_Array* arr, wireval* val,
-                                            const upb_MiniTableField* field,
-                                            int lg2) {
-  int scale = 1 << lg2;
-  ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(&d->input, ptr, val->size);
-  char* out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                         UPB_PRIVATE(_upb_Array_GetSize)(arr) << lg2, void);
+UPB_NOINLINE static const char* _upb_Decoder_DecodeVarintPacked(
+    upb_Decoder* d, const char* ptr, upb_Array* arr, uint32_t size,
+    const upb_MiniTableField* field, int lg2) {
+  const int dt = field->UPB_PRIVATE(descriptortype);
+  const bool zigzag =
+      dt == kUpb_FieldType_SInt32 || dt == kUpb_FieldType_SInt64;
+  ptrdiff_t delta = upb_EpsCopyInputStream_PushLimit(&d->input, ptr, size);
+  size_t len = UPB_PRIVATE(_upb_Array_GetSize)(arr);
+  size_t cap = UPB_PRIVATE(_upb_Array_GetCapacity)(arr);
+  char* out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr), len << lg2, char);
   while (!upb_EpsCopyInputStream_IsDone(EPS(d), &ptr)) {
-    wireval elem;
-    ptr = upb_WireReader_ReadVarint(ptr, &elem.uint64_val, EPS(d));
-    _upb_Decoder_Munge(field, &elem);
-    if (_upb_Decoder_Reserve(d, arr, 1)) {
-      out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr),
-                       UPB_PRIVATE(_upb_Array_GetSize)(arr) << lg2, void);
-    }
-    _upb_Decoder_AddToArraySize(arr, 1);
-    memcpy(out, &elem, scale);
-    out += scale;
+    const char* limit_ptr = d->input.limit_ptr;
+    do {
+      // Safe because IsDone and the loop condition guarantee ptr < limit_ptr.
+      UPB_ASSERT(limit_ptr == d->input.limit_ptr && ptr < limit_ptr);
+      UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
+          EPS(d), kUpb_EpsCopyInputStream_SlopBytes);
+      uint64_t v;
+      ptr = UPB_PRIVATE(_upb_WireReader_ReadVarintInline)(ptr, &v, EPS(d));
+      if (UPB_UNLIKELY(len == cap)) {
+        UPB_PRIVATE(_upb_Array_SetSize)(arr, len);
+        if (!UPB_PRIVATE(_upb_Array_Realloc)(arr, len + 1, &d->arena)) {
+          upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
+        }
+        cap = UPB_PRIVATE(_upb_Array_GetCapacity)(arr);
+        out = UPB_PTR_AT(upb_Array_MutableDataPtr(arr), len << lg2, char);
+      }
+      if (lg2 == 2) {
+        uint32_t x = zigzag ? _upb_Decoder_ZigZagDecode32(v) : (uint32_t)v;
+        UPB_MEMCPY_INLINE(out, &x, 4);
+        out += 4;
+      } else if (lg2 == 3) {
+        uint64_t x = zigzag ? _upb_Decoder_ZigZagDecode64(v) : v;
+        UPB_MEMCPY_INLINE(out, &x, 8);
+        out += 8;
+      } else {
+        UPB_ASSERT(lg2 == 0 && dt == kUpb_FieldType_Bool);
+        bool x = v != 0;
+        UPB_MEMCPY_INLINE(out, &x, 1);
+        out += 1;
+      }
+      len++;
+    } while (ptr < limit_ptr);
   }
+  UPB_PRIVATE(_upb_Array_SetSize)(arr, len);
   upb_EpsCopyInputStream_PopLimit(&d->input, ptr, delta);
   return ptr;
 }
@@ -430,7 +454,7 @@ static const char* _upb_Decoder_DecodeToArray(upb_Decoder* d, const char* ptr,
     case OP_VARPCK_LG2(0):
     case OP_VARPCK_LG2(2):
     case OP_VARPCK_LG2(3):
-      return _upb_Decoder_DecodeVarintPacked(d, ptr, arr, val, field,
+      return _upb_Decoder_DecodeVarintPacked(d, ptr, arr, val->size, field,
                                              op - OP_VARPCK_LG2(0));
     case kUpb_DecodeOp_PackedEnum:
       return _upb_Decoder_DecodeEnumPacked(d, ptr, msg, arr, field, val);
