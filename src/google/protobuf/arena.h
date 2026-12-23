@@ -847,7 +847,18 @@ class PROTOBUF_EXPORT
     return AllocateMessageImpl(internal::ArenaAlignDefault{}.Ceil(sizeof(T)));
   }
 
+  template <typename T>
+  internal::MessageAllocationResult AllocateMessageValuedMapNode(
+      uint32_t value_offset) {
+    static_assert(alignof(T) <= internal::ArenaAlignDefault{}.align());
+    ABSL_DCHECK_NE(value_offset, 0u);
+    return AllocateWithInternalOffset(
+        internal::ArenaAlignDefault{}.Ceil(sizeof(T)), value_offset);
+  }
+
   internal::MessageAllocationResult AllocateMessageImpl(size_t n);
+  internal::MessageAllocationResult AllocateWithInternalOffset(size_t n,
+                                                               uint32_t offset);
   internal::AllocationResult AllocateDefaultAligned(size_t n);
   internal::AllocationResult AllocateOverAligned(size_t n, size_t align);
   internal::AllocationResult AllocateDefaultAlignedForArray(size_t n);

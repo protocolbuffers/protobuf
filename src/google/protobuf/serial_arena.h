@@ -288,6 +288,45 @@ class PROTOBUF_EXPORT SerialArena {
     static constexpr size_t MaxSize();
   };
 
+  struct NoInternalOffset {
+    constexpr size_t value() const { return 0; }
+    constexpr ArenaAlignDefault AlignForOffset() const { return {}; }
+    constexpr size_t MaxIncurredPadding() const { return 0; }
+  };
+
+  // An internal offset is an offset from the beginning of the allocation to the
+  // actual message. This is used for map nodes, where the map key / other
+  // metadata is stored before the map value.
+  struct WithInternalOffset {
+    size_t offset;
+    size_t value() const {
+      PROTOBUF_ASSUME(offset != 0);
+      return offset;
+    }
+
+    // This is the minimum alignment required for an arena seed to be reachable
+    // by the internal message. Any alignment less than this would point the
+    // internal message somewhere inside the allocation.
+    MemoryAlign AlignForOffset() const {
+      // The minimum alignment is the distance from the internal message to an
+      // arena seed placed immediately before the allocation. bit_ceil to round
+      // up to a power of 2.
+      size_t min_alignment = value() + ArenaSeedPolicy::kArenaPtrSize;
+      // On 32-bit platforms, `value_offset` could be 4. Ensure it is at
+      // least the `ArenaAlignDefault`.
+      if constexpr (!PtrIsAtLeast8BAligned()) {
+        min_alignment = std::max(min_alignment, ArenaAlignDefault{}.align());
+      }
+      return MemoryAlign{absl::bit_ceil(min_alignment)};
+    }
+
+    // The maximum amount of padding we might incur from aligning an arena seed
+    // placed before the allocation.
+    size_t MaxIncurredPadding() const {
+      return AlignForOffset().align() - ArenaAlignDefault{}.align();
+    }
+  };
+
   // The fast path for allocations within a seeded region which don't cross an
   // alignment boundary.
   template <bool needs_arena_ptr = false, typename Align = ArenaAlignDefault,
@@ -319,11 +358,13 @@ class PROTOBUF_EXPORT SerialArena {
   // Handles an allocation request of `n` bytes that doesn't fit in the current
   // block, according to `mode`: allocates it in a new block for `kDefault`, or
   // returns `nullptr` for `kNoFallback`. `mode` must not be `kUnchecked`.
-  template <bool needs_arena_ptr, typename Align, typename Cleanup>
+  template <bool needs_arena_ptr, typename Align, typename Cleanup,
+            typename Offset>
   inline AllocResult<needs_arena_ptr> AllocateFallback(size_t n,
                                                        AllocationMode mode,
                                                        Align align,
-                                                       Cleanup cleanup);
+                                                       Cleanup cleanup,
+                                                       Offset offset);
 
   // Fallback allocation function for non-message allocations that might cross
   // `alignment_limit_`, or if we are currently in an unseeded region.
@@ -333,19 +374,23 @@ class PROTOBUF_EXPORT SerialArena {
 
   // Fallback allocation function for when this message allocation request might
   // cross `alignment_limit_`, or when we are currently in an unseeded region.
-  MessageAllocationResult AllocateSlowMessage(size_t n, AllocationMode mode);
+  template <typename Offset>
+  MessageAllocationResult AllocateSlowMessage(size_t n, AllocationMode mode,
+                                              Offset offset);
 
   // Core arena allocation function. Configurable based on alignment and
   // cleanup registration.
   template <AllocationMode mode, bool needs_arena_ptr, typename Align,
-            typename Cleanup>
+            typename Cleanup, typename Offset>
   PROTOBUF_ALWAYS_INLINE AllocResult<needs_arena_ptr> AllocateImpl(
-      size_t n, Align align, Cleanup cleanup) {
+      size_t n, Align align, Cleanup cleanup, Offset offset) {
     static_assert(
         !needs_arena_ptr || (std::is_same_v<Align, ArenaAlignDefault> &&
                              std::is_same_v<Cleanup, NoCleanup>),
         "Message allocations don't support custom alignments or cleanup "
         "registration.");
+    static_assert(needs_arena_ptr || std::is_same_v<Offset, NoInternalOffset>,
+                  "Non-message allocations don't support interior offsets.");
 
     // The fast path below requires a non-zero allocation size to work correctly
     // when `needs_arena_ptr` is true. If we allowed n == 0, the code would
@@ -355,6 +400,9 @@ class PROTOBUF_EXPORT SerialArena {
     ABSL_DCHECK(align.IsAligned(n));
     ABSL_DCHECK_LE(alignment_limit_, limit_);
     ABSL_DCHECK_LE(ptr(), alignment_limit_);
+    ABSL_DCHECK(offset.value() == 0 || offset.value() < n);
+    ABSL_DCHECK_LT(offset.value(),
+                   ArenaSeedPolicy::kMinArenaSeedAlignmentValue);
     DebugAssertCachedAlignmentLimitIsCorrect();
 
     char* ptr = this->ptr();
@@ -373,7 +421,7 @@ class PROTOBUF_EXPORT SerialArena {
     }
 
     if constexpr (needs_arena_ptr) {
-      return AllocateSlowMessage(n, mode);
+      return AllocateSlowMessage(n, mode, offset);
     } else {
       return AllocateSlowNonMessage(n, mode, align, cleanup);
     }
@@ -384,7 +432,8 @@ class PROTOBUF_EXPORT SerialArena {
   // alignment, and cleanup registration.
   template <AllocationMode mode, typename Align, typename Cleanup>
   PROTOBUF_ALWAYS_INLINE AllocationResult AllocateImpl(size_t n, Align align,
-                                                       Cleanup cleanup) {
+                                                       Cleanup cleanup,
+                                                       NoInternalOffset = {}) {
     static_assert(std::is_same_v<Align, ArenaAlignDefault> ||
                   std::is_same_v<Align, MemoryAlign>);
     static_assert(std::is_same_v<Cleanup, NoCleanup> ||
@@ -407,7 +456,7 @@ class PROTOBUF_EXPORT SerialArena {
       case AllocationMode::kDefault:
         if (ABSL_PREDICT_FALSE(!enough_space)) {
           PROTOBUF_MUSTTAIL return AllocateFallbackImpl<
-              /*needs_arena_ptr=*/false>(n, align, cleanup);
+              /*needs_arena_ptr=*/false>(n, align, cleanup, NoInternalOffset{});
         }
         break;
       case AllocationMode::kNoFallback:
@@ -424,13 +473,16 @@ class PROTOBUF_EXPORT SerialArena {
   }
 #endif
 
-  template <AllocationMode mode>
-  PROTOBUF_ALWAYS_INLINE MessageAllocationResult AllocateMessageImpl(size_t n) {
+  template <AllocationMode mode, typename Offset = NoInternalOffset>
+  PROTOBUF_ALWAYS_INLINE MessageAllocationResult
+  AllocateMessageImpl(size_t n, Offset offset = {}) {
 #if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
     auto res = AllocateImpl<mode, /*needs_arena_ptr=*/true>(
-        n, ArenaAlignDefault{}, NoCleanup{});
+        n, ArenaAlignDefault{}, NoCleanup{}, offset);
     if (mode != AllocationMode::kNoFallback || res.ptr != nullptr) {
-      ABSL_DCHECK_EQ(res.encoded_arena_alignment.FindArena(res.ptr), parent());
+      ABSL_DCHECK_EQ(res.encoded_arena_alignment.FindArena(
+                         static_cast<char*>(res.ptr) + offset.value()),
+                     parent());
     }
     return res;
 #else
@@ -444,7 +496,8 @@ class PROTOBUF_EXPORT SerialArena {
   PROTOBUF_ALWAYS_INLINE AllocationResult
   AllocateNonMessageImpl(size_t n, Align align = {}, Cleanup cleanup = {}) {
 #if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
-    return AllocateImpl<mode, /*needs_arena_ptr=*/false>(n, align, cleanup);
+    return AllocateImpl<mode, /*needs_arena_ptr=*/false>(n, align, cleanup,
+                                                         NoInternalOffset{});
 #else
     return AllocateImpl<mode>(n, align, cleanup);
 #endif
@@ -684,9 +737,10 @@ class PROTOBUF_EXPORT SerialArena {
   }
 
   template <bool needs_arena_ptr, typename Align = ArenaAlignDefault,
-            typename Cleanup = NoCleanup>
+            typename Cleanup = NoCleanup, typename Offset = NoInternalOffset>
   AllocResult<needs_arena_ptr> AllocateFallbackImpl(size_t n, Align align = {},
-                                                    Cleanup cleanup = {});
+                                                    Cleanup cleanup = {},
+                                                    Offset offset = {});
   inline void AllocateNewBlock(size_t n);
   inline void Init(ArenaBlock* b, size_t offset, size_t allocation_size,
                    std::optional<uint32_t> arena_alignment);
@@ -806,20 +860,32 @@ SerialArena::AllocateSlowNonMessage(size_t, AllocationMode, ArenaAlignDefault,
 extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE AllocationResult
 SerialArena::AllocateSlowNonMessage(size_t, AllocationMode, MemoryAlign,
                                     WithCleanup);
+
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE MessageAllocationResult
+SerialArena::AllocateSlowMessage(size_t, AllocationMode, NoInternalOffset);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE MessageAllocationResult
+SerialArena::AllocateSlowMessage(size_t, AllocationMode, WithInternalOffset);
 #endif
 
 extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<false>
-SerialArena::AllocateFallbackImpl<false>(size_t, ArenaAlignDefault, NoCleanup);
+SerialArena::AllocateFallbackImpl<false>(size_t, ArenaAlignDefault, NoCleanup,
+                                         NoInternalOffset);
 extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<false>
-SerialArena::AllocateFallbackImpl<false>(size_t, MemoryAlign, NoCleanup);
+SerialArena::AllocateFallbackImpl<false>(size_t, MemoryAlign, NoCleanup,
+                                         NoInternalOffset);
 extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<false>
-SerialArena::AllocateFallbackImpl<false>(size_t, ArenaAlignDefault,
-                                         WithCleanup);
+SerialArena::AllocateFallbackImpl<false>(size_t, ArenaAlignDefault, WithCleanup,
+                                         NoInternalOffset);
 extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<false>
-SerialArena::AllocateFallbackImpl<false>(size_t, MemoryAlign, WithCleanup);
+SerialArena::AllocateFallbackImpl<false>(size_t, MemoryAlign, WithCleanup,
+                                         NoInternalOffset);
 #if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
 extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<true>
-SerialArena::AllocateFallbackImpl<true>(size_t, ArenaAlignDefault, NoCleanup);
+SerialArena::AllocateFallbackImpl<true>(size_t, ArenaAlignDefault, NoCleanup,
+                                        NoInternalOffset);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE SerialArena::AllocResult<true>
+SerialArena::AllocateFallbackImpl<true>(size_t, ArenaAlignDefault, NoCleanup,
+                                        WithInternalOffset);
 #endif
 
 }  // namespace internal

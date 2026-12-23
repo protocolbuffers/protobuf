@@ -9,6 +9,7 @@
 #define GOOGLE_PROTOBUF_ARENA_TEST_UTIL_H__
 
 #include <cstddef>
+#include <cstdint>
 #include <new>
 
 #include "absl/container/flat_hash_set.h"
@@ -72,6 +73,11 @@ struct ArenaTestPeer {
   using ConstructType = Arena::ConstructType;
   static MessageAllocationResult AllocateMessage(Arena& arena, size_t n) {
     return arena.AllocateMessageImpl(n);
+  }
+  template <typename T>
+  static MessageAllocationResult AllocateMessageValuedMapNode(
+      Arena& arena, uint32_t value_offset) {
+    return arena.AllocateMessageValuedMapNode<T>(value_offset);
   }
 };
 

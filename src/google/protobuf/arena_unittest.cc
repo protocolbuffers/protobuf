@@ -1869,9 +1869,12 @@ bool IsSeededWith(const void* block, const Arena& arena) {
   return seed == &arena;
 }
 
-// Returns the arena found from the message allocated by `res`.
-Arena* FindArena(const internal::MessageAllocationResult& res) {
-  return res.encoded_arena_alignment.FindArena(res.ptr);
+// Returns the arena found from the message `value_offset` bytes into the
+// allocation `res`.
+Arena* FindArena(const internal::MessageAllocationResult& res,
+                 size_t value_offset = 0) {
+  return res.encoded_arena_alignment.FindArena(static_cast<char*>(res.ptr) +
+                                               value_offset);
 }
 
 }  // namespace
@@ -2054,6 +2057,13 @@ PB_TEST_F(ArenaSeedBlockAllocTest, FreesBlocksWithAllocatedSize) {
 
 namespace {
 
+// A stand-in for a map node type. `AllocateMessageValuedMapNode` only uses its
+// size and alignment.
+template <size_t kSize>
+struct alignas(internal::ArenaAlignDefault::kAlign) FakeMapNode {
+  char bytes[kSize];
+};
+
 // Tests message and non-message allocations around the end of the region
 // covered by the seed of an arena's initial block. The block has an address
 // alignment of exactly `kMinArenaSeedAlignment`, so its seed covers
@@ -2087,14 +2097,22 @@ class ArenaSeedBoundaryTest : public testing::Test {
     return internal::ArenaTestPeer::AllocateMessage(arena_, allocation_size);
   }
 
+  // Allocates a map node with a message value `value_offset` bytes into it.
+  template <size_t kNodeSize>
+  internal::MessageAllocationResult AllocateNode(uint32_t value_offset) {
+    return internal::ArenaTestPeer::AllocateMessageValuedMapNode<
+        FakeMapNode<kNodeSize>>(arena_, value_offset);
+  }
+
   internal::SerialArena& serial() { return *internal::GetSerialArena(&arena_); }
 
-  // Expects `res` to be at `ptr` and covered by the block's seed.
+  // Expects `res` to be at `ptr`, with the message `value_offset` bytes into it
+  // covered by the block's seed.
   void ExpectCoveredByBlockSeed(const internal::MessageAllocationResult& res,
-                                const char* ptr) {
+                                const char* ptr, size_t value_offset = 0) {
     EXPECT_EQ(res.ptr, ptr);
     EXPECT_EQ(res.encoded_arena_alignment.alignment(), kMinArenaSeedAlignment);
-    EXPECT_EQ(FindArena(res), &arena_);
+    EXPECT_EQ(FindArena(res, value_offset), &arena_);
   }
 
   // Expects `res` to have its own seed at `prefix`, directly before it.
@@ -2176,6 +2194,34 @@ PB_TEST_F(ArenaSeedBoundaryTest,
   // The arena stays unseeded until its next block, even though the tail is
   // back in range of the block's seed.
   ExpectPrefixed(AllocateMessage(/*allocation_size=*/64), boundary() - 16);
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest, MapNodeUsesBlockSeed) {
+  ExpectCoveredByBlockSeed(AllocateNode<64>(/*value_offset=*/16),
+                           block_ + kFirstAllocOffset, /*value_offset=*/16);
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest, MapNodeCrossingBoundaryReusesBlockSeed) {
+  // The node crosses `boundary()`, but its value starts exactly at it, which is
+  // still in reach of the block's seed.
+  FillTo(boundary() - 16);
+  ExpectCoveredByBlockSeed(AllocateNode<64>(/*value_offset=*/16),
+                           boundary() - 16, /*value_offset=*/16);
+}
+
+PB_TEST_F(ArenaSeedBoundaryTest, MapNodeWhoseValueCrossesBoundaryIsSeeded) {
+  // The node would start 16 bytes before `boundary()`, but its value would
+  // start past it, out of reach of the block's seed.
+  FillTo(boundary() - 16);
+  const auto res = AllocateNode<64>(/*value_offset=*/32);
+
+  // A new seed is placed at the next multiple of the smallest power of 2 that
+  // lets the value reach it (`bit_ceil(value_offset + kArenaPtrSize)` = 64),
+  // which is `boundary()`, and the node follows it.
+  EXPECT_TRUE(IsSeededWith(boundary(), arena_));
+  EXPECT_EQ(res.ptr, boundary() + internal::ArenaSeedPolicy::kArenaPtrSize);
+  EXPECT_EQ(res.encoded_arena_alignment.alignment(), uintptr_t{64});
+  EXPECT_EQ(FindArena(res, /*value_offset=*/32), &arena_);
 }
 
 // Tests a message allocation that doesn't fit in the arena's (user-provided)
