@@ -526,6 +526,7 @@ cc_test(
 
 cc_library(
     name = "numeric",
+    srcs = ["numeric.cc"],
     hdrs = ["numeric.h"],
     copts = COPTS,
     strip_include_prefix = "/src",
@@ -536,6 +537,7 @@ cc_library(
     deps = [
         ":port",
         "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/numeric:bits",
         "@abseil-cpp//absl/numeric:int128",
     ],

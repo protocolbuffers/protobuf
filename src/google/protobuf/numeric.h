@@ -13,6 +13,7 @@
 #include <optional>
 #include <type_traits>
 
+#include "absl/base/attributes.h"
 #include "absl/base/optimization.h"
 #include "absl/numeric/bits.h"
 #include "absl/numeric/int128.h"
@@ -31,8 +32,8 @@ namespace internal {
 //
 // Valid values span `[0, INT64_MAX]`. Negative values and overflow produce a
 // sticky overflow state (`Overflow()`, represented by any negative `value_`).
-// Values can only be extracted via fallible range-checked casts (`TryAs<T>()` /
-// `FitsIn<T>()`).
+// Values can only be extracted via range-checked casts (`TryAs<T>()`,
+// `CheckedAs<T>()`, or `FitsIn<T>()`).
 //
 // Relational operators (`<`, `>`, `==`, etc.) are intentionally omitted so
 // callers cannot accidentally bypass an error check on an overflowed value.
@@ -43,7 +44,7 @@ namespace internal {
 //   total += n * sizeof(T);            // Bad: `n * sizeof(T)` is unchecked.
 //   UInteger x = UInteger(a) * b;      // Good: checked multiplication.
 //   total += UInteger(n) * sizeof(T);  // Good: checked multiplication and add.
-class UInteger {
+class PROTOBUF_EXPORT UInteger {
  private:
   template <typename T>
   using EnableIfIntegral =
@@ -54,17 +55,36 @@ class UInteger {
   UInteger() = default;
 
   template <typename T, typename = EnableIfIntegral<T>>
-  UInteger(T value) {  // NOLINT(google-explicit-constructor)
-    const std::optional<int64_t> v = TryNarrow<int64_t>(value);
-    value_ = (!v.has_value() || *v < 0) ? kOverflow : *v;
+  UInteger(T value)  // NOLINT(google-explicit-constructor)
+      : value_(static_cast<int64_t>(value)) {
+    // A plain cast suffices for every T accepted by EnableIfIntegral (non-bool,
+    // sizeof(T) <= 8) because any negative `value_` represents overflow:
+    // - Signed types preserve sign and value in [INT64_MIN, INT64_MAX].
+    // - Unsigned types smaller than 64 bits always fit in [0, INT64_MAX].
+    // - 64-bit unsigned values > INT64_MAX have bit 63 set, so casting to
+    //   int64_t produces a negative (overflow) value. Out-of-range
+    //   unsigned-to-signed conversion is implementation-defined until C++20,
+    //   but holds on all supported platforms.
   }
 
   static UInteger Overflow() { return UInteger(kOverflow); }
 
   template <typename T, typename = EnableIfIntegral<T>>
   [[nodiscard]] std::optional<T> TryAs() const {
-    if (IsOverflow()) return std::nullopt;
+    // For unsigned T, TryNarrow already rejects negative (overflow) `value_`.
+    if constexpr (std::is_signed_v<T>) {
+      if (ABSL_PREDICT_FALSE(IsOverflow())) return std::nullopt;
+    }
     return TryNarrow<T>(value_);
+  }
+
+  template <typename T, typename = EnableIfIntegral<T>>
+  [[nodiscard]] T CheckedAs() const {
+    if (const std::optional<T> v = TryAs<T>();
+        ABSL_PREDICT_TRUE(v.has_value())) {
+      return *v;
+    }
+    HandleOverflow();
   }
 
   template <typename T, typename = EnableIfIntegral<T>>
@@ -130,6 +150,9 @@ class UInteger {
  private:
   static constexpr int64_t kOverflow = -1;
 
+  [[noreturn]] ABSL_ATTRIBUTE_COLD PROTOBUF_NOINLINE static void
+  HandleOverflow() noexcept;
+
   [[nodiscard]] bool IsOverflow() const { return value_ < 0; }
 
   [[nodiscard]] bool MergeOverflow(UInteger rhs) {
@@ -150,11 +173,12 @@ class UInteger {
 inline UInteger RoundUpTo(UInteger n, UInteger align) {
   const std::optional<uint64_t> val = n.TryAs<uint64_t>();
   const std::optional<uint64_t> a = align.TryAs<uint64_t>();
-  if (!val.has_value() || !a.has_value() || !absl::has_single_bit(*a)) {
+  if (ABSL_PREDICT_FALSE(!val.has_value() || !a.has_value() ||
+                         !absl::has_single_bit(*a))) {
     return UInteger::Overflow();
   }
   // Both `val` and `mask` are <= INT64_MAX, so `(*val + mask)` cannot overflow
-  // uint64_t; UInteger(uint64_t) rejects results > INT64_MAX.
+  // uint64_t; UInteger(uint64_t) maps results > INT64_MAX to overflow.
   const uint64_t mask = *a - 1;
   return UInteger((*val + mask) & ~mask);
 }
@@ -163,7 +187,7 @@ inline UInteger RoundUpTo(UInteger n, UInteger align) {
 inline UInteger Min(UInteger a, UInteger b) {
   const std::optional<int64_t> va = a.TryAs<int64_t>();
   const std::optional<int64_t> vb = b.TryAs<int64_t>();
-  if (!va.has_value() || !vb.has_value()) {
+  if (ABSL_PREDICT_FALSE(!va.has_value() || !vb.has_value())) {
     return UInteger::Overflow();
   }
   return UInteger(*va < *vb ? *va : *vb);
@@ -173,7 +197,7 @@ inline UInteger Min(UInteger a, UInteger b) {
 inline UInteger Max(UInteger a, UInteger b) {
   const std::optional<int64_t> va = a.TryAs<int64_t>();
   const std::optional<int64_t> vb = b.TryAs<int64_t>();
-  if (!va.has_value() || !vb.has_value()) {
+  if (ABSL_PREDICT_FALSE(!va.has_value() || !vb.has_value())) {
     return UInteger::Overflow();
   }
   return UInteger(*va > *vb ? *va : *vb);
