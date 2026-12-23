@@ -1045,6 +1045,13 @@ PHP_METHOD(Message, __debugInfo) {
     return;
   }
 
+  // The constructor may have been skipped, e.g. by
+  // ReflectionClass::newInstanceWithoutConstructor().
+  if (!intern->msg || !intern->desc || !intern->desc->msgdef) {
+    array_init(return_value);
+    return;
+  }
+
   Message_GetDebugInfo(return_value, intern->msg, intern->desc->msgdef);
 }
 

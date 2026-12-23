@@ -457,6 +457,11 @@ PHP_METHOD(RepeatedField, __debugInfo) {
     return;
   }
 
+  if (!intern->array) {
+    array_init(return_value);
+    return;
+  }
+
   size_t size = upb_Array_Size(intern->array);
   array_init_size(return_value, size);
   for (size_t i = 0; i < size; i++) {

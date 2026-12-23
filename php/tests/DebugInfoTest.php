@@ -405,6 +405,66 @@ EOL;
         ], $r3->__debugInfo());
     }
 
+    public function testRepeatedFieldVarDumpOutput()
+    {
+        if (extension_loaded('xdebug')) {
+            $this->markTestSkipped('please disable the xdebug extension to run this test');
+        }
+        $r = new RepeatedField(GPBType::STRING);
+        $r[] = 'a';
+        var_dump($r);
+        $regex = <<<EOL
+object(Google\Protobuf\RepeatedField)#%s (1) {
+  [0]=>
+  string(1) "a"
+}
+EOL;
+        $this->expectOutputRegex('/' . sprintf(preg_quote($regex), '\d+') . '/');
+    }
+
+    public function testRepeatedFieldErrorCleanup()
+    {
+        $r = new RepeatedField(GPBType::MESSAGE, Any::class);
+        $valid = new Any();
+        $valid->pack((new Int32Value())->setValue(1));
+        $r[] = $valid;
+        $r[] = new Any();
+
+        $this->expectException(Exception::class);
+        $r->__debugInfo();
+    }
+
+    public function testEmptyFieldMask()
+    {
+        $m = new FieldMask();
+        $this->assertSame(['paths' => []], $m->__debugInfo());
+    }
+
+    public function testValueListRecursionLimit()
+    {
+        $list = new ListValue();
+        for ($i = 0; $i < 101; $i++) {
+            $outer = new ListValue();
+            $outer->setValues([(new Value())->setListValue($list)]);
+            $list = $outer;
+        }
+        $v = (new Value())->setListValue($list);
+
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessage('Max depth exceeded');
+        $v->__debugInfo();
+    }
+
+    public function testMessageWithoutConstructor()
+    {
+        if (!extension_loaded('protobuf')) {
+            $this->markTestSkipped('the PHP implementation needs the constructor to set up the descriptor');
+        }
+
+        $m = (new \ReflectionClass(TestMessage::class))->newInstanceWithoutConstructor();
+        $this->assertSame([], $m->__debugInfo());
+    }
+
     public function testEverything()
     {
         $m = new TestMessage([
