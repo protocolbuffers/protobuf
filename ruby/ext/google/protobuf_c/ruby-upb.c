@@ -8135,8 +8135,11 @@ static upb_Arena* _upb_Arena_InitSlow(upb_alloc* alloc, size_t first_size) {
   if (UPB_UNLIKELY(first_size > _UPB_ARENA_MAX_ALLOC_SIZE)) return NULL;
 
   // We need to malloc the initial block.
-  size_t payload_size = UPB_MAX(
-      256, UPB_ALIGN_MALLOC(first_size) + UPB_PRIVATE(kUpb_Asan_GuardSize));
+  // Preserve the 256-byte default for callers passing 0 (such as
+  // upb_Arena_New), while honoring explicit size hints directly.
+  size_t payload_size = first_size == 0 ? 256
+                                        : UPB_ALIGN_MALLOC(first_size) +
+                                              UPB_PRIVATE(kUpb_Asan_GuardSize);
   size_t block_size;
   if (UPB_UNLIKELY(!UPB_PRIVATE(_upb_Arena_CheckedAdd)(
           kUpb_ArenaStateReserve, payload_size, &block_size))) {
