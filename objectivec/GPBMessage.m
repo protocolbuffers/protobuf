@@ -1723,140 +1723,95 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
         // @@protoc_objc_autogen_end
     }
   } else if (fieldType == GPBFieldTypeRepeated) {
+    id array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+    if (array == nil || [array count] == 0) {
+      return;
+    }
     uint32_t fieldNumber = GPBFieldNumber(field);
+    uint32_t tag = (field->description_->flags & GPBFieldPacked) != 0 ? GPBFieldTag(field) : 0;
     switch (GPBGetFieldDataType(field)) {
         // @@protoc_objc_exemplar: GPBMessage.m:write_repeated_pod_cases(Fixed64)
-      case GPBDataTypeFixed64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeFixed64:
         [output writeFixed64Array:fieldNumber values:array tag:tag];
         break;
-      }
         // @@protoc_objc_exemplar_end
 
         // @@protoc_objc_autogen: GPBMessage.m:write_repeated_pod_cases
         // This block of code is generated, do not edit it directly.
 
-      case GPBDataTypeBool: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBBoolArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeBool:
         [output writeBoolArray:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeFixed32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeFixed32:
         [output writeFixed32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeSFixed32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeSFixed32:
         [output writeSFixed32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeFloat: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBFloatArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeFloat:
         [output writeFloatArray:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeSFixed64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeSFixed64:
         [output writeSFixed64Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeDouble: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBDoubleArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeDouble:
         [output writeDoubleArray:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeInt32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeInt32:
         [output writeInt32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeInt64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeInt64:
         [output writeInt64Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeSInt32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeSInt32:
         [output writeSInt32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeSInt64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeSInt64:
         [output writeSInt64Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeUInt32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeUInt32:
         [output writeUInt32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeUInt64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeUInt64:
         [output writeUInt64Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeEnum: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBEnumArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeEnum:
         [output writeEnumArray:fieldNumber values:array tag:tag];
         break;
-      }
         // @@protoc_objc_autogen_end
 
         // @@protoc_objc_exemplar: GPBMessage.m:write_repeated_object_cases(Bytes)
-      case GPBDataTypeBytes: {
-        NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeBytes:
         [output writeBytesArray:fieldNumber values:array];
         break;
-      }
         // @@protoc_objc_exemplar_end
 
         // @@protoc_objc_autogen: GPBMessage.m:write_repeated_object_cases
         // This block of code is generated, do not edit it directly.
 
-      case GPBDataTypeString: {
-        NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeString:
         [output writeStringArray:fieldNumber values:array];
         break;
-      }
 
-      case GPBDataTypeMessage: {
-        NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeMessage:
         [output writeMessageArray:fieldNumber values:array];
         break;
-      }
 
-      case GPBDataTypeGroup: {
-        NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeGroup:
         [output writeGroupArray:fieldNumber values:array];
         break;
-      }
         // @@protoc_objc_autogen_end
     }
   } else {  // fieldType == GPBFieldTypeMap
