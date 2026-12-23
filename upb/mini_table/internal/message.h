@@ -121,6 +121,10 @@ UPB_API_INLINE int upb_MiniTable_FieldCount(const struct upb_MiniTable* m) {
   return m->UPB_ONLYBITS(field_count);
 }
 
+UPB_API_INLINE size_t upb_MiniTable_MessageSize(const struct upb_MiniTable* m) {
+  return m->UPB_PRIVATE(size);
+}
+
 UPB_FORCEINLINE uint8_t
 UPB_PRIVATE(_upb_MiniTable_ExtModeBase)(const struct upb_MiniTable* m) {
   return UPB_PRIVATE(_upb_ExtMode_Base)(m->UPB_PRIVATE(ext));

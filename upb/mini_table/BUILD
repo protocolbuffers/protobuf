@@ -130,6 +130,7 @@ cc_test(
     srcs = ["compat_test.cc"],
     deps = [
         ":compat",
+        ":mini_table",
         "//upb/test:test_messages_proto2_upb_minitable",
         "//upb/test:test_messages_proto3_upb_minitable",
         "//upb/test:test_upb_proto",

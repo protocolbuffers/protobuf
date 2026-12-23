@@ -218,6 +218,43 @@ TEST(ArenaTest, SizeHint) {
   EXPECT_EQ(sizes.size(), 0);
 }
 
+TEST(ArenaTest, SmallSizeHint) {
+  absl::flat_hash_map<void*, Size> sizes;
+  SizeTracker alloc;
+  alloc.alloc.func = size_checking_allocfunc;
+  alloc.delegate_alloc = &upb_alloc_global;
+  alloc.sizes = &sizes;
+
+  upb_Arena* default_arena = upb_Arena_Init(nullptr, 0, &upb_alloc_global);
+  upb_Arena* small_arena = upb_Arena_Init(nullptr, 32, &alloc.alloc);
+  EXPECT_EQ(sizes.size(), 1);
+  const uintptr_t small_initial_space =
+      upb_Arena_SpaceAllocated(small_arena, nullptr);
+  EXPECT_LT(small_initial_space,
+            upb_Arena_SpaceAllocated(default_arena, nullptr));
+  // Fits within the hinted initial block without a second malloc.
+  EXPECT_NE(upb_Arena_Malloc(small_arena, 32), nullptr);
+  EXPECT_EQ(sizes.size(), 1);
+  // Larger allocations still grow normally.
+  EXPECT_NE(upb_Arena_Malloc(small_arena, 512), nullptr);
+  EXPECT_EQ(sizes.size(), 2);
+
+  // Tiny hints (even 1 byte) are honored directly, fit the hinted allocation in
+  // a single block (including under ASAN guard bytes), and grow normally.
+  upb_Arena* tiny_arena = upb_Arena_Init(nullptr, 1, &alloc.alloc);
+  EXPECT_EQ(sizes.size(), 3);
+  EXPECT_LE(upb_Arena_SpaceAllocated(tiny_arena, nullptr), small_initial_space);
+  EXPECT_NE(upb_Arena_Malloc(tiny_arena, 1), nullptr);
+  EXPECT_EQ(sizes.size(), 3);
+  EXPECT_NE(upb_Arena_Malloc(tiny_arena, 512), nullptr);
+  EXPECT_EQ(sizes.size(), 4);
+
+  upb_Arena_Free(tiny_arena);
+  upb_Arena_Free(small_arena);
+  upb_Arena_Free(default_arena);
+  EXPECT_EQ(sizes.size(), 0);
+}
+
 class OverheadTest {
  public:
   OverheadTest(const OverheadTest&) = delete;
