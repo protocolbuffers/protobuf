@@ -566,4 +566,54 @@
   }
 }
 
+- (void)testInitWithCapacity {
+  // Verify NSDictionary-backed dictionary classes accept zero and non-zero capacities while
+  // starting empty and supporting subsequent insertions.
+  {
+    GPBInt32Int32Dictionary *empty = [[GPBInt32Int32Dictionary alloc] initWithCapacity:0];
+    XCTAssertEqual(empty.count, (NSUInteger)0);
+    [empty setInt32:42 forKey:1];
+    int32_t outVal = 0;
+    XCTAssertTrue([empty getInt32:&outVal forKey:1]);
+    XCTAssertEqual(outVal, 42);
+    [empty release];
+
+    GPBInt32Int32Dictionary *presized = [[GPBInt32Int32Dictionary alloc] initWithCapacity:64];
+    XCTAssertEqual(presized.count, (NSUInteger)0);
+    for (int32_t i = 0; i < 64; ++i) {
+      [presized setInt32:(i * 3) forKey:i];
+    }
+    XCTAssertEqual(presized.count, (NSUInteger)64);
+    XCTAssertTrue([presized getInt32:&outVal forKey:63]);
+    XCTAssertEqual(outVal, 189);
+    [presized release];
+  }
+  {
+    GPBStringInt32Dictionary *strDict = [[GPBStringInt32Dictionary alloc] initWithCapacity:32];
+    XCTAssertEqual(strDict.count, (NSUInteger)0);
+    [strDict setInt32:7 forKey:@"k"];
+    int32_t outVal = 0;
+    XCTAssertTrue([strDict getInt32:&outVal forKey:@"k"]);
+    XCTAssertEqual(outVal, 7);
+    [strDict release];
+  }
+  {
+    GPBUInt64ObjectDictionary *objDict = [[GPBUInt64ObjectDictionary alloc] initWithCapacity:16];
+    XCTAssertEqual(objDict.count, (NSUInteger)0);
+    [objDict setObject:@"v" forKey:99ULL];
+    XCTAssertEqualObjects([objDict objectForKey:99ULL], @"v");
+    [objDict release];
+  }
+  {
+    GPBInt32EnumDictionary *enumDict =
+        [[GPBInt32EnumDictionary alloc] initWithValidationFunction:NULL capacity:16];
+    XCTAssertEqual(enumDict.count, (NSUInteger)0);
+    [enumDict setRawValue:5 forKey:1];
+    int32_t outVal = 0;
+    XCTAssertTrue([enumDict getRawValue:&outVal forKey:1]);
+    XCTAssertEqual(outVal, 5);
+    [enumDict release];
+  }
+}
+
 @end
