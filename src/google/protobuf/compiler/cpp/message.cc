@@ -655,7 +655,7 @@ void MessageGenerator::GenerateFieldAccessorDeclarations(io::Printer* p) {
           const $pbi$::ExtensionIdentifier<$Msg$, _proto_TypeTraits,
                                            _field_type, _is_packed>& id) {
         $WeakDescriptorSelfPin$;
-        $extensions$.ClearExtension(id.number());
+        $extensions$.ClearExtension(*this, id.number());
         $annotate_extension_clear$;
       }
 
@@ -3313,7 +3313,7 @@ void MessageGenerator::GenerateClear(io::Printer* p) {
           {"maybe_clear_extensions",
            [&] {
              if (descriptor_->extension_range_count() > 0) {
-               p->Emit(R"cc(this_.$extensions$.Clear();)cc");
+               p->Emit(R"cc(this_.$extensions$.Clear(this_);)cc");
              }
            }},
           {"clear_fields",

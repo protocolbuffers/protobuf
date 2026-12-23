@@ -298,7 +298,7 @@ bool ExtensionSet::MoveExtension(Arena* arena, int dst_number,
   // Find the source extension & return if it doesn't exist.
   Extension* src_ext = src.FindOrNull(src_number);
   if (src_ext == nullptr) {
-    ClearExtension(dst_number);
+    ClearExtension(arena, dst_number);
     return true;
   }
 
