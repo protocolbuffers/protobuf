@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/any_invocable.h"
 #include "absl/log/absl_log.h"
 #include "absl/numeric/int128.h"
 #include "absl/strings/ascii.h"
@@ -373,6 +374,34 @@ static auto Sort(const Map& map, F func) {
   std::sort(out.begin(), out.end(),
             [&](auto* a, auto* b) { return func(*a) < func(*b); });
   return out;
+}
+
+void PartialTestRegistry::RegisterStandaloneTest(
+    const char* test_suite_name, const char* test_name, const char* type_param,
+    const char* value_param, const char* file, int line,
+    absl::AnyInvocable<::testing::Test*() const> factory) {
+  class FactoryImpl final : public ::testing::internal::TestFactoryBase {
+   public:
+    explicit FactoryImpl(absl::AnyInvocable<::testing::Test*() const> f)
+        : factory_(std::move(f)) {}
+    ::testing::Test* CreateTest() override { return factory_(); }
+
+   private:
+    absl::AnyInvocable<::testing::Test*() const> factory_;
+  };
+
+  // Register directly with GetTestTypeId(), matching TEST(). See
+  // AddDoRegister() for why Windows DLL builds cannot use
+  // ::testing::RegisterTest here.
+  ::testing::internal::MakeAndRegisterTestInfo(
+      test_suite_name, test_name, type_param, value_param,
+      ::testing::internal::CodeLocation(file, line),
+      ::testing::internal::GetTestTypeId(),
+      ::testing::internal::SuiteApiResolver<
+          ::testing::Test>::GetSetUpCaseOrSuite(file, line),
+      ::testing::internal::SuiteApiResolver<
+          ::testing::Test>::GetTearDownCaseOrSuite(file, line),
+      new FactoryImpl(std::move(factory)));
 }
 
 void PartialTestRegistry::RegisterAll() {

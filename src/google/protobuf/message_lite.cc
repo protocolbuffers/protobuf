@@ -267,7 +267,7 @@ bool MergeFromImpl(BoundedZCIS input, MessageLite* msg,
                    MessageLite::ParseFlags parse_flags) {
   const char* ptr;
   internal::ParseContext ctx(io::CodedInputStream::GetDefaultRecursionLimit(),
-                             aliasing, &ptr, input.zcis, input.limit);
+                             aliasing, &ptr, input);
   ptr = internal::TcParser::ParseLoop(msg, ptr, &ctx, tc_table);
   if (ABSL_PREDICT_FALSE(!ptr)) return false;
   if (ABSL_PREDICT_FALSE(!ctx.EndedAtLimit())) return false;
@@ -401,21 +401,25 @@ bool MessageLite::ParsePartialFromIstream(std::istream* input) {
 
 bool MessageLite::MergePartialFromBoundedZeroCopyStream(
     io::ZeroCopyInputStream* input, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kMergePartial>(internal::BoundedZCIS{input, size});
 }
 
 bool MessageLite::MergeFromBoundedZeroCopyStream(io::ZeroCopyInputStream* input,
                                                  int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kMerge>(internal::BoundedZCIS{input, size});
 }
 
 bool MessageLite::ParseFromBoundedZeroCopyStream(io::ZeroCopyInputStream* input,
                                                  int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParse>(internal::BoundedZCIS{input, size});
 }
 
 bool MessageLite::ParsePartialFromBoundedZeroCopyStream(
     io::ZeroCopyInputStream* input, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParsePartial>(internal::BoundedZCIS{input, size});
 }
 
