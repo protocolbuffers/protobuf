@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1811,6 +1812,383 @@ TEST(MESSAGE_TEST_NAME, MOMIParserEdgeCases) {
     data += std::string(30, ' ');
     io::ArrayInputStream zcis(data.data(), data.size(), 17);
     EXPECT_FALSE(msg.ParsePartialFromZeroCopyStream(&zcis));
+  }
+}
+
+namespace {
+
+using io::CodedInputStream;
+
+// Matches EpsCopyInputStream::kMaxCordBytesToCopy.
+constexpr int kMaxCordBytesToCopy = 512;
+
+enum class StreamKind { kFlat, kCord, kChunked };
+
+std::unique_ptr<char[]> CopyExact(absl::string_view data) {
+  if (data.empty()) return nullptr;
+  auto buf = std::make_unique<char[]>(data.size());
+  std::copy(data.begin(), data.end(), buf.get());
+  return buf;
+}
+
+// Runs `fn` on a flat, single-chunk Cord, or chunked stream bounded to `size`
+// bytes of `full`.  Verifies the remaining tail when `fn` returns true.
+template <typename Fn>
+void WithBoundedStream(StreamKind kind, absl::string_view full, int size,
+                       Fn&& fn, int chunk = 0) {
+  auto run = [&](CodedInputStream* cis, bool push) {
+    const CodedInputStream::Limit lim = push ? cis->PushLimit(size) : 0;
+    const bool check_tail = fn(cis);
+    if (push) cis->PopLimit(lim);
+    if (!check_tail) return;
+    const absl::string_view want =
+        full.substr(static_cast<size_t>(cis->CurrentPosition()));
+    std::string tail;
+    if (!cis->ReadString(&tail, static_cast<int>(want.size()))) {
+      ADD_FAILURE() << "Failed to read trailing bytes";
+      return;
+    }
+    EXPECT_EQ(tail, want);
+  };
+  switch (kind) {
+    case StreamKind::kChunked: {
+      ABSL_CHECK_GT(chunk, 0);
+      io::ArrayInputStream raw(full.data(), static_cast<int>(full.size()),
+                               chunk);
+      CodedInputStream cis(&raw);
+      run(&cis, true);
+      return;
+    }
+    case StreamKind::kCord: {
+      absl::Cord cord;
+      if (!full.empty()) {
+        cord = absl::MakeCordFromExternal(full, [](absl::string_view) {});
+      }
+      io::CordInputStream cs(&cord);
+      CodedInputStream cis(&cs);
+      run(&cis, true);
+      return;
+    }
+    case StreamKind::kFlat: {
+      CodedInputStream cis(reinterpret_cast<const uint8_t*>(full.data()),
+                           static_cast<int>(full.size()));
+      run(&cis, size < static_cast<int>(full.size()));
+      return;
+    }
+  }
+}
+
+// Checks that parsing `wire` bounded to `limit_size` (with 16 trailing bytes
+// appended) fails and keeps CurrentPosition() within [0, limit_size].
+template <typename Msg>
+void ExpectTruncatedBoundedParse(absl::string_view wire, int limit_size) {
+  const std::string padded = absl::StrCat(wire, std::string(16, 'z'));
+  for (StreamKind kind : {StreamKind::kFlat, StreamKind::kCord}) {
+    SCOPED_TRACE(absl::StrCat(kind == StreamKind::kCord ? "cord" : "flat",
+                              "/limit=", limit_size));
+    WithBoundedStream(kind, padded, limit_size, [&](CodedInputStream* cis) {
+      Msg dst;
+      EXPECT_FALSE(dst.MergePartialFromCodedStream(cis));
+      EXPECT_FALSE(cis->ConsumedEntireMessage());
+      EXPECT_GE(cis->CurrentPosition(), 0);
+      EXPECT_LE(cis->CurrentPosition(), limit_size);
+      return false;
+    });
+  }
+}
+
+// Compares bounded flat, Cord, and chunked parses of `payload` against an
+// unbounded 1-byte-chunked reference stream (always on the streaming path).
+template <typename Msg>
+void ExpectCodedStreamParity(absl::string_view name, absl::string_view payload,
+                             bool expected_ok) {
+  SCOPED_TRACE(name);
+  static constexpr uint32_t kSentinel = 0x12345u, kNoTag = ~0u;
+  auto find_tag = [](CodedInputStream& cis) -> uint32_t {
+    for (uint32_t tag : {kSentinel, 0u, 1u, 2u, 4u, 12u, 132u}) {
+      if (cis.LastTagWas(tag)) return tag;
+    }
+    return kNoTag;
+  };
+  const int size = static_cast<int>(payload.size());
+  io::ArrayInputStream ref_raw(payload.data(), size, 1);
+  CodedInputStream ref_cis(&ref_raw);
+  ref_cis.SetLastTag(kSentinel);
+  Msg ref_msg;
+  const bool ref_ok = ref_msg.MergePartialFromCodedStream(&ref_cis);
+  EXPECT_EQ(ref_ok, expected_ok);
+  if (ref_ok != expected_ok) return;
+  const bool ref_consumed = ref_cis.ConsumedEntireMessage();
+  const int ref_pos = ref_cis.CurrentPosition();
+  const uint32_t ref_tag = find_tag(ref_cis);
+  EXPECT_NE(ref_tag, kNoTag);
+  if (ref_tag == kNoTag) return;
+  if (!expected_ok) {
+    EXPECT_EQ(ref_tag, kSentinel);
+  }
+  const std::string ref_wire =
+      expected_ok ? ref_msg.SerializePartialAsString() : "";
+
+  const std::unique_ptr<char[]> exact = CopyExact(payload);
+  const absl::string_view exact_view(exact.get(), payload.size());
+  const std::string padded = absl::StrCat(payload, "TRAILING_BYTES_123456");
+  auto check = [&](const char* shape, StreamKind kind, absl::string_view full,
+                   int chunk = 0) {
+    SCOPED_TRACE(shape);
+    WithBoundedStream(
+        kind, full, size,
+        [&](CodedInputStream* cis) {
+          cis->SetLastTag(kSentinel);
+          Msg msg;
+          const bool ok = msg.MergePartialFromCodedStream(cis);
+          EXPECT_EQ(ok, expected_ok);
+          if (ok != expected_ok) return false;
+          EXPECT_EQ(cis->ConsumedEntireMessage(), ref_consumed);
+          EXPECT_EQ(find_tag(*cis), ref_tag);
+          if (!expected_ok) {
+            EXPECT_LE(cis->CurrentPosition(), size);
+            return false;
+          }
+          EXPECT_EQ(cis->CurrentPosition(), ref_pos);
+          EXPECT_EQ(cis->BytesUntilLimit(), size - cis->CurrentPosition());
+          EXPECT_EQ(msg.SerializePartialAsString(), ref_wire);
+          return cis->CurrentPosition() == ref_pos;
+        },
+        chunk);
+  };
+  check("flat_exact", StreamKind::kFlat, exact_view);
+  check("flat_padded", StreamKind::kFlat, padded);
+  check("cord_exact", StreamKind::kCord, exact_view);
+  check("cord_padded", StreamKind::kCord, padded);
+  if (size > 1) {
+    check("chunked_bounded", StreamKind::kChunked, padded,
+          size > 8 ? 8 : size - 1);
+  }
+}
+
+}  // namespace
+
+TEST(MESSAGE_TEST_NAME, CodedStreamBoundedParity) {
+  auto make_sized = [](size_t target, bool trailing_scalar) -> std::string {
+    if (target == 0) return "";
+    ABSL_CHECK_GE(target, trailing_scalar ? 7u : 4u);
+    UNITTEST::TestAllTypes msg;
+    msg.set_optional_int32(7);
+    const size_t rem = target - 2 - (trailing_scalar ? 3 : 0);
+    msg.set_optional_bytes(std::string(rem - (rem <= 129 ? 2 : 3), 'x'));
+    std::string wire = msg.SerializeAsString();
+    if (trailing_scalar) {
+      // Append field 21 separately so it stays last regardless of field order.
+      UNITTEST::TestAllTypes tail;
+      tail.set_optional_nested_enum(UNITTEST::TestAllTypes::BAZ);
+      wire.append(tail.SerializeAsString());
+    }
+    ABSL_CHECK_EQ(wire.size(), target);
+    return wire;
+  };
+  auto check_msg = &ExpectCodedStreamParity<UNITTEST::TestAllTypes>;
+  auto check_grp =
+      &ExpectCodedStreamParity<UNITTEST::TestAllTypes::OptionalGroup>;
+  static constexpr size_t kSizes[] = {0, 15, 16, 17, 1024};
+  for (size_t size : kSizes) {
+    check_msg(absl::StrCat("bytes_", size), make_sized(size, false), true);
+    if (size >= 15) {
+      check_msg(absl::StrCat("tail_", size), make_sized(size, true), true);
+    }
+  }
+
+  // Zero-tag, END_GROUP, and truncated inputs across the 16-byte slop boundary.
+  const std::string zero_tag("\x00", 1);
+  const std::string field_then_zero("\x08\x01\x00", 3);
+  const std::string overlong_zero("\x80\x00", 2);
+  const std::string prefix16 = make_sized(16, false);
+  const std::string pad15(15, ' ');
+  check_msg("zero_only", zero_tag, true);
+  check_msg("zero_mid_small", field_then_zero + "       ", true);
+  check_msg("zero_end_16", make_sized(15, false) + zero_tag, true);
+  check_msg("zero_before_slop_30", field_then_zero + std::string(27, ' '),
+            true);
+  check_msg("overlong_zero_straddle_17", overlong_zero + pad15, true);
+  check_msg("zero_in_slop_24",
+            absl::StrCat(make_sized(18, false), zero_tag, "     "), true);
+  check_msg("trunc_tag_80", "\x80", false);
+  check_msg("trunc_tag_end_17", prefix16 + "\x80", false);
+  check_msg("trunc_varint", "\x08\x80", false);
+  check_msg("trunc_bytes_in_slop", "\x7a\x05xy", false);
+  check_msg("trunc_bytes_large", prefix16 + "\x7a\x05xy", false);
+
+  const std::string group_field = "\x88\x01\x01";
+  const std::string group_field_x2 = group_field + group_field;
+  const std::string group_field_x5 =
+      absl::StrCat(group_field_x2, group_field_x2, group_field);
+  check_grp("eg1_mid_small", group_field_x2 + "\x0c   ", true);
+  check_grp("eg2_straddle_17", "\x84\x01" + pad15, true);
+  check_grp("eg2_end_17", group_field_x5 + "\x84\x01", true);
+  check_grp("eg2_in_slop_33",
+            absl::StrCat(group_field_x5, group_field_x2, "\x84\x01          "),
+            true);
+  check_grp("trunc_eg_end_16", group_field_x5 + "\x8c", false);
+  check_grp("trunc_eg_end_19",
+            absl::StrCat(group_field_x5, group_field, "\x8c"), false);
+}
+
+TEST(MESSAGE_TEST_NAME, CodedStreamBoundedLimits) {
+  {  // Stream ending mid-field before a pushed limit leaves the pushed limit
+     // intact.
+    io::ArrayInputStream raw("\x08\x01\x10", 3);
+    CodedInputStream cis(&raw);
+    const CodedInputStream::Limit lim = cis.PushLimit(100);
+    UNITTEST::TestAllTypes msg;
+    EXPECT_FALSE(msg.MergePartialFromCodedStream(&cis));
+    EXPECT_FALSE(cis.ConsumedEntireMessage());
+    EXPECT_EQ(cis.CurrentPosition(), 3);
+    EXPECT_EQ(cis.BytesUntilLimit(), 97);
+    cis.PopLimit(lim);
+  }
+  {  // Nested PushLimit at a non-zero offset backs up on an early 0 tag.
+    io::ArrayInputStream raw("HDR\x08\x07\x00XYZTAIL", 13);
+    {
+      CodedInputStream cis(&raw);
+      ASSERT_TRUE(cis.Skip(3));
+      const CodedInputStream::Limit outer = cis.PushLimit(8);
+      const CodedInputStream::Limit inner = cis.PushLimit(6);
+      UNITTEST::TestAllTypes msg;
+      ASSERT_TRUE(msg.MergePartialFromCodedStream(&cis));
+      EXPECT_EQ(msg.optional_int32(), 7);
+      EXPECT_FALSE(cis.ConsumedEntireMessage());
+      EXPECT_TRUE(cis.LastTagWas(0));
+      EXPECT_EQ(cis.CurrentPosition(), 6);
+      EXPECT_EQ(cis.BytesUntilLimit(), 3);
+      cis.PopLimit(inner);
+      EXPECT_EQ(cis.BytesUntilLimit(), 5);
+      cis.PopLimit(outer);
+    }
+    EXPECT_EQ(raw.ByteCount(), 6);
+  }
+}
+
+TEST(MESSAGE_TEST_NAME, CodedStreamTotalBytesLimit) {
+  using ::testing::_;
+  using ::testing::HasSubstr;
+  // total_bytes_limit < current_limit logs the limit error; >= does not.
+  constexpr absl::string_view kSix = "\x08\x01\x10\x02\x18\x03";
+  const std::string six_padded = absl::StrCat(kSix, std::string(16, 'z'));
+  for (bool cord : {false, true}) {
+    for (int total_limit : {5, 6, 10}) {
+      SCOPED_TRACE(absl::StrCat("cord=", cord, " total=", total_limit));
+      const bool expect_ok = total_limit >= 6;
+      absl::ScopedMockLog log(absl::MockLogDefault::kDisallowUnexpected);
+      if (!expect_ok) {
+        EXPECT_CALL(log, Log(absl::LogSeverity::kError, _,
+                             HasSubstr("rejected because it was too big")));
+      }
+      log.StartCapturingLogs();
+      UNITTEST::TestAllTypes msg;
+      WithBoundedStream(cord ? StreamKind::kCord : StreamKind::kFlat,
+                        cord ? absl::string_view(six_padded) : kSix, 6,
+                        [&](CodedInputStream* cis) {
+                          cis->SetTotalBytesLimit(total_limit);
+                          EXPECT_EQ(msg.MergePartialFromCodedStream(cis),
+                                    expect_ok);
+                          EXPECT_EQ(cis->ConsumedEntireMessage(), expect_ok);
+                          return false;
+                        });
+      if (expect_ok) {
+        EXPECT_EQ(msg.optional_int32(), 1);
+        EXPECT_EQ(msg.optional_int64(), 2);
+        EXPECT_EQ(msg.optional_uint32(), 3u);
+      }
+    }
+  }
+}
+
+TEST(MESSAGE_TEST_NAME, CodedStreamBoundedCord) {
+  // <= kMaxCordBytesToCopy copies; larger values use zero-copy ReadCord on
+  // CordInputStream.  Concatenate single-field serializations to stay
+  // independent of field order.
+  static constexpr int kCases[][2] = {{kMaxCordBytesToCopy, -1},
+                                      {kMaxCordBytesToCopy + 1, -1},
+                                      {kMaxCordBytesToCopy + 1, 4},
+                                      {kMaxCordBytesToCopy + 1, 24},
+                                      {1024, -1}};
+  for (const auto& [len_i, tail] : kCases) {
+    const size_t len = static_cast<size_t>(len_i);
+    const std::string val(len, 'a');
+    const std::string piece(tail > 0 ? static_cast<size_t>(tail) : 0, 's');
+    UNITTEST::TestAllTypes csrc, tsrc;
+    csrc.set_optional_bytes_cord(val);
+    if (tail >= 0) tsrc.set_optional_string_piece(piece);
+    const std::string cwire = csrc.SerializeAsString();
+    const std::string twire = tail >= 0 ? tsrc.SerializeAsString() : "";
+    const std::string wire = absl::StrCat(cwire, twire);
+    const std::string padded = absl::StrCat(wire, std::string(16, 'z'));
+    for (bool cord : {false, true}) {
+      SCOPED_TRACE(absl::StrCat(len, "/", tail, "/cord=", cord));
+      const absl::string_view full = cord ? padded : wire;
+      UNITTEST::TestAllTypes dst;
+      WithBoundedStream(cord ? StreamKind::kCord : StreamKind::kFlat, full,
+                        static_cast<int>(wire.size()),
+                        [&](CodedInputStream* cis) {
+                          const bool ok = dst.MergePartialFromCodedStream(cis);
+                          EXPECT_TRUE(ok);
+                          if (!ok) return false;
+                          EXPECT_TRUE(cis->ConsumedEntireMessage());
+                          EXPECT_EQ(cis->BytesUntilLimit(), 0);
+                          return cis->BytesUntilLimit() == 0;
+                        });
+      ASSERT_EQ(dst.optional_bytes_cord(), val);
+      if (tail >= 0) {
+        EXPECT_EQ(dst.optional_string_piece(), piece);
+      }
+      if (cord) {
+        const auto flat = dst.optional_bytes_cord().TryFlat();
+        ASSERT_TRUE(flat.has_value());
+        const void* want = padded.data() + cwire.size() - len;
+        if (len_i > kMaxCordBytesToCopy) {
+          EXPECT_EQ(static_cast<const void*>(flat->data()), want);
+        } else {
+          EXPECT_NE(static_cast<const void*>(flat->data()), want);
+        }
+      }
+    }
+  }
+
+  const std::string large_val(kMaxCordBytesToCopy + 1, 'a');
+  UNITTEST::TestAllTypes cord_src;
+  cord_src.set_optional_bytes_cord(large_val);
+  const std::string cord_wire = cord_src.SerializeAsString();
+  UNITTEST::NestedTestAllTypes nested_src;
+  nested_src.mutable_payload()->set_optional_bytes_cord(large_val);
+  const std::string nested_wire = nested_src.SerializeAsString();
+  ExpectTruncatedBoundedParse<UNITTEST::TestAllTypes>(
+      cord_wire, static_cast<int>(cord_wire.size()) - 1);
+  ExpectTruncatedBoundedParse<UNITTEST::NestedTestAllTypes>(
+      nested_wire, static_cast<int>(nested_wire.size()) - 1);
+
+  // Early 0 tag after ReadCord re-entry (1 + tail_len covers <= 16 and > 16).
+  for (int tail_len : {3, 20}) {
+    const std::string wire =
+        absl::StrCat(cord_wire, absl::string_view("\x00", 1),
+                     std::string(static_cast<size_t>(tail_len), 'X'));
+    const std::string padded = absl::StrCat(wire, std::string(16, 'z'));
+    for (StreamKind kind : {StreamKind::kFlat, StreamKind::kCord}) {
+      SCOPED_TRACE(absl::StrCat("zero_after_cord/", tail_len, "/",
+                                kind == StreamKind::kCord ? "cord" : "flat"));
+      UNITTEST::TestAllTypes dst;
+      WithBoundedStream(kind, padded, static_cast<int>(wire.size()),
+                        [&](CodedInputStream* cis) {
+                          const bool ok = dst.MergePartialFromCodedStream(cis);
+                          EXPECT_TRUE(ok);
+                          if (!ok) return false;
+                          EXPECT_FALSE(cis->ConsumedEntireMessage());
+                          EXPECT_TRUE(cis->LastTagWas(0));
+                          EXPECT_EQ(cis->CurrentPosition(),
+                                    static_cast<int>(cord_wire.size()) + 1);
+                          EXPECT_EQ(cis->BytesUntilLimit(), tail_len);
+                          return cis->BytesUntilLimit() == tail_len;
+                        });
+      EXPECT_EQ(dst.optional_bytes_cord(), large_val);
+    }
   }
 }
 

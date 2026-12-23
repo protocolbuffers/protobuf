@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -779,6 +780,77 @@ TEST(ParseContextTest, InitFromBoundedIntMaxSmallFirstChunksWithPushPopLimit) {
   EXPECT_TRUE(ctx.EndedAtLimit());
   ctx.BackUp(ptr);
   EXPECT_EQ(stream.ByteCount(), kMaxLimit);
+}
+
+class CountingZeroCopyInputStream final : public io::ZeroCopyInputStream {
+ public:
+  explicit CountingZeroCopyInputStream(absl::string_view data,
+                                       bool preconsume = false)
+      : inner_(data.data(), static_cast<int>(data.size())) {
+    if (preconsume && !data.empty()) {
+      const void* buf = nullptr;
+      int size = 0;
+      ABSL_CHECK(inner_.Next(&buf, &size));
+      ABSL_CHECK_EQ(size, static_cast<int>(data.size()));
+    }
+  }
+
+  bool Next(const void** data, int* size) override {
+    ++next_calls_;
+    return inner_.Next(data, size);
+  }
+  void BackUp(int count) override {
+    ++backup_calls_;
+    inner_.BackUp(count);
+  }
+  bool Skip(int count) override { return inner_.Skip(count); }
+  int64_t ByteCount() const override { return inner_.ByteCount(); }
+
+  int next_calls() const { return next_calls_; }
+  int backup_calls() const { return backup_calls_; }
+
+ private:
+  io::ArrayInputStream inner_;
+  int next_calls_ = 0;
+  int backup_calls_ = 0;
+};
+
+TEST(ParseContextTest, InitFromPreconsumedZCIS) {
+  for (int size : {0, 16, 17, 24}) {
+    SCOPED_TRACE(size);
+    const std::string data(static_cast<size_t>(size), 'x');
+    CountingZeroCopyInputStream stream(data, /*preconsume=*/true);
+    const char* ptr = nullptr;
+    ParseContext ctx(kMaxLimit, false, &ptr,
+                     ParseContext::PreconsumedZCIS{&stream, data});
+    EXPECT_EQ(stream.next_calls(), 0);
+    if (size > 0) {
+      ASSERT_FALSE(ctx.Done(&ptr));
+      if (size == 17) {
+        // Step into the trailing slop region so Done() exercises NextBuffer().
+        ptr = ctx.Skip(ptr, 1);
+        ASSERT_NE(ptr, nullptr);
+        ASSERT_FALSE(ctx.Done(&ptr));
+        ptr = ctx.Skip(ptr, 16);
+      } else {
+        ptr = ctx.Skip(ptr, size);
+      }
+      ASSERT_NE(ptr, nullptr);
+    }
+    EXPECT_TRUE(ctx.Done(&ptr));
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_TRUE(ctx.EndedAtLimit());
+    EXPECT_FALSE(ctx.EndedAtEndOfStream());
+    ctx.BackUp(ptr);
+    EXPECT_EQ(stream.backup_calls(), 0);
+    EXPECT_EQ(stream.next_calls(), 0);
+  }
+
+  CountingZeroCopyInputStream fallback("\x08\x2a");
+  const char* ptr = nullptr;
+  ParseContext ctx(kMaxLimit, false, &ptr,
+                   ParseContext::PreconsumedZCIS{&fallback, std::nullopt});
+  EXPECT_GE(fallback.next_calls(), 1);
 }
 
 }  // namespace
