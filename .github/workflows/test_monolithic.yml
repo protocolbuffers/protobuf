@@ -47,3 +47,56 @@ jobs:
             --action_env=PATH --test_env=PATH --test_env=BAZEL=true
             $BAZEL_FLAGS
             -- //...
+
+  macos:
+    name: ${{ inputs.continuous-prefix }} macOS
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - name: Checkout pending changes
+        if: ${{ inputs.continuous-run }}
+        uses: protocolbuffers/protobuf-ci/checkout@v7
+        with:
+          ref: ${{ inputs.safe-checkout }}
+      # Host tools that the Linux job gets from the monolithic image.
+      - name: Pin Ruby version
+        if: ${{ inputs.continuous-run }}
+        uses: ruby/setup-ruby@6e5d382445ae5590b7449d8b3bc8cb1c2c27f617 # v1.317.0
+        with:
+          ruby-version: "4.0"
+      - name: Pin PHP version
+        if: ${{ inputs.continuous-run }}
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        with:
+          php-version: "8.5"
+      - name: Setup .NET
+        if: ${{ inputs.continuous-run }}
+        uses: actions/setup-dotnet@baa11fbfe1d6520db94683bd5c7a3818018e4309  # v5.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Run tests
+        if: ${{ inputs.continuous-run }}
+        uses: protocolbuffers/protobuf-ci/bazel@v7
+        with:
+          version: 9.2.0 # Bazel version
+          credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
+          bazel-cache: monolithic-macos
+          # --action_env=PATH and --test_env=PATH put PATH into every action key,
+          # and the runner's PATH has per-run directories under $RUNNER_TEMP
+          # (gcloud from the auth step). Drop them so that later runs can hit the
+          # remote cache. -Xmx3g: the JVM's default heap limit is a quarter of
+          # the runner's 7 GB of RAM, less than Bazel gets on the Linux runner.
+          bash: >-
+            PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v "^$RUNNER_TEMP" | paste -sd: -)"
+            bazelisk --host_jvm_args=-Xmx3g test
+            --config=opt
+            --//python:use_hermetic_python=true
+            --@rules_python//python/config_settings:python_version=3.14
+            --action_env=PATH --test_env=PATH --test_env=BAZEL=true
+            $BAZEL_FLAGS
+            -- //...
+            -//csharp/compatibility_tests/...
+            -//php:generate_package_xml
+            -//php:release
