@@ -461,8 +461,11 @@ struct SourceWrapper<absl::Cord> {
     if (flat && flat->size() <= ParseContext::kMaxCordBytesToCopy) {
       return MergeFromImpl<alias>(*flat, msg, tc_table, parse_flags);
     } else {
+      ABSL_CHECK_LE(cord->size(), static_cast<size_t>(INT_MAX));
       io::CordInputStream input(cord);
-      return MergeFromImpl<alias>(&input, msg, tc_table, parse_flags);
+      return MergeFromImpl<alias>(
+          BoundedZCIS{&input, static_cast<int>(cord->size())}, msg, tc_table,
+          parse_flags);
     }
   }
 

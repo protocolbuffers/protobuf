@@ -553,6 +553,41 @@ PB_TEST(ReadPackedFixedTest, HugeLengthReserveIsCapped) {
   EXPECT_EQ(space_allocated(2 * uint32_t{kSafeStringSize}), at_cap);
 }
 
+TEST(CordParseTest, FragmentedCordLengthPastLimitIsNotReserved) {
+  const std::string wire =
+      TruncatedPackedFixed<uint32_t>(uint32_t{kSafeStringSize});
+  absl::Cord cord;
+  constexpr size_t kChunkSize = 4;
+  for (size_t i = 0; i < wire.size(); i += kChunkSize) {
+    cord.Append(absl::MakeCordFromExternal(
+        absl::string_view(wire).substr(i, kChunkSize),
+        [](absl::string_view) {}));
+  }
+  ASSERT_FALSE(cord.TryFlat().has_value());
+
+  Arena arena;
+  auto* msg = Arena::Create<proto2_unittest::TestPackedTypes>(&arena);
+  EXPECT_FALSE(msg->ParseFromString(cord));
+  EXPECT_LT(arena.SpaceAllocated(), uint64_t{kSafeStringSize});
+}
+
+TEST(CordParseTest, LargeFlatCordLengthPastLimitIsNotReserved) {
+  // Exceed ParseContext::kMaxCordBytesToCopy (512 bytes) with valid
+  // TestPackedTypes wire data so SourceWrapper<absl::Cord> takes the
+  // io::CordInputStream path even for a flat Cord.
+  const std::string wire =
+      SerializePackedFixed<uint32_t>(200) +
+      TruncatedPackedFixed<uint32_t>(uint32_t{kSafeStringSize});
+  absl::Cord cord(wire);
+  ASSERT_TRUE(cord.TryFlat().has_value());
+  ASSERT_GT(cord.size(), size_t{ParseContext::kMaxCordBytesToCopy});
+
+  Arena arena;
+  auto* msg = Arena::Create<proto2_unittest::TestPackedTypes>(&arena);
+  EXPECT_FALSE(msg->ParseFromString(cord));
+  EXPECT_LT(arena.SpaceAllocated(), uint64_t{kSafeStringSize});
+}
+
 PB_TEST(ParseContextDeathTest, InitFromCheckFailsOnLimitBelowMinusOne) {
   const int limit = PB_TEST_CHOOSE_VALUE((INT_MIN, -2), {"int_min", "neg_2"});
   constexpr absl::string_view kWire("\x08\x01", 2);
