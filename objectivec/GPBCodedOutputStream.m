@@ -11,6 +11,7 @@
 #import <mach/vm_param.h>
 
 #import "GPBArray.h"
+#import "GPBArray_PackagePrivate.h"
 #import "GPBUtilities.h"
 #import "GPBUtilities_PackagePrivate.h"
 
@@ -442,15 +443,20 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 // @@protoc_objc_exemplar: GPBCodedOutputStream.m:write_fixed_array_defns(Fixed64)
 - (void)writeFixed64Array:(int32_t)fieldNumber values:(GPBUInt64Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
-    if (values.count == 0) return;
+    NSUInteger count = values.count;
+    if (count == 0) return;
     // Value doesn't matter since the size is constant.
-    size_t dataSize = values.count * GPBComputeFixed64SizeNoTag(0);
+    size_t dataSize = count * GPBComputeFixed64SizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    [self writeRawPtr:values->_values offset:0 length:dataSize];
+#else
     [values
         enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
           [self writeFixed64NoTag:value];
         }];
+#endif
   } else {
     [values
         enumerateValuesWithBlock:^(uint64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -465,14 +471,19 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 
 - (void)writeDoubleArray:(int32_t)fieldNumber values:(GPBDoubleArray *)values tag:(uint32_t)tag {
   if (tag != 0) {
-    if (values.count == 0) return;
+    NSUInteger count = values.count;
+    if (count == 0) return;
     // Value doesn't matter since the size is constant.
-    size_t dataSize = values.count * GPBComputeDoubleSizeNoTag(0);
+    size_t dataSize = count * GPBComputeDoubleSizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    [self writeRawPtr:values->_values offset:0 length:dataSize];
+#else
     [values enumerateValuesWithBlock:^(double value, __unused NSUInteger idx, __unused BOOL *stop) {
       [self writeDoubleNoTag:value];
     }];
+#endif
   } else {
     [values enumerateValuesWithBlock:^(double value, __unused NSUInteger idx, __unused BOOL *stop) {
       [self writeDouble:fieldNumber value:value];
@@ -482,14 +493,19 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 
 - (void)writeFloatArray:(int32_t)fieldNumber values:(GPBFloatArray *)values tag:(uint32_t)tag {
   if (tag != 0) {
-    if (values.count == 0) return;
+    NSUInteger count = values.count;
+    if (count == 0) return;
     // Value doesn't matter since the size is constant.
-    size_t dataSize = values.count * GPBComputeFloatSizeNoTag(0);
+    size_t dataSize = count * GPBComputeFloatSizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    [self writeRawPtr:values->_values offset:0 length:dataSize];
+#else
     [values enumerateValuesWithBlock:^(float value, __unused NSUInteger idx, __unused BOOL *stop) {
       [self writeFloatNoTag:value];
     }];
+#endif
   } else {
     [values enumerateValuesWithBlock:^(float value, __unused NSUInteger idx, __unused BOOL *stop) {
       [self writeFloat:fieldNumber value:value];
@@ -499,15 +515,20 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 
 - (void)writeFixed32Array:(int32_t)fieldNumber values:(GPBUInt32Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
-    if (values.count == 0) return;
+    NSUInteger count = values.count;
+    if (count == 0) return;
     // Value doesn't matter since the size is constant.
-    size_t dataSize = values.count * GPBComputeFixed32SizeNoTag(0);
+    size_t dataSize = count * GPBComputeFixed32SizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    [self writeRawPtr:values->_values offset:0 length:dataSize];
+#else
     [values
         enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
           [self writeFixed32NoTag:value];
         }];
+#endif
   } else {
     [values
         enumerateValuesWithBlock:^(uint32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -518,15 +539,20 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 
 - (void)writeSFixed64Array:(int32_t)fieldNumber values:(GPBInt64Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
-    if (values.count == 0) return;
+    NSUInteger count = values.count;
+    if (count == 0) return;
     // Value doesn't matter since the size is constant.
-    size_t dataSize = values.count * GPBComputeSFixed64SizeNoTag(0);
+    size_t dataSize = count * GPBComputeSFixed64SizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    [self writeRawPtr:values->_values offset:0 length:dataSize];
+#else
     [values
         enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
           [self writeSFixed64NoTag:value];
         }];
+#endif
   } else {
     [values
         enumerateValuesWithBlock:^(int64_t value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -537,15 +563,20 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
 
 - (void)writeSFixed32Array:(int32_t)fieldNumber values:(GPBInt32Array *)values tag:(uint32_t)tag {
   if (tag != 0) {
-    if (values.count == 0) return;
+    NSUInteger count = values.count;
+    if (count == 0) return;
     // Value doesn't matter since the size is constant.
-    size_t dataSize = values.count * GPBComputeSFixed32SizeNoTag(0);
+    size_t dataSize = count * GPBComputeSFixed32SizeNoTag(0);
     GPBWriteRawVarint32(&state_, tag);
     GPBWriteRawVarint32(&state_, (int32_t)dataSize);
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    [self writeRawPtr:values->_values offset:0 length:dataSize];
+#else
     [values
         enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
           [self writeSFixed32NoTag:value];
         }];
+#endif
   } else {
     [values
         enumerateValuesWithBlock:^(int32_t value, __unused NSUInteger idx, __unused BOOL *stop) {
@@ -553,6 +584,7 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
         }];
   }
 }
+// @@protoc_objc_autogen_end
 
 - (void)writeBoolArray:(int32_t)fieldNumber values:(GPBBoolArray *)values tag:(uint32_t)tag {
   if (tag != 0) {
@@ -570,7 +602,6 @@ static void GPBWriteRawLittleEndian64(GPBOutputBufferState *state, int64_t value
     }];
   }
 }
-// @@protoc_objc_autogen_end
 
 // @@protoc_objc_exemplar: GPBCodedOutputStream.m:write_varint_array_defns(UInt64)
 - (void)writeUInt64Array:(int32_t)fieldNumber values:(GPBUInt64Array *)values tag:(uint32_t)tag {
