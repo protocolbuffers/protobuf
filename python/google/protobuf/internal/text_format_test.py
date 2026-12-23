@@ -52,6 +52,33 @@ class SimpleTextFormatTests(unittest.TestCase):
 
 
 # Base class with some common functionality.
+  def testPrintNestedAnyRecursionDepth(self):
+    def MakeNestedAny(depth):
+      message = any_pb2.Any(
+          type_url='type.googleapis.com/google.protobuf.Any', value=b''
+      )
+      for _ in range(depth - 1):
+        message = any_pb2.Any(
+            type_url='type.googleapis.com/google.protobuf.Any',
+            value=message.SerializeToString(),
+        )
+      return message
+
+    # Within the printer depth budget, nested Any prints normally. The
+    # innermost empty Any value unpacks to one more message frame, so
+    # depth 99 is the deepest nesting that fits the budget of 100.
+    self.assertIn(
+        'google.protobuf.Any', text_format.MessageToString(MakeNestedAny(99))
+    )
+    # Beyond the budget the printer raises Error instead of recursing
+    # until Python raises RecursionError.
+    for depth in (100, 500):
+      with self.assertRaisesRegex(
+          text_format.Error, 'Message too deep. Max recursion depth is 100'
+      ):
+        text_format.MessageToString(MakeNestedAny(depth))
+
+
 class TextFormatBase(unittest.TestCase):
 
   def ReadGolden(self, golden_filename):
