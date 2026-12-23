@@ -112,12 +112,28 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "protobuf_test_test_fixture",
+    testonly = 1,
+    hdrs = ["protobuf_test_test_fixture.h"],
+    copts = COPTS,
+    strip_include_prefix = "/src",
+    deps = [
+        ":protobuf_test",
+        "@googletest//:gtest",
+    ],
+)
+
 cc_test(
     name = "protobuf_test_test",
-    srcs = ["protobuf_test_test.cc"],
+    srcs = [
+        "protobuf_test_test.cc",
+        "protobuf_test_test_tu2.cc",
+    ],
     copts = COPTS,
     deps = [
         ":protobuf_test",
+        ":protobuf_test_test_fixture",
         "//src/google/protobuf:cc_test_protos",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:string_view",

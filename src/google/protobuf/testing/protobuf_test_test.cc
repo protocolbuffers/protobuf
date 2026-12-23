@@ -7,6 +7,7 @@
 
 #include "google/protobuf/testing/protobuf_test.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,7 @@
 #include <gtest/gtest.h>
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/testing/protobuf_test_test_fixture.h"
 #include "google/protobuf/unittest.pb.h"
 
 namespace google {
@@ -34,6 +36,7 @@ using ::proto2_unittest::FOREIGN_BAR;
 using ::proto2_unittest::FOREIGN_BAZ;
 using ::proto2_unittest::FOREIGN_FOO;
 using ::proto2_unittest::ForeignEnum;
+using ::testing::AnyOf;
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
 using ::testing::Pair;
@@ -245,6 +248,11 @@ std::vector<std::string>& RecordedSanitizedTypeTestNames() {
 }
 
 std::vector<std::string>& RecordedSameLineTypes() {
+  static auto* v = new std::vector<std::string>();
+  return *v;
+}
+
+std::vector<std::string>& RecordedSameLineCompileTime() {
   static auto* v = new std::vector<std::string>();
   return *v;
 }
@@ -589,6 +597,18 @@ PB_TEST(ProtobufStandaloneTest, SameLineChooseType) {
                    *GetTypeName<typename PairType::second_type>()));
 }
 
+#define PB_TEST_SAME_LINE_COMPILE_TIME()                   \
+  using T = PB_TEST_CHOOSE_TYPE((int32_t, int64_t));       \
+  constexpr int k = PB_TEST_CHOOSE_CONSTEXPR((1, 2), "k"); \
+  using U = PB_TEST_CHOOSE_TYPE((char, bool));
+PB_TEST(ProtobufStandaloneTest, SameLineCompileTimeDimensions) {
+  PB_TEST_SAME_LINE_COMPILE_TIME()
+  RecordedSameLineCompileTime().push_back(absl::StrCat(
+      sizeof(T), ":", k, ":", *GetTypeName<U>(), ":",
+      ::testing::UnitTest::GetInstance()->current_test_info()->name()));
+}
+#undef PB_TEST_SAME_LINE_COMPILE_TIME
+
 #define PB_TEST_DEFINE_TWO_ON_SAME_LINE()                \
   PB_TEST(ProtobufStandaloneTest, MacroExpandedFirst) {  \
     ++g_macro_first_runs;                                \
@@ -640,6 +660,44 @@ PB_TEST(ProtobufMisuseTest, ChooseValueInUnrelatedClassFails) {
       "current PB_TEST, nor its PB_TEST_F fixture, nor a base of that fixture "
       "declaring PB_TEST_FIXTURE_BASE");
 }
+
+#define PB_TEST_DUPLICATE_CHOOSE_VALUE_SAME_LINE() \
+  (PB_TEST_CHOOSE_VALUE((1, 2)) + PB_TEST_CHOOSE_VALUE((1, 2)))
+PB_TEST(ProtobufMisuseTest, DuplicateSameLineChooseValueFails) {
+  int sum = 0;
+  EXPECT_NONFATAL_FAILURE(
+      sum = PB_TEST_DUPLICATE_CHOOSE_VALUE_SAME_LINE(),
+      "Attempted to call PB_TEST_CHOOSE_VALUE(...) twice in a single test run");
+  EXPECT_TRUE(sum == 2 || sum == 4);
+}
+#undef PB_TEST_DUPLICATE_CHOOSE_VALUE_SAME_LINE
+
+#define PB_TEST_DEFINE_SAME_LINE_FIXTURE_AND_TESTS()                         \
+  class ProtobufMacroSameLineFixture : public ::testing::Test {              \
+   public:                                                                   \
+    static std::vector<std::pair<int, int>>& runs() {                        \
+      static auto* const r = new std::vector<std::pair<int, int>>();         \
+      return *r;                                                             \
+    }                                                                        \
+                                                                             \
+   protected:                                                                \
+    int a_ = PB_TEST_CHOOSE_VALUE((1, 2), "m");                              \
+  };                                                                         \
+  struct ProtobufMacroSameLineHelper {                                       \
+    int Choose() { return PB_TEST_CHOOSE_VALUE((1, 2), "m"); }               \
+  };                                                                         \
+  PB_TEST_F(ProtobufMacroSameLineFixture, DistinctAcrossClasses) {           \
+    int b = PB_TEST_CHOOSE_VALUE((1, 2), "m");                               \
+    ProtobufMacroSameLineHelper helper;                                      \
+    EXPECT_NONFATAL_FAILURE(                                                 \
+        EXPECT_EQ(helper.Choose(), 1),                                       \
+        "PB_TEST_CHOOSE_VALUE(...) called from a class that is neither the " \
+        "current PB_TEST, nor its PB_TEST_F fixture, nor a base of that "    \
+        "fixture declaring PB_TEST_FIXTURE_BASE");                           \
+    runs().emplace_back(a_, b);                                              \
+  }
+PB_TEST_DEFINE_SAME_LINE_FIXTURE_AND_TESTS()
+#undef PB_TEST_DEFINE_SAME_LINE_FIXTURE_AND_TESTS
 
 class ProtobufGrandparentFixture : public ::testing::Test {
  protected:
@@ -734,6 +792,14 @@ PB_TEST_F(ProtobufFixtureBelowPlain, InheritsAllBaseDimensions) {
       ::testing::UnitTest::GetInstance()->current_test_info()->name()));
 }
 
+// `ProtobufSharedFixture` is also used by protobuf_test_test_tu2.cc, which
+// advances `__COUNTER__` before including protobuf_test_test_fixture.h.
+PB_TEST_F(ProtobufSharedFixture, FirstTu) {
+  SharedFixtureRuns().push_back(absl::StrCat(
+      "1:", base_, ":", b_, ":", dep_, ":",
+      ::testing::UnitTest::GetInstance()->current_test_info()->name()));
+}
+
 static_assert(
     std::is_same_v<
         FixtureBasesOf<
@@ -758,14 +824,15 @@ static_assert(
         std::tuple<ProtobufFixtureMarkedBelowPlain*, ProtobufFixtureBase*>>);
 
 TEST(ProtobufDeathTest, EmptyChooseValueDimensionTerminates) {
+  EXPECT_DEATH(PartialTestRegistry::Get().AddValueDimension(
+                   nullptr, ChooseValueImpl(std::vector<int>{}),
+                   {"std::vector<int>{}", "", 0,
+                    PartialTestRegistry::kKey<ProtobufTestFixture>}),
+               "PB_TEST_CHOOSE_VALUE requires at least one element");
   EXPECT_DEATH(
-      PartialTestRegistry::Get().AddValueDimension<ProtobufTestFixture>(
-          static_cast<CounterT>(999999), nullptr,
-          ChooseValueImpl(std::vector<int>{}), {"std::vector<int>{}"}),
-      "PB_TEST_CHOOSE_VALUE requires at least one element");
-  EXPECT_DEATH(
-      PartialTestRegistry::Get().AddValueDimension<ProtobufTestFixture>(
-          static_cast<CounterT>(999999), nullptr, 0, {"()"}),
+      PartialTestRegistry::Get().AddValueDimension(
+          nullptr, 0,
+          {"()", "", 0, PartialTestRegistry::kKey<ProtobufTestFixture>}),
       "PB_TEST_CHOOSE_VALUE requires at least one element");
 }
 
@@ -995,6 +1062,83 @@ class VerificationEnvironment : public ::testing::Environment {
                     "2:200:3:InheritsAllBaseDimensions/base_2/below_3",
                     "1:100:4:InheritsAllBaseDimensions/base_1/below_4",
                     "2:200:4:InheritsAllBaseDimensions/base_2/below_4"));
+    EXPECT_THAT(ProtobufMacroSameLineFixture::runs(),
+                ElementsAre(Pair(1, 1), Pair(2, 1), Pair(1, 2), Pair(2, 2)));
+    EXPECT_THAT(
+        SharedFixtureRuns(),
+        ElementsAre(
+            "1:10:3:30:FirstTu/base_10/b_3/even",
+            "1:20:3:30:FirstTu/base_20/b_3/even",
+            "1:10:4:40:FirstTu/base_10/b_4/even",
+            "1:20:4:40:FirstTu/base_20/b_4/even",
+            "1:10:3:31:FirstTu/base_10/b_3/odd",
+            "1:20:3:31:FirstTu/base_20/b_3/odd",
+            "1:10:4:41:FirstTu/base_10/b_4/odd",
+            "1:20:4:41:FirstTu/base_20/b_4/odd",
+            "2:10:3:30:4:100:1:int32_t:SecondTu/base_10/b_3/even/int32_t/"
+            "body_100/scale_1",
+            "2:20:3:30:4:100:1:int32_t:SecondTu/base_20/b_3/even/int32_t/"
+            "body_100/scale_1",
+            "2:10:4:40:4:100:1:int32_t:SecondTu/base_10/b_4/even/int32_t/"
+            "body_100/scale_1",
+            "2:20:4:40:4:100:1:int32_t:SecondTu/base_20/b_4/even/int32_t/"
+            "body_100/scale_1",
+            "2:10:3:31:4:100:1:int32_t:SecondTu/base_10/b_3/odd/int32_t/"
+            "body_100/scale_1",
+            "2:20:3:31:4:100:1:int32_t:SecondTu/base_20/b_3/odd/int32_t/"
+            "body_100/scale_1",
+            "2:10:4:41:4:100:1:int32_t:SecondTu/base_10/b_4/odd/int32_t/"
+            "body_100/scale_1",
+            "2:20:4:41:4:100:1:int32_t:SecondTu/base_20/b_4/odd/int32_t/"
+            "body_100/scale_1",
+            "2:10:3:30:4:100:2:int32_t:SecondTu/base_10/b_3/even/int32_t/"
+            "body_100/scale_2",
+            "2:20:3:30:4:100:2:int32_t:SecondTu/base_20/b_3/even/int32_t/"
+            "body_100/scale_2",
+            "2:10:4:40:4:100:2:int32_t:SecondTu/base_10/b_4/even/int32_t/"
+            "body_100/scale_2",
+            "2:20:4:40:4:100:2:int32_t:SecondTu/base_20/b_4/even/int32_t/"
+            "body_100/scale_2",
+            "2:10:3:31:4:100:2:int32_t:SecondTu/base_10/b_3/odd/int32_t/"
+            "body_100/scale_2",
+            "2:20:3:31:4:100:2:int32_t:SecondTu/base_20/b_3/odd/int32_t/"
+            "body_100/scale_2",
+            "2:10:4:41:4:100:2:int32_t:SecondTu/base_10/b_4/odd/int32_t/"
+            "body_100/scale_2",
+            "2:20:4:41:4:100:2:int32_t:SecondTu/base_20/b_4/odd/int32_t/"
+            "body_100/scale_2",
+            "2:10:3:30:8:100:1:int64_t:SecondTu/base_10/b_3/even/int64_t/"
+            "body_100/scale_1",
+            "2:20:3:30:8:100:1:int64_t:SecondTu/base_20/b_3/even/int64_t/"
+            "body_100/scale_1",
+            "2:10:4:40:8:100:1:int64_t:SecondTu/base_10/b_4/even/int64_t/"
+            "body_100/scale_1",
+            "2:20:4:40:8:100:1:int64_t:SecondTu/base_20/b_4/even/int64_t/"
+            "body_100/scale_1",
+            "2:10:3:31:8:100:1:int64_t:SecondTu/base_10/b_3/odd/int64_t/"
+            "body_100/scale_1",
+            "2:20:3:31:8:100:1:int64_t:SecondTu/base_20/b_3/odd/int64_t/"
+            "body_100/scale_1",
+            "2:10:4:41:8:100:1:int64_t:SecondTu/base_10/b_4/odd/int64_t/"
+            "body_100/scale_1",
+            "2:20:4:41:8:100:1:int64_t:SecondTu/base_20/b_4/odd/int64_t/"
+            "body_100/scale_1",
+            "2:10:3:30:8:100:2:int64_t:SecondTu/base_10/b_3/even/int64_t/"
+            "body_100/scale_2",
+            "2:20:3:30:8:100:2:int64_t:SecondTu/base_20/b_3/even/int64_t/"
+            "body_100/scale_2",
+            "2:10:4:40:8:100:2:int64_t:SecondTu/base_10/b_4/even/int64_t/"
+            "body_100/scale_2",
+            "2:20:4:40:8:100:2:int64_t:SecondTu/base_20/b_4/even/int64_t/"
+            "body_100/scale_2",
+            "2:10:3:31:8:100:2:int64_t:SecondTu/base_10/b_3/odd/int64_t/"
+            "body_100/scale_2",
+            "2:20:3:31:8:100:2:int64_t:SecondTu/base_20/b_3/odd/int64_t/"
+            "body_100/scale_2",
+            "2:10:4:41:8:100:2:int64_t:SecondTu/base_10/b_4/odd/int64_t/"
+            "body_100/scale_2",
+            "2:20:4:41:8:100:2:int64_t:SecondTu/base_20/b_4/odd/int64_t/"
+            "body_100/scale_2"));
     EXPECT_THAT(RecordedBools(), ElementsAre(false, true));
     EXPECT_THAT(RecordedEnums(),
                 ElementsAre(FOREIGN_FOO, FOREIGN_BAR, FOREIGN_BAZ,
@@ -1009,7 +1153,8 @@ class VerificationEnvironment : public ::testing::Environment {
                 ElementsAre("", "_", "a_b", "a-b", "a/b", "a b"));
     EXPECT_THAT(RecordedConditionalInputs(),
                 ElementsAre(Pair(1, 10), Pair(1, 20)));
-    EXPECT_THAT(RecordedSameLineSums(), ElementsAre(11, 12, 21, 22));
+    EXPECT_THAT(RecordedSameLineSums(), AnyOf(ElementsAre(11, 12, 21, 22),
+                                              ElementsAre(11, 21, 12, 22)));
     EXPECT_THAT(
         RecordedUnprintableValues(),
         ElementsAre("30:3:UnprintableValuesUseIndex/UnprintableValue_10_20/"
@@ -1133,6 +1278,16 @@ class VerificationEnvironment : public ::testing::Environment {
     EXPECT_THAT(RecordedSameLineTypes(),
                 ElementsAre("int32_t/char", "int32_t/bool", "double/char",
                             "double/bool"));
+    EXPECT_THAT(
+        RecordedSameLineCompileTime(),
+        ElementsAre("4:1:char:SameLineCompileTimeDimensions/int32_t/k_1/char",
+                    "4:1:bool:SameLineCompileTimeDimensions/int32_t/k_1/bool",
+                    "4:2:char:SameLineCompileTimeDimensions/int32_t/k_2/char",
+                    "4:2:bool:SameLineCompileTimeDimensions/int32_t/k_2/bool",
+                    "8:1:char:SameLineCompileTimeDimensions/int64_t/k_1/char",
+                    "8:1:bool:SameLineCompileTimeDimensions/int64_t/k_1/bool",
+                    "8:2:char:SameLineCompileTimeDimensions/int64_t/k_2/char",
+                    "8:2:bool:SameLineCompileTimeDimensions/int64_t/k_2/bool"));
     EXPECT_EQ(g_macro_first_runs, 1);
     EXPECT_EQ(g_macro_second_runs, 1);
     EXPECT_THAT(RecordedParamGeneratorValues(),
@@ -1221,13 +1376,18 @@ TEST(ProtobufTestRegistryTest, RegistersExpectedTestsWithoutDummySuite) {
           "ProtobufDeathTest", "ProtobufMisuseTest",
           "ProtobufRegularTestFFixture", "ProtobufGrandchildFixture",
           "ProtobufFixtureBase", "ProtobufFixtureMiddle", "ProtobufFixtureLeaf",
-          "ProtobufFixtureViaPlain", "ProtobufFixtureBelowPlain"));
+          "ProtobufFixtureViaPlain", "ProtobufFixtureBelowPlain",
+          "ProtobufMacroSameLineFixture", "ProtobufSharedFixture"));
 
   ASSERT_NE(standalone_suite, nullptr);
   std::vector<std::string> test_names;
   for (int i = 0; i < standalone_suite->total_test_count(); ++i) {
     test_names.emplace_back(standalone_suite->GetTestInfo(i)->name());
   }
+  // Same-line PB_TEST_CHOOSE_VALUE ordering is unspecified.
+  const bool same_line_reversed =
+      std::find(test_names.begin(), test_names.end(),
+                "SameLineChooseValue/10/1") != test_names.end();
   std::vector<std::string> expected_test_names = {
       "ThreeDimensions/1/a/100",
       "ThreeDimensions/2/a/100",
@@ -1269,10 +1429,14 @@ TEST(ProtobufTestRegistryTest, RegistersExpectedTestsWithoutDummySuite) {
       "ConditionalChooseValue/2/10",
       "ConditionalChooseValue/1/20",
       "ConditionalChooseValue/2/20",
-      "SameLineChooseValue/1/10",
-      "SameLineChooseValue/2/10",
-      "SameLineChooseValue/1/20",
-      "SameLineChooseValue/2/20",
+      same_line_reversed ? "SameLineChooseValue/10/1"
+                         : "SameLineChooseValue/1/10",
+      same_line_reversed ? "SameLineChooseValue/20/1"
+                         : "SameLineChooseValue/2/10",
+      same_line_reversed ? "SameLineChooseValue/10/2"
+                         : "SameLineChooseValue/1/20",
+      same_line_reversed ? "SameLineChooseValue/20/2"
+                         : "SameLineChooseValue/2/20",
       "UnprintableValuesUseIndex/UnprintableValue_10_20/item_0",
       "UnprintableValuesUseIndex/UnprintableValue_30_40/item_0",
       "UnprintableValuesUseIndex/UnprintableValue_10_20/item_1",
@@ -1377,6 +1541,14 @@ TEST(ProtobufTestRegistryTest, RegistersExpectedTestsWithoutDummySuite) {
       "SameLineChooseType/int32_t/bool",
       "SameLineChooseType/double/char",
       "SameLineChooseType/double/bool",
+      "SameLineCompileTimeDimensions/int32_t/k_1/char",
+      "SameLineCompileTimeDimensions/int32_t/k_1/bool",
+      "SameLineCompileTimeDimensions/int32_t/k_2/char",
+      "SameLineCompileTimeDimensions/int32_t/k_2/bool",
+      "SameLineCompileTimeDimensions/int64_t/k_1/char",
+      "SameLineCompileTimeDimensions/int64_t/k_1/bool",
+      "SameLineCompileTimeDimensions/int64_t/k_2/char",
+      "SameLineCompileTimeDimensions/int64_t/k_2/bool",
       "MacroExpandedFirst",
       "MacroExpandedSecond",
       "RepeatedExecutionFails/1",
