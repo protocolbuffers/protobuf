@@ -626,13 +626,11 @@ class DispatcherTestProto : public Message {
   // For the test below to construct.
   explicit constexpr DispatcherTestProto(std::in_place_t)
       : Message(static_cast<internal::ClassData*>(nullptr)) {}
-  explicit DispatcherTestProto(internal::ArenaBundle arena_bundle)
-      : Message(arena_bundle, nullptr) {
+  explicit DispatcherTestProto(Arena*) : Message(nullptr, nullptr) {
     ABSL_LOG(FATAL);
   }
-  DispatcherTestProto(internal::ArenaBundle arena_bundle,
-                      const DispatcherTestProto&)
-      : Message(arena_bundle, nullptr) {
+  DispatcherTestProto(Arena*, const DispatcherTestProto&)
+      : Message(nullptr, nullptr) {
     ABSL_LOG(FATAL);
   }
   const internal::ClassData* GetClassData() const PROTOBUF_FINAL {

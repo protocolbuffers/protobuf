@@ -74,7 +74,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFileOptions fina
   using Super_ = ::google::protobuf::Message;
 
  public:
-  CppFileOptions() : CppFileOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
+  CppFileOptions() : CppFileOptions(nullptr) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~CppFileOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -93,9 +93,8 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFileOptions fina
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  CppFileOptions(const CppFileOptions& from) : CppFileOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
-  CppFileOptions(CppFileOptions&& from) noexcept
-      : CppFileOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
+  CppFileOptions(const CppFileOptions& from) : CppFileOptions(nullptr, from) {}
+  CppFileOptions(CppFileOptions&& from) noexcept : CppFileOptions(nullptr, ::std::move(from)) {}
   CppFileOptions& operator=(const CppFileOptions& from) {
     CopyFrom(from);
     return *this;
@@ -220,11 +219,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFileOptions fina
 
   static ::absl::string_view FullMessageName() { return "pb.file.CppFileOptions"; }
 
-  explicit CppFileOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
-  CppFileOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const CppFileOptions& from);
+  explicit CppFileOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  CppFileOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const CppFileOptions& from);
   CppFileOptions(
-      ::google::protobuf::internal::ArenaBundle arena_bundle, CppFileOptions&& from) noexcept
-      : CppFileOptions(arena_bundle) {
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, CppFileOptions&& from) noexcept
+      : CppFileOptions(arena) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

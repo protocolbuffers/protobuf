@@ -166,7 +166,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFeatures final :
   using Super_ = ::google::protobuf::Message;
 
  public:
-  CppFeatures() : CppFeatures(::google::protobuf::internal::ArenaBundle::NoArena()) {}
+  CppFeatures() : CppFeatures(nullptr) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~CppFeatures() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -185,9 +185,8 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFeatures final :
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  CppFeatures(const CppFeatures& from) : CppFeatures(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
-  CppFeatures(CppFeatures&& from) noexcept
-      : CppFeatures(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
+  CppFeatures(const CppFeatures& from) : CppFeatures(nullptr, from) {}
+  CppFeatures(CppFeatures&& from) noexcept : CppFeatures(nullptr, ::std::move(from)) {}
   CppFeatures& operator=(const CppFeatures& from) {
     CopyFrom(from);
     return *this;
@@ -372,11 +371,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CppFeatures final :
 
   static ::absl::string_view FullMessageName() { return "pb.CppFeatures"; }
 
-  explicit CppFeatures(::google::protobuf::internal::ArenaBundle arena_bundle);
-  CppFeatures(::google::protobuf::internal::ArenaBundle arena_bundle, const CppFeatures& from);
+  explicit CppFeatures(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  CppFeatures(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const CppFeatures& from);
   CppFeatures(
-      ::google::protobuf::internal::ArenaBundle arena_bundle, CppFeatures&& from) noexcept
-      : CppFeatures(arena_bundle) {
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, CppFeatures&& from) noexcept
+      : CppFeatures(arena) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

@@ -45,7 +45,6 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
-#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/arena_test_util.h"  // IWYU pragma: keep
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
@@ -2465,8 +2464,7 @@ class MyMapEntry
  public:
   constexpr MyMapEntry()
       : MyMapEntry::MapEntry(static_cast<ClassData*>(nullptr)) {}
-  MyMapEntry(ArenaBundle arena_bundle)
-      : MyMapEntry::MapEntry(arena_bundle, nullptr) {}
+  MyMapEntry(Arena* arena) : MyMapEntry::MapEntry(arena, nullptr) {}
   const ClassData* GetClassData() const {
     ABSL_CHECK(false);
     return nullptr;

@@ -13,17 +13,17 @@
 #include <string>
 #include <type_traits>
 
+#include "google/protobuf/message_traits.h"
+
 #include "absl/functional/overload.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "google/protobuf/arena.h"
-#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/map.h"
 #include "google/protobuf/message_lite.h"
-#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/raw_ptr.h"
 #include "google/protobuf/repeated_ptr_field.h"
@@ -67,9 +67,7 @@ void MapFieldBase::MergeFromCrossFactory(Arena* arena,
       GetClassData(GetMapEntryValuePrototype(*GetPrototype()));
   MutableMap()->MergeFromImpl(
       arena, other.GetMap(), [&](void* out, const MessageLite& in) {
-        DownCastMessage<Message>(
-            class_data->PlacementNew(out,
-                                     {arena, EncodedArenaAlignment::NoArena()}))
+        DownCastMessage<Message>(class_data->PlacementNew(out, arena))
             ->MergeFrom(DownCastMessage<Message>(in));
       });
 }

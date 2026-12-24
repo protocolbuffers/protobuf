@@ -24,8 +24,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "google/protobuf/arena.h"
-#include "google/protobuf/arena_alloc_result.h"
-#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/field_with_arena.h"
 #include "google/protobuf/generated_message_reflection.h"
@@ -1003,8 +1001,7 @@ class PROTOBUF_EXPORT ABSL_ATTRIBUTE_VIEW GenericMapRef final {
   }
 
   void InitializeKeyValue(MessageLite* msg) const {
-    value_class_data_->PlacementNew(
-        msg, {map_->arena(), internal::EncodedArenaAlignment::NoArena()});
+    value_class_data_->PlacementNew(msg, map_->arena());
   }
 
   uint8_t key_type_{};

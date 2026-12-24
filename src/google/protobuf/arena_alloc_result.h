@@ -34,16 +34,6 @@ struct MessageAllocationResult {
 #endif
 };
 
-struct ArenaBundle {
-  Arena* PROTOBUF_NULLABLE arena;
-  ABSL_ATTRIBUTE_NO_UNIQUE_ADDRESS EncodedArenaAlignment
-      encoded_arena_alignment;
-
-  static constexpr ArenaBundle NoArena() {
-    return ArenaBundle{nullptr, EncodedArenaAlignment::NoArena()};
-  }
-};
-
 }  // namespace internal
 }  // namespace protobuf
 }  // namespace google
