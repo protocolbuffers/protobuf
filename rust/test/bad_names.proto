@@ -79,3 +79,10 @@ message ParentOfMsgWithDefaultField {
     MsgWithDefaultField oneof_child = 5;
   }
 }
+
+// Message names that shadow Rust prelude traits must not break generated impls.
+message From {}
+
+message NestedPreludeShadow {
+  message From {}
+}
