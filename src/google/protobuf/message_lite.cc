@@ -32,6 +32,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/generated_message_tctable_impl.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream.h"
@@ -94,8 +95,9 @@ MessageLite* MessageLite::New(Arena* arena) const {
   // instead of the prototype for the inner function call.
   // Certain custom instances have special per-instance state that needs to be
   // copied.
-  return data->message_creator.PlacementNew(this, data->default_instance(),
-                                            res.ptr, arena);
+  return data->message_creator.PlacementNew(
+      this, data->default_instance(), res.ptr,
+      internal::ArenaBundle{arena, res.encoded_arena_alignment});
 }
 
 bool MessageLite::IsInitialized() const {

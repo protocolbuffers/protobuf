@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <new>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -19,6 +18,8 @@
 #include "absl/memory/memory.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/message_traits.h"
@@ -73,7 +74,10 @@ void InitializeMessageValue(void* raw_ptr,
                             std::unique_ptr<MessageLite> prototype,
                             Arena* arena) {
   MessageLite* new_msg =
-      internal::GetClassData(*prototype)->PlacementNew(raw_ptr, arena);
+      internal::GetClassData(*prototype)
+          ->PlacementNew(
+              raw_ptr, internal::ArenaBundle{
+                           arena, internal::EncodedArenaAlignment::NoArena()});
   // If we are working with a full (non-lite) heap-allocated proto, we
   // reflectively swap the value into place. Otherwise, we perform a copy.
   if constexpr (kHasFullRuntime) {

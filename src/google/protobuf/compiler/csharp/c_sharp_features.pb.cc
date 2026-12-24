@@ -50,9 +50,9 @@ class CSharpFeatures::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -103,8 +103,8 @@ constexpr CSharpFeatures::CSharpFeatures(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL CSharpFeatures::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) CSharpFeatures(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) CSharpFeatures(arena_bundle);
 }
 constexpr auto CSharpFeatures::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(CSharpFeatures), alignof(CSharpFeatures));
@@ -202,14 +202,15 @@ PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_google_2fproto
 namespace pb {
 // ===================================================================
 
-CSharpFeatures::CSharpFeatures(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &CSharpFeatures_globals_.class_data) {
+CSharpFeatures::CSharpFeatures(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &CSharpFeatures_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:pb.CSharpFeatures)
 }
 CSharpFeatures::CSharpFeatures(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const CSharpFeatures& from)
-    : Super_(arena, &CSharpFeatures_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const CSharpFeatures& from)
+    : Super_(arena_bundle, &CSharpFeatures_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }

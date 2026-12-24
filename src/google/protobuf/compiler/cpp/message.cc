@@ -1273,7 +1273,7 @@ void MessageGenerator::GenerateMapEntryClassDefinition(io::Printer* p) {
           explicit constexpr $Msg$($pbi$::ConstantInitialized,
                                    const $pbi$::ClassData* $nonnull$
                                        class_data);
-          explicit $Msg$($pb$::Arena* $nullable$ arena);
+          explicit $Msg$(::_pbi::ArenaBundle arena_bundle);
 
           $decl_verify_func$;
 
@@ -1313,7 +1313,7 @@ void MessageGenerator::GenerateMapEntryClassDefinition(io::Printer* p) {
 
           static void* $nonnull$ PlacementNew(const void* $nonnull$,
                                               void* $nonnull$ mem,
-                                              $pb$::Arena* $nullable$ arena);
+                                              ::_pbi::ArenaBundle arena_bundle);
           static constexpr auto NewImpl();
         };
       )cc");
@@ -2039,7 +2039,7 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
           using Super_ = $superclass$;
 
          public:
-          $Msg$() : $Msg$(nullptr) {}
+          $Msg$() : $Msg$($pbi$::ArenaBundle::NoArena()) {}
           $decl_dtor$;
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
@@ -2058,8 +2058,9 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
                                    const $pbi$::ClassData* $nonnull$
                                        class_data);
 
-          $Msg$(const $Msg$& from) : $Msg$(nullptr, from) {}
-          $Msg$($Msg$&& from) noexcept : $Msg$(nullptr, ::std::move(from)) {}
+          $Msg$(const $Msg$& from) : $Msg$($pbi$::ArenaBundle::NoArena(), from) {}
+          $Msg$($Msg$&& from) noexcept
+              : $Msg$($pbi$::ArenaBundle::NoArena(), ::std::move(from)) {}
           $Msg$& operator=(const $Msg$& from) {
             CopyFrom(from);
             return *this;
@@ -2153,12 +2154,12 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
           static ::absl::string_view FullMessageName() { return "$full_name$"; }
           $decl_annotate$;
 
-          explicit $Msg$($pb$::Arena* $nullable$ arena);
-          $Msg$($pb$::Arena* $nullable$ arena, const $Msg$& from);
+          explicit $Msg$($pbi$::ArenaBundle arena_bundle);
+          $Msg$($pbi$::ArenaBundle arena_bundle, const $Msg$& from);
           $Msg$(
               //~
-              $pb$::Arena* $nullable$ arena, $Msg$&& from) noexcept
-              : $Msg$(arena) {
+              $pbi$::ArenaBundle arena_bundle, $Msg$&& from) noexcept
+              : $Msg$(arena_bundle) {
             *this = ::std::move(from);
           }
           $arena_dtor$;
@@ -2237,8 +2238,8 @@ void MessageGenerator::GenerateClassMethods(io::Printer* p) {
              {"class_data", [&] { GenerateClassData(p); }}},
             R"cc(
               $Msg$::$Msg$() : Super_(&$globals$.class_data) {}
-              $Msg$::$Msg$($pb$::Arena* $nullable$ arena)
-                  : Super_(arena, &$globals$.class_data) {}
+              $Msg$::$Msg$(::_pbi::ArenaBundle arena_bundle)
+                  : Super_(arena_bundle, &$globals$.class_data) {}
               $annotate_accessors$;
               $verify$;
               $class_data$;
@@ -3069,11 +3070,12 @@ void MessageGenerator::GenerateArenaEnabledCopyConstructor(io::Printer* p) {
           R"cc(
             $Msg$::$Msg$(
                 //~ force alignment
-                $pb$::Arena* $nullable$ arena,
+                ::_pbi::ArenaBundle arena_bundle,
                 //~ force alignment
                 const $Msg$& from)
-                : Super_(arena, &$globals$.class_data) {
+                : Super_(arena_bundle, &$globals$.class_data) {
               $Msg$& this_ [[maybe_unused]] = *this;
+              [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
               _internal_metadata_.MergeFrom<$unknown_fields_type$>(
                   from._internal_metadata_);
               $copy_construct_impl$;
@@ -3108,8 +3110,9 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
            }},
       },
       R"cc(
-        $Msg$::$Msg$($pb$::Arena* $nullable$ arena)
-            : Super_(arena, &$globals$.class_data) {
+        $Msg$::$Msg$(::_pbi::ArenaBundle arena_bundle)
+            : Super_(arena_bundle, &$globals$.class_data) {
+          [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
           $ctor_body$;
           // @@protoc_insertion_point(arena_constructor:$full_name$)
         }
@@ -3124,8 +3127,8 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
     p->Emit(R"cc(
       $Msg$::$Msg$(
           //~ Force alignment
-          $pb$::Arena* $nullable$ arena, const $Msg$& from)
-          : $Msg$(arena) {
+          ::_pbi::ArenaBundle arena_bundle, const $Msg$& from)
+          : $Msg$(arena_bundle) {
         MergeFrom(from);
       }
     )cc");
@@ -3133,8 +3136,8 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
     p->Emit(R"cc(
       $Msg$::$Msg$(
           //~ Force alignment
-          $pb$::Arena* $nullable$ arena, const $Msg$& from)
-          : Super_(arena, &$globals$.class_data), _impl_(from._impl_) {
+          ::_pbi::ArenaBundle arena_bundle, const $Msg$& from)
+          : Super_(arena_bundle, &$globals$.class_data), _impl_(from._impl_) {
         _internal_metadata_.MergeFrom<$unknown_fields_type$>(
             from._internal_metadata_);
       }
@@ -5223,9 +5226,9 @@ void MessageGenerator::GenerateSourceDefaultInstance(io::Printer* p) {
                 const $pbi$::ClassData* $nonnull$ class_data);
             static constexpr auto GenerateClassData();
 
-            static void* $nonnull$ PlacementNew(const void* $nonnull$,
-                                                void* $nonnull$ mem,
-                                                $pb$::Arena* $nullable$ arena);
+            static void* $nonnull$
+            PlacementNew(const void* $nonnull$, void* $nonnull$ mem,
+                         ::_pbi::ArenaBundle arena_bundle);
             static constexpr auto NewImpl();
           };
         )cc");
@@ -5275,8 +5278,8 @@ void MessageGenerator::GenerateSourceDefaultInstance(io::Printer* p) {
     inline void* $nonnull$ $Msg$::_Internal::PlacementNew(
         //~
         const void* $nonnull$, void* $nonnull$ mem,
-        $pb$::Arena* $nullable$ arena) {
-      return ::new (mem) $Msg$(arena);
+        ::_pbi::ArenaBundle arena_bundle) {
+      return ::new (mem) $Msg$(arena_bundle);
     }
   )cc");
 

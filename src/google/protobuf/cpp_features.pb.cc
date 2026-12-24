@@ -50,9 +50,9 @@ class CppFeatures::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -125,8 +125,8 @@ constexpr CppFeatures::CppFeatures(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL CppFeatures::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) CppFeatures(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) CppFeatures(arena_bundle);
 }
 constexpr auto CppFeatures::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(CppFeatures), alignof(CppFeatures));
@@ -256,14 +256,15 @@ PROTOBUF_CONSTINIT const uint32_t CppFeatures_RepeatedType_internal_data_[] = {
     196608u, 0u, };
 // ===================================================================
 
-CppFeatures::CppFeatures(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &CppFeatures_globals_.class_data) {
+CppFeatures::CppFeatures(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &CppFeatures_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:pb.CppFeatures)
 }
 CppFeatures::CppFeatures(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const CppFeatures& from)
-    : Super_(arena, &CppFeatures_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const CppFeatures& from)
+    : Super_(arena_bundle, &CppFeatures_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }
