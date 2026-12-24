@@ -57,9 +57,9 @@ class ListValue::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -114,8 +114,8 @@ constexpr ListValue::ListValue(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL ListValue::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) ListValue(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) ListValue(arena_bundle);
 }
 constexpr auto ListValue::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(ListValue), alignof(ListValue));
@@ -166,9 +166,9 @@ class Struct::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -229,8 +229,8 @@ constexpr Struct::Struct(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Struct::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Struct(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Struct(arena_bundle);
 }
 constexpr auto Struct::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Struct), alignof(Struct));
@@ -286,7 +286,7 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Struct_FieldsEntry_DoNotUse final
   explicit constexpr Struct_FieldsEntry_DoNotUse(::google::protobuf::internal::ConstantInitialized,
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
-  explicit Struct_FieldsEntry_DoNotUse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  explicit Struct_FieldsEntry_DoNotUse(::_pbi::ArenaBundle arena_bundle);
 
 
  private:
@@ -316,7 +316,7 @@ class Struct_FieldsEntry_DoNotUse::_Internal {
 
   static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
                                       void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+                                      ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -368,8 +368,8 @@ constexpr Struct_FieldsEntry_DoNotUse::Struct_FieldsEntry_DoNotUse(::_pbi::Const
     : Super_(class_data) {}
 inline void* PROTOBUF_NONNULL Struct_FieldsEntry_DoNotUse::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Struct_FieldsEntry_DoNotUse(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Struct_FieldsEntry_DoNotUse(arena_bundle);
 }
 constexpr auto Struct_FieldsEntry_DoNotUse::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Struct_FieldsEntry_DoNotUse), alignof(Struct_FieldsEntry_DoNotUse));
@@ -420,9 +420,9 @@ class Value::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -490,8 +490,8 @@ constexpr Value::Value(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Value::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Value(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Value(arena_bundle);
 }
 constexpr auto Value::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(Value), alignof(Value));
@@ -630,8 +630,8 @@ PROTOBUF_CONSTINIT const uint32_t NullValue_internal_data_[] = {
 // ===================================================================
 
 Struct_FieldsEntry_DoNotUse::Struct_FieldsEntry_DoNotUse() : Super_(&Struct_FieldsEntry_DoNotUse_globals_.class_data) {}
-Struct_FieldsEntry_DoNotUse::Struct_FieldsEntry_DoNotUse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Struct_FieldsEntry_DoNotUse_globals_.class_data) {}
+Struct_FieldsEntry_DoNotUse::Struct_FieldsEntry_DoNotUse(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Struct_FieldsEntry_DoNotUse_globals_.class_data) {}
 PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
 Struct_FieldsEntry_DoNotUse::GetClassData() const {
   ::google::protobuf::internal::PrefetchToLocalCache(&Struct_FieldsEntry_DoNotUse_globals_);
@@ -641,8 +641,9 @@ Struct_FieldsEntry_DoNotUse::GetClassData() const {
 }
 // ===================================================================
 
-Struct::Struct(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Struct_globals_.class_data) {
+Struct::Struct(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Struct_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Struct)
 }
@@ -660,10 +661,11 @@ PROTOBUF_NDEBUG_INLINE Struct::Impl_::Impl_(
      {}
 
 Struct::Struct(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Struct& from)
-    : Super_(arena, &Struct_globals_.class_data) {
+    : Super_(arena_bundle, &Struct_globals_.class_data) {
   Struct& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -881,8 +883,9 @@ void Value::set_allocated_list_value(::google::protobuf::ListValue* PROTOBUF_NUL
   }
   // @@protoc_insertion_point(field_set_allocated:google.protobuf.Value.list_value)
 }
-Value::Value(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Value_globals_.class_data) {
+Value::Value(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Value_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Value)
 }
@@ -894,10 +897,11 @@ PROTOBUF_NDEBUG_INLINE Value::Impl_::Impl_(
         _oneof_case_{from._oneof_case_[0]} {}
 
 Value::Value(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Value& from)
-    : Super_(arena, &Value_globals_.class_data) {
+    : Super_(arena_bundle, &Value_globals_.class_data) {
   Value& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -1238,8 +1242,9 @@ void Value::InternalSwap(Value* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
 }
 // ===================================================================
 
-ListValue::ListValue(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &ListValue_globals_.class_data) {
+ListValue::ListValue(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &ListValue_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.ListValue)
 }
@@ -1257,10 +1262,11 @@ PROTOBUF_NDEBUG_INLINE ListValue::Impl_::Impl_(
      {}
 
 ListValue::ListValue(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const ListValue& from)
-    : Super_(arena, &ListValue_globals_.class_data) {
+    : Super_(arena_bundle, &ListValue_globals_.class_data) {
   ListValue& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);

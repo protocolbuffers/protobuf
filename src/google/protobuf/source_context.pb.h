@@ -69,7 +69,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED SourceContext final
   using Super_ = ::google::protobuf::Message;
 
  public:
-  SourceContext() : SourceContext(nullptr) {}
+  SourceContext() : SourceContext(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~SourceContext() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -88,8 +88,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED SourceContext final
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  SourceContext(const SourceContext& from) : SourceContext(nullptr, from) {}
-  SourceContext(SourceContext&& from) noexcept : SourceContext(nullptr, ::std::move(from)) {}
+  SourceContext(const SourceContext& from) : SourceContext(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  SourceContext(SourceContext&& from) noexcept
+      : SourceContext(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   SourceContext& operator=(const SourceContext& from) {
     CopyFrom(from);
     return *this;
@@ -216,11 +217,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED SourceContext final
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.SourceContext"; }
 
-  explicit SourceContext(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  SourceContext(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const SourceContext& from);
+  explicit SourceContext(::google::protobuf::internal::ArenaBundle arena_bundle);
+  SourceContext(::google::protobuf::internal::ArenaBundle arena_bundle, const SourceContext& from);
   SourceContext(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, SourceContext&& from) noexcept
-      : SourceContext(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, SourceContext&& from) noexcept
+      : SourceContext(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

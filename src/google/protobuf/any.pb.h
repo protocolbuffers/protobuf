@@ -69,7 +69,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Any final : public 
   using Super_ = ::google::protobuf::Message;
 
  public:
-  Any() : Any(nullptr) {}
+  Any() : Any(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~Any() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -88,8 +88,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Any final : public 
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  Any(const Any& from) : Any(nullptr, from) {}
-  Any(Any&& from) noexcept : Any(nullptr, ::std::move(from)) {}
+  Any(const Any& from) : Any(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  Any(Any&& from) noexcept
+      : Any(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   Any& operator=(const Any& from) {
     CopyFrom(from);
     return *this;
@@ -284,11 +285,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Any final : public 
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.Any"; }
 
-  explicit Any(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  Any(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Any& from);
+  explicit Any(::google::protobuf::internal::ArenaBundle arena_bundle);
+  Any(::google::protobuf::internal::ArenaBundle arena_bundle, const Any& from);
   Any(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, Any&& from) noexcept
-      : Any(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, Any&& from) noexcept
+      : Any(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

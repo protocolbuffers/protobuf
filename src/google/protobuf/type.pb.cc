@@ -59,9 +59,9 @@ class Option::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -123,8 +123,8 @@ constexpr Option::Option(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Option::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Option(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Option(arena_bundle);
 }
 constexpr auto Option::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Option), alignof(Option));
@@ -175,9 +175,9 @@ class Field::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -314,8 +314,8 @@ constexpr Field::Field(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Field::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Field(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Field(arena_bundle);
 }
 constexpr auto Field::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Field), alignof(Field));
@@ -366,9 +366,9 @@ class EnumValue::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -442,8 +442,8 @@ constexpr EnumValue::EnumValue(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL EnumValue::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) EnumValue(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) EnumValue(arena_bundle);
 }
 constexpr auto EnumValue::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(EnumValue), alignof(EnumValue));
@@ -494,9 +494,9 @@ class Type::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -612,8 +612,8 @@ constexpr Type::Type(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Type::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Type(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Type(arena_bundle);
 }
 constexpr auto Type::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Type), alignof(Type));
@@ -664,9 +664,9 @@ class Enum::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -771,8 +771,8 @@ constexpr Enum::Enum(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Enum::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Enum(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Enum(arena_bundle);
 }
 constexpr auto Enum::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Enum), alignof(Enum));
@@ -1007,8 +1007,9 @@ void Type::clear_source_context() {
   if (auto* sub = _impl_.source_context_) sub->Clear();
   ClearHasBit(_impl_._has_bits_[0], 0x00000020U);
 }
-Type::Type(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Type_globals_.class_data) {
+Type::Type(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Type_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Type)
 }
@@ -1042,10 +1043,11 @@ PROTOBUF_NDEBUG_INLINE Type::Impl_::Impl_(
         edition_(arena, from.edition_) {}
 
 Type::Type(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Type& from)
-    : Super_(arena, &Type_globals_.class_data) {
+    : Super_(arena_bundle, &Type_globals_.class_data) {
   Type& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -1419,8 +1421,9 @@ void Type::InternalSwap(Type* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
 }
 // ===================================================================
 
-Field::Field(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Field_globals_.class_data) {
+Field::Field(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Field_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Field)
 }
@@ -1442,10 +1445,11 @@ PROTOBUF_NDEBUG_INLINE Field::Impl_::Impl_(
         default_value_(arena, from.default_value_) {}
 
 Field::Field(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Field& from)
-    : Super_(arena, &Field_globals_.class_data) {
+    : Super_(arena_bundle, &Field_globals_.class_data) {
   Field& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -1876,8 +1880,9 @@ void Enum::clear_source_context() {
   if (auto* sub = _impl_.source_context_) sub->Clear();
   ClearHasBit(_impl_._has_bits_[0], 0x00000010U);
 }
-Enum::Enum(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Enum_globals_.class_data) {
+Enum::Enum(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Enum_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Enum)
 }
@@ -1904,10 +1909,11 @@ PROTOBUF_NDEBUG_INLINE Enum::Impl_::Impl_(
         edition_(arena, from.edition_) {}
 
 Enum::Enum(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Enum& from)
-    : Super_(arena, &Enum_globals_.class_data) {
+    : Super_(arena_bundle, &Enum_globals_.class_data) {
   Enum& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -2247,8 +2253,9 @@ void Enum::InternalSwap(Enum* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
 }
 // ===================================================================
 
-EnumValue::EnumValue(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &EnumValue_globals_.class_data) {
+EnumValue::EnumValue(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &EnumValue_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.EnumValue)
 }
@@ -2267,10 +2274,11 @@ PROTOBUF_NDEBUG_INLINE EnumValue::Impl_::Impl_(
         name_(arena, from.name_) {}
 
 EnumValue::EnumValue(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const EnumValue& from)
-    : Super_(arena, &EnumValue_globals_.class_data) {
+    : Super_(arena_bundle, &EnumValue_globals_.class_data) {
   EnumValue& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -2510,8 +2518,9 @@ void Option::clear_value() {
   if (auto* sub = _impl_.value_) sub->Clear();
   ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
 }
-Option::Option(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Option_globals_.class_data) {
+Option::Option(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Option_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Option)
 }
@@ -2523,10 +2532,11 @@ PROTOBUF_NDEBUG_INLINE Option::Impl_::Impl_(
         name_(arena, from.name_) {}
 
 Option::Option(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Option& from)
-    : Super_(arena, &Option_globals_.class_data) {
+    : Super_(arena_bundle, &Option_globals_.class_data) {
   Option& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
