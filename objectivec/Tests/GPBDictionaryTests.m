@@ -12,6 +12,7 @@
 #import <stdlib.h>
 #import <xlocale.h>
 
+#import "GPBCodedOutputStream.h"
 #import "GPBDictionary.h"
 #import "GPBDictionary_PackagePrivate.h"
 #import "GPBTestUtilities.h"
@@ -613,6 +614,120 @@
     XCTAssertTrue([enumDict getRawValue:&outVal forKey:1]);
     XCTAssertEqual(outVal, 5);
     [enumDict release];
+  }
+}
+
+- (void)testReadEntryOmitted64BitKeyAndValueDefaults {
+  NSData * (^buildEntry)(void (^)(GPBCodedOutputStream *)) =
+      ^NSData *(void (^writer)(GPBCodedOutputStream *)) {
+        NSOutputStream *rawOut = [NSOutputStream outputStreamToMemory];
+        GPBCodedOutputStream *stream = [[GPBCodedOutputStream alloc] initWithOutputStream:rawOut];
+        writer(stream);
+        [stream flush];
+        [stream release];
+        return [rawOut propertyForKey:NSStreamDataWrittenToMemoryStreamKey];
+      };
+
+  NSData * (^wrapMapEntry)(int32_t, NSData *) = ^NSData *(int32_t fieldNumber, NSData *entryData) {
+    return buildEntry(^(GPBCodedOutputStream *s) {
+      [s writeBytes:fieldNumber value:entryData];
+    });
+  };
+
+  // Omitted key or omitted value entries default the missing 64-bit scalar to zero.
+  {
+    const int64_t kInt64Key = 0x0FEDCBA987654321LL;
+    const int64_t kInt64Val = 0x123456789ABCDEF0LL;
+    const uint64_t kUInt64Key = 0x123456789ABCDEF0ULL;
+    const uint64_t kUInt64Val = 0xFEDCBA9876543210ULL;
+    const int64_t kDoubleKey = 42LL;
+    const double kDoubleVal = 3.25;
+
+    NSMutableData *wire = [NSMutableData data];
+    [wire appendData:wrapMapEntry(TestMapAllTypes_FieldNumber_MapInt64Int64,
+                                  buildEntry(^(GPBCodedOutputStream *s) {
+                                    [s writeInt64:2 value:kInt64Val];
+                                  }))];
+    [wire appendData:wrapMapEntry(TestMapAllTypes_FieldNumber_MapInt64Int64,
+                                  buildEntry(^(GPBCodedOutputStream *s) {
+                                    [s writeInt64:1 value:kInt64Key];
+                                  }))];
+    [wire appendData:wrapMapEntry(TestMapAllTypes_FieldNumber_MapUint64Uint64,
+                                  buildEntry(^(GPBCodedOutputStream *s) {
+                                    [s writeUInt64:2 value:kUInt64Val];
+                                  }))];
+    [wire appendData:wrapMapEntry(TestMapAllTypes_FieldNumber_MapUint64Uint64,
+                                  buildEntry(^(GPBCodedOutputStream *s) {
+                                    [s writeUInt64:1 value:kUInt64Key];
+                                  }))];
+    [wire appendData:wrapMapEntry(TestMapAllTypes_FieldNumber_MapInt64Double,
+                                  buildEntry(^(GPBCodedOutputStream *s) {
+                                    [s writeDouble:2 value:kDoubleVal];
+                                  }))];
+    [wire appendData:wrapMapEntry(TestMapAllTypes_FieldNumber_MapInt64Double,
+                                  buildEntry(^(GPBCodedOutputStream *s) {
+                                    [s writeInt64:1 value:kDoubleKey];
+                                  }))];
+
+    NSError *error = nil;
+    TestMapAllTypes *msg = [TestMapAllTypes parseFromData:wire error:&error];
+    XCTAssertNotNil(msg);
+    XCTAssertNil(error);
+
+    int64_t outInt64 = -1;
+    XCTAssertEqual(msg.mapInt64Int64.count, (NSUInteger)2);
+    XCTAssertTrue([msg.mapInt64Int64 getInt64:&outInt64 forKey:0LL]);
+    XCTAssertEqual(outInt64, kInt64Val);
+    outInt64 = -1;
+    XCTAssertTrue([msg.mapInt64Int64 getInt64:&outInt64 forKey:kInt64Key]);
+    XCTAssertEqual(outInt64, 0LL);
+
+    uint64_t outUInt64 = 1ULL;
+    XCTAssertEqual(msg.mapUint64Uint64.count, (NSUInteger)2);
+    XCTAssertTrue([msg.mapUint64Uint64 getUInt64:&outUInt64 forKey:0ULL]);
+    XCTAssertEqual(outUInt64, kUInt64Val);
+    outUInt64 = 1ULL;
+    XCTAssertTrue([msg.mapUint64Uint64 getUInt64:&outUInt64 forKey:kUInt64Key]);
+    XCTAssertEqual(outUInt64, 0ULL);
+
+    double outDouble = -1.0;
+    XCTAssertEqual(msg.mapInt64Double.count, (NSUInteger)2);
+    XCTAssertTrue([msg.mapInt64Double getDouble:&outDouble forKey:0LL]);
+    XCTAssertEqual(outDouble, kDoubleVal);
+    outDouble = -1.0;
+    XCTAssertTrue([msg.mapInt64Double getDouble:&outDouble forKey:kDoubleKey]);
+    XCTAssertEqual(outDouble, 0.0);
+    XCTAssertEqual(signbit(outDouble), 0);
+  }
+
+  // Empty map entries (both key and value omitted) default both 64-bit scalars to zero.
+  {
+    NSData *emptyEntry = [NSData data];
+    NSMutableData *wire = [NSMutableData data];
+    [wire appendData:wrapMapEntry(TestMapAllTypes_FieldNumber_MapInt64Int64, emptyEntry)];
+    [wire appendData:wrapMapEntry(TestMapAllTypes_FieldNumber_MapUint64Uint64, emptyEntry)];
+    [wire appendData:wrapMapEntry(TestMapAllTypes_FieldNumber_MapInt64Double, emptyEntry)];
+
+    NSError *error = nil;
+    TestMapAllTypes *msg = [TestMapAllTypes parseFromData:wire error:&error];
+    XCTAssertNotNil(msg);
+    XCTAssertNil(error);
+
+    int64_t outInt64 = -1;
+    XCTAssertEqual(msg.mapInt64Int64.count, (NSUInteger)1);
+    XCTAssertTrue([msg.mapInt64Int64 getInt64:&outInt64 forKey:0LL]);
+    XCTAssertEqual(outInt64, 0LL);
+
+    uint64_t outUInt64 = 1ULL;
+    XCTAssertEqual(msg.mapUint64Uint64.count, (NSUInteger)1);
+    XCTAssertTrue([msg.mapUint64Uint64 getUInt64:&outUInt64 forKey:0ULL]);
+    XCTAssertEqual(outUInt64, 0ULL);
+
+    double outDouble = -1.0;
+    XCTAssertEqual(msg.mapInt64Double.count, (NSUInteger)1);
+    XCTAssertTrue([msg.mapInt64Double getDouble:&outDouble forKey:0LL]);
+    XCTAssertEqual(outDouble, 0.0);
+    XCTAssertEqual(signbit(outDouble), 0);
   }
 }
 
