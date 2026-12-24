@@ -111,6 +111,9 @@ upb_MiniTable_PromoteUnknownToMessageArray(upb_Message* msg,
 // The unknown data is removed from message after upb_Map is populated.
 // Since repeated messages can't be packed we remove each unknown that
 // contains the target tag id.
+//
+// If the map value is a message whose MiniTable is not linked, nothing is
+// promoted and the unknown data stays in the message.
 UPB_NODISCARD upb_UnknownToMessage_Status upb_MiniTable_PromoteUnknownToMap(
     upb_Message* msg, const upb_MiniTable* mini_table,
     const upb_MiniTableField* field, int decode_options, upb_Arena* arena);

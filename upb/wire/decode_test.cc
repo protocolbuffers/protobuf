@@ -3233,6 +3233,69 @@ TEST(DecodeTest, DecodeDynamicMapUnlinkedMessageValue) {
   }
 }
 
+TEST(DecodeTest, DecodeDynamicMapUnlinkedMessageValueOmitted) {
+  Arena mt_arena;
+  auto [sub_mt, sub_field] =
+      MiniTable::MakeSingleFieldTable<field_types::Int32>(
+          1, kUpb_DecodeFast_Scalar, mt_arena.ptr());
+  const upb_MiniTable* mt_linked = CreateDynamicMapTable(
+      1, kUpb_FieldType_Int32, kUpb_FieldType_Message, mt_arena.ptr(), sub_mt);
+  const upb_MiniTable* mt_unlinked = CreateDynamicMapTable(
+      1, kUpb_FieldType_Int32, kUpb_FieldType_Message, mt_arena.ptr());
+  const upb_MiniTable* mt_scalar = CreateDynamicMapTable(
+      1, kUpb_FieldType_Int32, kUpb_FieldType_Int32, mt_arena.ptr());
+
+  // An entry with only a key, then an empty entry.
+  std::string key_only =
+      ToBinaryPayload(wire_types::WireMessage{{1, wire_types::Varint{10}}});
+  std::string payload = ToBinaryPayload(wire_types::WireMessage{
+      {1, wire_types::Delimited{key_only}}, {1, wire_types::Delimited{""}}});
+
+  for (int options : GetDecodeOptionsToTest()) {
+    Arena msg_arena;
+    upb_Message* msg = upb_Message_New(mt_unlinked, msg_arena.ptr());
+    upb_DecodeStatus result =
+        upb_Decode(payload.data(), payload.size(), msg, mt_unlinked, nullptr,
+                   options, msg_arena.ptr());
+    ASSERT_EQ(result, kUpb_DecodeStatus_Ok) << upb_DecodeStatus_String(result);
+
+    // There is no table to create the values with, so nothing is stored.
+    const upb_Map* map =
+        upb_Message_GetMap(msg, upb_MiniTable_GetFieldByIndex(mt_unlinked, 0));
+    EXPECT_TRUE(map == nullptr || upb_Map_Size(map) == 0u);
+
+    // Omitted scalar values do not need a table and are still stored.
+    upb_Message* scalar = upb_Message_New(mt_scalar, msg_arena.ptr());
+    ASSERT_EQ(upb_Decode(payload.data(), payload.size(), scalar, mt_scalar,
+                         nullptr, options, msg_arena.ptr()),
+              kUpb_DecodeStatus_Ok);
+    const upb_Map* scalar_map =
+        upb_Message_GetMap(scalar, upb_MiniTable_GetFieldByIndex(mt_scalar, 0));
+    ASSERT_NE(scalar_map, nullptr);
+    EXPECT_EQ(upb_Map_Size(scalar_map), 2u);
+    EXPECT_FALSE(upb_Message_HasUnknown(scalar));
+
+    // Both entries are retained and get a value from the linked table.
+    char* buf;
+    size_t size;
+    ASSERT_EQ(upb_Encode(msg, mt_unlinked, 0, msg_arena.ptr(), &buf, &size),
+              kUpb_EncodeStatus_Ok);
+    upb_Message* linked = upb_Message_New(mt_linked, msg_arena.ptr());
+    ASSERT_EQ(upb_Decode(buf, size, linked, mt_linked, nullptr, options,
+                         msg_arena.ptr()),
+              kUpb_DecodeStatus_Ok);
+    const upb_Map* linked_map =
+        upb_Message_GetMap(linked, upb_MiniTable_GetFieldByIndex(mt_linked, 0));
+    ASSERT_NE(linked_map, nullptr);
+    EXPECT_EQ(upb_Map_Size(linked_map), 2u);
+    for (int32_t key : {0, 10}) {
+      upb_MessageValue val;
+      ASSERT_TRUE(upb_Map_Get(linked_map, MsgVal(key), &val));
+      EXPECT_NE(val.msg_val, nullptr);
+    }
+  }
+}
+
 TEST(DecodeTest, DecodeDynamicMapUnlinkedMapField) {
   Arena mt_arena;
   auto [sub_mt, sub_field] =
