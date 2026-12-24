@@ -47,4 +47,3 @@ jobs:
             --action_env=PATH --test_env=PATH --test_env=BAZEL=true
             $BAZEL_FLAGS
             -- //...
-            -//build_defs:cc_proto_blacklist_test

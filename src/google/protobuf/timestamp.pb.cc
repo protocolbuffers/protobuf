@@ -51,9 +51,9 @@ class Timestamp::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -111,8 +111,8 @@ constexpr Timestamp::Timestamp(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Timestamp::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Timestamp(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Timestamp(arena_bundle);
 }
 constexpr auto Timestamp::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(Timestamp), alignof(Timestamp));
@@ -208,14 +208,15 @@ namespace google {
 namespace protobuf {
 // ===================================================================
 
-Timestamp::Timestamp(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Timestamp_globals_.class_data) {
+Timestamp::Timestamp(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Timestamp_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Timestamp)
 }
 Timestamp::Timestamp(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Timestamp& from)
-    : Super_(arena, &Timestamp_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const Timestamp& from)
+    : Super_(arena_bundle, &Timestamp_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }

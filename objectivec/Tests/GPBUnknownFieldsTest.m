@@ -7,6 +7,7 @@
 
 #import <Foundation/Foundation.h>
 
+#import "GPBMessage_PackagePrivate.h"
 #import "GPBTestUtilities.h"
 #import "GPBUnknownField.h"
 #import "GPBUnknownFields.h"
@@ -694,17 +695,39 @@
 }
 
 - (void)testDescriptions {
-  // Exercise description for completeness.
+  // Exercise description for completeness and verify type labels.
   GPBUnknownFields* ufs = [[[GPBUnknownFields alloc] init] autorelease];
   [ufs addFieldNumber:1 varint:1];
-  [ufs addFieldNumber:2 fixed32:1];
-  [ufs addFieldNumber:1 fixed64:1];
+  [ufs addFieldNumber:2 fixed32:2];
+  [ufs addFieldNumber:3 fixed64:3];
   [ufs addFieldNumber:4 lengthDelimited:DataFromCStr("foo")];
   [[ufs addGroupWithFieldNumber:5] addFieldNumber:10 varint:10];
   XCTAssertTrue(ufs.description.length > 10);
-  for (GPBUnknownField* field in ufs) {
-    XCTAssertTrue(field.description.length > 10);
-  }
+
+  NSString* varintDesc = [[[ufs fields:1] firstObject] description];
+  XCTAssertTrue([varintDesc containsString:@"Field: 1 varint: 1"], @"%@", varintDesc);
+
+  NSString* fixed32Desc = [[[ufs fields:2] firstObject] description];
+  XCTAssertTrue([fixed32Desc containsString:@"Field: 2 fixed32: 2"], @"%@", fixed32Desc);
+
+  NSString* fixed64Desc = [[[ufs fields:3] firstObject] description];
+  XCTAssertTrue([fixed64Desc containsString:@"Field: 3 fixed64: 3"], @"%@", fixed64Desc);
+
+  NSString* ldDesc = [[[ufs fields:4] firstObject] description];
+  XCTAssertTrue([ldDesc containsString:@"Field: 4 lengthDelimited: "], @"%@", ldDesc);
+  XCTAssertFalse([ldDesc containsString:@"fixed64:"], @"%@", ldDesc);
+
+  NSString* groupDesc = [[[ufs fields:5] firstObject] description];
+  XCTAssertTrue([groupDesc containsString:@"Field: 5 group: "], @"%@", groupDesc);
+}
+
+- (void)testInitFromMessageMalformedUnknownDataThrows {
+  // Inject invalid wire bytes (field number 0) into unknownFieldData_ so MergeFromInputStream
+  // catches a parse exception and returns NO, causing initFromMessage: to raise.
+  TestEmptyMessage* message = [TestEmptyMessage message];
+  [message addUnknownMapEntry:0 value:DataFromCStr("x")];
+  XCTAssertThrowsSpecificNamed([[[GPBUnknownFields alloc] initFromMessage:message] autorelease],
+                               NSException, NSInternalInconsistencyException);
 }
 
 - (void)testCopy {

@@ -20,6 +20,7 @@ import sys
 import threading
 import unittest
 
+from google.protobuf import descriptor_pb2
 from google.protobuf import unknown_fields
 from google.protobuf.internal import api_implementation
 from google.protobuf.internal import more_extensions_pb2
@@ -1105,6 +1106,73 @@ class ThreadConcurrentWriteTest(unittest.TestCase):
         detected.is_set(),
         'Expected AccessGuard to raise RuntimeError on concurrent mutation',
     )
+
+
+@unittest.skipIf(
+    api_implementation.Type() == 'python',
+    'Tests C/C++ AccessGuard on descriptor container iterators',
+)
+@testing_refleaks.TestCase
+class DescriptorIteratorConcurrentTest(unittest.TestCase):
+  """Tests concurrent next() calls on shared descriptor container iterators."""
+
+  @classmethod
+  def setUpClass(cls):
+    # Explicit 2-arg super() because @testing_refleaks.TestCase recreates the
+    # class under -DPy_DEBUG, invalidating zero-arg super()'s __class__ cell.
+    super(DescriptorIteratorConcurrentTest, cls).setUpClass()
+    api_implementation._InternalForceEnableAccessGuard()  # pylint: disable=protected-access
+
+  def _run_concurrent_iterator(self, make_iter):
+    gil_enabled = getattr(sys, '_is_gil_enabled', lambda: True)()
+    detected = threading.Event()
+    unexpected_errors = []
+    # Run at least 50 rounds for TSan race coverage; under free-threaded Python
+    # keep going up to 500 rounds until contention is observed at least once.
+    for round_idx in range(500):
+      if round_idx >= 50 and (gil_enabled or detected.is_set()):
+        break
+      it = make_iter()
+      barrier = threading.Barrier(4)
+
+      def worker(it=it, barrier=barrier):
+        try:
+          barrier.wait()
+          while True:
+            try:
+              next(it)
+            except StopIteration:
+              break
+            except RuntimeError as e:
+              if 'Concurrent message access detected' not in str(e):
+                raise
+              detected.set()
+        # Capture unexpected worker thread exceptions to re-raise on the main
+        # test thread.
+        except Exception as e:  # pylint: disable=broad-exception-caught
+          unexpected_errors.append(e)
+
+      threads = [threading.Thread(target=worker) for _ in range(4)]
+      for thread in threads:
+        thread.start()
+      for thread in threads:
+        thread.join()
+      if unexpected_errors:
+        raise unexpected_errors[0]
+
+    if not gil_enabled:
+      self.assertTrue(
+          detected.is_set(),
+          'Expected AccessGuard to raise RuntimeError on concurrent iteration',
+      )
+
+  def testConcurrentByNameIterator(self):
+    desc = descriptor_pb2.FileOptions.DESCRIPTOR
+    self._run_concurrent_iterator(lambda: iter(desc.fields_by_name))
+
+  def testConcurrentByNumberIterator(self):
+    desc = descriptor_pb2.FileOptions.DESCRIPTOR
+    self._run_concurrent_iterator(lambda: iter(desc.fields_by_number))
 
 
 if __name__ == '__main__':

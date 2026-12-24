@@ -6,7 +6,11 @@
 // https://developers.google.com/open-source/licenses/bsd
 
 #import <XCTest/XCTest.h>
+#import <float.h>
+#import <locale.h>
+#import <math.h>
 #import <objc/runtime.h>
+#import <stdlib.h>
 
 #import "GPBDescriptor.h"
 #import "GPBDescriptor_PackagePrivate.h"
@@ -87,6 +91,180 @@
   XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 1000, inputStr),
                         @"long_field_name_is_looooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooong_1000");
   // clang-format on
+}
+
+- (void)testGPBDecodeTextFormatNameLocaleIndependentASCII {
+  // Verify case conversion uses ASCII rules regardless of LC_CTYPE (e.g. Turkish dotted/dotless
+  // I/i where locale-dependent toupper/tolower can differ from ASCII).
+  uint8_t decodeData[] = {
+      0x3,
+      // First upper (10 op, len 3)
+      0x1,
+      0x43,
+      0x0,
+      // First lower (01 op, len 3)
+      0x2,
+      0x23,
+      0x0,
+      // All upper (11 op, len 3)
+      0x3,
+      0x63,
+      0x0,
+  };
+  char *savedLocale = setlocale(LC_CTYPE, NULL);
+  NSString *savedLocaleCopy = savedLocale ? [NSString stringWithUTF8String:savedLocale] : nil;
+  @try {
+    // Best-effort switch to Turkish locale if installed on the test host.
+    if (setlocale(LC_CTYPE, "tr_TR.UTF-8") == NULL) {
+      setlocale(LC_CTYPE, "tr_TR.ISO8859-9");
+    }
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 1, @"idA"), @"IdA");
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 2, @"IdA"), @"idA");
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 3, @"idA"), @"IDA");
+    // Non-ASCII characters should pass through unchanged rather than being transformed by locale.
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 1, @"\u00e9dA"), @"\u00e9dA");
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 2, @"\u0130dA"), @"\u0130dA");
+    XCTAssertEqualObjects(GPBDecodeTextFormatName(decodeData, 3, @"i\u00e9a"), @"I\u00e9A");
+  } @finally {
+    if (savedLocaleCopy) {
+      setlocale(LC_CTYPE, [savedLocaleCopy UTF8String]);
+    }
+  }
+}
+
+- (void)testTextFormatFloatDoubleRoundTrip {
+  // Values that lose precision at FLT_DIG (6) / DBL_DIG (15) must fall back to full round-trip
+  // precision, while short values stay compact.
+  const float kLossyFloat = 1234567.0f;
+  const float kNextAfterFloat = nextafterf(1.0f, 2.0f);
+  const double kLossyDouble = nextafter(1.0, 2.0);
+  const double kPreciseDouble = 1234567890123456.0;
+
+  TestAllTypes *message = [TestAllTypes message];
+  message.optionalFloat = kLossyFloat;
+  message.optionalDouble = kLossyDouble;
+  [message.repeatedFloatArray addValue:0.1f];
+  [message.repeatedFloatArray addValue:kNextAfterFloat];
+  [message.repeatedDoubleArray addValue:0.2];
+  [message.repeatedDoubleArray addValue:kPreciseDouble];
+
+  NSString *text = GPBTextFormatForMessage(message, nil);
+  NSArray<NSString *> *lines = [text componentsSeparatedByString:@"\n"];
+
+  // Verify compact values remain compact and lossy values round-trip exactly via strtof/strtod.
+  XCTAssertTrue([lines containsObject:@"repeated_float: 0.1"], @"%@", text);
+  XCTAssertTrue([lines containsObject:@"repeated_double: 0.2"], @"%@", text);
+
+  BOOL sawOptionalFloat = NO;
+  BOOL sawOptionalDouble = NO;
+  BOOL sawRepeatedFloat = NO;
+  BOOL sawRepeatedDouble = NO;
+  for (NSString *line in lines) {
+    if ([line hasPrefix:@"optional_float: "]) {
+      NSString *valStr = [line substringFromIndex:[@"optional_float: " length]];
+      XCTAssertEqual(strtof([valStr UTF8String], NULL), kLossyFloat, @"%@", line);
+      sawOptionalFloat = YES;
+    } else if ([line hasPrefix:@"optional_double: "]) {
+      NSString *valStr = [line substringFromIndex:[@"optional_double: " length]];
+      XCTAssertEqual(strtod([valStr UTF8String], NULL), kLossyDouble, @"%@", line);
+      sawOptionalDouble = YES;
+    } else if ([line hasPrefix:@"repeated_float: "] &&
+               ![line isEqualToString:@"repeated_float: 0.1"]) {
+      NSString *valStr = [line substringFromIndex:[@"repeated_float: " length]];
+      XCTAssertEqual(strtof([valStr UTF8String], NULL), kNextAfterFloat, @"%@", line);
+      sawRepeatedFloat = YES;
+    } else if ([line hasPrefix:@"repeated_double: "] &&
+               ![line isEqualToString:@"repeated_double: 0.2"]) {
+      NSString *valStr = [line substringFromIndex:[@"repeated_double: " length]];
+      XCTAssertEqual(strtod([valStr UTF8String], NULL), kPreciseDouble, @"%@", line);
+      sawRepeatedDouble = YES;
+    }
+  }
+  XCTAssertTrue(sawOptionalFloat);
+  XCTAssertTrue(sawOptionalDouble);
+  XCTAssertTrue(sawRepeatedFloat);
+  XCTAssertTrue(sawRepeatedDouble);
+
+  // Also verify extensions use the same round-trip formatting.
+  TestAllExtensions *extMsg = [TestAllExtensions message];
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  [extMsg setExtension:Objc_Protobuf_Tests_extension_OptionalFloatExtension()
+                 value:@(kNextAfterFloat)];
+  [extMsg setExtension:Objc_Protobuf_Tests_extension_OptionalDoubleExtension()
+                 value:@(kLossyDouble)];
+#else
+  [extMsg setExtension:[UnittestRoot optionalFloatExtension] value:@(kNextAfterFloat)];
+  [extMsg setExtension:[UnittestRoot optionalDoubleExtension] value:@(kLossyDouble)];
+#endif
+  NSString *extText = GPBTextFormatForMessage(extMsg, nil);
+  BOOL sawExtFloat = NO;
+  BOOL sawExtDouble = NO;
+  for (NSString *line in [extText componentsSeparatedByString:@"\n"]) {
+    if ([line hasPrefix:@"11: "]) {
+      NSString *valStr = [[line substringFromIndex:4] componentsSeparatedByString:@" "][0];
+      XCTAssertEqual(strtof([valStr UTF8String], NULL), kNextAfterFloat, @"%@", line);
+      sawExtFloat = YES;
+    } else if ([line hasPrefix:@"12: "]) {
+      NSString *valStr = [[line substringFromIndex:4] componentsSeparatedByString:@" "][0];
+      XCTAssertEqual(strtod([valStr UTF8String], NULL), kLossyDouble, @"%@", line);
+      sawExtDouble = YES;
+    }
+  }
+  XCTAssertTrue(sawExtFloat, @"%@", extText);
+  XCTAssertTrue(sawExtDouble, @"%@", extText);
+
+  // Verify float/double formatting remains '.'-delimited under a comma-decimal LC_NUMERIC locale.
+  char *savedNumericLocale = setlocale(LC_NUMERIC, NULL);
+  NSString *savedNumericCopy =
+      savedNumericLocale ? [NSString stringWithUTF8String:savedNumericLocale] : nil;
+  @try {
+    if (setlocale(LC_NUMERIC, "de_DE.UTF-8") == NULL) {
+      setlocale(LC_NUMERIC, "fr_FR.UTF-8");
+    }
+    TestAllTypes *localeMsg = [TestAllTypes message];
+    localeMsg.optionalFloat = 0.1f;
+    localeMsg.optionalDouble = kLossyDouble;
+    NSString *localeText = GPBTextFormatForMessage(localeMsg, nil);
+    XCTAssertTrue([localeText containsString:@"optional_float: 0.1\n"], @"%@", localeText);
+    XCTAssertFalse([localeText containsString:@","], @"%@", localeText);
+  } @finally {
+    if (savedNumericCopy) {
+      setlocale(LC_NUMERIC, [savedNumericCopy UTF8String]);
+    }
+  }
+
+  // Non-finite float/double values should format without crashing or looping.
+  TestAllTypes *nonFinite = [TestAllTypes message];
+  nonFinite.optionalFloat = INFINITY;
+  nonFinite.optionalDouble = -INFINITY;
+  [nonFinite.repeatedFloatArray addValue:NAN];
+  NSString *nonFiniteText = GPBTextFormatForMessage(nonFinite, nil);
+  XCTAssertTrue([nonFiniteText containsString:@"optional_float: inf\n"], @"%@", nonFiniteText);
+  XCTAssertTrue([nonFiniteText containsString:@"optional_double: -inf\n"], @"%@", nonFiniteText);
+  XCTAssertTrue([nonFiniteText containsString:@"repeated_float: nan\n"], @"%@", nonFiniteText);
+}
+
+- (void)testTextFormatBytesHighBitValues {
+  // Exercise signed-char and locale-printable boundary values (0x00, 0x1F, 0x20, 0x7E, 0x7F, 0x80,
+  // 0xA0, 0xE9, 0xFE, 0xFF), including under a single-byte 8-bit LC_CTYPE locale.
+  const uint8_t rawBytes[] = {0x00, 0x1F, ' ', '~', 0x7F, 0x80, 0xA0, 0xE9, 0xFE, 0xFF};
+  TestAllTypes *message = [TestAllTypes message];
+  message.optionalBytes = [NSData dataWithBytes:rawBytes length:sizeof(rawBytes)];
+  NSString *expected = @"optional_bytes: \"\\000\\037 ~\\177\\200\\240\\351\\376\\377\"\n";
+  XCTAssertEqualObjects(GPBTextFormatForMessage(message, nil), expected);
+
+  char *savedLocale = setlocale(LC_CTYPE, NULL);
+  NSString *savedLocaleCopy = savedLocale ? [NSString stringWithUTF8String:savedLocale] : nil;
+  @try {
+    if (setlocale(LC_CTYPE, "en_US.ISO8859-1") == NULL) {
+      setlocale(LC_CTYPE, "tr_TR.ISO8859-9");
+    }
+    XCTAssertEqualObjects(GPBTextFormatForMessage(message, nil), expected);
+  } @finally {
+    if (savedLocaleCopy) {
+      setlocale(LC_CTYPE, [savedLocaleCopy UTF8String]);
+    }
+  }
 }
 
 - (void)testTextFormat {

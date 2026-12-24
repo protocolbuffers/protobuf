@@ -97,7 +97,10 @@ class DescriptorBuilder {
 
   friend class OptionInterpreter;
 
-  // Non-recursive part of BuildFile functionality.
+  // Non-recursive parts of BuildFile functionality. Kept out-of-line so
+  // BuildFile's stack frame stays small across recursive fallback-database
+  // dependency loading.
+  const FileDescriptor* PlanAndBuildFile(const FileDescriptorProto& proto);
   FileDescriptor* BuildFileImpl(const FileDescriptorProto& proto,
                                 internal::FlatAllocator& alloc);
 
@@ -163,13 +166,6 @@ class DescriptorBuilder {
   // record the resolved name.  This is only used by AddNotDefinedError()
   // to report a more useful error message.
   std::string undefine_resolved_name_;
-
-  // Tracker for current recursion depth to implement recursion protection.
-  //
-  // Counts down to 0 when there is no depth remaining.
-  //
-  // Maximum recursion depth corresponds to 32 nested message declarations.
-  int recursion_depth_ = internal::cpp::MaxMessageDeclarationNestingDepth();
 
   // Note: Both AddError and AddWarning functions are extremely sensitive to
   // the *caller* stack space used. We call these functions many times in

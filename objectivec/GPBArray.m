@@ -61,7 +61,6 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 
 @implementation GPBInt32Array {
  @package
-  int32_t *_values;
   NSUInteger _count;
  @private
   // Incremented on mutations to detect unsafe mutation during block enumeration.
@@ -362,7 +361,6 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 
 @implementation GPBUInt32Array {
  @package
-  uint32_t *_values;
   NSUInteger _count;
  @private
   // Incremented on mutations to detect unsafe mutation during block enumeration.
@@ -659,7 +657,6 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 
 @implementation GPBInt64Array {
  @package
-  int64_t *_values;
   NSUInteger _count;
  @private
   // Incremented on mutations to detect unsafe mutation during block enumeration.
@@ -956,7 +953,6 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 
 @implementation GPBUInt64Array {
  @package
-  uint64_t *_values;
   NSUInteger _count;
  @private
   // Incremented on mutations to detect unsafe mutation during block enumeration.
@@ -1253,7 +1249,6 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 
 @implementation GPBFloatArray {
  @package
-  float *_values;
   NSUInteger _count;
  @private
   // Incremented on mutations to detect unsafe mutation during block enumeration.
@@ -1550,7 +1545,6 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 
 @implementation GPBDoubleArray {
  @package
-  double *_values;
   NSUInteger _count;
  @private
   // Incremented on mutations to detect unsafe mutation during block enumeration.
@@ -1847,7 +1841,6 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 
 @implementation GPBBoolArray {
  @package
-  BOOL *_values;
   NSUInteger _count;
  @private
   // Incremented on mutations to detect unsafe mutation during block enumeration.
@@ -2146,7 +2139,6 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 @implementation GPBEnumArray {
  @package
   GPBEnumValidationFunc _validationFunc;
-  int32_t *_values;
   NSUInteger _count;
  @private
   // Incremented on mutations to detect unsafe mutation during block enumeration.
@@ -2603,6 +2595,10 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (id)objectAtIndex:(NSUInteger)idx {
+  if (_array == nil) {
+    [NSException raise:NSRangeException
+                format:@"Index (%lu) beyond bounds (0)", (unsigned long)idx];
+  }
   return [_array objectAtIndex:idx];
 }
 
@@ -2627,6 +2623,10 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)removeObjectAtIndex:(NSUInteger)idx {
+  if (_array == nil) {
+    [NSException raise:NSRangeException
+                format:@"Index (%lu) beyond bounds (0)", (unsigned long)idx];
+  }
   [_array removeObjectAtIndex:idx];
 }
 
@@ -2646,6 +2646,10 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 }
 
 - (void)replaceObjectAtIndex:(NSUInteger)idx withObject:(id)anObject {
+  if (_array == nil) {
+    [NSException raise:NSRangeException
+                format:@"Index (%lu) beyond bounds (0)", (unsigned long)idx];
+  }
   [_array replaceObjectAtIndex:idx withObject:anObject];
 }
 
@@ -2653,7 +2657,7 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
 
 - (id)copyWithZone:(NSZone *)zone {
   if (_array == nil) {
-    return [[NSMutableArray allocWithZone:zone] init];
+    return [[NSArray allocWithZone:zone] init];
   }
   return [_array copyWithZone:zone];
 }

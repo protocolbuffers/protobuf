@@ -95,13 +95,12 @@ std::string HandleExtremeFloatingPoint(std::string val, bool add_float_suffix) {
   }
 }
 
-const char* kDescriptorProtoName = "google/protobuf/descriptor.proto";
-
 }  // namespace
 
 bool ExtensionIsCustomOption(const FieldDescriptor* extension_field) {
-  return extension_field->containing_type()->file()->name() ==
-         kDescriptorProtoName;
+  const absl::string_view file_name =
+      extension_field->containing_type()->file()->name();
+  return file_name == "google/protobuf/descriptor.proto";
 }
 
 std::string GetCapitalizedType(const FieldDescriptor* field) {

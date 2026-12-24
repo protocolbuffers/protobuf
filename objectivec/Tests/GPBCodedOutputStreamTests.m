@@ -201,6 +201,7 @@
 
     // Also try computing size.
     XCTAssertEqual(GPBComputeRawVarint32Size((int32_t)value), (size_t)data.length);
+    XCTAssertEqual(GPBComputeSizeTSizeAsInt32NoTag((size_t)value), (size_t)data.length);
   }
 
   {
@@ -653,6 +654,130 @@
     XCTAssertThrowsSpecificNamed([stream writeStringNoTag:str], NSException,
                                  GPBCodedOutputStreamException_WriteFailed);
     [stream release];
+  }
+}
+
+- (void)testPackedFixedWidthArrays {
+  const uint32_t kPackedTag = GPBWireFormatMakeTag(1, GPBWireFormatLengthDelimited);
+
+  // Empty and nil arrays write nothing when packed.
+  {
+    NSMutableData* buf = [NSMutableData dataWithLength:16];
+    GPBCodedOutputStream* stream = [GPBCodedOutputStream streamWithData:buf];
+    GPBUInt32Array* nilArray = nil;
+    [stream writeFixed32Array:1 values:nilArray tag:kPackedTag];
+    [stream writeFixed32Array:1 values:[GPBUInt32Array array] tag:kPackedTag];
+    [stream writeSFixed32Array:1 values:[GPBInt32Array array] tag:kPackedTag];
+    [stream writeFloatArray:1 values:[GPBFloatArray array] tag:kPackedTag];
+    [stream writeFixed64Array:1 values:[GPBUInt64Array array] tag:kPackedTag];
+    [stream writeSFixed64Array:1 values:[GPBInt64Array array] tag:kPackedTag];
+    [stream writeDoubleArray:1 values:[GPBDoubleArray array] tag:kPackedTag];
+    XCTAssertEqual([stream bytesWritten], (size_t)0);
+  }
+
+  // Compare packed bulk output against element-by-element writes across 1-element, multi-element,
+  // and buffer-crossing NSOutputStream sizes (covering both buffer-flush and direct-stream paths).
+  const NSUInteger counts[] = {1, 5, 64};
+  const NSUInteger streamBufferSizes[] = {0, 5, 13};  // 0 = single NSMutableData
+
+  for (size_t ci = 0; ci < sizeof(counts) / sizeof(counts[0]); ++ci) {
+    NSUInteger count = counts[ci];
+    GPBUInt32Array* u32 = [[GPBUInt32Array alloc] initWithCapacity:count];
+    GPBInt32Array* s32 = [[GPBInt32Array alloc] initWithCapacity:count];
+    GPBFloatArray* flt = [[GPBFloatArray alloc] initWithCapacity:count];
+    GPBUInt64Array* u64 = [[GPBUInt64Array alloc] initWithCapacity:count];
+    GPBInt64Array* s64 = [[GPBInt64Array alloc] initWithCapacity:count];
+    GPBDoubleArray* dbl = [[GPBDoubleArray alloc] initWithCapacity:count];
+    for (NSUInteger i = 0; i < count; ++i) {
+      [u32 addValue:(i == 0 ? UINT32_MAX : (uint32_t)(0x01020304U + i))];
+      [s32 addValue:(i == 0 ? INT32_MIN : (int32_t)(-(int32_t)i * 1000))];
+      [flt addValue:(i == 0 ? -0.0f : (float)i * 1.5f - 10.25f)];
+      [u64 addValue:(i == 0 ? UINT64_MAX : (0x0102030405060708ULL + i))];
+      [s64 addValue:(i == 0 ? INT64_MIN : (int64_t)(-(int64_t)i * 100000LL))];
+      [dbl addValue:(i == 0 ? -0.0 : (double)i * 2.75 - 100.5)];
+    }
+
+    // Build expected byte-exact output via per-element write*NoTag: calls.
+    NSOutputStream* expOut = [NSOutputStream outputStreamToMemory];
+    GPBCodedOutputStream* expStream = [GPBCodedOutputStream streamWithOutputStream:expOut];
+    [expStream writeRawVarint32:(int32_t)kPackedTag];
+    [expStream writeRawVarint32:(int32_t)(count * 4)];
+    [u32 enumerateValuesWithBlock:^(uint32_t v, __unused NSUInteger idx, __unused BOOL* stop) {
+      [expStream writeFixed32NoTag:v];
+    }];
+    [expStream writeRawVarint32:(int32_t)kPackedTag];
+    [expStream writeRawVarint32:(int32_t)(count * 4)];
+    [s32 enumerateValuesWithBlock:^(int32_t v, __unused NSUInteger idx, __unused BOOL* stop) {
+      [expStream writeSFixed32NoTag:v];
+    }];
+    [expStream writeRawVarint32:(int32_t)kPackedTag];
+    [expStream writeRawVarint32:(int32_t)(count * 4)];
+    [flt enumerateValuesWithBlock:^(float v, __unused NSUInteger idx, __unused BOOL* stop) {
+      [expStream writeFloatNoTag:v];
+    }];
+    [expStream writeRawVarint32:(int32_t)kPackedTag];
+    [expStream writeRawVarint32:(int32_t)(count * 8)];
+    [u64 enumerateValuesWithBlock:^(uint64_t v, __unused NSUInteger idx, __unused BOOL* stop) {
+      [expStream writeFixed64NoTag:v];
+    }];
+    [expStream writeRawVarint32:(int32_t)kPackedTag];
+    [expStream writeRawVarint32:(int32_t)(count * 8)];
+    [s64 enumerateValuesWithBlock:^(int64_t v, __unused NSUInteger idx, __unused BOOL* stop) {
+      [expStream writeSFixed64NoTag:v];
+    }];
+    [expStream writeRawVarint32:(int32_t)kPackedTag];
+    [expStream writeRawVarint32:(int32_t)(count * 8)];
+    [dbl enumerateValuesWithBlock:^(double v, __unused NSUInteger idx, __unused BOOL* stop) {
+      [expStream writeDoubleNoTag:v];
+    }];
+    [expStream flush];
+    NSData* expected = [expOut propertyForKey:NSStreamDataWrittenToMemoryStreamKey];
+
+    for (size_t bi = 0; bi < sizeof(streamBufferSizes) / sizeof(streamBufferSizes[0]); ++bi) {
+      NSUInteger bufSize = streamBufferSizes[bi];
+      NSData* actual = nil;
+      if (bufSize == 0) {
+        NSMutableData* outData = [NSMutableData dataWithLength:expected.length];
+        GPBCodedOutputStream* s = [GPBCodedOutputStream streamWithData:outData];
+        [s writeFixed32Array:1 values:u32 tag:kPackedTag];
+        [s writeSFixed32Array:1 values:s32 tag:kPackedTag];
+        [s writeFloatArray:1 values:flt tag:kPackedTag];
+        [s writeFixed64Array:1 values:u64 tag:kPackedTag];
+        [s writeSFixed64Array:1 values:s64 tag:kPackedTag];
+        [s writeDoubleArray:1 values:dbl tag:kPackedTag];
+        XCTAssertEqual([s bytesWritten], expected.length);
+        actual = outData;
+      } else {
+        NSOutputStream* outStream = [NSOutputStream outputStreamToMemory];
+        GPBCodedOutputStream* s = [[GPBCodedOutputStream alloc]
+            initWithOutputStream:outStream
+                            data:[NSMutableData dataWithLength:bufSize]];
+        [s writeFixed32Array:1 values:u32 tag:kPackedTag];
+        [s writeSFixed32Array:1 values:s32 tag:kPackedTag];
+        [s writeFloatArray:1 values:flt tag:kPackedTag];
+        [s writeFixed64Array:1 values:u64 tag:kPackedTag];
+        [s writeSFixed64Array:1 values:s64 tag:kPackedTag];
+        [s writeDoubleArray:1 values:dbl tag:kPackedTag];
+        [s flush];
+        XCTAssertEqual([s bytesWritten], expected.length);
+        actual = [outStream propertyForKey:NSStreamDataWrittenToMemoryStreamKey];
+        [s release];
+      }
+      XCTAssertEqualObjects(actual, expected);
+    }
+
+    // Undersized NSMutableData must raise OutOfSpace.
+    NSMutableData* tiny = [NSMutableData dataWithLength:4];
+    GPBCodedOutputStream* tinyStream = [GPBCodedOutputStream streamWithData:tiny];
+    XCTAssertThrowsSpecificNamed([tinyStream writeFixed64Array:1 values:u64 tag:kPackedTag],
+                                 NSException, GPBCodedOutputStreamException_OutOfSpace);
+
+    [u32 release];
+    [s32 release];
+    [flt release];
+    [u64 release];
+    [s64 release];
+    [dbl release];
   }
 }
 

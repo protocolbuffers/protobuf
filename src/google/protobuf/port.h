@@ -1040,20 +1040,12 @@ template <typename T, typename U>
   static_assert(!std::is_same_v<std::remove_cv_t<T>, bool> &&
                 !std::is_same_v<std::remove_cv_t<U>, bool>);
   static_assert(sizeof(T) <= 8 && sizeof(U) <= 8);
-#if ABSL_HAVE_BUILTIN(__builtin_add_overflow)
-  T result;
-  if (__builtin_add_overflow(value, 0, &result)) {
-    return std::nullopt;
+  if (ABSL_PREDICT_TRUE(
+          absl::int128(std::numeric_limits<T>::min()) <= absl::int128(value) &&
+          absl::int128(value) <= absl::int128(std::numeric_limits<T>::max()))) {
+    return static_cast<T>(value);
   }
-  return result;
-#else
-  const absl::int128 v128 = absl::int128(value);
-  const T result = static_cast<T>(value);
-  if (v128 != absl::int128(result)) {
-    return std::nullopt;
-  }
-  return result;
-#endif
+  return std::nullopt;
 }
 
 [[noreturn]] PROTOBUF_EXPORT PROTOBUF_NOINLINE void HandleNarrowOverflow(

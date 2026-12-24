@@ -848,7 +848,8 @@ TEST_F(JavaGeneratorTest, OneofHasBitsBuildPartial) {
   CreateTempFile("oneof_has_bits.proto",
                  R"schema(
     syntax = "proto2";
-    package com.google.protos;
+    package foo;
+    option java_package = "com.example.foo";
     option java_multiple_files = true;
     message SubMsg {
       optional int32 x = 1;
@@ -867,43 +868,41 @@ TEST_F(JavaGeneratorTest, OneofHasBitsBuildPartial) {
       "oneof_has_bits.proto");
 
   ExpectNoErrors();
-  EXPECT_TRUE(
-      FileGenerated(PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java"));
+  EXPECT_TRUE(FileGenerated("com/example/foo/TestOneofHasBits.java"));
   // Verify message typed field in oneof is treated like regular message typed
   // fields (checked via from_bitField0_ & 0x00000008).
-  EXPECT_TRUE(FileContainsSubstring(PACKAGE_PREFIX
-                                    "com/google/protos/TestOneofHasBits.java",
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
                                     "((from_bitField0_ & 0x00000008) != 0)"));
   // Verify non-message oneof fields are grouped together by bitField
   // membership (0x00000002 | 0x00000004 = 0x00000006).
   EXPECT_TRUE(FileContainsSubstring(
-      PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java",
+      "com/example/foo/TestOneofHasBits.java",
       "to_bitField0_ |= (from_bitField0_ & 0x00000006);"));
   // Verify clear<FieldName>() clears the individual has-bit.
+  EXPECT_TRUE(
+      FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
+                            "public Builder clearOneofInt() {\n"
+                            "      if (myOneofCase_ == 2) {\n"
+                            "        myOneofCase_ = 0;\n"
+                            "        bitField0_ = (bitField0_ & ~0x00000002);\n"
+                            "        myOneof_ = null;\n"
+                            "        onChanged();\n"
+                            "      }\n"
+                            "      return this;\n"
+                            "    }"));
+  EXPECT_TRUE(
+      FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
+                            "public Builder clearOneofStr() {\n"
+                            "      if (myOneofCase_ == 3) {\n"
+                            "        myOneofCase_ = 0;\n"
+                            "        bitField0_ = (bitField0_ & ~0x00000004);\n"
+                            "        myOneof_ = null;\n"
+                            "        onChanged();\n"
+                            "      }\n"
+                            "      return this;\n"
+                            "    }"));
   EXPECT_TRUE(FileContainsSubstring(
-      PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java",
-      "public Builder clearOneofInt() {\n"
-      "      if (myOneofCase_ == 2) {\n"
-      "        myOneofCase_ = 0;\n"
-      "        bitField0_ = (bitField0_ & ~0x00000002);\n"
-      "        myOneof_ = null;\n"
-      "        onChanged();\n"
-      "      }\n"
-      "      return this;\n"
-      "    }"));
-  EXPECT_TRUE(FileContainsSubstring(
-      PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java",
-      "public Builder clearOneofStr() {\n"
-      "      if (myOneofCase_ == 3) {\n"
-      "        myOneofCase_ = 0;\n"
-      "        bitField0_ = (bitField0_ & ~0x00000004);\n"
-      "        myOneof_ = null;\n"
-      "        onChanged();\n"
-      "      }\n"
-      "      return this;\n"
-      "    }"));
-  EXPECT_TRUE(FileContainsSubstring(
-      PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java",
+      "com/example/foo/TestOneofHasBits.java",
       "public Builder clearOneofMsg() {\n"
       "      if (oneofMsgBuilder_ == null) {\n"
       "        if (myOneofCase_ == 4) {\n"
@@ -925,7 +924,7 @@ TEST_F(JavaGeneratorTest, OneofHasBitsBuildPartial) {
   // Verify parse<FieldName>() methods encapsulate oneof parsing and
   // bookkeeping.
   EXPECT_TRUE(FileContainsSubstring(
-      PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java",
+      "com/example/foo/TestOneofHasBits.java",
       "private void parseOneofInt(\n"
       "        com.google.protobuf.CodedInputStream input)\n"
       "        throws java.io.IOException {\n"
@@ -941,25 +940,161 @@ TEST_F(JavaGeneratorTest, OneofHasBitsBuildPartial) {
       "      }\n"
       "    }"));
   EXPECT_TRUE(FileContainsSubstring(
-      PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java",
+      "com/example/foo/TestOneofHasBits.java",
       "private void parseOneofStr(\n"
       "        com.google.protobuf.CodedInputStream input)\n"
       "        throws java.io.IOException {"));
   EXPECT_TRUE(FileContainsSubstring(
-      PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java",
+      "com/example/foo/TestOneofHasBits.java",
       "private void parseOneofMsg(\n"
       "        com.google.protobuf.CodedInputStream input,\n"
       "        com.google.protobuf.ExtensionRegistryLite extensionRegistry)\n"
       "        throws java.io.IOException {"));
-  EXPECT_TRUE(FileContainsSubstring(PACKAGE_PREFIX
-                                    "com/google/protos/TestOneofHasBits.java",
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
                                     "parseOneofInt(input);"));
-  EXPECT_TRUE(FileContainsSubstring(PACKAGE_PREFIX
-                                    "com/google/protos/TestOneofHasBits.java",
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
                                     "parseOneofStr(input);"));
+  EXPECT_TRUE(
+      FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
+                            "parseOneofMsg(input, extensionRegistry);"));
+  // Verify oneof builder methods with intentional fall-through switches
+  // carry @SuppressWarnings("fallthrough").
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
+                                    "@SuppressWarnings(\"fallthrough\")\n"
+                                    "    private void parseOneofInt(\n"));
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
+                                    "@SuppressWarnings(\"fallthrough\")\n"
+                                    "    private void parseOneofStr(\n"));
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
+                                    "@SuppressWarnings(\"fallthrough\")\n"
+                                    "    private void parseOneofMsg(\n"));
+  EXPECT_TRUE(
+      FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
+                            "@SuppressWarnings(\"fallthrough\")\n"
+                            "    public Builder setOneofInt(int value) {\n"));
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
+                                    "@SuppressWarnings(\"fallthrough\")\n"
+                                    "    public Builder setOneofStr(\n"));
   EXPECT_TRUE(FileContainsSubstring(
-      PACKAGE_PREFIX "com/google/protos/TestOneofHasBits.java",
-      "parseOneofMsg(input, extensionRegistry);"));
+      "com/example/foo/TestOneofHasBits.java",
+      "@SuppressWarnings(\"fallthrough\")\n"
+      "    public Builder setOneofMsg(com.example.foo.SubMsg value) {\n"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/TestOneofHasBits.java",
+      "@SuppressWarnings(\"fallthrough\")\n"
+      "    public Builder mergeOneofMsg(com.example.foo.SubMsg value) {\n"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/TestOneofHasBits.java",
+      "@SuppressWarnings(\"fallthrough\")\n"
+      "    private com.google.protobuf.SingleFieldBuilder<\n"));
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/TestOneofHasBits.java",
+                                    "@SuppressWarnings(\"fallthrough\")\n"
+                                    "    public Builder setOneofStrBytes(\n"));
+  // mergeFrom inlines the oneof string field's fall-through switch.
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/TestOneofHasBits.java",
+      "@SuppressWarnings(\"fallthrough\")\n"
+      "    public Builder mergeFrom(com.example.foo.TestOneofHasBits other) "
+      "{\n"));
+}
+
+TEST_F(JavaGeneratorTest, OneofEnumSetValueFallthroughSuppressed) {
+  // Proto3 enums are open, so the oneof enum field gets a set<Field>Value
+  // method with the same fall-through switch as the typed setter.
+  CreateTempFile("oneof_enum.proto",
+                 R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    enum MyEnum {
+      MY_ENUM_UNSPECIFIED = 0;
+      MY_ENUM_VALUE = 1;
+    }
+    message TestOneofEnum {
+      oneof my_oneof {
+        MyEnum oneof_enum = 1;
+      }
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "oneof_enum.proto");
+
+  ExpectNoErrors();
+  EXPECT_TRUE(FileGenerated("com/example/foo/TestOneofEnum.java"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/TestOneofEnum.java",
+      "@SuppressWarnings(\"fallthrough\")\n"
+      "    public Builder setOneofEnum(com.example.foo.MyEnum value) {\n"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/TestOneofEnum.java",
+      "@SuppressWarnings(\"fallthrough\")\n"
+      "    public Builder setOneofEnumValue(int value) {\n"));
+  EXPECT_TRUE(FileContainsSubstring("com/example/foo/TestOneofEnum.java",
+                                    "@SuppressWarnings(\"fallthrough\")\n"
+                                    "    private void parseOneofEnum(\n"));
+}
+
+TEST_F(JavaGeneratorTest, RepeatedMessageFieldSerialSuppressed) {
+  CreateTempFile("repeated_msg.proto",
+                 R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    message SubMsg {
+      string name = 1;
+    }
+    message TestRepeatedMsg {
+      repeated SubMsg items = 1;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "repeated_msg.proto");
+
+  ExpectNoErrors();
+  EXPECT_TRUE(FileGenerated("com/example/foo/TestRepeatedMsg.java"));
+  // The repeated message field is a ProtobufList, which is not
+  // Serializable, so it carries @SuppressWarnings("serial") like the other
+  // repeated field types.
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/TestRepeatedMsg.java",
+      "  @SuppressWarnings(\"serial\")\n"
+      "  private "
+      "com.google.protobuf.Internal.ProtobufList<com.example.foo.SubMsg> "
+      "items_ =\n"
+      "      emptyList(com.example.foo.SubMsg.class);\n"));
+}
+
+TEST_F(JavaGeneratorTest, SyntheticOneofMergeFromNotAnnotated) {
+  // Proto3 optional fields get a synthetic oneof, which is not a real
+  // oneof: their merging code has no fall-through switch, so mergeFrom must
+  // not carry @SuppressWarnings("fallthrough").
+  CreateTempFile("synthetic_oneof.proto",
+                 R"schema(
+    syntax = "proto3";
+    package foo;
+    option java_package = "com.example.foo";
+    option java_multiple_files = true;
+    message TestSyntheticOneof {
+      optional string opt_str = 1;
+      int32 regular = 2;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --java_out=$tmpdir "
+      "synthetic_oneof.proto");
+
+  ExpectNoErrors();
+  EXPECT_TRUE(FileGenerated("com/example/foo/TestSyntheticOneof.java"));
+  EXPECT_TRUE(FileContainsSubstring(
+      "com/example/foo/TestSyntheticOneof.java",
+      "    public Builder mergeFrom(com.example.foo.TestSyntheticOneof "
+      "other) {\n"));
+  EXPECT_FALSE(FileContainsSubstring("com/example/foo/TestSyntheticOneof.java",
+                                     "@SuppressWarnings(\"fallthrough\")"));
 }
 
 TEST_F(JavaGeneratorTest, EnumValueDocCommentStripNonfunctionalCodegen) {

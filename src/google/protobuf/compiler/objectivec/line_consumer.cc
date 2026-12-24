@@ -44,11 +44,22 @@ namespace {
 
 bool ascii_isnewline(char c) { return c == '\n' || c == '\r'; }
 
-bool ReadLine(absl::string_view* input, absl::string_view* line) {
+bool ReadLine(absl::string_view* input, absl::string_view* line,
+              bool* ended_with_cr) {
   for (size_t len = 0; len < input->size(); ++len) {
-    if (ascii_isnewline((*input)[len])) {
+    const char c = (*input)[len];
+    if (ascii_isnewline(c)) {
       *line = input->substr(0, len);
       ++len;  // advance over the newline
+      if (c == '\r') {
+        if (len < input->size()) {
+          if ((*input)[len] == '\n') {
+            ++len;  // advance over the LF in CRLF
+          }
+        } else {
+          *ended_with_cr = true;
+        }
+      }
       *input = input->substr(len);
       return true;
     }
@@ -82,10 +93,18 @@ class Parser {
  private:
   LineConsumer* line_consumer_;
   int line_;
+  bool skip_leading_lf_ = false;
   std::string leftover_;
 };
 
 bool Parser::ParseChunk(absl::string_view chunk, std::string* out_error) {
+  if (skip_leading_lf_ && !chunk.empty()) {
+    skip_leading_lf_ = false;
+    if (chunk.front() == '\n') {
+      chunk.remove_prefix(1);
+    }
+  }
+
   absl::string_view full_chunk;
   if (!leftover_.empty()) {
     leftover_ += std::string(chunk);
@@ -95,7 +114,7 @@ bool Parser::ParseChunk(absl::string_view chunk, std::string* out_error) {
   }
 
   absl::string_view line;
-  while (ReadLine(&full_chunk, &line)) {
+  while (ReadLine(&full_chunk, &line, &skip_leading_lf_)) {
     ++line_;
     RemoveComment(&line);
     line = absl::StripAsciiWhitespace(line);
@@ -146,7 +165,14 @@ bool ParseSimpleFile(absl::string_view path, LineConsumer* line_consumer,
   io::FileInputStream file_stream(fd);
   file_stream.SetCloseOnDelete(true);
 
-  return ParseSimpleStream(file_stream, path, line_consumer, out_error);
+  const bool ok =
+      ParseSimpleStream(file_stream, path, line_consumer, out_error);
+  if (const int err = file_stream.GetErrno(); err != 0) {
+    *out_error =
+        absl::StrCat("error: Unable to read \"", path, "\", ", strerror(err));
+    return false;
+  }
+  return ok;
 }
 
 bool ParseSimpleStream(io::ZeroCopyInputStream& input_stream,

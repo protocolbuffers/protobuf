@@ -49,9 +49,9 @@ class JavaFeatures_NestInFileClassFeature::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -92,8 +92,8 @@ constexpr JavaFeatures_NestInFileClassFeature::JavaFeatures_NestInFileClassFeatu
     : Super_(class_data) {}
 inline void* PROTOBUF_NONNULL JavaFeatures_NestInFileClassFeature::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) JavaFeatures_NestInFileClassFeature(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) JavaFeatures_NestInFileClassFeature(arena_bundle);
 }
 constexpr auto JavaFeatures_NestInFileClassFeature::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(JavaFeatures_NestInFileClassFeature), alignof(JavaFeatures_NestInFileClassFeature));
@@ -144,9 +144,9 @@ class JavaFeatures::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -229,8 +229,8 @@ constexpr JavaFeatures::JavaFeatures(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL JavaFeatures::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) JavaFeatures(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) JavaFeatures(arena_bundle);
 }
 constexpr auto JavaFeatures::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(JavaFeatures), alignof(JavaFeatures));
@@ -376,15 +376,17 @@ PROTOBUF_CONSTINIT const uint32_t JavaFeatures_Utf8Validation_internal_data_[] =
     196608u, 0u, };
 // ===================================================================
 
-JavaFeatures_NestInFileClassFeature::JavaFeatures_NestInFileClassFeature(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &JavaFeatures_NestInFileClassFeature_globals_.class_data) {
+JavaFeatures_NestInFileClassFeature::JavaFeatures_NestInFileClassFeature(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &JavaFeatures_NestInFileClassFeature_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   // @@protoc_insertion_point(arena_constructor:pb.JavaFeatures.NestInFileClassFeature)
 }
 JavaFeatures_NestInFileClassFeature::JavaFeatures_NestInFileClassFeature(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const JavaFeatures_NestInFileClassFeature& from)
-    : Super_(arena, &JavaFeatures_NestInFileClassFeature_globals_.class_data) {
+    : Super_(arena_bundle, &JavaFeatures_NestInFileClassFeature_globals_.class_data) {
   JavaFeatures_NestInFileClassFeature& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 
@@ -410,14 +412,15 @@ JavaFeatures_NestInFileClassFeature::GetClassData() const {
 }
 // ===================================================================
 
-JavaFeatures::JavaFeatures(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &JavaFeatures_globals_.class_data) {
+JavaFeatures::JavaFeatures(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &JavaFeatures_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:pb.JavaFeatures)
 }
 JavaFeatures::JavaFeatures(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const JavaFeatures& from)
-    : Super_(arena, &JavaFeatures_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const JavaFeatures& from)
+    : Super_(arena_bundle, &JavaFeatures_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }

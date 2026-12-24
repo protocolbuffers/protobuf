@@ -8,6 +8,7 @@ load("//bazel:java_proto_library.bzl", "java_proto_library")
 load("//bazel:proto_library.bzl", "proto_library")
 load("//bazel:py_proto_library.bzl", "py_proto_library")
 load("//bazel/toolchains:proto_lang_toolchain.bzl", "proto_lang_toolchain")
+load("//build_defs:cc_blacklisted_protos.bzl", "CC_BLACKLISTED_PROTOS")
 load("//build_defs:cpp_opts.bzl", "COPTS", "LINK_OPTS")
 load(":protobuf.bzl", "internal_objc_proto_library", "internal_php_proto_library")
 
@@ -600,13 +601,7 @@ alias(
 
 proto_lang_toolchain(
     name = "cc_toolchain",
-    blacklisted_protos = [
-        "//:compiler_plugin_proto",
-        "//:cpp_features_proto",
-        "//:cpp_file_options_proto",
-        "//:descriptor_proto",
-        "//:json_enumvalue_options_proto",
-    ],
+    blacklisted_protos = CC_BLACKLISTED_PROTOS,
     command_line = "--cpp_out=$(OUT)",
     plugin = select({
         "//bazel/flags:prefer_prebuilt_protoc.flag_set": None,

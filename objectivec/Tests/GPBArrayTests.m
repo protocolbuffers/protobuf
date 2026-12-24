@@ -11,6 +11,7 @@
 #import "GPBArray.h"
 #import "GPBArray_PackagePrivate.h"
 #import "GPBTestUtilities.h"
+#import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 
 // To let the testing macros work, add some extra methods to simplify things.
 @interface GPBEnumArray (TestingTweak)
@@ -3217,6 +3218,7 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
     NSArray *cpy = [array copy];
     XCTAssertTrue(cpy != array);  // Ptr compare
     XCTAssertTrue([cpy isKindOfClass:[NSArray class]]);
+    XCTAssertFalse([cpy isKindOfClass:[NSMutableArray class]]);
     XCTAssertFalse([cpy isKindOfClass:[GPBAutocreatedArray class]]);
     XCTAssertEqual(cpy.count, (NSUInteger)0);
 
@@ -3225,6 +3227,7 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
     // Can't compare cpy and cpy2 because NSArray has a singleton empty
     // array it uses, so the ptrs are the same.
     XCTAssertTrue([cpy2 isKindOfClass:[NSArray class]]);
+    XCTAssertFalse([cpy2 isKindOfClass:[NSMutableArray class]]);
     XCTAssertFalse([cpy2 isKindOfClass:[GPBAutocreatedArray class]]);
     XCTAssertEqual(cpy2.count, (NSUInteger)0);
 
@@ -3328,6 +3331,34 @@ static BOOL TestingEnum_IsValidValue2(int32_t value) {
   XCTAssertEqualObjects(array[0], @"foo2");
   XCTAssertEqualObjects(array[1], @"bar");
   XCTAssertEqualObjects(array[2], @"baz");
+
+  [array release];
+}
+
+- (void)testUnallocatedOutOfBoundsMatchesEmptyMutableArray {
+  GPBAutocreatedArray *array = [[GPBAutocreatedArray alloc] init];
+  XCTAssertEqual(array.count, (NSUInteger)0);
+
+  XCTAssertThrowsSpecificNamed([array objectAtIndex:0], NSException, NSRangeException);
+  XCTAssertThrowsSpecificNamed([array removeObjectAtIndex:0], NSException, NSRangeException);
+  XCTAssertThrowsSpecificNamed([array replaceObjectAtIndex:0 withObject:@"a"], NSException,
+                               NSRangeException);
+
+  // Foundation's NSMutableArray -removeLastObject is a no-op on an empty array.
+  NSMutableArray *emptyMutable = [NSMutableArray array];
+  XCTAssertNoThrow([emptyMutable removeLastObject]);
+  XCTAssertNoThrow([array removeLastObject]);
+  XCTAssertEqual(array.count, (NSUInteger)0);
+
+  // Verify failed OOB operations on a message's autocreated array do not promote parent has*.
+  Message2 *parent = [Message2 message];
+  NSMutableArray *autoArray = parent.optionalMessage.repeatedStringArray;
+  XCTAssertFalse(parent.hasOptionalMessage);
+  XCTAssertThrowsSpecificNamed([autoArray objectAtIndex:0], NSException, NSRangeException);
+  XCTAssertThrowsSpecificNamed([autoArray removeObjectAtIndex:0], NSException, NSRangeException);
+  XCTAssertThrowsSpecificNamed([autoArray replaceObjectAtIndex:0 withObject:@"a"], NSException,
+                               NSRangeException);
+  XCTAssertFalse(parent.hasOptionalMessage);
 
   [array release];
 }

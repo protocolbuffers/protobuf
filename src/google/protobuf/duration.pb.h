@@ -69,7 +69,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Duration final : pu
   using Super_ = ::google::protobuf::Message;
 
  public:
-  Duration() : Duration(nullptr) {}
+  Duration() : Duration(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~Duration() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -88,8 +88,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Duration final : pu
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  Duration(const Duration& from) : Duration(nullptr, from) {}
-  Duration(Duration&& from) noexcept : Duration(nullptr, ::std::move(from)) {}
+  Duration(const Duration& from) : Duration(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  Duration(Duration&& from) noexcept
+      : Duration(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   Duration& operator=(const Duration& from) {
     CopyFrom(from);
     return *this;
@@ -217,11 +218,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Duration final : pu
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.Duration"; }
 
-  explicit Duration(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  Duration(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Duration& from);
+  explicit Duration(::google::protobuf::internal::ArenaBundle arena_bundle);
+  Duration(::google::protobuf::internal::ArenaBundle arena_bundle, const Duration& from);
   Duration(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, Duration&& from) noexcept
-      : Duration(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, Duration&& from) noexcept
+      : Duration(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

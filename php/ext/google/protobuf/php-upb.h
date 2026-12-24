@@ -2648,6 +2648,7 @@ UPB_API_INLINE upb_MutableMessageValue upb_MutableMessageValue_Zero(void) {
 #ifndef UPB_MINI_TABLE_MESSAGE_H_
 #define UPB_MINI_TABLE_MESSAGE_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 
@@ -3231,6 +3232,10 @@ UPB_API_INLINE int upb_MiniTable_FieldCount(const struct upb_MiniTable* m) {
   return m->UPB_ONLYBITS(field_count);
 }
 
+UPB_API_INLINE size_t upb_MiniTable_MessageSize(const struct upb_MiniTable* m) {
+  return m->UPB_PRIVATE(size);
+}
+
 UPB_FORCEINLINE uint8_t
 UPB_PRIVATE(_upb_MiniTable_ExtModeBase)(const struct upb_MiniTable* m) {
   return UPB_PRIVATE(_upb_ExtMode_Base)(m->UPB_PRIVATE(ext));
@@ -3592,6 +3597,11 @@ UPB_API_INLINE const upb_MiniTableField* upb_MiniTable_GetFieldByIndex(
     const upb_MiniTable* m, uint32_t index);
 
 UPB_API_INLINE int upb_MiniTable_FieldCount(const upb_MiniTable* m);
+
+// Returns the fixed size in bytes of a upb_Message struct for this MiniTable,
+// excluding out-of-line storage (such as strings, arrays, maps, and
+// submessages).
+UPB_API_INLINE size_t upb_MiniTable_MessageSize(const upb_MiniTable* m);
 
 UPB_API_INLINE bool upb_MiniTable_IsMessageSet(const upb_MiniTable* m);
 

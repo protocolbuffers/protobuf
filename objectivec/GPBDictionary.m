@@ -398,7 +398,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -418,8 +418,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -538,7 +538,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt32UInt32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -579,7 +579,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -599,8 +599,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -718,7 +718,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt32Int32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -759,7 +759,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -779,8 +779,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -899,7 +899,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt32UInt64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -940,7 +940,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -960,8 +960,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -1080,7 +1080,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt32Int64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -1121,7 +1121,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                         count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -1141,8 +1141,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithBools:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithBools:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -1258,7 +1258,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt32BoolDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -1299,7 +1299,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -1319,8 +1319,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithFloats:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithFloats:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -1423,8 +1423,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(uint32_t key, float value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%u", key],
-          [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block([NSString stringWithFormat:@"%u", key], @(value));
   }];
 }
 
@@ -1437,7 +1436,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt32FloatDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -1478,7 +1477,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -1498,8 +1497,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithDoubles:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithDoubles:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -1602,8 +1601,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(uint32_t key, double value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%u", key],
-          [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block([NSString stringWithFormat:@"%u", key], @(value));
   }];
 }
 
@@ -1616,7 +1614,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt32DoubleDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -1665,7 +1663,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                                      count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     _validationFunc = (func != NULL ? func : DictDefault_IsValidValue);
     if (count && rawValues && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
@@ -1690,8 +1688,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (instancetype)initWithValidationFunction:(GPBEnumValidationFunc)func
-                                  capacity:(__unused NSUInteger)numItems {
-  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:0];
+                                  capacity:(NSUInteger)numItems {
+  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -1852,7 +1850,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addRawEntriesFromDictionary:(GPBUInt32EnumDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -1906,7 +1904,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && objects && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!objects[i]) {
@@ -1930,8 +1928,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithObjects:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithObjects:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -2069,7 +2067,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt32ObjectDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -2114,7 +2112,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -2134,8 +2132,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -2253,7 +2251,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt32UInt32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -2294,7 +2292,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -2314,8 +2312,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -2432,7 +2430,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt32Int32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -2473,7 +2471,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -2493,8 +2491,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -2612,7 +2610,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt32UInt64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -2653,7 +2651,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -2673,8 +2671,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -2792,7 +2790,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt32Int64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -2833,7 +2831,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                         count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -2853,8 +2851,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithBools:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithBools:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -2969,7 +2967,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt32BoolDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -3010,7 +3008,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -3030,8 +3028,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithFloats:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithFloats:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -3133,8 +3131,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(int32_t key, float value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%d", key],
-          [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block([NSString stringWithFormat:@"%d", key], @(value));
   }];
 }
 
@@ -3147,7 +3144,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt32FloatDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -3188,7 +3185,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -3208,8 +3205,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithDoubles:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithDoubles:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -3311,8 +3308,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(int32_t key, double value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%d", key],
-          [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block([NSString stringWithFormat:@"%d", key], @(value));
   }];
 }
 
@@ -3325,7 +3321,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt32DoubleDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -3374,7 +3370,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                                      count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     _validationFunc = (func != NULL ? func : DictDefault_IsValidValue);
     if (count && rawValues && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
@@ -3399,8 +3395,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (instancetype)initWithValidationFunction:(GPBEnumValidationFunc)func
-                                  capacity:(__unused NSUInteger)numItems {
-  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:0];
+                                  capacity:(NSUInteger)numItems {
+  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -3560,7 +3556,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addRawEntriesFromDictionary:(GPBInt32EnumDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -3613,7 +3609,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && objects && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!objects[i]) {
@@ -3637,8 +3633,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithObjects:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithObjects:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -3775,7 +3771,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt32ObjectDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -3820,7 +3816,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -3840,8 +3836,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -3960,7 +3956,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt64UInt32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -4001,7 +3997,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -4021,8 +4017,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -4140,7 +4136,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt64Int32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -4181,7 +4177,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -4201,8 +4197,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -4321,7 +4317,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt64UInt64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -4362,7 +4358,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -4382,8 +4378,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -4502,7 +4498,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt64Int64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -4543,7 +4539,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                         count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -4563,8 +4559,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithBools:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithBools:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -4680,7 +4676,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt64BoolDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -4721,7 +4717,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -4741,8 +4737,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithFloats:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithFloats:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -4845,8 +4841,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(uint64_t key, float value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%llu", key],
-          [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block([NSString stringWithFormat:@"%llu", key], @(value));
   }];
 }
 
@@ -4859,7 +4854,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt64FloatDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -4900,7 +4895,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -4920,8 +4915,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithDoubles:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithDoubles:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -5024,8 +5019,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(uint64_t key, double value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%llu", key],
-          [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block([NSString stringWithFormat:@"%llu", key], @(value));
   }];
 }
 
@@ -5038,7 +5032,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt64DoubleDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -5087,7 +5081,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                                      count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     _validationFunc = (func != NULL ? func : DictDefault_IsValidValue);
     if (count && rawValues && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
@@ -5112,8 +5106,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (instancetype)initWithValidationFunction:(GPBEnumValidationFunc)func
-                                  capacity:(__unused NSUInteger)numItems {
-  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:0];
+                                  capacity:(NSUInteger)numItems {
+  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -5274,7 +5268,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addRawEntriesFromDictionary:(GPBUInt64EnumDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -5328,7 +5322,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && objects && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!objects[i]) {
@@ -5352,8 +5346,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithObjects:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithObjects:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -5491,7 +5485,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBUInt64ObjectDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -5536,7 +5530,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -5556,8 +5550,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -5676,7 +5670,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt64UInt32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -5717,7 +5711,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -5737,8 +5731,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -5856,7 +5850,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt64Int32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -5897,7 +5891,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -5917,8 +5911,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -6037,7 +6031,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt64UInt64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -6078,7 +6072,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -6098,8 +6092,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -6218,7 +6212,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt64Int64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -6259,7 +6253,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                         count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -6279,8 +6273,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithBools:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithBools:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -6396,7 +6390,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt64BoolDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -6437,7 +6431,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -6457,8 +6451,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithFloats:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithFloats:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -6561,8 +6555,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(int64_t key, float value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%lld", key],
-          [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block([NSString stringWithFormat:@"%lld", key], @(value));
   }];
 }
 
@@ -6575,7 +6568,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt64FloatDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -6616,7 +6609,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         [_dictionary setObject:@(values[i]) forKey:@(keys[i])];
@@ -6636,8 +6629,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithDoubles:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithDoubles:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -6740,8 +6733,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(int64_t key, double value, __unused BOOL *stop) {
-    block([NSString stringWithFormat:@"%lld", key],
-          [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block([NSString stringWithFormat:@"%lld", key], @(value));
   }];
 }
 
@@ -6754,7 +6746,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt64DoubleDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -6803,7 +6795,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                                      count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     _validationFunc = (func != NULL ? func : DictDefault_IsValidValue);
     if (count && rawValues && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
@@ -6828,8 +6820,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (instancetype)initWithValidationFunction:(GPBEnumValidationFunc)func
-                                  capacity:(__unused NSUInteger)numItems {
-  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:0];
+                                  capacity:(NSUInteger)numItems {
+  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -6990,7 +6982,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addRawEntriesFromDictionary:(GPBInt64EnumDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -7043,7 +7035,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && objects && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!objects[i]) {
@@ -7067,8 +7059,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithObjects:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithObjects:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -7206,7 +7198,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBInt64ObjectDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -7251,7 +7243,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!keys[i]) {
@@ -7275,8 +7267,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -7392,7 +7384,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBStringUInt32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -7437,7 +7429,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!keys[i]) {
@@ -7461,8 +7453,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt32s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt32s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -7577,7 +7569,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBStringInt32Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -7622,7 +7614,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!keys[i]) {
@@ -7646,8 +7638,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithUInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithUInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -7763,7 +7755,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBStringUInt64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -7808,7 +7800,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!keys[i]) {
@@ -7832,8 +7824,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithInt64s:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithInt64s:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -7949,7 +7941,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBStringInt64Dictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -7994,7 +7986,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                         count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!keys[i]) {
@@ -8018,8 +8010,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithBools:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithBools:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -8132,7 +8124,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBStringBoolDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -8177,7 +8169,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                          count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!keys[i]) {
@@ -8201,8 +8193,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithFloats:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithFloats:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -8302,7 +8294,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndFloatsUsingBlock:^(NSString *key, float value, __unused BOOL *stop) {
-    block(key, [NSString stringWithFormat:@"%.*g", FLT_DIG, value]);
+    block(key, @(value));
   }];
 }
 
@@ -8315,7 +8307,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBStringFloatDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -8360,7 +8352,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                           count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     if (count && values && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
         if (!keys[i]) {
@@ -8384,8 +8376,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return self;
 }
 
-- (instancetype)initWithCapacity:(__unused NSUInteger)numItems {
-  return [self initWithDoubles:NULL forKeys:NULL count:0];
+- (instancetype)initWithCapacity:(NSUInteger)numItems {
+  return [self initWithDoubles:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -8485,7 +8477,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   [self enumerateKeysAndDoublesUsingBlock:^(NSString *key, double value, __unused BOOL *stop) {
-    block(key, [NSString stringWithFormat:@"%.*lg", DBL_DIG, value]);
+    block(key, @(value));
   }];
 }
 
@@ -8498,7 +8490,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addEntriesFromDictionary:(GPBStringDoubleDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -8551,7 +8543,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                                      count:(NSUInteger)count {
   self = [super init];
   if (self) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    _dictionary = [[NSMutableDictionary alloc] initWithCapacity:count];
     _validationFunc = (func != NULL ? func : DictDefault_IsValidValue);
     if (count && rawValues && keys) {
       for (NSUInteger i = 0; i < count; ++i) {
@@ -8580,8 +8572,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (instancetype)initWithValidationFunction:(GPBEnumValidationFunc)func
-                                  capacity:(__unused NSUInteger)numItems {
-  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:0];
+                                  capacity:(NSUInteger)numItems {
+  return [self initWithValidationFunction:func rawValues:NULL forKeys:NULL count:numItems];
 }
 
 - (void)dealloc {
@@ -8740,7 +8732,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 }
 
 - (void)addRawEntriesFromDictionary:(GPBStringEnumDictionary *)otherDictionary {
-  if (otherDictionary) {
+  if (otherDictionary && otherDictionary->_dictionary.count > 0) {
     [_dictionary addEntriesFromDictionary:otherDictionary->_dictionary];
     if (_autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
@@ -8871,10 +8863,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 - (NSString *)description {
   NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
   if (_valueSet[0]) {
-    [result appendFormat:@"NO: %llu", _values[0]];
+    [result appendFormat:@" NO: %llu", _values[0]];
+    if (_valueSet[1]) {
+      [result appendString:@","];
+    }
   }
   if (_valueSet[1]) {
-    [result appendFormat:@"YES: %llu", _values[1]];
+    [result appendFormat:@" YES: %llu", _values[1]];
   }
   [result appendString:@" }"];
   return result;
@@ -8959,13 +8954,15 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)addEntriesFromDictionary:(GPBBoolUInt64Dictionary *)otherDictionary {
   if (otherDictionary) {
+    BOOL modified = NO;
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_valueSet[i]) {
         _valueSet[i] = YES;
         _values[i] = otherDictionary->_values[i];
+        modified = YES;
       }
     }
-    if (_autocreator) {
+    if (modified && _autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
     }
   }
@@ -9078,10 +9075,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 - (NSString *)description {
   NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
   if (_valueSet[0]) {
-    [result appendFormat:@"NO: %u", _values[0]];
+    [result appendFormat:@" NO: %u", _values[0]];
+    if (_valueSet[1]) {
+      [result appendString:@","];
+    }
   }
   if (_valueSet[1]) {
-    [result appendFormat:@"YES: %u", _values[1]];
+    [result appendFormat:@" YES: %u", _values[1]];
   }
   [result appendString:@" }"];
   return result;
@@ -9166,13 +9166,15 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)addEntriesFromDictionary:(GPBBoolUInt32Dictionary *)otherDictionary {
   if (otherDictionary) {
+    BOOL modified = NO;
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_valueSet[i]) {
         _valueSet[i] = YES;
         _values[i] = otherDictionary->_values[i];
+        modified = YES;
       }
     }
-    if (_autocreator) {
+    if (modified && _autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
     }
   }
@@ -9281,10 +9283,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 - (NSString *)description {
   NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
   if (_valueSet[0]) {
-    [result appendFormat:@"NO: %d", _values[0]];
+    [result appendFormat:@" NO: %d", _values[0]];
+    if (_valueSet[1]) {
+      [result appendString:@","];
+    }
   }
   if (_valueSet[1]) {
-    [result appendFormat:@"YES: %d", _values[1]];
+    [result appendFormat:@" YES: %d", _values[1]];
   }
   [result appendString:@" }"];
   return result;
@@ -9369,13 +9374,15 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)addEntriesFromDictionary:(GPBBoolInt32Dictionary *)otherDictionary {
   if (otherDictionary) {
+    BOOL modified = NO;
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_valueSet[i]) {
         _valueSet[i] = YES;
         _values[i] = otherDictionary->_values[i];
+        modified = YES;
       }
     }
-    if (_autocreator) {
+    if (modified && _autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
     }
   }
@@ -9484,10 +9491,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 - (NSString *)description {
   NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
   if (_valueSet[0]) {
-    [result appendFormat:@"NO: %lld", _values[0]];
+    [result appendFormat:@" NO: %lld", _values[0]];
+    if (_valueSet[1]) {
+      [result appendString:@","];
+    }
   }
   if (_valueSet[1]) {
-    [result appendFormat:@"YES: %lld", _values[1]];
+    [result appendFormat:@" YES: %lld", _values[1]];
   }
   [result appendString:@" }"];
   return result;
@@ -9572,13 +9582,15 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)addEntriesFromDictionary:(GPBBoolInt64Dictionary *)otherDictionary {
   if (otherDictionary) {
+    BOOL modified = NO;
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_valueSet[i]) {
         _valueSet[i] = YES;
         _values[i] = otherDictionary->_values[i];
+        modified = YES;
       }
     }
-    if (_autocreator) {
+    if (modified && _autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
     }
   }
@@ -9688,10 +9700,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 - (NSString *)description {
   NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
   if (_valueSet[0]) {
-    [result appendFormat:@"NO: %d", _values[0]];
+    [result appendFormat:@" NO: %d", _values[0]];
+    if (_valueSet[1]) {
+      [result appendString:@","];
+    }
   }
   if (_valueSet[1]) {
-    [result appendFormat:@"YES: %d", _values[1]];
+    [result appendFormat:@" YES: %d", _values[1]];
   }
   [result appendString:@" }"];
   return result;
@@ -9774,13 +9789,15 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)addEntriesFromDictionary:(GPBBoolBoolDictionary *)otherDictionary {
   if (otherDictionary) {
+    BOOL modified = NO;
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_valueSet[i]) {
         _valueSet[i] = YES;
         _values[i] = otherDictionary->_values[i];
+        modified = YES;
       }
     }
-    if (_autocreator) {
+    if (modified && _autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
     }
   }
@@ -9876,8 +9893,10 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
       (_valueSet[1] != otherDictionary->_valueSet[1])) {
     return NO;
   }
-  if ((_valueSet[0] && (_values[0] != otherDictionary->_values[0])) ||
-      (_valueSet[1] && (_values[1] != otherDictionary->_values[1]))) {
+  if ((_valueSet[0] &&
+       (memcmp(&_values[0], &otherDictionary->_values[0], sizeof(_values[0])) != 0)) ||
+      (_valueSet[1] &&
+       (memcmp(&_values[1], &otherDictionary->_values[1], sizeof(_values[1])) != 0))) {
     return NO;
   }
   return YES;
@@ -9890,10 +9909,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 - (NSString *)description {
   NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
   if (_valueSet[0]) {
-    [result appendFormat:@"NO: %f", _values[0]];
+    [result appendFormat:@" NO: %f", _values[0]];
+    if (_valueSet[1]) {
+      [result appendString:@","];
+    }
   }
   if (_valueSet[1]) {
-    [result appendFormat:@"YES: %f", _values[1]];
+    [result appendFormat:@" YES: %f", _values[1]];
   }
   [result appendString:@" }"];
   return result;
@@ -9922,10 +9944,10 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   if (_valueSet[0]) {
-    block(@"false", [NSString stringWithFormat:@"%.*g", FLT_DIG, _values[0]]);
+    block(@"false", @(_values[0]));
   }
   if (_valueSet[1]) {
-    block(@"true", [NSString stringWithFormat:@"%.*g", FLT_DIG, _values[1]]);
+    block(@"true", @(_values[1]));
   }
 }
 
@@ -9976,13 +9998,15 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)addEntriesFromDictionary:(GPBBoolFloatDictionary *)otherDictionary {
   if (otherDictionary) {
+    BOOL modified = NO;
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_valueSet[i]) {
         _valueSet[i] = YES;
         _values[i] = otherDictionary->_values[i];
+        modified = YES;
       }
     }
-    if (_autocreator) {
+    if (modified && _autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
     }
   }
@@ -10081,8 +10105,10 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
       (_valueSet[1] != otherDictionary->_valueSet[1])) {
     return NO;
   }
-  if ((_valueSet[0] && (_values[0] != otherDictionary->_values[0])) ||
-      (_valueSet[1] && (_values[1] != otherDictionary->_values[1]))) {
+  if ((_valueSet[0] &&
+       (memcmp(&_values[0], &otherDictionary->_values[0], sizeof(_values[0])) != 0)) ||
+      (_valueSet[1] &&
+       (memcmp(&_values[1], &otherDictionary->_values[1], sizeof(_values[1])) != 0))) {
     return NO;
   }
   return YES;
@@ -10095,10 +10121,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 - (NSString *)description {
   NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
   if (_valueSet[0]) {
-    [result appendFormat:@"NO: %lf", _values[0]];
+    [result appendFormat:@" NO: %lf", _values[0]];
+    if (_valueSet[1]) {
+      [result appendString:@","];
+    }
   }
   if (_valueSet[1]) {
-    [result appendFormat:@"YES: %lf", _values[1]];
+    [result appendFormat:@" YES: %lf", _values[1]];
   }
   [result appendString:@" }"];
   return result;
@@ -10127,10 +10156,10 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
   if (_valueSet[0]) {
-    block(@"false", [NSString stringWithFormat:@"%.*lg", DBL_DIG, _values[0]]);
+    block(@"false", @(_values[0]));
   }
   if (_valueSet[1]) {
-    block(@"true", [NSString stringWithFormat:@"%.*lg", DBL_DIG, _values[1]]);
+    block(@"true", @(_values[1]));
   }
 }
 
@@ -10181,13 +10210,15 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)addEntriesFromDictionary:(GPBBoolDoubleDictionary *)otherDictionary {
   if (otherDictionary) {
+    BOOL modified = NO;
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_valueSet[i]) {
         _valueSet[i] = YES;
         _values[i] = otherDictionary->_values[i];
+        modified = YES;
       }
     }
-    if (_autocreator) {
+    if (modified && _autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
     }
   }
@@ -10297,10 +10328,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 - (NSString *)description {
   NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
   if ((_values[0] != nil)) {
-    [result appendFormat:@"NO: %@", _values[0]];
+    [result appendFormat:@" NO: %@", _values[0]];
+    if ((_values[1] != nil)) {
+      [result appendString:@","];
+    }
   }
   if ((_values[1] != nil)) {
-    [result appendFormat:@"YES: %@", _values[1]];
+    [result appendFormat:@" YES: %@", _values[1]];
   }
   [result appendString:@" }"];
   return result;
@@ -10399,14 +10433,16 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)addEntriesFromDictionary:(GPBBoolObjectDictionary *)otherDictionary {
   if (otherDictionary) {
+    BOOL modified = NO;
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_values[i] != nil) {
         id oldValue = _values[i];
         _values[i] = [otherDictionary->_values[i] retain];
         [oldValue release];
+        modified = YES;
       }
     }
-    if (_autocreator) {
+    if (modified && _autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
     }
   }
@@ -10537,10 +10573,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 - (NSString *)description {
   NSMutableString *result = [NSMutableString stringWithFormat:@"<%@ %p> {", [self class], self];
   if (_valueSet[0]) {
-    [result appendFormat:@"NO: %d", _values[0]];
+    [result appendFormat:@" NO: %d", _values[0]];
+    if (_valueSet[1]) {
+      [result appendString:@","];
+    }
   }
   if (_valueSet[1]) {
-    [result appendFormat:@"YES: %d", _values[1]];
+    [result appendFormat:@" YES: %d", _values[1]];
   }
   [result appendString:@" }"];
   return result;
@@ -10576,7 +10615,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   return NO;
 }
 
-- (void)enumerateKeysAndRawValuesUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, int32_t value,
+- (void)enumerateKeysAndRawValuesUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, int32_t rawValue,
                                                                  BOOL *stop))block {
   BOOL stop = NO;
   if (_valueSet[0]) {
@@ -10587,8 +10626,8 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   }
 }
 
-- (void)enumerateKeysAndEnumsUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, int32_t rawValue,
-                                                             BOOL *stop))block {
+- (void)enumerateKeysAndEnumsUsingBlock:(void(NS_NOESCAPE ^)(BOOL key, int32_t value, BOOL *stop))
+                                            block {
   BOOL stop = NO;
   GPBEnumValidationFunc func = _validationFunc;
   int32_t validatedValue;
@@ -10674,13 +10713,15 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)addRawEntriesFromDictionary:(GPBBoolEnumDictionary *)otherDictionary {
   if (otherDictionary) {
+    BOOL modified = NO;
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_valueSet[i]) {
         _valueSet[i] = YES;
         _values[i] = otherDictionary->_values[i];
+        modified = YES;
       }
     }
-    if (_autocreator) {
+    if (modified && _autocreator) {
       GPBAutocreatedDictionaryModified(_autocreator, self);
     }
   }
@@ -10782,7 +10823,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (id)copyWithZone:(NSZone *)zone {
   if (_dictionary == nil) {
-    return [[NSMutableDictionary allocWithZone:zone] init];
+    return [[NSDictionary allocWithZone:zone] init];
   }
   return [_dictionary copyWithZone:zone];
 }
@@ -10803,6 +10844,13 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 // Not really needed, but subscripting is likely common enough it doesn't hurt
 // to ensure it goes directly to the real NSMutableDictionary.
 - (void)setObject:(id)obj forKeyedSubscript:(id<NSCopying>)key {
+  if (obj == nil) {
+    if (key == nil) {
+      [NSException raise:NSInvalidArgumentException format:@"key cannot be nil"];
+    }
+    [_dictionary removeObjectForKey:key];
+    return;
+  }
   if (_dictionary == nil) {
     _dictionary = [[NSMutableDictionary alloc] init];
   }

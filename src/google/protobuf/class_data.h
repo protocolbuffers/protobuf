@@ -24,6 +24,7 @@
 #include "absl/log/absl_check.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/port.h"
 
 // Must be included last.
@@ -55,7 +56,7 @@ class MessageCreator {
  public:
   using Func = void* PROTOBUF_NONNULL (*PROTOBUF_NULLABLE)(
       const void* PROTOBUF_NONNULL prototype, void* PROTOBUF_NONNULL mem,
-      Arena* PROTOBUF_NULLABLE arena);
+      ArenaBundle arena_bundle);
 
   // Use -1/0/1 to be able to use <0, ==0, >0
   enum Tag : int8_t {
@@ -92,23 +93,33 @@ class MessageCreator {
 
   // Template for testing.
   template <typename MessageLite>
-  MessageLite* PROTOBUF_NONNULL PlacementNew(
-      const MessageLite* PROTOBUF_NONNULL prototype_for_func,
-      const MessageLite* PROTOBUF_NONNULL prototype_for_copy,
-      void* PROTOBUF_NONNULL mem, Arena* PROTOBUF_NULLABLE arena) const;
+  MessageLite* PROTOBUF_NONNULL
+  PlacementNew(const MessageLite* PROTOBUF_NONNULL prototype_for_func,
+               const MessageLite* PROTOBUF_NONNULL prototype_for_copy,
+               void* PROTOBUF_NONNULL mem, ArenaBundle arena_bundle) const;
 
-  // Defined in arena.h
-  MessageAllocationResult AllocateMessage(Arena* PROTOBUF_NULLABLE arena) const;
-  MessageAllocationResult AllocateMessage(
+  // Defined in message_lite.h
+  inline MessageAllocationResult AllocateMessage(
+      Arena* PROTOBUF_NULLABLE arena) const;
+  inline MessageAllocationResult AllocateMessage(
       SerialArena* PROTOBUF_NULLABLE arena) const;
 
   Tag tag() const { return tag_; }
 
-  uint32_t allocation_size() const { return allocation_size_; }
+  uint32_t allocation_size() const {
+    // MessageLite contains a pointer member, so it must be at least
+    // alignof(void*)-aligned.
+    PROTOBUF_ASSUME(MemoryAlign::Of<void*>().IsAligned(allocation_size_));
+    return allocation_size_;
+  }
 
   uint8_t alignment() const { return alignment_; }
 
  private:
+  // The size to allocate for the message on an arena: `allocation_size_`,
+  // aligned up to the default arena alignment. Defined in message_lite.h.
+  inline size_t ArenaAllocationSize() const;
+
   uint32_t allocation_size_;
   Tag tag_;
   uint8_t alignment_;
@@ -334,8 +345,8 @@ struct PROTOBUF_EXPORT ClassData : ClassDataPrefix {
   }
 
   // Defined in message_lite.h.
-  MessageLite* PROTOBUF_NONNULL PlacementNew(
-      void* PROTOBUF_NONNULL mem, Arena* PROTOBUF_NULLABLE arena) const;
+  MessageLite* PROTOBUF_NONNULL PlacementNew(void* PROTOBUF_NONNULL mem,
+                                             ArenaBundle arena_bundle) const;
 
   template <typename MessageLite = google::protobuf::MessageLite>
   PROTOBUF_ALWAYS_INLINE void MergeToFrom(MessageLite& to,

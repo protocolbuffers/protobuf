@@ -353,6 +353,39 @@ static void CheckExtensionValue(GPBExtensionDescriptor *extension, id value) {
 }
 #endif
 
+static BOOL IsEmptyRepeatedExtension(GPBExtensionDescriptor *extension, id value) {
+  return extension.isRepeated && [(NSArray *)value count] == 0;
+}
+
+static BOOL ExtensionMapsAreEqual(NSDictionary *map1, NSDictionary *map2) {
+  if (map1.count == 0 && map2.count == 0) {
+    return YES;
+  }
+  if ([map1 isEqual:map2]) {
+    return YES;
+  }
+  for (GPBExtensionDescriptor *extension in map1) {
+    id value1 = [map1 objectForKey:extension];
+    id value2 = [map2 objectForKey:extension];
+    if (IsEmptyRepeatedExtension(extension, value1)) {
+      if (value2 != nil && !IsEmptyRepeatedExtension(extension, value2)) {
+        return NO;
+      }
+    } else if (value2 == nil || ![value1 isEqual:value2]) {
+      return NO;
+    }
+  }
+  for (GPBExtensionDescriptor *extension in map2) {
+    if ([map1 objectForKey:extension] == nil) {
+      id value2 = [map2 objectForKey:extension];
+      if (!IsEmptyRepeatedExtension(extension, value2)) {
+        return NO;
+      }
+    }
+  }
+  return YES;
+}
+
 static NSMutableDictionary *CloneExtensionMap(NSDictionary *extensionMap, NSZone *zone) {
   if (extensionMap.count == 0) {
     return nil;
@@ -365,6 +398,9 @@ static NSMutableDictionary *CloneExtensionMap(NSDictionary *extensionMap, NSZone
     BOOL isMessageExtension = GPBExtensionIsMessage(extension);
 
     if (extension.repeated) {
+      if ([value count] == 0) {
+        continue;
+      }
       if (isMessageExtension) {
         NSMutableArray *list = [[NSMutableArray alloc] initWithCapacity:[value count]];
         for (GPBMessage *listValue in value) {
@@ -390,6 +426,10 @@ static NSMutableDictionary *CloneExtensionMap(NSDictionary *extensionMap, NSZone
     }
   }
 
+  if (result.count == 0) {
+    [result release];
+    return nil;
+  }
   return result;
 }
 
@@ -1424,6 +1464,10 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
 #endif
   size_t expectedSize = [self serializedSize];
   if (expectedSize > kMaximumMessageSize) {
+#if defined(DEBUG) && DEBUG
+    NSLog(@"%@: Message data would have been %zu bytes, exceeding maximum size (%zu)", [self class],
+          expectedSize, kMaximumMessageSize);
+#endif
     return nil;
   }
   NSMutableData *data = [NSMutableData dataWithLength:expectedSize];
@@ -1453,11 +1497,19 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
 
 - (NSData *)delimitedData {
   size_t serializedSize = [self serializedSize];
+  if (serializedSize > kMaximumMessageSize) {
+#if defined(DEBUG) && DEBUG
+    NSLog(@"%@: Message delimitedData would have been %zu bytes, exceeding maximum size (%zu)",
+          [self class], serializedSize, kMaximumMessageSize);
+#endif
+    return [NSData data];
+  }
   size_t varintSize = GPBComputeRawVarint32SizeForInteger(serializedSize);
   NSMutableData *data = [NSMutableData dataWithLength:(serializedSize + varintSize)];
   GPBCodedOutputStream *stream = [[GPBCodedOutputStream alloc] initWithData:data];
   @try {
-    [self writeDelimitedToCodedOutputStream:stream];
+    [stream writeRawVarintSizeTAs32:serializedSize];
+    [self writeToCodedOutputStream:stream];
     [stream flush];
   } @catch (NSException *exception) {
     // This really shouldn't happen. Normally, this could mean there was a bug in the library and it
@@ -1475,6 +1527,10 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
     [stream release];
     return [NSData data];
   }
+#if defined(DEBUG) && DEBUG
+  NSAssert([stream bytesWritten] == (serializedSize + varintSize),
+           @"Internal error within the library");
+#endif
   [stream release];
   return data;
 }
@@ -1667,140 +1723,95 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
         // @@protoc_objc_autogen_end
     }
   } else if (fieldType == GPBFieldTypeRepeated) {
+    id array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+    if (array == nil || [array count] == 0) {
+      return;
+    }
     uint32_t fieldNumber = GPBFieldNumber(field);
+    uint32_t tag = (field->description_->flags & GPBFieldPacked) != 0 ? GPBFieldTag(field) : 0;
     switch (GPBGetFieldDataType(field)) {
         // @@protoc_objc_exemplar: GPBMessage.m:write_repeated_pod_cases(Fixed64)
-      case GPBDataTypeFixed64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeFixed64:
         [output writeFixed64Array:fieldNumber values:array tag:tag];
         break;
-      }
         // @@protoc_objc_exemplar_end
 
         // @@protoc_objc_autogen: GPBMessage.m:write_repeated_pod_cases
         // This block of code is generated, do not edit it directly.
 
-      case GPBDataTypeBool: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBBoolArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeBool:
         [output writeBoolArray:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeFixed32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeFixed32:
         [output writeFixed32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeSFixed32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeSFixed32:
         [output writeSFixed32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeFloat: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBFloatArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeFloat:
         [output writeFloatArray:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeSFixed64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeSFixed64:
         [output writeSFixed64Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeDouble: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBDoubleArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeDouble:
         [output writeDoubleArray:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeInt32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeInt32:
         [output writeInt32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeInt64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeInt64:
         [output writeInt64Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeSInt32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeSInt32:
         [output writeSInt32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeSInt64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeSInt64:
         [output writeSInt64Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeUInt32: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeUInt32:
         [output writeUInt32Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeUInt64: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeUInt64:
         [output writeUInt64Array:fieldNumber values:array tag:tag];
         break;
-      }
 
-      case GPBDataTypeEnum: {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBEnumArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeEnum:
         [output writeEnumArray:fieldNumber values:array tag:tag];
         break;
-      }
         // @@protoc_objc_autogen_end
 
         // @@protoc_objc_exemplar: GPBMessage.m:write_repeated_object_cases(Bytes)
-      case GPBDataTypeBytes: {
-        NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeBytes:
         [output writeBytesArray:fieldNumber values:array];
         break;
-      }
         // @@protoc_objc_exemplar_end
 
         // @@protoc_objc_autogen: GPBMessage.m:write_repeated_object_cases
         // This block of code is generated, do not edit it directly.
 
-      case GPBDataTypeString: {
-        NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeString:
         [output writeStringArray:fieldNumber values:array];
         break;
-      }
 
-      case GPBDataTypeMessage: {
-        NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeMessage:
         [output writeMessageArray:fieldNumber values:array];
         break;
-      }
 
-      case GPBDataTypeGroup: {
-        NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      case GPBDataTypeGroup:
         [output writeGroupArray:fieldNumber values:array];
         break;
-      }
         // @@protoc_objc_autogen_end
     }
   } else {  // fieldType == GPBFieldTypeMap
@@ -1866,11 +1877,34 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
 #if defined(DEBUG) && DEBUG
   CheckExtension(self, extension);
 #endif  // DEBUG
-  return nil != [extensionMap_ objectForKey:extension];
+  id value = [extensionMap_ objectForKey:extension];
+  if (value == nil) {
+    return NO;
+  }
+  return !IsEmptyRepeatedExtension(extension, value);
 }
 
 - (NSArray *)extensionsCurrentlySet {
-  return [extensionMap_ allKeys];
+  if (extensionMap_.count == 0) {
+    return [extensionMap_ allKeys];
+  }
+  BOOL hasEmpty = NO;
+  for (GPBExtensionDescriptor *extension in extensionMap_) {
+    if (IsEmptyRepeatedExtension(extension, [extensionMap_ objectForKey:extension])) {
+      hasEmpty = YES;
+      break;
+    }
+  }
+  if (!hasEmpty) {
+    return [extensionMap_ allKeys];
+  }
+  NSMutableArray *result = [NSMutableArray arrayWithCapacity:extensionMap_.count];
+  for (GPBExtensionDescriptor *extension in extensionMap_) {
+    if (!IsEmptyRepeatedExtension(extension, [extensionMap_ objectForKey:extension])) {
+      [result addObject:extension];
+    }
+  }
+  return result;
 }
 
 - (void)writeExtensionsToCodedOutputStream:(GPBCodedOutputStream *)output
@@ -1967,11 +2001,11 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
                 format:@"Must call setExtension() for singular types."];
   }
 
-  if (extensionMap_ == nil) {
-    extensionMap_ = [[NSMutableDictionary alloc] init];
-  }
-
   NSMutableArray *list = [extensionMap_ objectForKey:extension];
+  if (list == nil) {
+    [NSException raise:NSRangeException
+                format:@"Index (%lu) beyond bounds (0)", (unsigned long)idx];
+  }
 
   [list replaceObjectAtIndex:idx withObject:value];
   GPBBecomeVisibleToAutocreator(self);
@@ -2337,7 +2371,7 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
     CASE_REPEATED_NOT_PACKED_OBJECT(Bytes)
     CASE_REPEATED_NOT_PACKED_OBJECT(String)
 #undef CASE_REPEATED_NOT_PACKED_POD
-#undef CASE_NOT_PACKED_OBJECT
+#undef CASE_REPEATED_NOT_PACKED_OBJECT
     case GPBDataTypeMessage: {
       GPBMessage *message = [[field.msgClass alloc] init];
       [(NSMutableArray *)genericArray addObject:message];
@@ -2682,6 +2716,9 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
       BOOL isMessageExtension = GPBExtensionIsMessage(extension);
 
       if (extension.repeated) {
+        if ([otherValue count] == 0) {
+          continue;
+        }
         NSMutableArray *list = value;
         if (list == nil) {
           list = [[NSMutableArray alloc] init];
@@ -2830,10 +2867,8 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
   }  // for(fields)
 
   // nil and empty are equal
-  if (extensionMap_.count != 0 || otherMsg->extensionMap_.count != 0) {
-    if (![extensionMap_ isEqual:otherMsg->extensionMap_]) {
-      return NO;
-    }
+  if (!ExtensionMapsAreEqual(extensionMap_, otherMsg->extensionMap_)) {
+    return NO;
   }
 
   BOOL selfHas = unknownFieldData_ != nil;
@@ -3558,6 +3593,7 @@ GPB_INLINE BOOL GPBIsCaseOfSelForOneOf(const char *selName, size_t selNameLength
     // but only one will actually bind it; the other still needs to return true
     // so things will dispatch.
     if (!methodAdded) {
+      imp_removeBlock(result.impToAdd);
       methodAdded = GPBClassHasSel(msgClass, sel);
     }
     return methodAdded;

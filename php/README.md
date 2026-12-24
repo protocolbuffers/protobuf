@@ -43,6 +43,18 @@ pear package
 sudo pecl install protobuf-{VERSION}.tgz
 ```
 
+#### Installation via PIE
+
+The recommended way to install the C extension is using
+[PIE (PHP Installer for Extensions)](https://github.com/php/pie) via the
+[`google/protobuf-ext`](https://packagist.org/packages/google/protobuf-ext)
+package (mirrored at
+[protocolbuffers/protobuf-php-ext](https://github.com/protocolbuffers/protobuf-php-ext)):
+
+```
+pie install google/protobuf-ext
+```
+
 #### Installation from PECL
 
 When we release a version of Protocol Buffers, we will upload the extension to

@@ -198,7 +198,7 @@
       [description appendFormat:@" fixed64: %llu", storage_.intValue];
       break;
     case GPBUnknownFieldTypeLengthDelimited:
-      [description appendFormat:@" fixed64: %@", storage_.lengthDelimited];
+      [description appendFormat:@" lengthDelimited: %@", storage_.lengthDelimited];
       break;
     case GPBUnknownFieldTypeGroup:
       [description appendFormat:@" group: %@", storage_.group];

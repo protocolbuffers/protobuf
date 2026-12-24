@@ -154,9 +154,10 @@ CF_EXTERN_C_END
  * be interpreted as. If there is an error the method returns nil and the error
  * is returned in errorPtr (when provided).
  *
- * @note Unlike the parseFrom... methods, this never checks to see if all of
- *       the required fields are set. So this method can be used to reload
- *       messages that may not be complete.
+ * @note In DEBUG builds, the parsed message is checked to be sure all required
+ *       fields were provided, and the parse will fail if some are missing
+ *       (unless the stream is already at the end, in which case an empty
+ *       message is returned).
  *
  * @note The errors returned are likely coming from the domain and codes listed
  *       at the top of this file and GPBCodedInputStream.h.
@@ -222,9 +223,8 @@ CF_EXTERN_C_END
  * be interpreted as. If there is an error the method returns nil and the error
  * is returned in errorPtr (when provided).
  *
- * @note Unlike the parseFrom... methods, this never checks to see if all of
- *       the required fields are set. So this method can be used to reload
- *       messages that may not be complete.
+ * @note In DEBUG builds, the parsed message is checked to be sure all required
+ *       fields were provided, and the parse will fail if some are missing.
  *
  * @note The errors returned are likely coming from the domain and codes listed
  *       at the top of this file and GPBCodedInputStream.h.

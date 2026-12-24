@@ -14,6 +14,7 @@
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -552,6 +553,72 @@ PB_TEST(ReadPackedFixedTest, HugeLengthReserveIsCapped) {
   EXPECT_EQ(space_allocated(2 * uint32_t{kSafeStringSize}), at_cap);
 }
 
+TEST(CordParseTest, FragmentedCordLengthPastLimitIsNotReserved) {
+  const std::string wire =
+      TruncatedPackedFixed<uint32_t>(uint32_t{kSafeStringSize});
+  absl::Cord cord;
+  constexpr size_t kChunkSize = 4;
+  for (size_t i = 0; i < wire.size(); i += kChunkSize) {
+    cord.Append(absl::MakeCordFromExternal(
+        absl::string_view(wire).substr(i, kChunkSize),
+        [](absl::string_view) {}));
+  }
+  ASSERT_FALSE(cord.TryFlat().has_value());
+
+  Arena arena;
+  auto* msg = Arena::Create<proto2_unittest::TestPackedTypes>(&arena);
+  EXPECT_FALSE(msg->ParseFromString(cord));
+  EXPECT_LT(arena.SpaceAllocated(), uint64_t{kSafeStringSize});
+}
+
+TEST(CordParseTest, LargeFlatCordLengthPastLimitIsNotReserved) {
+  // Exceed ParseContext::kMaxCordBytesToCopy (512 bytes) with valid
+  // TestPackedTypes wire data so SourceWrapper<absl::Cord> takes the
+  // io::CordInputStream path even for a flat Cord.
+  const std::string wire =
+      SerializePackedFixed<uint32_t>(200) +
+      TruncatedPackedFixed<uint32_t>(uint32_t{kSafeStringSize});
+  absl::Cord cord(wire);
+  ASSERT_TRUE(cord.TryFlat().has_value());
+  ASSERT_GT(cord.size(), size_t{ParseContext::kMaxCordBytesToCopy});
+
+  Arena arena;
+  auto* msg = Arena::Create<proto2_unittest::TestPackedTypes>(&arena);
+  EXPECT_FALSE(msg->ParseFromString(cord));
+  EXPECT_LT(arena.SpaceAllocated(), uint64_t{kSafeStringSize});
+}
+
+PB_TEST(ParseContextDeathTest, InitFromCheckFailsOnLimitBelowMinusOne) {
+  const int limit = PB_TEST_CHOOSE_VALUE((INT_MIN, -2), {"int_min", "neg_2"});
+  constexpr absl::string_view kWire("\x08\x01", 2);
+  io::ArrayInputStream input(kWire.data(), static_cast<int>(kWire.size()));
+  const char* ptr = nullptr;
+  EXPECT_DEATH_IF_SUPPORTED(
+      (void)ParseContext(kMaxLimit, false, &ptr, &input, limit), "limit >= 0");
+}
+
+PB_TEST(ParseContextDeathTest, InitFromBoundedZCISCheckFailsOnNegativeLimit) {
+  const int limit = PB_TEST_CHOOSE_VALUE((INT_MIN, -1), {"int_min", "neg_1"});
+  constexpr absl::string_view kWire("\x08\x01", 2);
+  io::ArrayInputStream input(kWire.data(), static_cast<int>(kWire.size()));
+  const char* ptr = nullptr;
+  EXPECT_DEATH_IF_SUPPORTED(
+      (void)ParseContext(kMaxLimit, false, &ptr, BoundedZCIS{&input, limit}),
+      "limit >= 0");
+}
+
+TEST(ParseContextTest, InitFromMinusOneIsUnbounded) {
+  io::internal::TestZeroCopyInputStream stream({"\x08", "\x2a"});
+  const char* ptr = nullptr;
+  ParseContext ctx(kMaxLimit, false, &ptr, &stream, /*limit=*/-1);
+  ASSERT_FALSE(ctx.Done(&ptr));
+  EXPECT_EQ(absl::string_view(ptr, 2), "\x08\x2a");
+  ptr += 2;
+  EXPECT_TRUE(ctx.Done(&ptr));
+  EXPECT_FALSE(ctx.EndedAtLimit());
+  EXPECT_TRUE(ctx.EndedAtEndOfStream());
+}
+
 // Wraps TestZeroCopyInputStream to leave *data untouched or set *data = nullptr
 // on legal size == 0 chunks.
 class EmptyChunkInputStream final : public io::ZeroCopyInputStream {
@@ -645,6 +712,108 @@ PB_TEST(InitFromZeroCopyStreamTest, SkipsEmptyChunks) {
     EXPECT_TRUE(ctx.Done(&ptr));
     EXPECT_TRUE(ctx.EndedAtEndOfStream());
   }
+}
+
+class RepeatingZeroCopyInputStream final : public io::ZeroCopyInputStream {
+ public:
+  RepeatingZeroCopyInputStream(std::vector<std::string> prefix_chunks,
+                               int64_t repeated_bytes,
+                               std::string suffix_chunk = "")
+      : prefix_chunks_(std::move(prefix_chunks)),
+        remaining_repeat_(repeated_bytes),
+        suffix_chunk_(std::move(suffix_chunk)),
+        repeat_buf_(1 << 20, 'R') {}
+
+  bool Next(const void** data, int* size) override {
+    if (prefix_idx_ < prefix_chunks_.size()) {
+      const std::string& chunk = prefix_chunks_[prefix_idx_++];
+      *data = chunk.data();
+      *size = static_cast<int>(chunk.size());
+      last_returned_ = *size;
+      byte_count_ += *size;
+      return true;
+    }
+    if (remaining_repeat_ > 0) {
+      int chunk_size = static_cast<int>(std::min<int64_t>(
+          remaining_repeat_, static_cast<int64_t>(repeat_buf_.size())));
+      *data = repeat_buf_.data();
+      *size = chunk_size;
+      remaining_repeat_ -= chunk_size;
+      last_returned_ = chunk_size;
+      byte_count_ += chunk_size;
+      return true;
+    }
+    if (!suffix_emitted_ && !suffix_chunk_.empty()) {
+      suffix_emitted_ = true;
+      *data = suffix_chunk_.data();
+      *size = static_cast<int>(suffix_chunk_.size());
+      last_returned_ = *size;
+      byte_count_ += *size;
+      return true;
+    }
+    last_returned_ = 0;
+    return false;
+  }
+
+  void BackUp(int count) override {
+    ABSL_CHECK_GE(count, 0);
+    ABSL_CHECK_LE(count, last_returned_);
+    byte_count_ -= count;
+    last_returned_ = 0;
+  }
+
+  bool Skip(int count) override { return false; }
+  int64_t ByteCount() const override { return byte_count_; }
+
+ private:
+  std::vector<std::string> prefix_chunks_;
+  size_t prefix_idx_ = 0;
+  int64_t remaining_repeat_;
+  std::string suffix_chunk_;
+  bool suffix_emitted_ = false;
+  std::string repeat_buf_;
+  int last_returned_ = 0;
+  int64_t byte_count_ = 0;
+};
+
+TEST(ParseContextTest, InitFromBoundedIntMaxSmallChunksEndOfStream) {
+  // Multiple small chunks (< kSlopBytes) that end before the INT_MAX limit.
+  io::internal::TestZeroCopyInputStream stream({"\x08", "\x2a"});
+  const char* ptr = nullptr;
+  ParseContext ctx(kMaxLimit, false, &ptr, &stream, kMaxLimit);
+  EXPECT_EQ(ctx.BytesUntilLimit(ptr), kMaxLimit);
+  ASSERT_FALSE(ctx.Done(&ptr));
+  EXPECT_EQ(absl::string_view(ptr, 2), "\x08\x2a");
+  ptr += 2;
+  EXPECT_TRUE(ctx.Done(&ptr));
+  EXPECT_FALSE(ctx.EndedAtLimit());
+  EXPECT_TRUE(ctx.EndedAtEndOfStream());
+}
+
+TEST(ParseContextTest, InitFromBoundedIntMaxSmallFirstChunksWithPushPopLimit) {
+  // Small prefix chunks followed by enough data to reach the exact INT_MAX
+  // limit, exercising multiple NextBuffer iterations and PushLimit/PopLimit.
+  RepeatingZeroCopyInputStream stream({"\x02", "hi"}, int64_t{kMaxLimit} - 3,
+                                      "extra");
+  const char* ptr = nullptr;
+  ParseContext ctx(kMaxLimit, false, &ptr, &stream, kMaxLimit);
+  EXPECT_EQ(ctx.BytesUntilLimit(ptr), kMaxLimit);
+  ASSERT_FALSE(ctx.Done(&ptr));
+
+  std::string out;
+  ptr = ctx.ParseLengthDelimitedInlined(
+      ptr, [&](const char* p) { return ctx.ReadString(p, 2, &out); });
+  ASSERT_NE(ptr, nullptr);
+  EXPECT_EQ(out, "hi");
+
+  ptr = ctx.Skip(ptr, 1 << 30);
+  ASSERT_NE(ptr, nullptr);
+  ptr = ctx.Skip(ptr, kMaxLimit - 3 - (1 << 30));
+  ASSERT_NE(ptr, nullptr);
+  EXPECT_TRUE(ctx.Done(&ptr));
+  EXPECT_TRUE(ctx.EndedAtLimit());
+  ctx.BackUp(ptr);
+  EXPECT_EQ(stream.ByteCount(), kMaxLimit);
 }
 
 }  // namespace

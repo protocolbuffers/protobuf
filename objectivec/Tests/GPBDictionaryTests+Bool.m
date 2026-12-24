@@ -11,10 +11,21 @@
 #import "GPBDictionary.h"
 #import "GPBDictionary_PackagePrivate.h"
 #import "GPBTestUtilities.h"
-#import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 
 // @@protoc_objc_autogen: Tests/GPBDictionaryTests+Bool.m:dictionary_tests
 // This block of code is generated, do not edit it directly.
+
+static BOOL TestingEnum_IsValidValue(int32_t value) {
+  switch (value) {
+    case 700:
+    case 701:
+    case 702:
+    case 703:
+      return YES;
+    default:
+      return NO;
+  }
+}
 
 #pragma mark - Bool -> UInt32
 
@@ -2109,6 +2120,669 @@
   XCTAssertTrue([dict getDouble:NULL forKey:NO]);
   XCTAssertTrue([dict getDouble:&value forKey:NO]);
   XCTAssertEqual(value, 601.);
+
+  [dict2 release];
+  [dict release];
+}
+
+@end
+
+#pragma mark - Bool -> Enum
+
+@interface GPBBoolEnumDictionaryTests : XCTestCase
+@end
+
+@implementation GPBBoolEnumDictionaryTests
+
+- (void)testEmpty {
+  GPBBoolEnumDictionary *dict = [[GPBBoolEnumDictionary alloc] init];
+  XCTAssertNotNil(dict);
+  XCTAssertEqual(dict.count, 0U);
+  XCTAssertFalse([dict getEnum:NULL forKey:YES]);
+  [dict enumerateKeysAndEnumsUsingBlock:^(__unused BOOL aKey, __unused int32_t aValue,
+                                          __unused BOOL *stop) {
+    XCTFail(@"Shouldn't get here!");
+  }];
+  [dict release];
+}
+
+- (void)testOne {
+  GPBBoolEnumDictionary *dict = [[GPBBoolEnumDictionary alloc] init];
+  [dict setEnum:700 forKey:YES];
+  XCTAssertNotNil(dict);
+  XCTAssertEqual(dict.count, 1U);
+  int32_t value;
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertFalse([dict getEnum:NULL forKey:NO]);
+  [dict enumerateKeysAndEnumsUsingBlock:^(BOOL aKey, int32_t aValue, BOOL *stop) {
+    XCTAssertEqual(aKey, YES);
+    XCTAssertEqual(aValue, 700);
+    XCTAssertNotEqual(stop, NULL);
+  }];
+  [dict release];
+}
+
+- (void)testBasics {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 701};
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+  XCTAssertEqual(dict.count, 2U);
+  int32_t value;
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, 701);
+
+  __block NSUInteger idx = 0;
+  BOOL *seenKeys = malloc(2 * sizeof(BOOL));
+  int32_t *seenValues = malloc(2 * sizeof(int32_t));
+  [dict enumerateKeysAndEnumsUsingBlock:^(BOOL aKey, int32_t aValue, BOOL *stop) {
+    XCTAssertLessThan(idx, 2U);
+    seenKeys[idx] = aKey;
+    seenValues[idx] = aValue;
+    XCTAssertNotEqual(stop, NULL);
+    ++idx;
+  }];
+  for (int i = 0; i < 2; ++i) {
+    BOOL foundKey = NO;
+    for (int j = 0; (j < 2) && !foundKey; ++j) {
+      if (kKeys[i] == seenKeys[j]) {
+        foundKey = YES;
+        XCTAssertEqual(kValues[i], seenValues[j], @"i = %d, j = %d", i, j);
+      }
+    }
+    XCTAssertTrue(foundKey, @"i = %d", i);
+  }
+  free(seenKeys);
+  free(seenValues);
+
+  // Stopping the enumeration.
+  idx = 0;
+  [dict enumerateKeysAndEnumsUsingBlock:^(__unused BOOL aKey, __unused int32_t aValue, BOOL *stop) {
+    if (idx == 0) *stop = YES;
+    XCTAssertNotEqual(idx, 2U);
+    ++idx;
+  }];
+  [dict release];
+}
+
+- (void)testEquality {
+  const BOOL kKeys1[] = {YES, NO};
+  const BOOL kKeys2[] = {NO, YES};
+  const int32_t kValues1[] = {700, 701};
+  const int32_t kValues2[] = {701, 700};
+  const int32_t kValues3[] = {701};
+  GPBBoolEnumDictionary *dict1 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues1
+                                                        forKeys:kKeys1
+                                                          count:GPBARRAYSIZE(kValues1)];
+  XCTAssertNotNil(dict1);
+  GPBBoolEnumDictionary *dict1prime =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues1
+                                                        forKeys:kKeys1
+                                                          count:GPBARRAYSIZE(kValues1)];
+  XCTAssertNotNil(dict1prime);
+  GPBBoolEnumDictionary *dict2 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues2
+                                                        forKeys:kKeys1
+                                                          count:GPBARRAYSIZE(kValues2)];
+  XCTAssertNotNil(dict2);
+  GPBBoolEnumDictionary *dict3 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues1
+                                                        forKeys:kKeys2
+                                                          count:GPBARRAYSIZE(kValues1)];
+  XCTAssertNotNil(dict3);
+  GPBBoolEnumDictionary *dict4 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues3
+                                                        forKeys:kKeys1
+                                                          count:GPBARRAYSIZE(kValues3)];
+  XCTAssertNotNil(dict4);
+
+  // 1/1Prime should be different objects, but equal.
+  XCTAssertNotEqual(dict1, dict1prime);
+  XCTAssertEqualObjects(dict1, dict1prime);
+  // Equal, so they must have same hash.
+  XCTAssertEqual([dict1 hash], [dict1prime hash]);
+
+  // 2 is same keys, different values; not equal.
+  XCTAssertNotEqualObjects(dict1, dict2);
+
+  // 3 is different keys, same values; not equal.
+  XCTAssertNotEqualObjects(dict1, dict3);
+
+  // 4 Fewer pairs; not equal
+  XCTAssertNotEqualObjects(dict1, dict4);
+
+  [dict1 release];
+  [dict1prime release];
+  [dict2 release];
+  [dict3 release];
+  [dict4 release];
+}
+
+- (void)testCopy {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 701};
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+
+  GPBBoolEnumDictionary *dict2 = [dict copy];
+  XCTAssertNotNil(dict2);
+
+  // Should be new object but equal.
+  XCTAssertNotEqual(dict, dict2);
+  XCTAssertEqualObjects(dict, dict2);
+  XCTAssertTrue([dict2 isKindOfClass:[GPBBoolEnumDictionary class]]);
+
+  [dict2 release];
+  [dict release];
+}
+
+- (void)testDictionaryFromDictionary {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 701};
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+
+  GPBBoolEnumDictionary *dict2 = [[GPBBoolEnumDictionary alloc] initWithDictionary:dict];
+  XCTAssertNotNil(dict2);
+
+  // Should be new pointer, but equal objects.
+  XCTAssertNotEqual(dict, dict2);
+  XCTAssertEqualObjects(dict, dict2);
+  [dict2 release];
+  [dict release];
+}
+
+- (void)testAdds {
+  GPBBoolEnumDictionary *dict = [[GPBBoolEnumDictionary alloc] init];
+  XCTAssertNotNil(dict);
+
+  XCTAssertEqual(dict.count, 0U);
+  [dict setEnum:700 forKey:YES];
+  XCTAssertEqual(dict.count, 1U);
+
+  const BOOL kKeys[] = {NO};
+  const int32_t kValues[] = {701};
+  GPBBoolEnumDictionary *dict2 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict2);
+  [dict addRawEntriesFromDictionary:dict2];
+  XCTAssertEqual(dict.count, 2U);
+
+  int32_t value;
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, 701);
+  [dict2 release];
+  [dict release];
+}
+
+- (void)testRemove {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 701};
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+  XCTAssertEqual(dict.count, 2U);
+
+  [dict removeEnumForKey:NO];
+  XCTAssertEqual(dict.count, 1U);
+  int32_t value;
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertFalse([dict getEnum:NULL forKey:NO]);
+
+  // Remove again does nothing.
+  [dict removeEnumForKey:NO];
+  XCTAssertEqual(dict.count, 1U);
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertFalse([dict getEnum:NULL forKey:NO]);
+
+  [dict removeAll];
+  XCTAssertEqual(dict.count, 0U);
+  XCTAssertFalse([dict getEnum:NULL forKey:YES]);
+  XCTAssertFalse([dict getEnum:NULL forKey:NO]);
+  [dict release];
+}
+
+- (void)testInplaceMutation {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 701};
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+  XCTAssertEqual(dict.count, 2U);
+  int32_t value;
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, 701);
+
+  [dict setEnum:701 forKey:YES];
+  XCTAssertEqual(dict.count, 2U);
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 701);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, 701);
+
+  [dict setEnum:700 forKey:NO];
+  XCTAssertEqual(dict.count, 2U);
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 701);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, 700);
+
+  const BOOL kKeys2[] = {NO, YES};
+  const int32_t kValues2[] = {701, 700};
+  GPBBoolEnumDictionary *dict2 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues2
+                                                        forKeys:kKeys2
+                                                          count:GPBARRAYSIZE(kValues2)];
+  XCTAssertNotNil(dict2);
+  [dict addRawEntriesFromDictionary:dict2];
+  XCTAssertEqual(dict.count, 2U);
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, 701);
+
+  [dict2 release];
+  [dict release];
+}
+
+@end
+
+#pragma mark - Bool -> Enum (Unknown Enums)
+
+@interface GPBBoolEnumDictionaryUnknownEnumTests : XCTestCase
+@end
+
+@implementation GPBBoolEnumDictionaryUnknownEnumTests
+
+- (void)testRawBasics {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 801};
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+  XCTAssertEqual(dict.count, 2U);
+  XCTAssertTrue(dict.validationFunc == TestingEnum_IsValidValue);  // Pointer comparison
+  int32_t value;
+  XCTAssertTrue([dict getRawValue:NULL forKey:YES]);
+  XCTAssertTrue([dict getRawValue:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, kGPBUnrecognizedEnumeratorValue);
+  XCTAssertTrue([dict getRawValue:NULL forKey:NO]);
+  XCTAssertTrue([dict getRawValue:&value forKey:NO]);
+  XCTAssertEqual(value, 801);
+
+  __block NSUInteger idx = 0;
+  BOOL *seenKeys = malloc(2 * sizeof(BOOL));
+  int32_t *seenValues = malloc(2 * sizeof(int32_t));
+  [dict enumerateKeysAndEnumsUsingBlock:^(BOOL aKey, int32_t aValue, BOOL *stop) {
+    XCTAssertLessThan(idx, 2U);
+    seenKeys[idx] = aKey;
+    seenValues[idx] = aValue;
+    XCTAssertNotEqual(stop, NULL);
+    ++idx;
+  }];
+  for (int i = 0; i < 2; ++i) {
+    BOOL foundKey = NO;
+    for (int j = 0; (j < 2) && !foundKey; ++j) {
+      if (kKeys[i] == seenKeys[j]) {
+        foundKey = YES;
+        if (i == 1) {
+          XCTAssertEqual(kGPBUnrecognizedEnumeratorValue, seenValues[j], @"i = %d, j = %d", i, j);
+        } else {
+          XCTAssertEqual(kValues[i], seenValues[j], @"i = %d, j = %d", i, j);
+        }
+      }
+    }
+    XCTAssertTrue(foundKey, @"i = %d", i);
+  }
+  idx = 0;
+  [dict enumerateKeysAndRawValuesUsingBlock:^(BOOL aKey, int32_t aValue, BOOL *stop) {
+    XCTAssertLessThan(idx, 2U);
+    seenKeys[idx] = aKey;
+    seenValues[idx] = aValue;
+    XCTAssertNotEqual(stop, NULL);
+    ++idx;
+  }];
+  for (int i = 0; i < 2; ++i) {
+    BOOL foundKey = NO;
+    for (int j = 0; (j < 2) && !foundKey; ++j) {
+      if (kKeys[i] == seenKeys[j]) {
+        foundKey = YES;
+        XCTAssertEqual(kValues[i], seenValues[j], @"i = %d, j = %d", i, j);
+      }
+    }
+    XCTAssertTrue(foundKey, @"i = %d", i);
+  }
+  free(seenKeys);
+  free(seenValues);
+
+  // Stopping the enumeration.
+  idx = 0;
+  [dict enumerateKeysAndRawValuesUsingBlock:^(__unused BOOL aKey, __unused int32_t aValue,
+                                              BOOL *stop) {
+    if (idx == 0) *stop = YES;
+    XCTAssertNotEqual(idx, 1U);
+    ++idx;
+  }];
+  [dict release];
+}
+
+- (void)testEqualityWithUnknowns {
+  const BOOL kKeys1[] = {YES, NO};
+  const BOOL kKeys2[] = {NO, YES};
+  const int32_t kValues1[] = {700, 801};  // Unknown
+  const int32_t kValues2[] = {700, 803};  // Unknown
+  const int32_t kValues3[] = {801};       // Unknown
+  GPBBoolEnumDictionary *dict1 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues1
+                                                        forKeys:kKeys1
+                                                          count:GPBARRAYSIZE(kValues1)];
+  XCTAssertNotNil(dict1);
+  GPBBoolEnumDictionary *dict1prime =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues1
+                                                        forKeys:kKeys1
+                                                          count:GPBARRAYSIZE(kValues1)];
+  XCTAssertNotNil(dict1prime);
+  GPBBoolEnumDictionary *dict2 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues2
+                                                        forKeys:kKeys1
+                                                          count:GPBARRAYSIZE(kValues2)];
+  XCTAssertNotNil(dict2);
+  GPBBoolEnumDictionary *dict3 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues1
+                                                        forKeys:kKeys2
+                                                          count:GPBARRAYSIZE(kValues1)];
+  XCTAssertNotNil(dict3);
+  GPBBoolEnumDictionary *dict4 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues3
+                                                        forKeys:kKeys1
+                                                          count:GPBARRAYSIZE(kValues3)];
+  XCTAssertNotNil(dict4);
+
+  // 1/1Prime should be different objects, but equal.
+  XCTAssertNotEqual(dict1, dict1prime);
+  XCTAssertEqualObjects(dict1, dict1prime);
+  // Equal, so they must have same hash.
+  XCTAssertEqual([dict1 hash], [dict1prime hash]);
+
+  // 2 is same keys, different values; not equal.
+  XCTAssertNotEqualObjects(dict1, dict2);
+
+  // 3 is different keys, same values; not equal.
+  XCTAssertNotEqualObjects(dict1, dict3);
+
+  // 4 fewer pairs; not equal
+  XCTAssertNotEqualObjects(dict1, dict4);
+
+  [dict1 release];
+  [dict1prime release];
+  [dict2 release];
+  [dict3 release];
+  [dict4 release];
+}
+
+- (void)testCopyWithUnknowns {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 801};  // Unknown
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+
+  GPBBoolEnumDictionary *dict2 = [dict copy];
+  XCTAssertNotNil(dict2);
+
+  // Should be new pointer, but equal objects.
+  XCTAssertNotEqual(dict, dict2);
+  XCTAssertEqual(dict.validationFunc, dict2.validationFunc);  // Pointer comparison
+  XCTAssertEqualObjects(dict, dict2);
+
+  [dict2 release];
+  [dict release];
+}
+
+- (void)testDictionaryFromDictionary {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 801};  // Unknown
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+
+  GPBBoolEnumDictionary *dict2 = [[GPBBoolEnumDictionary alloc] initWithDictionary:dict];
+  XCTAssertNotNil(dict2);
+
+  // Should be new pointer, but equal objects.
+  XCTAssertNotEqual(dict, dict2);
+  XCTAssertEqualObjects(dict, dict2);
+  XCTAssertEqual(dict.validationFunc, dict2.validationFunc);  // Pointer comparison
+  [dict2 release];
+  [dict release];
+}
+
+- (void)testUnknownAdds {
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue];
+  XCTAssertNotNil(dict);
+
+  XCTAssertEqual(dict.count, 0U);
+  XCTAssertThrowsSpecificNamed([dict setEnum:801 forKey:NO],  // Unknown
+                               NSException, NSInvalidArgumentException);
+  XCTAssertEqual(dict.count, 0U);
+  [dict setRawValue:801 forKey:NO];  // Unknown
+  XCTAssertEqual(dict.count, 1U);
+
+  const BOOL kKeys[] = {YES};
+  const int32_t kValues[] = {700};
+  GPBBoolEnumDictionary *dict2 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict2);
+  [dict addRawEntriesFromDictionary:dict2];
+  XCTAssertEqual(dict.count, 2U);
+
+  int32_t value;
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, kGPBUnrecognizedEnumeratorValue);
+  XCTAssertTrue([dict getRawValue:NULL forKey:NO]);
+  XCTAssertTrue([dict getRawValue:&value forKey:NO]);
+  XCTAssertEqual(value, 801);
+  [dict2 release];
+  [dict release];
+}
+
+- (void)testUnknownRemove {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 801};  // Unknown
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+  XCTAssertEqual(dict.count, 2U);
+
+  [dict removeEnumForKey:NO];
+  XCTAssertEqual(dict.count, 1U);
+  int32_t value;
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertFalse([dict getEnum:NULL forKey:NO]);
+  XCTAssertFalse([dict getRawValue:NULL forKey:NO]);
+
+  // Remove again does nothing.
+  [dict removeEnumForKey:NO];
+  XCTAssertEqual(dict.count, 1U);
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertFalse([dict getEnum:NULL forKey:NO]);
+
+  [dict removeAll];
+  XCTAssertEqual(dict.count, 0U);
+  XCTAssertFalse([dict getEnum:NULL forKey:YES]);
+  XCTAssertFalse([dict getEnum:NULL forKey:NO]);
+  [dict release];
+}
+
+- (void)testInplaceMutationUnknowns {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 801};  // Unknown
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+  XCTAssertEqual(dict.count, 2U);
+  int32_t value;
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertTrue([dict getRawValue:NULL forKey:NO]);
+  XCTAssertTrue([dict getRawValue:&value forKey:NO]);
+  XCTAssertEqual(value, 801);
+
+  XCTAssertThrowsSpecificNamed([dict setEnum:803 forKey:YES],  // Unknown
+                               NSException, NSInvalidArgumentException);
+  XCTAssertEqual(dict.count, 2U);
+  XCTAssertTrue([dict getEnum:NULL forKey:YES]);
+  XCTAssertTrue([dict getEnum:&value forKey:YES]);
+  XCTAssertEqual(value, 700);
+  XCTAssertTrue([dict getRawValue:NULL forKey:NO]);
+  XCTAssertTrue([dict getRawValue:&value forKey:NO]);
+  XCTAssertEqual(value, 801);
+
+  [dict setRawValue:803 forKey:YES];  // Unknown
+  XCTAssertEqual(dict.count, 2U);
+  XCTAssertTrue([dict getRawValue:NULL forKey:YES]);
+  XCTAssertTrue([dict getRawValue:&value forKey:YES]);
+  XCTAssertEqual(value, 803);
+  XCTAssertTrue([dict getRawValue:NULL forKey:NO]);
+  XCTAssertTrue([dict getRawValue:&value forKey:NO]);
+  XCTAssertEqual(value, 801);
+
+  [dict setRawValue:700 forKey:NO];
+  XCTAssertEqual(dict.count, 2U);
+  XCTAssertTrue([dict getRawValue:NULL forKey:YES]);
+  XCTAssertTrue([dict getRawValue:&value forKey:YES]);
+  XCTAssertEqual(value, 803);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, 700);
+
+  const BOOL kKeys2[] = {NO, YES};
+  const int32_t kValues2[] = {702, 801};  // Unknown
+  GPBBoolEnumDictionary *dict2 =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues2
+                                                        forKeys:kKeys2
+                                                          count:GPBARRAYSIZE(kValues2)];
+  XCTAssertNotNil(dict2);
+  [dict addRawEntriesFromDictionary:dict2];
+  XCTAssertEqual(dict.count, 2U);
+  XCTAssertTrue([dict getRawValue:NULL forKey:YES]);
+  XCTAssertTrue([dict getRawValue:&value forKey:YES]);
+  XCTAssertEqual(value, 801);
+  XCTAssertTrue([dict getEnum:NULL forKey:NO]);
+  XCTAssertTrue([dict getEnum:&value forKey:NO]);
+  XCTAssertEqual(value, 702);
+
+  [dict2 release];
+  [dict release];
+}
+
+- (void)testCopyUnknowns {
+  const BOOL kKeys[] = {YES, NO};
+  const int32_t kValues[] = {700, 801};
+  GPBBoolEnumDictionary *dict =
+      [[GPBBoolEnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                      rawValues:kValues
+                                                        forKeys:kKeys
+                                                          count:GPBARRAYSIZE(kValues)];
+  XCTAssertNotNil(dict);
+
+  GPBBoolEnumDictionary *dict2 = [dict copy];
+  XCTAssertNotNil(dict2);
+
+  // Should be new pointer, but equal objects.
+  XCTAssertNotEqual(dict, dict2);
+  XCTAssertEqualObjects(dict, dict2);
+  XCTAssertEqual(dict.validationFunc, dict2.validationFunc);  // Pointer comparison
+  XCTAssertTrue([dict2 isKindOfClass:[GPBBoolEnumDictionary class]]);
 
   [dict2 release];
   [dict release];

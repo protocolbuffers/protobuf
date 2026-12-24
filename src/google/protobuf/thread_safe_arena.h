@@ -81,6 +81,17 @@ class PROTOBUF_EXPORT ThreadSafeArena {
     }
   }
 
+  MessageAllocationResult AllocateWithInternalOffset(size_t n,
+                                                     uint32_t offset) {
+    SerialArena* arena;
+    if (ABSL_PREDICT_TRUE(GetSerialArenaFast(&arena))) {
+      return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
+          n, SerialArena::WithInternalOffset{offset});
+    } else {
+      return AllocateWithInternalOffsetFallback(n, offset);
+    }
+  }
+
   template <AllocationClient alloc_client = AllocationClient::kDefault>
   AllocationResult AllocateDefaultAligned(size_t n) {
     ABSL_DCHECK(internal::ArenaAlignDefault{}.IsAligned(n));
@@ -220,6 +231,9 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   }
 
   MessageAllocationResult AllocateMessageFallback(size_t n);
+
+  MessageAllocationResult AllocateWithInternalOffsetFallback(size_t n,
+                                                             uint32_t offset);
 
   template <AllocationClient alloc_client = AllocationClient::kDefault>
   AllocationResult AllocateDefaultAlignedFallback(size_t n);

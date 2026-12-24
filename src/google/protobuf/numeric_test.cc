@@ -27,6 +27,7 @@ namespace internal {
 namespace {
 
 using ::testing::Eq;
+using ::testing::HasSubstr;
 
 bool IsOverflow(UInteger x) { return !x.FitsIn<int64_t>(); }
 
@@ -87,6 +88,42 @@ TEST(NumericTest, ConstructionAndTryAs) {
   EXPECT_THAT(UInteger(256).TryAs<uint8_t>(), Eq(std::nullopt));
   EXPECT_THAT(UInteger(127).TryAs<int8_t>(), Eq(int8_t{127}));
   EXPECT_THAT(UInteger(128).TryAs<int8_t>(), Eq(std::nullopt));
+
+  // Narrow signed and unsigned inputs, plus non-sentinel overflow values.
+  constexpr uint32_t u32_max = std::numeric_limits<uint32_t>::max();
+  EXPECT_THAT(UInteger(u32_max).TryAs<uint32_t>(), Eq(u32_max));
+  EXPECT_THAT(UInteger(u32_max).TryAs<int64_t>(), Eq(int64_t{u32_max}));
+  EXPECT_THAT(UInteger(uint8_t{255}).TryAs<uint8_t>(), Eq(uint8_t{255}));
+  EXPECT_TRUE(IsOverflow(UInteger(std::numeric_limits<int8_t>::min())));
+  EXPECT_TRUE(IsOverflow(UInteger(std::numeric_limits<int32_t>::min())));
+  for (UInteger bad : {UInteger(-5), UInteger(i64_min),
+                       UInteger(uint64_t{1} << 63), UInteger(u64_max)}) {
+    EXPECT_THAT(bad.TryAs<int8_t>(), Eq(std::nullopt));
+    EXPECT_THAT(bad.TryAs<uint8_t>(), Eq(std::nullopt));
+    EXPECT_THAT(bad.TryAs<int32_t>(), Eq(std::nullopt));
+    EXPECT_THAT(bad.TryAs<uint32_t>(), Eq(std::nullopt));
+    EXPECT_THAT(bad.TryAs<int64_t>(), Eq(std::nullopt));
+    EXPECT_THAT(bad.TryAs<uint64_t>(), Eq(std::nullopt));
+  }
+}
+
+TEST(NumericTest, CheckedAs) {
+  constexpr int64_t i64_max = std::numeric_limits<int64_t>::max();
+  EXPECT_EQ(UInteger(0).CheckedAs<int>(), 0);
+  EXPECT_EQ(UInteger(255).CheckedAs<uint8_t>(), uint8_t{255});
+  EXPECT_EQ(UInteger(127).CheckedAs<int8_t>(), int8_t{127});
+  EXPECT_EQ(UInteger(i64_max).CheckedAs<int64_t>(), i64_max);
+  EXPECT_EQ(UInteger(i64_max).CheckedAs<uint64_t>(),
+            static_cast<uint64_t>(i64_max));
+
+  EXPECT_DEATH((void)UInteger::Overflow().CheckedAs<int64_t>(),
+               HasSubstr("Integer overflow in UInteger"));
+  EXPECT_DEATH((void)UInteger(-1).CheckedAs<uint32_t>(),
+               HasSubstr("Integer overflow in UInteger"));
+  EXPECT_DEATH((void)UInteger(256).CheckedAs<uint8_t>(),
+               HasSubstr("Integer overflow in UInteger"));
+  EXPECT_DEATH((void)UInteger(128).CheckedAs<int8_t>(),
+               HasSubstr("Integer overflow in UInteger"));
 }
 
 TEST(NumericTest, ArithmeticAndCompoundAssignment) {

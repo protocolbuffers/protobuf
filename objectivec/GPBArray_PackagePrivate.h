@@ -16,6 +16,7 @@
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
   NSUInteger _capacity;
+  int32_t *_values;
 }
 @end
 // @@protoc_objc_exemplar_end
@@ -29,6 +30,7 @@
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
   NSUInteger _capacity;
+  uint32_t *_values;
 }
 @end
 
@@ -38,6 +40,7 @@
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
   NSUInteger _capacity;
+  int64_t *_values;
 }
 @end
 
@@ -47,6 +50,7 @@
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
   NSUInteger _capacity;
+  uint64_t *_values;
 }
 @end
 
@@ -56,6 +60,7 @@
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
   NSUInteger _capacity;
+  float *_values;
 }
 @end
 
@@ -65,6 +70,7 @@
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
   NSUInteger _capacity;
+  double *_values;
 }
 @end
 
@@ -74,6 +80,7 @@
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
   NSUInteger _capacity;
+  BOOL *_values;
 }
 @end
 
@@ -83,6 +90,7 @@
  @package
   GPB_UNSAFE_UNRETAINED GPBMessage *_autocreator;
   NSUInteger _capacity;
+  int32_t *_values;
 }
 @end
 // @@protoc_objc_autogen_end

@@ -206,6 +206,7 @@ BOOL GPBResolveExtensionClassMethod(Class self, SEL sel) {
     // but only one will actually bind it; the other still needs to return true
     // so things will dispatch.
     if (!methodAdded) {
+      imp_removeBlock(imp);
       methodAdded = GPBClassHasSel(metaClass, sel);
     }
     return methodAdded;

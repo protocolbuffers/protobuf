@@ -43,6 +43,8 @@
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/internal_visibility.h"
 #include "google/protobuf/io/coded_stream.h"
@@ -485,7 +487,9 @@ class PROTOBUF_EXPORT MessageLite {
   ParsePartialFromIstream(std::istream* input);
   // Read a protocol buffer from the given zero-copy input stream, expecting
   // the message to be exactly "size" bytes long.  If successful, exactly
-  // this many bytes will have been consumed from the input.
+  // this many bytes will have been consumed from the input.  Returns false
+  // without reading from the input if "size" is negative.  This applies to all
+  // of the *BoundedZeroCopyStream* methods.
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool
   MergePartialFromBoundedZeroCopyStream(io::ZeroCopyInputStream* input,
                                         int size);
@@ -819,8 +823,9 @@ class PROTOBUF_EXPORT MessageLite {
   }
 
   template <typename T>
-  static void* NewImpl(const void*, void* mem, Arena* arena) {
-    return ::new (mem) T(arena);
+  static void* NewImpl(const void*, void* mem,
+                       internal::ArenaBundle arena_bundle) {
+    return ::new (mem) T(arena_bundle);
   }
   template <typename T>
   static constexpr internal::MessageCreator GetNewImpl() {
@@ -852,16 +857,9 @@ class PROTOBUF_EXPORT MessageLite {
     return data->GetTcParseTable();
   }
 
-#if defined(PROTOBUF_CUSTOM_VTABLE)
-  explicit constexpr MessageLite(const internal::ClassData* data)
-      :
 #if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
-        _internal_metadata_(data),
-        _arena_(nullptr)
-#else
-        _class_data_(data)
-#endif
-  {
+  explicit constexpr MessageLite(const internal::ClassData* data)
+      : _internal_metadata_(data), _arena_(nullptr) {
     // We want to evaluate the aligned-ness of `data` at compile time, which
     // requires the use of `__builtin_is_aligned`. When message globals are
     // constructed, the address of `data` has not been synthesized yet, but the
@@ -869,22 +867,30 @@ class PROTOBUF_EXPORT MessageLite {
     // message globals value itself.
     internal::DebugAssertPtrIsAligned(data, internal::kClassDataAlignment);
   }
-  explicit MessageLite(Arena* arena, const internal::ClassData* data)
-      :
-#if defined(PROTOBUF_SMALLER_MESSAGE_LITE)
-        _internal_metadata_(data),
-        _arena_(arena)
-#else
-        _internal_metadata_(arena),
-        _class_data_(data)
-#endif
-  {
+  MessageLite(internal::ArenaBundle arena_bundle,
+              const internal::ClassData* data)
+      : _internal_metadata_(data), _arena_(arena_bundle.arena) {
+    internal::DebugAssertPtrIsAligned(data, internal::kClassDataAlignment);
+  }
+#elif defined(PROTOBUF_CUSTOM_VTABLE)
+  explicit constexpr MessageLite(const internal::ClassData* data)
+      : _class_data_(data) {
+    // We want to evaluate the aligned-ness of `data` at compile time, which
+    // requires the use of `__builtin_is_aligned`. When message globals are
+    // constructed, the address of `data` has not been synthesized yet, but the
+    // compiler is able to deduce it from the alignment of the forward-declared
+    // message globals value itself.
+    internal::DebugAssertPtrIsAligned(data, internal::kClassDataAlignment);
+  }
+  MessageLite(internal::ArenaBundle arena_bundle,
+              const internal::ClassData* data)
+      : _internal_metadata_(arena_bundle.arena), _class_data_(data) {
     internal::DebugAssertPtrIsAligned(data, internal::kClassDataAlignment);
   }
 #else   // PROTOBUF_CUSTOM_VTABLE
   explicit constexpr MessageLite(const internal::ClassData*) {}
-  explicit MessageLite(Arena* arena, const internal::ClassData*)
-      : _internal_metadata_(arena) {}
+  MessageLite(internal::ArenaBundle arena_bundle, const internal::ClassData*)
+      : _internal_metadata_(arena_bundle.arena) {}
 #endif  // PROTOBUF_CUSTOM_VTABLE
 
   // GetClassData() returns a pointer to a ClassData struct which
@@ -1085,6 +1091,36 @@ class PROTOBUF_EXPORT MessageLite {
 
 namespace internal {
 
+inline size_t MessageCreator::ArenaAllocationSize() const {
+  // `allocation_size()` is a multiple of the message's alignment, which is at
+  // least `alignof(MessageLite)`, so it only needs aligning up when
+  // `MessageLite` is less aligned than the default arena alignment.
+  if constexpr (alignof(MessageLite) >= ArenaAlignDefault::kAlign) {
+    return allocation_size();
+  } else {
+    return ArenaAlignDefault{}.Ceil(allocation_size());
+  }
+}
+
+inline MessageAllocationResult MessageCreator::AllocateMessage(
+    Arena* arena) const {
+  if (arena != nullptr) {
+    return arena->AllocateMessageImpl(ArenaAllocationSize());
+  } else {
+    return {Allocate(allocation_size()), EncodedArenaAlignment::NoArena()};
+  }
+}
+
+inline MessageAllocationResult MessageCreator::AllocateMessage(
+    SerialArena* arena) const {
+  if (arena != nullptr) {
+    return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
+        ArenaAllocationSize());
+  } else {
+    return {Allocate(allocation_size()), EncodedArenaAlignment::NoArena()};
+  }
+}
+
 template <bool alias>
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD bool MergeFromImpl(
     absl::string_view input, MessageLite* msg,
@@ -1193,7 +1229,8 @@ PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::New(Arena* arena) const {
   // This way we only spill `this` and `arena`.
   auto res = message_creator.AllocateMessage(arena);
   const MessageLite* def = default_instance();
-  return message_creator.PlacementNew(def, def, res.ptr, arena);
+  return message_creator.PlacementNew(
+      def, def, res.ptr, ArenaBundle{arena, res.encoded_arena_alignment});
 }
 
 PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::New(SerialArena* arena) const {
@@ -1202,30 +1239,36 @@ PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::New(SerialArena* arena) const {
   Arena* parent_arena = ParentArena(arena);
   auto res = message_creator.AllocateMessage(arena);
   const MessageLite* def = default_instance();
-  return message_creator.PlacementNew(def, def, res.ptr, parent_arena);
+  return message_creator.PlacementNew(
+      def, def, res.ptr,
+      ArenaBundle{parent_arena, res.encoded_arena_alignment});
 }
 
 PROTOBUF_ALWAYS_INLINE MessageLite* ClassData::PlacementNew(
-    void* mem, Arena* arena) const {
+    void* mem, ArenaBundle arena_bundle) const {
   const MessageLite* def = default_instance();
-  return message_creator.PlacementNew(def, def, mem, arena);
+  return message_creator.PlacementNew(def, def, mem, arena_bundle);
 }
 
 template <typename MessageLite>
 PROTOBUF_ALWAYS_INLINE MessageLite* MessageCreator::PlacementNew(
     const MessageLite* prototype_for_func,
-    const MessageLite* prototype_for_copy, void* mem, Arena* arena) const {
+    const MessageLite* prototype_for_copy, void* mem,
+    ArenaBundle arena_bundle) const {
   ABSL_DCHECK_EQ(reinterpret_cast<uintptr_t>(mem) % alignment_, 0u);
   const Tag as_tag = tag();
   static_assert(kFunc < 0 && !(kZeroInit < 0) && !(kMemcpy < 0),
                 "Only kFunc must be the only negative value");
+
+  Arena* arena = arena_bundle.arena;
   if (ABSL_PREDICT_FALSE(static_cast<int8_t>(as_tag) < 0)) {
     PROTOBUF_DEBUG_COUNTER("MessageCreator.Func").Inc();
-    return static_cast<MessageLite*>(func_(prototype_for_func, mem, arena));
+    return static_cast<MessageLite*>(
+        func_(prototype_for_func, mem, arena_bundle));
   }
 
   char* dst = static_cast<char*>(mem);
-  const size_t size = allocation_size_;
+  const size_t size = allocation_size();
   const char* src = reinterpret_cast<const char*>(prototype_for_copy);
 
   // These are a bit more efficient than calling normal memset/memcpy because:

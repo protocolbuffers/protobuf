@@ -128,6 +128,7 @@ static BOOL MergeFromInputStream(GPBUnknownFields *self, GPBCodedInputStream *in
           [self class], exception);
 #endif
   }
+  return NO;
 }
 
 @implementation GPBUnknownFields

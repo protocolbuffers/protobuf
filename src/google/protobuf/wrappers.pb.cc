@@ -67,9 +67,9 @@ class UInt64Value::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -120,8 +120,8 @@ constexpr UInt64Value::UInt64Value(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL UInt64Value::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) UInt64Value(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) UInt64Value(arena_bundle);
 }
 constexpr auto UInt64Value::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(UInt64Value), alignof(UInt64Value));
@@ -172,9 +172,9 @@ class UInt32Value::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -225,8 +225,8 @@ constexpr UInt32Value::UInt32Value(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL UInt32Value::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) UInt32Value(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) UInt32Value(arena_bundle);
 }
 constexpr auto UInt32Value::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(UInt32Value), alignof(UInt32Value));
@@ -277,9 +277,9 @@ class StringValue::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -334,8 +334,8 @@ constexpr StringValue::StringValue(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL StringValue::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) StringValue(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) StringValue(arena_bundle);
 }
 constexpr auto StringValue::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(StringValue), alignof(StringValue));
@@ -386,9 +386,9 @@ class Int64Value::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -439,8 +439,8 @@ constexpr Int64Value::Int64Value(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Int64Value::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Int64Value(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Int64Value(arena_bundle);
 }
 constexpr auto Int64Value::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(Int64Value), alignof(Int64Value));
@@ -491,9 +491,9 @@ class Int32Value::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -544,8 +544,8 @@ constexpr Int32Value::Int32Value(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Int32Value::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Int32Value(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Int32Value(arena_bundle);
 }
 constexpr auto Int32Value::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(Int32Value), alignof(Int32Value));
@@ -596,9 +596,9 @@ class FloatValue::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -649,8 +649,8 @@ constexpr FloatValue::FloatValue(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL FloatValue::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) FloatValue(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) FloatValue(arena_bundle);
 }
 constexpr auto FloatValue::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(FloatValue), alignof(FloatValue));
@@ -701,9 +701,9 @@ class DoubleValue::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -754,8 +754,8 @@ constexpr DoubleValue::DoubleValue(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL DoubleValue::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) DoubleValue(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) DoubleValue(arena_bundle);
 }
 constexpr auto DoubleValue::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(DoubleValue), alignof(DoubleValue));
@@ -806,9 +806,9 @@ class BytesValue::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -861,8 +861,8 @@ constexpr BytesValue::BytesValue(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL BytesValue::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) BytesValue(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) BytesValue(arena_bundle);
 }
 constexpr auto BytesValue::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(BytesValue), alignof(BytesValue));
@@ -913,9 +913,9 @@ class BoolValue::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -966,8 +966,8 @@ constexpr BoolValue::BoolValue(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL BoolValue::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) BoolValue(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) BoolValue(arena_bundle);
 }
 constexpr auto BoolValue::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(BoolValue), alignof(BoolValue));
@@ -1123,14 +1123,15 @@ namespace google {
 namespace protobuf {
 // ===================================================================
 
-DoubleValue::DoubleValue(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &DoubleValue_globals_.class_data) {
+DoubleValue::DoubleValue(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &DoubleValue_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.DoubleValue)
 }
 DoubleValue::DoubleValue(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const DoubleValue& from)
-    : Super_(arena, &DoubleValue_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const DoubleValue& from)
+    : Super_(arena_bundle, &DoubleValue_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }
@@ -1290,14 +1291,15 @@ void DoubleValue::InternalSwap(DoubleValue* PROTOBUF_RESTRICT PROTOBUF_NONNULL o
 }
 // ===================================================================
 
-FloatValue::FloatValue(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &FloatValue_globals_.class_data) {
+FloatValue::FloatValue(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &FloatValue_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.FloatValue)
 }
 FloatValue::FloatValue(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FloatValue& from)
-    : Super_(arena, &FloatValue_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const FloatValue& from)
+    : Super_(arena_bundle, &FloatValue_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }
@@ -1457,14 +1459,15 @@ void FloatValue::InternalSwap(FloatValue* PROTOBUF_RESTRICT PROTOBUF_NONNULL oth
 }
 // ===================================================================
 
-Int64Value::Int64Value(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Int64Value_globals_.class_data) {
+Int64Value::Int64Value(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Int64Value_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Int64Value)
 }
 Int64Value::Int64Value(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Int64Value& from)
-    : Super_(arena, &Int64Value_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const Int64Value& from)
+    : Super_(arena_bundle, &Int64Value_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }
@@ -1625,14 +1628,15 @@ void Int64Value::InternalSwap(Int64Value* PROTOBUF_RESTRICT PROTOBUF_NONNULL oth
 }
 // ===================================================================
 
-UInt64Value::UInt64Value(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &UInt64Value_globals_.class_data) {
+UInt64Value::UInt64Value(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &UInt64Value_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.UInt64Value)
 }
 UInt64Value::UInt64Value(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const UInt64Value& from)
-    : Super_(arena, &UInt64Value_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const UInt64Value& from)
+    : Super_(arena_bundle, &UInt64Value_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }
@@ -1793,14 +1797,15 @@ void UInt64Value::InternalSwap(UInt64Value* PROTOBUF_RESTRICT PROTOBUF_NONNULL o
 }
 // ===================================================================
 
-Int32Value::Int32Value(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Int32Value_globals_.class_data) {
+Int32Value::Int32Value(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Int32Value_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Int32Value)
 }
 Int32Value::Int32Value(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Int32Value& from)
-    : Super_(arena, &Int32Value_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const Int32Value& from)
+    : Super_(arena_bundle, &Int32Value_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }
@@ -1961,14 +1966,15 @@ void Int32Value::InternalSwap(Int32Value* PROTOBUF_RESTRICT PROTOBUF_NONNULL oth
 }
 // ===================================================================
 
-UInt32Value::UInt32Value(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &UInt32Value_globals_.class_data) {
+UInt32Value::UInt32Value(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &UInt32Value_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.UInt32Value)
 }
 UInt32Value::UInt32Value(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const UInt32Value& from)
-    : Super_(arena, &UInt32Value_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const UInt32Value& from)
+    : Super_(arena_bundle, &UInt32Value_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }
@@ -2129,14 +2135,15 @@ void UInt32Value::InternalSwap(UInt32Value* PROTOBUF_RESTRICT PROTOBUF_NONNULL o
 }
 // ===================================================================
 
-BoolValue::BoolValue(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &BoolValue_globals_.class_data) {
+BoolValue::BoolValue(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &BoolValue_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.BoolValue)
 }
 BoolValue::BoolValue(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const BoolValue& from)
-    : Super_(arena, &BoolValue_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const BoolValue& from)
+    : Super_(arena_bundle, &BoolValue_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }
@@ -2296,8 +2303,9 @@ void BoolValue::InternalSwap(BoolValue* PROTOBUF_RESTRICT PROTOBUF_NONNULL other
 }
 // ===================================================================
 
-StringValue::StringValue(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &StringValue_globals_.class_data) {
+StringValue::StringValue(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &StringValue_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.StringValue)
 }
@@ -2309,10 +2317,11 @@ PROTOBUF_NDEBUG_INLINE StringValue::Impl_::Impl_(
         value_(arena, from.value_) {}
 
 StringValue::StringValue(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const StringValue& from)
-    : Super_(arena, &StringValue_globals_.class_data) {
+    : Super_(arena_bundle, &StringValue_globals_.class_data) {
   StringValue& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -2482,8 +2491,9 @@ void StringValue::InternalSwap(StringValue* PROTOBUF_RESTRICT PROTOBUF_NONNULL o
 }
 // ===================================================================
 
-BytesValue::BytesValue(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &BytesValue_globals_.class_data) {
+BytesValue::BytesValue(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &BytesValue_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.BytesValue)
 }
@@ -2495,10 +2505,11 @@ PROTOBUF_NDEBUG_INLINE BytesValue::Impl_::Impl_(
         value_(arena, from.value_) {}
 
 BytesValue::BytesValue(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const BytesValue& from)
-    : Super_(arena, &BytesValue_globals_.class_data) {
+    : Super_(arena_bundle, &BytesValue_globals_.class_data) {
   BytesValue& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);

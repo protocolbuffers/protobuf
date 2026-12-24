@@ -8,6 +8,7 @@
 #ifndef UPB_MINI_TABLE_MESSAGE_H_
 #define UPB_MINI_TABLE_MESSAGE_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "upb/mini_table/enum.h"
@@ -30,6 +31,11 @@ UPB_API_INLINE const upb_MiniTableField* upb_MiniTable_GetFieldByIndex(
     const upb_MiniTable* m, uint32_t index);
 
 UPB_API_INLINE int upb_MiniTable_FieldCount(const upb_MiniTable* m);
+
+// Returns the fixed size in bytes of a upb_Message struct for this MiniTable,
+// excluding out-of-line storage (such as strings, arrays, maps, and
+// submessages).
+UPB_API_INLINE size_t upb_MiniTable_MessageSize(const upb_MiniTable* m);
 
 UPB_API_INLINE bool upb_MiniTable_IsMessageSet(const upb_MiniTable* m);
 

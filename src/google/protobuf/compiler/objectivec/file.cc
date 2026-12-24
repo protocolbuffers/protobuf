@@ -470,15 +470,6 @@ void FileGenerator::GenerateSourceImpl(io::Printer* p,
     }
   }
 
-  // The generated code for oneof's uses direct ivar access, suppress the
-  // warning in case developer turn that on in the context they compile the
-  // generated code.
-  for (const auto& generator : message_generators_) {
-    if (generator->IncludesOneOfDefinition()) {
-      file_options.ignored_warnings.push_back("direct-ivar-access");
-      break;
-    }
-  }
   if (!fwd_decls.empty()) {
     file_options.ignored_warnings.push_back("dollar-in-identifier-extension");
   }
@@ -551,11 +542,8 @@ void FileGenerator::GenerateSourceForMessage(size_t idx, io::Printer* p) const {
   generator->DetermineObjectiveCClassDefinitions(&fwd_decls);
 
   GeneratedFileOptions file_options;
-  // The generated code for oneof's uses direct ivar access, suppress the
-  // warning in case developer turn that on in the context they compile the
-  // generated code.
-  if (generator->IncludesOneOfDefinition()) {
-    file_options.ignored_warnings.push_back("direct-ivar-access");
+  if (!fwd_decls.empty()) {
+    file_options.ignored_warnings.push_back("dollar-in-identifier-extension");
   }
 
   GenerateFile(p, GeneratedFileType::kSource, file_options, [&] {
@@ -1106,7 +1094,7 @@ void FileGenerator::DetermineNeededDeps(
 
   if (public_deps_handling == PublicDepsHandling::kExclude) {
     for (int i = 0; i < file_->public_dependency_count(); i++) {
-      deps->erase(file_);
+      deps->erase(file_->public_dependency(i));
     }
   }
 }

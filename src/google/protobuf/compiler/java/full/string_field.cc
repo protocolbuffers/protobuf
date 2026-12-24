@@ -651,6 +651,7 @@ void ImmutableStringOneofFieldGenerator::GenerateBuilderSetMethod(
                                context_->options(),
                                /* builder */ true);
   printer->Print(variables_,
+                 "@SuppressWarnings(\"fallthrough\")\n"
                  "$deprecation$public Builder ${$set$capitalized_name$$}$(\n"
                  "    java.lang.String value) {\n"
                  "  $null_check$\n"
@@ -696,6 +697,7 @@ void ImmutableStringOneofFieldGenerator::GenerateBuilderSetBytesMethod(
                                           /* builder */ true);
   printer->Print(
       variables_,
+      "@SuppressWarnings(\"fallthrough\")\n"
       "$deprecation$public Builder ${$set$capitalized_name$Bytes$}$(\n"
       "    com.google.protobuf.ByteString value) {\n"
       "  $null_check$\n");
@@ -761,6 +763,7 @@ void ImmutableStringOneofFieldGenerator::GenerateBuildingCode(
 void ImmutableStringOneofFieldGenerator::GenerateBuilderParseMethod(
     io::Printer* printer) const {
   printer->Print(variables_,
+                 "@SuppressWarnings(\"fallthrough\")\n"
                  "private void parse$capitalized_name$(\n"
                  "    com.google.protobuf.CodedInputStream input)\n"
                  "    throws java.io.IOException {\n");

@@ -223,10 +223,11 @@ crate.spec(
     version = ">=2, <3",
 )
 crate.from_specs(
+    name = "protobuf_crates",
     cargo_lockfile = "//rust:Cargo.lock",
     lockfile = "//rust:Cargo.Bazel.lock",
 )
-use_repo(crate, crate_index = "crates")
+use_repo(crate, crate_index = "protobuf_crates")
 
 # Keep this list minimal; these dependencies will be part of the common `maven` install and could affect end-user projects.
 PROTOBUF_MAVEN_ARTIFACTS = [

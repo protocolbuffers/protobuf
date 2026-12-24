@@ -356,15 +356,6 @@ index 2970a6ba1..751e23086 100644
    }];
  }
  
-@@ -1229,7 +1229,7 @@ message TestNestedGroupExtensionOuter {
-         //[metadata = {
-         // NOTE: can't write type there due to some clever build gen code at
-         // http://google3/net/proto2/internal/BUILD;l=1247;rcl=411090862
--        // type: "protobuf_unittest.TestNestedGroupExtensionInnerExtension",
-+        // type: "proto2_unittest.TestNestedGroupExtensionInnerExtension",
-         // name: "inner",
-         // }]
-         ;
 diff --git a/src/google/protobuf/unittest_custom_options.proto b/src/google/protobuf/unittest_custom_options.proto
 index ca6bec7a6..012b477b2 100644
 --- a/src/google/protobuf/unittest_custom_options.proto

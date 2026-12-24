@@ -7,8 +7,13 @@
 
 #import "GPBUtilities.h"
 
+#import <errno.h>
+#import <float.h>
+#import <math.h>
 #import <objc/runtime.h>
 #import <stdatomic.h>
+#import <stdlib.h>
+#import <xlocale.h>
 
 #import "GPBArray.h"
 #import "GPBArray_PackagePrivate.h"
@@ -1212,6 +1217,61 @@ const char *GPBMessageEncodingForSelector(SEL selector, BOOL instanceSel) {
 
 #pragma mark - Text Format Support
 
+// FLT_DECIMAL_DIG / DBL_DECIMAL_DIG are C11 macros and unavailable under strict -std=c99
+// (used by the Objective-C Xcode projects); fall back to FLT_DIG + 3 (9) / DBL_DIG + 2 (17).
+#if defined(FLT_DECIMAL_DIG)
+static const int kFloatRoundTripDigits = FLT_DECIMAL_DIG;
+#else
+static const int kFloatRoundTripDigits = FLT_DIG + 3;
+#endif
+#if defined(DBL_DECIMAL_DIG)
+static const int kDoubleRoundTripDigits = DBL_DECIMAL_DIG;
+#else
+static const int kDoubleRoundTripDigits = DBL_DIG + 2;
+#endif
+
+static void AppendFloatValue(float value, NSMutableString *destStr) {
+  // Match C++ SimpleFtoa: try FLT_DIG first for compact output, and fall back to
+  // kFloatRoundTripDigits if parsing back does not reproduce the exact float value.
+  // Pass NULL locale_t to use the C/POSIX locale regardless of LC_NUMERIC.
+  char buffer[32];
+  snprintf_l(buffer, sizeof(buffer), NULL, "%.*g", FLT_DIG, value);
+  if (isfinite(value)) {
+    char *endptr = NULL;
+    errno = 0;
+    float parsed = strtof_l(buffer, &endptr, NULL);
+    if (endptr == buffer || *endptr != '\0' || errno != 0 || parsed != value) {
+      snprintf_l(buffer, sizeof(buffer), NULL, "%.*g", kFloatRoundTripDigits, value);
+    }
+  }
+  [destStr appendFormat:@"%s", buffer];
+}
+
+static void AppendDoubleValue(double value, NSMutableString *destStr) {
+  // Match C++ SimpleDtoa: try DBL_DIG first for compact output, and fall back to
+  // kDoubleRoundTripDigits if parsing back does not reproduce the exact double value.
+  // Pass NULL locale_t to use the C/POSIX locale regardless of LC_NUMERIC.
+  char buffer[32];
+  snprintf_l(buffer, sizeof(buffer), NULL, "%.*lg", DBL_DIG, value);
+  if (isfinite(value)) {
+    char *endptr = NULL;
+    errno = 0;
+    double parsed = strtod_l(buffer, &endptr, NULL);
+    if (endptr == buffer || *endptr != '\0' || errno != 0 || parsed != value) {
+      snprintf_l(buffer, sizeof(buffer), NULL, "%.*lg", kDoubleRoundTripDigits, value);
+    }
+  }
+  [destStr appendFormat:@"%s", buffer];
+}
+
+static unichar AsciiToUpper(unichar c) {
+  return (c >= 'a' && c <= 'z') ? (unichar)(c - ('a' - 'A')) : c;
+}
+
+static unichar AsciiToLower(unichar c) {
+  return (c >= 'A' && c <= 'Z') ? (unichar)(c + ('a' - 'A')) : c;
+}
+
 static void AppendStringEscaped(NSString *toPrint, NSMutableString *destStr) {
   [destStr appendString:@"\""];
   NSUInteger len = [toPrint length];
@@ -1275,16 +1335,19 @@ static void AppendBufferAsString(NSData *buffer, NSMutableString *destStr) {
       case '\\':
         [destStr appendString:@"\\\\"];
         break;
-      default:
-        if (isprint(*src)) {
-          [destStr appendFormat:@"%c", *src];
+      default: {
+        unsigned char byte = (unsigned char)*src;
+        // Printable ASCII range: 0x20 (' ') through 0x7e ('~').
+        if (byte >= ' ' && byte <= '~') {
+          [destStr appendFormat:@"%c", byte];
         } else {
           // NOTE: doing hex means you have to worry about the letter after
           // the hex being another hex char and forcing that to be escaped, so
           // use octal to keep it simple.
-          [destStr appendFormat:@"\\%03o", (uint8_t)(*src)];
+          [destStr appendFormat:@"\\%03o", byte];
         }
         break;
+      }
     }
   }
   [destStr appendString:@"\""];
@@ -1380,6 +1443,14 @@ static void AppendTextFormatForMapMessageField(id map, GPBFieldDescriptor *field
           NSString *subIndent = [lineIndent stringByAppendingString:@"    "];
           AppendTextFormatForMessage(valueObj, toStr, subIndent);
           [toStr appendFormat:@"%@  }", lineIndent];
+          break;
+
+        case GPBDataTypeFloat:
+          AppendFloatValue([valueObj floatValue], toStr);
+          break;
+
+        case GPBDataTypeDouble:
+          AppendDoubleValue([valueObj doubleValue], toStr);
           break;
 
         case GPBDataTypeEnum: {
@@ -1497,10 +1568,18 @@ static void AppendTextFormatForMessageField(GPBMessage *message, GPBFieldDescrip
       case GPBDataTypeUInt64:
       case GPBDataTypeFixed64:
         FIELD_BODY(uint64_t, UInt64, @"%llu")
-      case GPBDataTypeFloat:
-        FIELD_BODY(float, Float, @"%.*g", FLT_DIG)
-      case GPBDataTypeDouble:
-        FIELD_BODY(double, Double, @"%.*lg", DBL_DIG)
+      case GPBDataTypeFloat: {
+        float v = (isRepeated ? [(GPBFloatArray *)array valueAtIndex:j]
+                              : GPBGetMessageFloatField(message, field));
+        AppendFloatValue(v, toStr);
+        break;
+      }
+      case GPBDataTypeDouble: {
+        double v = (isRepeated ? [(GPBDoubleArray *)array valueAtIndex:j]
+                               : GPBGetMessageDoubleField(message, field));
+        AppendDoubleValue(v, toStr);
+        break;
+      }
 
 #undef FIELD_BODY
 
@@ -1631,9 +1710,11 @@ static void AppendTextFormatForMessageExtensionRange(GPBMessage *message, NSArra
         case GPBDataTypeFixed64:
           FIELD_BODY(uint64_t, unsignedLongLongValue, @"%llu")
         case GPBDataTypeFloat:
-          FIELD_BODY(float, floatValue, @"%.*g", FLT_DIG)
+          AppendFloatValue([(NSNumber *)curValue floatValue], toStr);
+          break;
         case GPBDataTypeDouble:
-          FIELD_BODY(double, doubleValue, @"%.*lg", DBL_DIG)
+          AppendDoubleValue([(NSNumber *)curValue doubleValue], toStr);
+          break;
 
 #undef FIELD_BODY
 
@@ -1894,12 +1975,12 @@ NSString *GPBDecodeTextFormatName(const uint8_t *decodeData, int32_t key, NSStri
     // Do op specific handling of the first character.
     if (decodeOp == kOpFirstUpper) {
       unichar c = [inputStr characterAtIndex:i];
-      [result appendFormat:@"%c", toupper((char)c)];
+      [result appendFormat:@"%C", AsciiToUpper(c)];
       ++i;
       --segmentLen;
     } else if (decodeOp == kOpFirstLower) {
       unichar c = [inputStr characterAtIndex:i];
-      [result appendFormat:@"%c", tolower((char)c)];
+      [result appendFormat:@"%C", AsciiToLower(c)];
       ++i;
       --segmentLen;
     }
@@ -1909,7 +1990,7 @@ NSString *GPBDecodeTextFormatName(const uint8_t *decodeData, int32_t key, NSStri
     for (NSUInteger x = 0; x < segmentLen; ++x) {
       unichar c = [inputStr characterAtIndex:(i + x)];
       if (decodeOp == kOpAllUpper) {
-        [result appendFormat:@"%c", toupper((char)c)];
+        [result appendFormat:@"%C", AsciiToUpper(c)];
       } else {
         [result appendFormat:@"%C", c];
       }
