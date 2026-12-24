@@ -285,9 +285,19 @@ static void upb_MtDecoder_PushOneof(upb_MtDecoder* d,
   if (item.field_index == kUpb_OneOfLayoutItem_IndexSentinel) {
     upb_MdDecoder_ErrorJmp(&d->base, "Empty oneof");
   }
-  if ((d->oneofs.size + 1) * sizeof(*d->oneofs.data) >
-      d->oneofs.buf_capacity_bytes) {
-    size_t new_cap = UPB_MAX(8, d->oneofs.size * 2) * sizeof(*d->oneofs.data);
+  size_t needed_count;
+  size_t needed_bytes;
+  if (upb_AddOverflow(d->oneofs.size, (size_t)1, &needed_count) ||
+      upb_MulOverflow(needed_count, sizeof(*d->oneofs.data), &needed_bytes)) {
+    upb_MdDecoder_ErrorJmp(&d->base, "Oneof layout overflow");
+  }
+  if (needed_bytes > d->oneofs.buf_capacity_bytes) {
+    size_t new_cap;
+    size_t grown_count = UPB_MAX((size_t)4, d->oneofs.size);
+    if (upb_MulOverflow(grown_count, (size_t)2, &grown_count) ||
+        upb_MulOverflow(grown_count, sizeof(*d->oneofs.data), &new_cap)) {
+      upb_MdDecoder_ErrorJmp(&d->base, "Oneof layout overflow");
+    }
     d->oneofs.data =
         upb_grealloc(d->oneofs.data, d->oneofs.buf_capacity_bytes, new_cap);
     upb_MdDecoder_CheckOutOfMemory(&d->base, d->oneofs.data);
@@ -345,14 +355,12 @@ static size_t upb_MtDecoder_AlignOfRep(upb_FieldRep rep,
                                                   : kRepToAlign64[rep];
 }
 
-static const char* upb_MtDecoder_DecodeOneofField(upb_MtDecoder* d,
-                                                  const char* ptr,
-                                                  char first_ch,
-                                                  upb_OneOfLayoutItem* item) {
+static void upb_MtDecoder_DecodeOneofField(upb_MtDecoder* d, char first_ch,
+                                           upb_OneOfLayoutItem* item) {
   uint32_t field_num;
-  ptr = upb_MdDecoder_DecodeBase92Varint(
-      &d->base, ptr, first_ch, kUpb_EncodedValue_MinOneofField,
-      kUpb_EncodedValue_MaxOneofField, &field_num);
+  upb_MdDecoder_DecodeBase92Varint(&d->base, first_ch,
+                                   kUpb_EncodedValue_MinOneofField,
+                                   kUpb_EncodedValue_MaxOneofField, &field_num);
   upb_MiniTableField* f =
       (void*)upb_MiniTable_FindFieldByNumber(&d->table, field_num);
 
@@ -391,15 +399,13 @@ static const char* upb_MtDecoder_DecodeOneofField(upb_MtDecoder* d,
   // Prepend this field to the linked list.
   f->UPB_PRIVATE(offset) = item->field_index;
   item->field_index = (f - d->fields) + kOneofBase;
-  return ptr;
 }
 
-static const char* upb_MtDecoder_DecodeOneofs(upb_MtDecoder* d,
-                                              const char* ptr) {
+static void upb_MtDecoder_DecodeOneofs(upb_MtDecoder* d) {
   upb_OneOfLayoutItem item = {
       .rep = 0, .field_index = kUpb_OneOfLayoutItem_IndexSentinel};
-  while (ptr < d->base.end) {
-    char ch = *ptr++;
+  char ch;
+  while (upb_MdDecoder_Read(&d->base, &ch)) {
     if (ch == kUpb_EncodedValue_FieldSeparator) {
       // Field separator, no action needed.
     } else if (ch == kUpb_EncodedValue_OneofSeparator) {
@@ -408,23 +414,21 @@ static const char* upb_MtDecoder_DecodeOneofs(upb_MtDecoder* d,
       item.field_index =
           kUpb_OneOfLayoutItem_IndexSentinel;  // Move to next oneof.
     } else {
-      ptr = upb_MtDecoder_DecodeOneofField(d, ptr, ch, &item);
+      upb_MtDecoder_DecodeOneofField(d, ch, &item);
     }
   }
 
   // Push final oneof.
   upb_MtDecoder_PushOneof(d, item);
-  return ptr;
 }
 
-static const char* upb_MtDecoder_ParseModifier(upb_MtDecoder* d,
-                                               const char* ptr, char first_ch,
-                                               upb_MiniTableField* last_field,
-                                               uint64_t* msg_modifiers) {
+static void upb_MtDecoder_ParseModifier(upb_MtDecoder* d, char first_ch,
+                                        upb_MiniTableField* last_field,
+                                        uint64_t* msg_modifiers) {
   uint32_t mod;
-  ptr = upb_MdDecoder_DecodeBase92Varint(&d->base, ptr, first_ch,
-                                         kUpb_EncodedValue_MinModifier,
-                                         kUpb_EncodedValue_MaxModifier, &mod);
+  upb_MdDecoder_DecodeBase92Varint(&d->base, first_ch,
+                                   kUpb_EncodedValue_MinModifier,
+                                   kUpb_EncodedValue_MaxModifier, &mod);
   if (last_field) {
     upb_MtDecoder_ModifyField(d, *msg_modifiers, mod, last_field);
   } else {
@@ -434,8 +438,6 @@ static const char* upb_MtDecoder_ParseModifier(upb_MtDecoder* d,
     }
     *msg_modifiers = mod;
   }
-
-  return ptr;
 }
 
 size_t upb_MtDecoder_PtrSize(upb_MtDecoder* d) {
@@ -469,23 +471,25 @@ static void upb_MtDecoder_AllocateSubs(upb_MtDecoder* d,
   }
 }
 
-static const char* upb_MtDecoder_Parse(upb_MtDecoder* d, const char* ptr,
-                                       size_t len, void* fields,
-                                       size_t field_size,
-                                       uint16_t* field_count) {
+// Parses fields from the decoder's cursor until it is exhausted. For
+// extensions, stops before the second field, leaving the cursor positioned at
+// that field so the caller can continue with the next MiniDescriptor.
+static void upb_MtDecoder_Parse(upb_MtDecoder* d, void* fields,
+                                size_t field_size, uint16_t* field_count) {
   uint64_t msg_modifiers = 0;
   uint32_t last_field_number = 0;
   upb_MiniTableField* last_field = NULL;
   bool need_dense_below = !d->is_extension;
+  char ch;
 
-  d->base.end = UPB_PTRADD(ptr, len);
-
-  while (ptr < d->base.end) {
-    char ch = *ptr++;
+  while (upb_MdDecoder_Read(&d->base, &ch)) {
     if (ch <= kUpb_EncodedValue_MaxField) {
       if (d->is_extension && last_field) {
         // For extensions, consume only a single field and then return.
-        return --ptr;
+        bool unread = upb_MdCursor_Unread(&d->base.cursor);
+        UPB_ASSERT(unread);
+        (void)unread;
+        return;
       }
       upb_MiniTableField* field = fields;
       if (*field_count == UINT16_MAX) {
@@ -504,7 +508,7 @@ static const char* upb_MtDecoder_Parse(upb_MtDecoder* d, const char* ptr,
       upb_MiniTable_SetField(d, ch, field, msg_modifiers);
     } else if (kUpb_EncodedValue_MinModifier <= ch &&
                ch <= kUpb_EncodedValue_MaxModifier) {
-      ptr = upb_MtDecoder_ParseModifier(d, ptr, ch, last_field, &msg_modifiers);
+      upb_MtDecoder_ParseModifier(d, ch, last_field, &msg_modifiers);
       if (msg_modifiers & kUpb_MessageModifier_IsExtendable) {
         d->table.UPB_PRIVATE(ext) |= kUpb_ExtMode_Extendable;
       }
@@ -512,7 +516,7 @@ static const char* upb_MtDecoder_Parse(upb_MtDecoder* d, const char* ptr,
       if (d->is_extension) {
         upb_MdDecoder_ErrorJmp(&d->base, "Extensions cannot have oneofs.");
       }
-      ptr = upb_MtDecoder_DecodeOneofs(d, ptr);
+      upb_MtDecoder_DecodeOneofs(d);
     } else if (kUpb_EncodedValue_MinSkip <= ch &&
                ch <= kUpb_EncodedValue_MaxSkip) {
       if (need_dense_below) {
@@ -520,9 +524,8 @@ static const char* upb_MtDecoder_Parse(upb_MtDecoder* d, const char* ptr,
         need_dense_below = false;
       }
       uint32_t skip;
-      ptr = upb_MdDecoder_DecodeBase92Varint(&d->base, ptr, ch,
-                                             kUpb_EncodedValue_MinSkip,
-                                             kUpb_EncodedValue_MaxSkip, &skip);
+      upb_MdDecoder_DecodeBase92Varint(&d->base, ch, kUpb_EncodedValue_MinSkip,
+                                       kUpb_EncodedValue_MaxSkip, &skip);
       if (skip == 0) {
         upb_MdDecoder_ErrorJmp(&d->base, "Invalid skip value: 0");
       }
@@ -539,12 +542,11 @@ static const char* upb_MtDecoder_Parse(upb_MtDecoder* d, const char* ptr,
   if (need_dense_below) {
     d->table.UPB_PRIVATE(dense_below) = d->table.UPB_PRIVATE(field_count);
   }
-
-  return ptr;
 }
 
 static void upb_MtDecoder_ParseMessage(upb_MtDecoder* d, const char* data,
                                        size_t len) {
+  upb_MdDecoder_InitCursor(&d->base, data, len);
   const size_t bytes_per_field =
       sizeof(upb_MiniTableField) + sizeof(upb_MiniTableSubInternal);
   // Buffer length is an upper bound on the number of fields. We will return
@@ -567,7 +569,7 @@ static void upb_MtDecoder_ParseMessage(upb_MtDecoder* d, const char* data,
 
   d->table.UPB_PRIVATE(field_count) = 0;
   d->table.UPB_PRIVATE(fields) = d->fields;
-  upb_MtDecoder_Parse(d, data, len, d->fields, sizeof(*d->fields),
+  upb_MtDecoder_Parse(d, d->fields, sizeof(*d->fields),
                       &d->table.UPB_PRIVATE(field_count));
   size_t field_bytes =
       UPB_ALIGN_UP(d->table.UPB_PRIVATE(field_count) * sizeof(*d->fields),
@@ -807,23 +809,29 @@ static upb_MiniTable* upb_MtDecoder_DoBuildMiniTableWithBuf(
 #endif
 
   // Strip off and verify the version tag.
-  if (!len--) goto done;
-  const char vers = *data++;
+  upb_MdDecoder_InitCursor(&decoder->base, data, len);
+  char vers;
+  if (!upb_MdDecoder_Read(&decoder->base, &vers)) goto done;
 
   switch (vers) {
     case kUpb_EncodedVersion_MapV1:
-      upb_MtDecoder_ParseMap(decoder, data, len);
+      upb_MtDecoder_ParseMap(decoder, upb_MdCursor_Ptr(&decoder->base.cursor),
+                             upb_MdCursor_Remaining(&decoder->base.cursor));
       break;
 
     case kUpb_EncodedVersion_MessageV1:
-      upb_MtDecoder_ParseMessage(decoder, data, len);
+      upb_MtDecoder_ParseMessage(decoder,
+                                 upb_MdCursor_Ptr(&decoder->base.cursor),
+                                 upb_MdCursor_Remaining(&decoder->base.cursor));
       upb_MtDecoder_AssignHasbits(decoder);
       upb_MtDecoder_CalculateAlignments(decoder);
       upb_MtDecoder_AssignOffsets(decoder);
       break;
 
     case kUpb_EncodedVersion_MessageSetV1:
-      upb_MtDecoder_ParseMessageSet(decoder, data, len);
+      upb_MtDecoder_ParseMessageSet(
+          decoder, upb_MdCursor_Ptr(&decoder->base.cursor),
+          upb_MdCursor_Remaining(&decoder->base.cursor));
       break;
 
     default:
@@ -918,18 +926,16 @@ static const char* upb_MtDecoder_DoBuildMiniTableExtension(
   }
 
   // If the string is non-empty then it must begin with a version tag.
-  if (len) {
-    if (*data != kUpb_EncodedVersion_ExtensionV1) {
-      upb_MdDecoder_ErrorJmp(&decoder->base, "Invalid ext version: %c", *data);
-    }
-    data++;
-    len--;
+  upb_MdDecoder_InitCursor(&decoder->base, data, len);
+  char vers;
+  if (upb_MdDecoder_Read(&decoder->base, &vers) &&
+      vers != kUpb_EncodedVersion_ExtensionV1) {
+    upb_MdDecoder_ErrorJmp(&decoder->base, "Invalid ext version: %c", vers);
   }
 
   uint16_t count = 0;
-  const char* ret =
-      upb_MtDecoder_Parse(decoder, data, len, ext, sizeof(*ext), &count);
-  if (!ret || count != 1) return NULL;
+  upb_MtDecoder_Parse(decoder, ext, sizeof(*ext), &count);
+  if (count != 1) return NULL;
 
   upb_MiniTableField* f = &ext->UPB_PRIVATE(field);
   uint32_t fieldnum = upb_MiniTableField_Number(f);
@@ -987,7 +993,7 @@ static const char* upb_MtDecoder_DoBuildMiniTableExtension(
 
   ext->UPB_PRIVATE(extendee) = extendee;
 
-  return ret;
+  return upb_MdCursor_Ptr(&decoder->base.cursor);
 }
 
 static const char* upb_MtDecoder_BuildMiniTableExtension(
