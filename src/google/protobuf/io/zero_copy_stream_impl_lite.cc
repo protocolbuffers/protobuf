@@ -305,6 +305,7 @@ CopyingOutputStreamAdaptor::~CopyingOutputStreamAdaptor() {
 bool CopyingOutputStreamAdaptor::Flush() { return WriteBuffer(); }
 
 bool CopyingOutputStreamAdaptor::Next(void** data, int* size) {
+  if (failed_) return false;
   if (buffer_used_ == buffer_size_) {
     if (!WriteBuffer()) return false;
   }
@@ -338,39 +339,45 @@ int64_t CopyingOutputStreamAdaptor::ByteCount() const {
 }
 
 bool CopyingOutputStreamAdaptor::WriteAliasedRaw(const void* data, int size) {
+  if (size < 0 || failed_) return false;
+  if (size == 0) return true;
   if (size >= buffer_size_) {
-    if (!Flush() || !copying_stream_->Write(data, size)) {
+    if (!WriteBuffer()) return false;
+    if (!copying_stream_->Write(data, size)) {
+      failed_ = true;
+      FreeBuffer();
       return false;
     }
-    ABSL_DCHECK_EQ(buffer_used_, 0);
     position_ += size;
     return true;
   }
-
-  void* out;
-  int out_size;
-  while (true) {
-    if (!Next(&out, &out_size)) {
-      return false;
+  AllocateBufferIfNeeded();
+  const int space = buffer_size_ - buffer_used_;
+  if (size >= space) {
+    if (space > 0) {
+      std::memcpy(buffer_.get() + buffer_used_, data, space);
+      buffer_used_ = buffer_size_;
     }
-
-    if (size <= out_size) {
-      std::memcpy(out, data, size);
-      BackUp(out_size - size);
-      break;
-    }
-
-    std::memcpy(out, data, out_size);
-    data = static_cast<const char*>(data) + out_size;
-    size -= out_size;
+    if (!WriteBuffer()) return false;
+    data = static_cast<const char*>(data) + space;
+    size -= space;
+    if (size == 0) return true;
   }
+  std::memcpy(buffer_.get() + buffer_used_, data, size);
+  buffer_used_ += size;
   return true;
 }
 
 bool CopyingOutputStreamAdaptor::WriteCord(const absl::Cord& cord) {
+  if (failed_) return false;
+  constexpr size_t kMaxChunkSize = std::numeric_limits<int>::max();
   for (absl::string_view chunk : cord.Chunks()) {
-    if (!WriteAliasedRaw(chunk.data(), chunk.size())) {
-      return false;
+    while (!chunk.empty()) {
+      const size_t n = std::min(chunk.size(), kMaxChunkSize);
+      if (!WriteAliasedRaw(chunk.data(), static_cast<int>(n))) {
+        return false;
+      }
+      chunk.remove_prefix(n);
     }
   }
   return true;
