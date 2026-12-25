@@ -71,10 +71,10 @@ static const char* _upb_TextEncode_Unknown(txtenc* e, const char* ptr,
                                            int groupnum, int recursion_budget) {
   // We are guaranteed that the unknown data is valid wire format, and will not
   // contain tag zero.
-  uint32_t end_group = groupnum > 0
-                           ? ((groupnum << kUpb_WireReader_WireTypeBits) |
-                              kUpb_WireType_EndGroup)
-                           : 0;
+  uint32_t end_group =
+      groupnum > 0 ? (((uint32_t)groupnum << kUpb_WireReader_WireTypeBits) |
+                      kUpb_WireType_EndGroup)
+                   : 0;
 
   while (!upb_EpsCopyInputStream_IsDone(stream, &ptr)) {
     uint32_t tag;
