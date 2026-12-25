@@ -1530,7 +1530,7 @@ void FileGenerator::GenerateLibraryIncludes(io::Printer* p) {
     IncludeFile("third_party/protobuf/lazy_field.h", p);
   }
   if (ShouldVerify(file_, options_)) {
-    IncludeFile("third_party/protobuf/wire_format_verify.h", p);
+    IncludeFile("third_party/protobuf/wire_format_verify_decl.h", p);
   }
   if (options_.experimental_use_micro_string) {
     IncludeFile("third_party/protobuf/micro_string.h", p);
