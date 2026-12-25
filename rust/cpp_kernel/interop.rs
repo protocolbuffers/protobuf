@@ -107,9 +107,6 @@ pub trait MessageViewInterop<'msg>: SealedInternal {
     }
 }
 
-// TODO: Add an equivalent `CppMessageType` and
-// `as_cpp_message{,_mut}` (bounded on `WithReflection`) once `google::protobuf::Message`
-// has Crubit bindings.
 /// A trait to be implemented exclusively by the Rust binding for the C++ `google::protobuf::MessageLite`
 /// class (and not subclasses).
 ///
@@ -117,12 +114,6 @@ pub trait MessageViewInterop<'msg>: SealedInternal {
 /// [`MessageMutInterop::as_cpp_message_lite_mut`] to cast views and muts to the underlying C++
 /// `google::protobuf::MessageLite` type without creating a build-time dependency from this crate on the
 /// `proto2` bindings.
-///
-/// There is not yet an equivalent for `google::protobuf::Message` (which does not yet
-/// have Crubit bindings, and would require a `WithReflection` bound since
-/// messages using the lite runtime are not `google::protobuf::Message`s). C++ APIs that
-/// need reflection can take a `google::protobuf::MessageLite` and use
-/// `google::protobuf::DynamicCastMessage<google::protobuf::Message>`.
 ///
 /// # Safety
 ///
