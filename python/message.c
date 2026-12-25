@@ -1500,9 +1500,7 @@ static PyObject* PyUpb_Message_IsInitializedAppendErrors(PyObject* _self,
                                                          PyObject* errors) {
   PyObject* list = PyUpb_Message_FindInitializationErrors(_self, NULL);
   if (!list) return NULL;
-  Py_ssize_t size = PyList_Size(list);
-  if (size < 0) goto done;
-  bool ok = size == 0;
+  bool ok = PyList_Size(list) == 0;
   PyObject* ret = NULL;
   PyObject* extend_result = NULL;
   if (!ok) {
@@ -2217,12 +2215,7 @@ PyObject* PyUpb_Message_SerializeInternal(PyObject* _self, PyObject* args,
     } else {
       PyObject* errors = PyUpb_Message_FindInitializationErrors(_self, NULL);
       if (!errors) goto done;
-      Py_ssize_t error_count = PyList_Size(errors);
-      if (error_count < 0) {
-        Py_DECREF(errors);
-        goto done;
-      }
-      if (error_count != 0) {
+      if (PyList_Size(errors) != 0) {
         PyUpb_Message_ReportInitializationErrors(msgdef, errors,
                                                  state->encode_error_class);
       } else {
