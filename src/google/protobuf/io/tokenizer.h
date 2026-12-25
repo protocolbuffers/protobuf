@@ -14,6 +14,7 @@
 #ifndef GOOGLE_PROTOBUF_IO_TOKENIZER_H__
 #define GOOGLE_PROTOBUF_IO_TOKENIZER_H__
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -295,8 +296,8 @@ class PROTOBUF_EXPORT Tokenizer {
   bool read_error_;     // Did we previously encounter a read error?
 
   // Line and column number of current_char_ within the whole input stream.
-  int line_;
-  ColumnNumber column_;
+  int64_t line_;
+  int64_t column_;
 
   // String to which text should be appended as we advance through it.
   // Call RecordTo(&str) to start recording and StopRecording() to stop.
@@ -339,10 +340,18 @@ class PROTOBUF_EXPORT Tokenizer {
   // contain all text consumed since StartToken() was called.
   inline void EndToken();
 
-  // Convenience method to add an error at the current line and column.
-  void AddError(const std::string& message) {
-    error_collector_->RecordError(line_, column_, message);
+  // Convenience methods to record errors with clamped line/column positions.
+  void RecordError(int64_t line, int64_t column, absl::string_view message);
+  void AddError(absl::string_view message) {
+    RecordError(line_, column_, message);
   }
+
+  // If line_ or column_ exceeded the maximum supported position, clamps them,
+  // records an error, stops further reading, and returns true.
+  bool CheckPositionOverflow();
+
+  // Populates current_ as TYPE_END and returns false.
+  bool SetEndOfInput();
 
   // -----------------------------------------------------------------
   // The following five methods are used to consume tokens of specific
