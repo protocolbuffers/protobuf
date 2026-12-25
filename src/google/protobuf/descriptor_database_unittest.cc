@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <thread>  // NOLINT
@@ -27,12 +28,22 @@
 #include "absl/log/absl_check.h"
 #include "absl/strings/str_cat.h"
 #include "google/protobuf/descriptor.h"
+#include "google/protobuf/generated_message_reflection.h"
 #include "google/protobuf/test_textproto.h"
 #include "google/protobuf/text_format.h"
 
 
 namespace google {
 namespace protobuf {
+namespace internal {
+struct EncodedDescriptorDatabaseTestPeer {
+  static bool AddGeneratedFile(EncodedDescriptorDatabase& db,
+                               const DescriptorTable* table) {
+    return db.AddGeneratedFile(table);
+  }
+};
+}  // namespace internal
+
 namespace {
 
 using testing::ElementsAre;
@@ -640,6 +651,127 @@ TEST(EncodedDescriptorDatabaseExtraTest,
   EXPECT_TRUE(db.FindFileContainingExtension("app.Target", 123, &found_final));
   EXPECT_EQ(found_final.name(), "good.proto");
 }
+
+TEST(EncodedDescriptorDatabaseExtraTest, AddGeneratedFileLazySymbolIndexing) {
+  FileDescriptorProto desc_file;
+  FileDescriptorProto::descriptor()->file()->CopyTo(&desc_file);
+  const std::string desc_data = desc_file.SerializeAsString();
+
+  const FileDescriptor* cpp_features_fd =
+      DescriptorPool::generated_pool()->FindFileContainingSymbol(
+          "pb.CppFeatures");
+  ASSERT_NE(cpp_features_fd, nullptr);
+  FileDescriptorProto ext_file;
+  cpp_features_fd->CopyTo(&ext_file);
+  ASSERT_GT(ext_file.extension_size(), 0);
+  const std::string ext_data = ext_file.SerializeAsString();
+
+  // Poison descriptor buffers before registration to verify AddGeneratedFile()
+  // and filename-only queries do not read encoded descriptor bytes.
+  std::string poisoned_desc(desc_data.size(), '\xff');
+  std::string poisoned_ext(ext_data.size(), '\xff');
+
+  internal::DescriptorTable desc_table = {};
+  desc_table.descriptor = poisoned_desc.data();
+  desc_table.size = static_cast<int>(poisoned_desc.size());
+  desc_table.filename = desc_file.name().c_str();
+
+  internal::DescriptorTable ext_table = {};
+  ext_table.descriptor = poisoned_ext.data();
+  ext_table.size = static_cast<int>(poisoned_ext.size());
+  ext_table.filename = ext_file.name().c_str();
+
+  EncodedDescriptorDatabase db;
+  EXPECT_TRUE(internal::EncodedDescriptorDatabaseTestPeer::AddGeneratedFile(
+      db, &desc_table));
+  EXPECT_TRUE(internal::EncodedDescriptorDatabaseTestPeer::AddGeneratedFile(
+      db, &ext_table));
+
+  // Duplicate filename fails at AddGeneratedFile() without touching bytes.
+  EXPECT_FALSE(internal::EncodedDescriptorDatabaseTestPeer::AddGeneratedFile(
+      db, &desc_table));
+
+  std::vector<std::string> all_files;
+  EXPECT_TRUE(db.FindAllFileNames(&all_files));
+  EXPECT_THAT(all_files,
+              testing::UnorderedElementsAre(desc_file.name(), ext_file.name()));
+
+  // Restore valid descriptor bytes before resolving files and symbols.
+  std::memcpy(poisoned_desc.data(), desc_data.data(), desc_data.size());
+  std::memcpy(poisoned_ext.data(), ext_data.data(), ext_data.size());
+
+  FileDescriptorProto found;
+  EXPECT_TRUE(db.FindFileByName(desc_file.name(), &found));
+  EXPECT_EQ(found.name(), desc_file.name());
+
+  const std::string msg_symbol =
+      absl::StrCat(desc_file.package(), ".", desc_file.message_type(0).name());
+  EXPECT_TRUE(db.FindFileContainingSymbol(msg_symbol, &found));
+  EXPECT_EQ(found.name(), desc_file.name());
+
+  ASSERT_FALSE(ext_file.extension(0).extendee().empty());
+  ASSERT_EQ(ext_file.extension(0).extendee()[0], '.');
+  const std::string extendee = ext_file.extension(0).extendee().substr(1);
+  const int ext_number = ext_file.extension(0).number();
+  EXPECT_TRUE(db.FindFileContainingExtension(extendee, ext_number, &found));
+  EXPECT_EQ(found.name(), ext_file.name());
+
+  std::vector<int> ext_numbers;
+  EXPECT_TRUE(db.FindAllExtensionNumbers(extendee, &ext_numbers));
+  EXPECT_THAT(ext_numbers, testing::Contains(ext_number));
+}
+
+TEST(EncodedDescriptorDatabaseExtraTest, LazyThenEagerAdd) {
+  FileDescriptorProto desc_file;
+  FileDescriptorProto::descriptor()->file()->CopyTo(&desc_file);
+  const std::string desc_data = desc_file.SerializeAsString();
+
+  const FileDescriptor* cpp_features_fd =
+      DescriptorPool::generated_pool()->FindFileContainingSymbol(
+          "pb.CppFeatures");
+  ASSERT_NE(cpp_features_fd, nullptr);
+  FileDescriptorProto ext_file;
+  cpp_features_fd->CopyTo(&ext_file);
+  const std::string ext_data = ext_file.SerializeAsString();
+
+  internal::DescriptorTable desc_table = {};
+  desc_table.descriptor = desc_data.data();
+  desc_table.size = static_cast<int>(desc_data.size());
+  desc_table.filename = desc_file.name().c_str();
+
+  EncodedDescriptorDatabase db;
+  EXPECT_TRUE(internal::EncodedDescriptorDatabaseTestPeer::AddGeneratedFile(
+      db, &desc_table));
+  // Eager Add() after AddGeneratedFile() rejects duplicate filenames and
+  // flushes lazy entries without double-indexing the newly added file.
+  EXPECT_FALSE(db.Add(desc_data.data(), static_cast<int>(desc_data.size())));
+  EXPECT_TRUE(db.Add(ext_data.data(), static_cast<int>(ext_data.size())));
+
+  // Null filename falls back to eager Add().
+  FileDescriptorProto null_name_file = ext_file;
+  null_name_file.set_name("fallback_null_filename.proto");
+  null_name_file.set_package("fallback_null_pkg");
+  null_name_file.clear_extension();
+  const std::string null_name_data = null_name_file.SerializeAsString();
+  internal::DescriptorTable null_name_table = {};
+  null_name_table.descriptor = null_name_data.data();
+  null_name_table.size = static_cast<int>(null_name_data.size());
+  null_name_table.filename = nullptr;
+  EXPECT_TRUE(internal::EncodedDescriptorDatabaseTestPeer::AddGeneratedFile(
+      db, &null_name_table));
+
+  FileDescriptorProto found;
+  const std::string msg_symbol =
+      absl::StrCat(desc_file.package(), ".", desc_file.message_type(0).name());
+  EXPECT_TRUE(db.FindFileContainingSymbol(msg_symbol, &found));
+  EXPECT_EQ(found.name(), desc_file.name());
+  EXPECT_TRUE(db.FindFileContainingSymbol("pb.CppFeatures", &found));
+  EXPECT_EQ(found.name(), ext_file.name());
+  EXPECT_TRUE(
+      db.FindFileContainingSymbol("fallback_null_pkg.CppFeatures", &found));
+  EXPECT_EQ(found.name(), "fallback_null_filename.proto");
+}
+
 
 TEST(SimpleDescriptorDatabaseExtraTest, FindAllFileNames) {
   FileDescriptorProto f;
