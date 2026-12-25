@@ -54,11 +54,10 @@ static zend_object* RepeatedField_create(zend_class_entry* class_type) {
 }
 
 /**
- * RepeatedField_dtor()
+ * RepeatedField_destructor()
  *
- * Object handler to destroy a RepeatedField. This releases all resources
- * associated with the message. Note that it is possible to access a destroyed
- * object from PHP in rare cases.
+ * Object free_obj handler for RepeatedField. Releases the object cache entry
+ * and arena reference once the object is no longer reachable from PHP.
  */
 static void RepeatedField_destructor(zend_object* obj) {
   RepeatedField* intern = (RepeatedField*)obj;
@@ -521,9 +520,8 @@ zend_object* RepeatedFieldIter_create(zend_class_entry* class_type) {
 /**
  * RepeatedFieldIter_dtor()
  *
- * Object handler to destroy a RepeatedFieldIter. This releases all resources
- * associated with the message. Note that it is possible to access a destroyed
- * object from PHP in rare cases.
+ * Object free_obj handler for RepeatedFieldIter. Releases the RepeatedField
+ * reference once the iterator is no longer reachable from PHP.
  */
 static void RepeatedFieldIter_dtor(zend_object* obj) {
   RepeatedFieldIter* intern = (RepeatedFieldIter*)obj;
@@ -676,7 +674,7 @@ void Array_ModuleInit() {
 
   h = &RepeatedField_object_handlers;
   memcpy(h, &std_object_handlers, sizeof(zend_object_handlers));
-  h->dtor_obj = RepeatedField_destructor;
+  h->free_obj = RepeatedField_destructor;
   h->compare = RepeatedField_compare_objects;
   h->clone_obj = RepeatedField_clone_obj;
   h->get_properties = RepeatedField_GetProperties;
@@ -699,5 +697,5 @@ void Array_ModuleInit() {
 
   h = &repeated_field_iter_object_handlers;
   memcpy(h, &std_object_handlers, sizeof(zend_object_handlers));
-  h->dtor_obj = RepeatedFieldIter_dtor;
+  h->free_obj = RepeatedFieldIter_dtor;
 }

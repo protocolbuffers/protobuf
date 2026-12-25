@@ -72,11 +72,10 @@ static zend_object* MapField_create(zend_class_entry* class_type) {
 }
 
 /**
- * MapField_dtor()
+ * MapField_destructor()
  *
- * Object handler to destroy a MapField. This releases all resources
- * associated with the message. Note that it is possible to access a destroyed
- * object from PHP in rare cases.
+ * Object free_obj handler for MapField. Releases the object cache entry and
+ * arena reference once the object is no longer reachable from PHP.
  */
 static void MapField_destructor(zend_object* obj) {
   MapField* intern = (MapField*)obj;
@@ -524,11 +523,10 @@ zend_object* MapFieldIter_create(zend_class_entry* class_type) {
 }
 
 /**
- * MapFieldIter_dtor()
+ * map_field_iter_dtor()
  *
- * Object handler to destroy a MapFieldIter. This releases all resources
- * associated with the message. Note that it is possible to access a destroyed
- * object from PHP in rare cases.
+ * Object free_obj handler for MapFieldIter. Releases the MapField reference
+ * once the iterator is no longer reachable from PHP.
  */
 static void map_field_iter_dtor(zend_object* obj) {
   MapFieldIter* intern = (MapFieldIter*)obj;
@@ -683,7 +681,7 @@ void Map_ModuleInit() {
 
   h = &MapField_object_handlers;
   memcpy(h, &std_object_handlers, sizeof(zend_object_handlers));
-  h->dtor_obj = MapField_destructor;
+  h->free_obj = MapField_destructor;
   h->compare = MapField_compare_objects;
   h->clone_obj = MapField_clone_obj;
   h->get_properties = Map_GetProperties;
@@ -700,5 +698,5 @@ void Map_ModuleInit() {
 
   h = &MapFieldIter_object_handlers;
   memcpy(h, &std_object_handlers, sizeof(zend_object_handlers));
-  h->dtor_obj = map_field_iter_dtor;
+  h->free_obj = map_field_iter_dtor;
 }

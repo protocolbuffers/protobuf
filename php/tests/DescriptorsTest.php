@@ -268,6 +268,22 @@ class DescriptorsTest extends TestBase
         $this->assertSame(1, $oneofDesc->getFieldCount());
     }
 
+    public function testDescriptorsWithMaterializedProperties()
+    {
+        // get_object_vars() materializes each object's property table; the C
+        // extension must release it exactly once when the object is freed.
+        $pool = DescriptorPool::getGeneratedPool();
+        $desc = $pool->getDescriptorByClassName(get_class(new TestDescriptorsMessage()));
+        foreach ([
+            $pool,
+            $desc->getField(0),
+            $desc->getOneofDecl(0),
+            $pool->getEnumDescriptorByClassName(get_class(new TestDescriptorsEnum())),
+        ] as $obj) {
+            $this->assertSame([], get_object_vars($obj));
+        }
+    }
+
     private function buildFieldMap($desc)
     {
         $fieldDescMap = [];

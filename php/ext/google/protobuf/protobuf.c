@@ -59,6 +59,9 @@ ZEND_BEGIN_MODULE_GLOBALS(protobuf)
   // actually write a class entry destructor, we reference them here, to be
   // destroyed on request shutdown.
   HashTable descriptors;
+
+  // True while object_cache is initialized (from RINIT until RSHUTDOWN).
+  zend_bool object_cache_initialized;
 ZEND_END_MODULE_GLOBALS(protobuf)
 // clang-format on
 
@@ -137,7 +140,10 @@ static PHP_GSHUTDOWN_FUNCTION(protobuf) {
   }
 }
 
-static PHP_GINIT_FUNCTION(protobuf) { protobuf_globals->global_symtab = NULL; }
+static PHP_GINIT_FUNCTION(protobuf) {
+  protobuf_globals->global_symtab = NULL;
+  protobuf_globals->object_cache_initialized = false;
+}
 
 /**
  * PHP_RINIT_FUNCTION(protobuf)
@@ -155,6 +161,7 @@ static PHP_RINIT_FUNCTION(protobuf) {
   }
 
   zend_hash_init(&PROTOBUF_G(object_cache), 64, NULL, NULL, 0);
+  PROTOBUF_G(object_cache_initialized) = true;
   zend_hash_init(&PROTOBUF_G(descriptors), 64, NULL, ZVAL_PTR_DTOR, 0);
   PROTOBUF_G(constructing_class) = NULL;
 
@@ -172,7 +179,11 @@ static PHP_RSHUTDOWN_FUNCTION(protobuf) {
     free_protobuf_globals(ZEND_MODULE_GLOBALS_BULK(protobuf));
   }
 
+  // Close object_cache here alongside the other request-scoped tables; any
+  // free_obj handlers running later during zend_deactivate() skip
+  // ObjCache_Delete() once object_cache_initialized is false.
   zend_hash_destroy(&PROTOBUF_G(object_cache));
+  PROTOBUF_G(object_cache_initialized) = false;
   zend_hash_destroy(&PROTOBUF_G(descriptors));
 
   return SUCCESS;
@@ -197,12 +208,13 @@ void* OutOfMemory(void) {
 }
 
 void ObjCache_Add(const void* upb_obj, zend_object* php_obj) {
+  PBPHP_ASSERT(PROTOBUF_G(object_cache_initialized));
   zend_ulong k = (zend_ulong)upb_obj;
   zend_hash_index_add_ptr(&PROTOBUF_G(object_cache), k, php_obj);
 }
 
 void ObjCache_Delete(const void* upb_obj) {
-  if (upb_obj) {
+  if (upb_obj && PROTOBUF_G(object_cache_initialized)) {
     zend_ulong k = (zend_ulong)upb_obj;
     int ret = zend_hash_index_del(&PROTOBUF_G(object_cache), k);
     PBPHP_ASSERT(ret == SUCCESS);
@@ -210,6 +222,7 @@ void ObjCache_Delete(const void* upb_obj) {
 }
 
 bool ObjCache_Get(const void* upb_obj, zval* val) {
+  PBPHP_ASSERT(PROTOBUF_G(object_cache_initialized));
   zend_ulong k = (zend_ulong)upb_obj;
   zend_object* obj = zend_hash_index_find_ptr(&PROTOBUF_G(object_cache), k);
 

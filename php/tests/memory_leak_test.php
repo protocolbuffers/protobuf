@@ -176,3 +176,54 @@ $m->mergeFromJsonString(
 assert("type.googleapis.com/foo.TestMessage" ===
        $m->getAny()->getTypeUrl());
 assert("0801" === bin2hex($m->getAny()->getValue()));
+
+// Test containers, iterators, and descriptors accessed from __destruct() during
+// shutdown and surviving past RSHUTDOWN into zend_deactivate().
+class ShutdownKeeper {
+  public static $held;
+  public function __construct(public array $objs) {}
+  public function __destruct() {
+    [$rf, $mf, $rfIter, $mfIter, $pool, $fieldDesc, $oneofDesc, $enumDesc] =
+        $this->objs;
+    $rfVal = $rf[0];
+    assert('aaaaaaaaaaaaaaaa' === $rfVal);
+    $mfVal = $mf['k1'];
+    assert('aaaaaaaaaaaaaaaa' === $mfVal);
+    $rfIter->rewind();
+    $rfIterVal = $rfIter->current();
+    assert('aaaaaaaaaaaaaaaa' === $rfIterVal);
+    $mfIter->rewind();
+    $mfIterVal = $mfIter->current();
+    assert('aaaaaaaaaaaaaaaa' === $mfIterVal);
+    $desc = $pool->getDescriptorByClassName(\Google\Protobuf\Value::class);
+    $field = $desc->getField(0);
+    $oneof = $desc->getOneofDecl(0);
+    $enum = $field->getEnumType();
+    assert($field === $fieldDesc);
+    assert($oneof === $oneofDesc);
+    assert($enum === $enumDesc);
+  }
+}
+
+$m = new TestMessage();
+$m->setRepeatedString(['aaaaaaaaaaaaaaaa']);
+$m->setMapStringString(['k1' => 'aaaaaaaaaaaaaaaa']);
+$rf = $m->getRepeatedString();
+$mf = $m->getMapStringString();
+$pool = \Google\Protobuf\DescriptorPool::getGeneratedPool();
+$valDesc = $pool->getDescriptorByClassName(\Google\Protobuf\Value::class);
+$fieldDesc = $valDesc->getField(0);
+$shutdownObjs = [
+  $rf,
+  $mf,
+  $rf->getIterator(),
+  $mf->getIterator(),
+  $pool,
+  $fieldDesc,
+  $valDesc->getOneofDecl(0),
+  $fieldDesc->getEnumType(),
+];
+ShutdownKeeper::$held = [new ShutdownKeeper($shutdownObjs), new TestMessage()];
+assert(max(array_map('spl_object_id', $shutdownObjs)) <
+       spl_object_id(ShutdownKeeper::$held[0]));
+unset($m, $rf, $mf, $pool, $valDesc, $fieldDesc, $shutdownObjs);
