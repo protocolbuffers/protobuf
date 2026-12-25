@@ -1171,7 +1171,13 @@ template <typename T>
   static_assert(::std::is_same<T, Edition>::value ||
                     ::std::is_integral<T>::value,
                 "Incorrect type passed to Edition_Name().");
-  return ::google::protobuf::internal::NameOfEnum(Edition_descriptor(), value);
+  return Edition_Name(static_cast<Edition>(value));
+}
+template <>
+[[nodiscard]] inline const ::std::string& Edition_Name(Edition value) {
+  static constexpr ::google::protobuf::internal::ChunkInfo kChunks[] = {{0, 2, 0}, {900, 900, 3}, {998, 1002, 4}, {9999, 9999, 9}, {99997, 99999, 10}, {2147483647, 2147483647, 13}};
+  return ::google::protobuf::internal::NameOfChunkyEnum<Edition_descriptor>(
+      static_cast<int>(value), kChunks);
 }
 [[nodiscard]] inline bool Edition_Parse(
     ::absl::string_view name, Edition* PROTOBUF_NONNULL value) {

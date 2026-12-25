@@ -54,6 +54,7 @@
 #include "google/protobuf/compiler/scc.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/dynamic_message.h"
+#include "google/protobuf/generated_enum_reflection.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl.h"
 #include "google/protobuf/test_util2.h"
@@ -1049,6 +1050,99 @@ TEST(GENERATED_ENUM_TEST_NAME, Name) {
   EXPECT_EQ("SPARSE_E", UNITTEST::TestSparseEnum_Name(UNITTEST::SPARSE_E));
   EXPECT_EQ("SPARSE_F", UNITTEST::TestSparseEnum_Name(UNITTEST::SPARSE_F));
   EXPECT_EQ("SPARSE_G", UNITTEST::TestSparseEnum_Name(UNITTEST::SPARSE_G));
+
+  // Misses outside, between, and adjacent to TestSparseEnum chunks.
+  for (int miss : {std::numeric_limits<int32_t>::min(), -53453, -53451, -16,
+                   -14, -1, 1, 3, 122, 124, 62373, 62375, 12589233, 12589235,
+                   std::numeric_limits<int32_t>::max()}) {
+    EXPECT_EQ("", UNITTEST::TestSparseEnum_Name(miss));
+  }
+}
+
+TEST(GENERATED_ENUM_TEST_NAME, ChunkInfoEdgeCases) {
+  constexpr int kMin = std::numeric_limits<int>::min();
+  constexpr int kMax = std::numeric_limits<int>::max();
+
+  constexpr internal::ChunkInfo kMinChunk{kMin, kMin + 3, 0};
+  static_assert(kMinChunk.size() == 4);
+  static_assert(kMinChunk.Contains(kMin));
+  static_assert(kMinChunk.Contains(kMin + 3));
+  static_assert(!kMinChunk.Contains(kMin + 4));
+  static_assert(kMinChunk.ValueOffset(kMin) == 0);
+  static_assert(kMinChunk.ValueOffset(kMin + 3) == 3);
+
+  constexpr internal::ChunkInfo kSignedSpan{-5, 5, 4};
+  static_assert(kSignedSpan.size() == 11);
+  static_assert(kSignedSpan.Contains(-5));
+  static_assert(kSignedSpan.Contains(0));
+  static_assert(kSignedSpan.Contains(5));
+  static_assert(!kSignedSpan.Contains(-6));
+  static_assert(!kSignedSpan.Contains(6));
+  static_assert(kSignedSpan.ValueOffset(-5) == 4);
+  static_assert(kSignedSpan.ValueOffset(5) == 14);
+
+  constexpr internal::ChunkInfo kMaxChunk{kMax - 1, kMax, 15};
+  static_assert(kMaxChunk.size() == 2);
+  static_assert(kMaxChunk.Contains(kMax));
+  static_assert(!kMaxChunk.Contains(kMax - 2));
+  static_assert(kMaxChunk.ValueOffset(kMax) == 16);
+
+  EXPECT_EQ(kMinChunk.ValueOffset(kMin + 2), 2u);
+  EXPECT_EQ(kSignedSpan.ValueOffset(2), 11u);
+  EXPECT_EQ(kMaxChunk.ValueOffset(kMax - 1), 15u);
+}
+
+// Separate descriptor hooks so NameOfChunkyEnumRuntimeEdgeCases uses fresh
+// FastEnumCache instances independent of earlier *_Name() tests.
+inline const EnumDescriptor* TestSparseEnumDescriptorForChunkyTest() {
+  return UNITTEST::TestSparseEnum_descriptor();
+}
+
+inline const EnumDescriptor* TestEnumWithDupValueDescriptorForChunkyTest() {
+  return UNITTEST::TestEnumWithDupValue_descriptor();
+}
+
+TEST(GENERATED_ENUM_TEST_NAME, NameOfChunkyEnumRuntimeEdgeCases) {
+  static constexpr internal::ChunkInfo kSparseChunks[] = {
+      {-53452, -53452, 0}, {-15, -15, 1},     {0, 2, 2},
+      {123, 123, 5},       {62374, 62374, 6}, {12589234, 12589234, 7}};
+  // First call initializes the cache on an out-of-chunk miss.
+  EXPECT_EQ("",
+            (internal::NameOfChunkyEnum<TestSparseEnumDescriptorForChunkyTest>(
+                -1, kSparseChunks)));
+  // Subsequent calls hit the warm cache for negative/positive hits and misses.
+  EXPECT_EQ("SPARSE_E",
+            (internal::NameOfChunkyEnum<TestSparseEnumDescriptorForChunkyTest>(
+                -53452, kSparseChunks)));
+  EXPECT_EQ("SPARSE_D",
+            (internal::NameOfChunkyEnum<TestSparseEnumDescriptorForChunkyTest>(
+                -15, kSparseChunks)));
+  EXPECT_EQ("SPARSE_F",
+            (internal::NameOfChunkyEnum<TestSparseEnumDescriptorForChunkyTest>(
+                0, kSparseChunks)));
+  EXPECT_EQ("SPARSE_G",
+            (internal::NameOfChunkyEnum<TestSparseEnumDescriptorForChunkyTest>(
+                2, kSparseChunks)));
+  EXPECT_EQ("SPARSE_C",
+            (internal::NameOfChunkyEnum<TestSparseEnumDescriptorForChunkyTest>(
+                12589234, kSparseChunks)));
+  EXPECT_EQ("",
+            (internal::NameOfChunkyEnum<TestSparseEnumDescriptorForChunkyTest>(
+                1, kSparseChunks)));
+  EXPECT_EQ("",
+            (internal::NameOfChunkyEnum<TestSparseEnumDescriptorForChunkyTest>(
+                3, kSparseChunks)));
+
+  // Aliases must resolve to the first declared enumerator.
+  static constexpr internal::ChunkInfo kDupChunks[] = {{1, 3, 0}};
+  EXPECT_EQ(
+      "FOO1",
+      (internal::NameOfChunkyEnum<TestEnumWithDupValueDescriptorForChunkyTest>(
+          1, kDupChunks)));
+  EXPECT_EQ(
+      "BAR1",
+      (internal::NameOfChunkyEnum<TestEnumWithDupValueDescriptorForChunkyTest>(
+          2, kDupChunks)));
 }
 
 TEST(GENERATED_ENUM_TEST_NAME, Parse) {

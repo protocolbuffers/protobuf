@@ -140,6 +140,23 @@ TEST(GENERATED_MESSAGE_TEST_NAME, TestConflictingExtension) {
   EXPECT_EQ(123, message.GetExtension(proto2_unittest::void_));
 }
 
+#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
+TEST(GENERATED_ENUM_TEST_NAME, ClosedLargeEnumChunkyName) {
+  EXPECT_EQ("CLOSED_LARGE_MIN",
+            proto2_unittest::OpenEnumMessage::ClosedLargeEnum_Name(
+                proto2_unittest::OpenEnumMessage::CLOSED_LARGE_MIN));
+  EXPECT_EQ("CLOSED_LARGE_ZERO",
+            proto2_unittest::OpenEnumMessage::ClosedLargeEnum_Name(
+                proto2_unittest::OpenEnumMessage::CLOSED_LARGE_ZERO));
+  EXPECT_EQ("CLOSED_LARGE_MAX",
+            proto2_unittest::OpenEnumMessage::ClosedLargeEnum_Name(
+                proto2_unittest::OpenEnumMessage::CLOSED_LARGE_MAX));
+  for (int miss : {-2147483647, -1, 1, 2147483646}) {
+    EXPECT_EQ("", proto2_unittest::OpenEnumMessage::ClosedLargeEnum_Name(miss));
+  }
+}
+#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
+
 }  // namespace cpp_unittest
 }  // namespace cpp
 }  // namespace compiler

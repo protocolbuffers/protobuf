@@ -682,6 +682,132 @@ TEST_F(CppGeneratorTest, LiteEnumEdition2024StringViewUsesOffsets) {
 }
 
 
+TEST_F(CppGeneratorTest, ChunkyEnumCodegen) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto2";
+    enum ChunkyBoundaryEnum {
+      NEG_MIN = -2147483648;
+      NEG_NEXT = -2147483647;
+      ZERO = 0;
+      TWO = 2;
+      POS_NEAR_MAX = 2147483646;
+      POS_MAX = 2147483647;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir foo.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("foo.pb.h", "NameOfChunkyEnum<");
+  ExpectFileContentContainsSubstring(
+      "foo.pb.h",
+      "{{-2147483647 - 1, -2147483647, 0}, {0, 2, 2}, "
+      "{2147483646, 2147483647, 5}}");
+}
+
+TEST_F(CppGeneratorTest, ChunkyEnumChunkLimitBoundary) {
+  auto make_enum = [](int num_chunks) {
+    std::string proto = "syntax = \"proto2\";\nenum BoundaryEnum {\n";
+    for (int i = 0; i < num_chunks; ++i) {
+      proto += absl::Substitute("  V$0 = $1;\n", i, i * 100);
+    }
+    proto += "}\n";
+    return proto;
+  };
+
+  CreateTempFile("eight.proto", make_enum(8));
+  CreateTempFile("nine.proto", make_enum(9));
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir eight.proto");
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("eight.pb.h", "NameOfChunkyEnum<");
+  ExpectFileContentNotContainsSubstring("eight.pb.h", "NameOfEnum(");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir nine.proto");
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("nine.pb.h", "NameOfEnum(");
+  ExpectFileContentNotContainsSubstring("nine.pb.h", "NameOfChunkyEnum<");
+}
+
+TEST_F(CppGeneratorTest, ChunkyEnumTotalSizeAndValueCountBoundary) {
+  // Two dense chunks separated by a large gap so dense cache is skipped.
+  // First chunk has values 0, 2, ..., 510, 511 (span 512, 257 values).
+  // Second chunk has 257 values: span 512 for total_size == 1024, or span 513
+  // for total_size == 1025.
+  auto make_two_chunk_enum = [](int second_chunk_end) {
+    std::string proto = "syntax = \"proto2\";\nenum SizeBoundaryEnum {\n";
+    for (int v = 0; v <= 510; v += 2) {
+      proto += absl::Substitute("  A_$0 = $0;\n", v);
+    }
+    proto += "  A_511 = 511;\n";
+    for (int v = 2000; v <= 2510; v += 2) {
+      proto += absl::Substitute("  B_$0 = $0;\n", v);
+    }
+    proto += absl::Substitute("  B_END = $0;\n}\n", second_chunk_end);
+    return proto;
+  };
+
+  CreateTempFile("size_1024.proto", make_two_chunk_enum(2511));
+  CreateTempFile("size_1025.proto", make_two_chunk_enum(2512));
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir "
+      "size_1024.proto");
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("size_1024.pb.h", "NameOfChunkyEnum<");
+  ExpectFileContentNotContainsSubstring("size_1024.pb.h", "NameOfEnum(");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir "
+      "size_1025.proto");
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("size_1025.pb.h", "NameOfEnum(");
+  ExpectFileContentNotContainsSubstring("size_1025.pb.h", "NameOfChunkyEnum<");
+
+  // total_values > 1024 must fall back even when total_size <= 1024 via
+  // aliases.
+  std::string alias_proto =
+      "syntax = \"proto2\";\nenum AliasBoundaryEnum {\n  option allow_alias "
+      "= true;\n";
+  for (int i = 0; i < 1024; ++i) {
+    alias_proto += absl::Substitute("  ALIAS_$0 = 0;\n", i);
+  }
+  alias_proto += "  FAR = 10000;\n}\n";
+  CreateTempFile("aliases_1025.proto", alias_proto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir "
+      "aliases_1025.proto");
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("aliases_1025.pb.h", "NameOfEnum(");
+  ExpectFileContentNotContainsSubstring("aliases_1025.pb.h",
+                                        "NameOfChunkyEnum<");
+}
+
+TEST_F(CppGeneratorTest, ChunkyEnumStringViewReturnType) {
+  CreateTempFile("foo.proto", R"schema(
+    edition = "2024";
+    import "google/protobuf/cpp_features.proto";
+    option features.(pb.cpp).enum_name_uses_string_view = true;
+
+    enum ChunkyEnum {
+      CHUNKY_ZERO = 0;
+      CHUNKY_ONE = 1;
+      CHUNKY_FAR = 1000;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --cpp_out=$tmpdir "
+      "--experimental_editions foo.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring(
+      "foo.pb.h", "::absl::string_view ChunkyEnum_Name(ChunkyEnum value)");
+  ExpectFileContentContainsSubstring("foo.pb.h", "NameOfChunkyEnum<");
+}
+
 }  // namespace
 }  // namespace cpp
 }  // namespace compiler
