@@ -3316,7 +3316,7 @@ void MessageGenerator::GenerateClear(io::Printer* p) {
           {"maybe_clear_extensions",
            [&] {
              if (descriptor_->extension_range_count() > 0) {
-               p->Emit(R"cc(this_.$extensions$.Clear(this_);)cc");
+               p->Emit(R"cc(this_.$extensions$.Clear();)cc");
              }
            }},
           {"clear_fields",
