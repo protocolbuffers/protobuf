@@ -258,6 +258,97 @@ TEST(ReflectionTest, StringAndBytesDefaults) {
   expect_default("no_default", "");
 }
 
+TEST(ReflectionTest, BytesDefaultHexAndOctalEscapes) {
+  // Valid leading-zero hex escapes and 1-, 2-, and 3-digit octal escapes.
+  absl::StatusOr<upb::DefPool> pool = LoadDescriptorProto(
+      R"pb(
+        syntax: "proto2"
+        name: "F"
+        message_type {
+          name: "EscapeMessage"
+          field {
+            name: "hex_leading_zeros"
+            number: 1
+            label: LABEL_OPTIONAL
+            type: TYPE_BYTES
+            default_value: "\\x00000000041"
+          }
+          field {
+            name: "octal_1"
+            number: 2
+            label: LABEL_OPTIONAL
+            type: TYPE_BYTES
+            default_value: "\\0"
+          }
+          field {
+            name: "octal_1_followed"
+            number: 3
+            label: LABEL_OPTIONAL
+            type: TYPE_BYTES
+            default_value: "\\1a"
+          }
+          field {
+            name: "octal_2_followed"
+            number: 4
+            label: LABEL_OPTIONAL
+            type: TYPE_BYTES
+            default_value: "\\12b"
+          }
+          field {
+            name: "octal_3"
+            number: 5
+            label: LABEL_OPTIONAL
+            type: TYPE_BYTES
+            default_value: "\\377"
+          }
+        }
+      )pb");
+  ASSERT_TRUE(pool.ok()) << pool.status();
+  upb::MessageDefPtr m = pool->FindMessageByName("EscapeMessage");
+  ASSERT_TRUE(m);
+
+  auto expect_default = [&](const char* name, std::string_view expected) {
+    SCOPED_TRACE(name);
+    upb::FieldDefPtr f = m.FindFieldByName(name);
+    ASSERT_TRUE(f);
+    upb_StringView sv = f.default_value().str_val;
+    ASSERT_NE(sv.data, nullptr);
+    EXPECT_EQ(std::string_view(sv.data, sv.size), expected);
+    EXPECT_EQ(sv.data[sv.size], '\0');
+  };
+  expect_default("hex_leading_zeros", "A");
+  expect_default("octal_1", std::string_view("\0", 1));
+  expect_default("octal_1_followed", std::string_view("\001a", 2));
+  expect_default("octal_2_followed", std::string_view("\nb", 2));
+  expect_default("octal_3", std::string_view("\xff", 1));
+
+  // Hex and octal escapes exceeding 8 bits must be rejected, including hex
+  // values that wrap around 32-bit unsigned int (0x100000000, 0x100000041) and
+  // 3-digit octal values > 0377 (\400, \777).
+  for (const char* bad_esc :
+       {"\\\\x100", "\\\\x100000000", "\\\\x100000041", "\\\\400", "\\\\777"}) {
+    SCOPED_TRACE(bad_esc);
+    absl::StatusOr<upb::DefPool> bad = LoadDescriptorProto(absl::StrFormat(
+        R"pb(
+          syntax: "proto2"
+          name: "F"
+          message_type {
+            name: "BadEscape"
+            field {
+              name: "b"
+              number: 1
+              label: LABEL_OPTIONAL
+              type: TYPE_BYTES
+              default_value: "%s"
+            }
+          }
+        )pb",
+        bad_esc));
+    EXPECT_FALSE(bad.ok());
+    EXPECT_THAT(bad.status().message(), HasSubstr("exceeds 8 bits"));
+  }
+}
+
 TEST(ReflectionTest, ImplicitPresenceWithNonZeroDefaultEnum) {
   absl::Status status =
       LoadDescriptorProto(
