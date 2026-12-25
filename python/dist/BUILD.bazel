@@ -543,6 +543,8 @@ bzl_library(
     name = "py_proto_library_bzl",
     srcs = ["py_proto_library.bzl"],
     deps = [
+        "//bazel/common:proto_info_bzl",
+        "@bazel_skylib//lib:paths",
         "@rules_python//python:py_info_bzl",
     ],
 )

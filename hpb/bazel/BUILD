@@ -20,6 +20,7 @@ bzl_library(
         "//hpb:hpb_users_bzl",
         "//upb/bazel:upb_proto_library_bzl",
         "@bazel_skylib//lib:paths",
+        "@bazel_skylib//rules:common_settings",
         "@bazel_tools//tools/cpp:toolchain_utils.bzl",
     ],
 )
