@@ -11,4 +11,5 @@ target_link_libraries(protoc
 add_executable(protobuf::protoc ALIAS protoc)
 
 set_target_properties(protoc PROPERTIES
-    VERSION ${protobuf_VERSION})
+    VERSION ${protobuf_VERSION}
+    IMPORT_PREFIX "")
