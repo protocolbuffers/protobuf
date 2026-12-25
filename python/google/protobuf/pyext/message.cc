@@ -689,8 +689,8 @@ static bool BufferBytes(PyObject* obj, Py_buffer* view) {
   return true;
 }
 
-std::optional<absl::string_view> CheckString(
-    PyObject* arg, const FieldDescriptor* descriptor) {
+std::optional<OwnedStringView> CheckString(PyObject* arg,
+                                           const FieldDescriptor* descriptor) {
   ABSL_DCHECK(descriptor->type() == FieldDescriptor::TYPE_STRING ||
               descriptor->type() == FieldDescriptor::TYPE_BYTES);
   if (descriptor->type() == FieldDescriptor::TYPE_STRING) {
@@ -700,7 +700,9 @@ std::optional<absl::string_view> CheckString(
       Py_ssize_t utf8_len;
       const char* utf8 = PyUnicode_AsUTF8AndSize(arg, &utf8_len);
       if (utf8 == nullptr) return std::nullopt;
-      return absl::string_view(utf8, utf8_len);
+      Py_INCREF(arg);
+      return OwnedStringView{absl::string_view(utf8, utf8_len),
+                             ScopedPyObjectPtr(arg)};
     }
   }
 
@@ -715,16 +717,24 @@ std::optional<absl::string_view> CheckString(
       }
       Py_DECREF(unicode);
     }
-    return value;
+    Py_INCREF(arg);
+    return OwnedStringView{value, ScopedPyObjectPtr(arg)};
   }
   if (PyMemoryView_Check(arg)) {
-    Py_buffer view;
-    if (!BufferBytes(arg, &view)) {
+    // `arg` itself can be released at any time (by other code or another
+    // thread), after which its exporter may resize or free the memory. A new
+    // memoryview of the same buffer holds its own export, which prevents that
+    // for as long as the caller keeps it alive.
+    ScopedPyObjectPtr pin(PyMemoryView_FromObject(arg));
+    if (pin == nullptr) {
       return std::nullopt;
     }
-    // This is OK as MemoryView guarantees that the underlying data is valid
-    // for the lifetime of the view.
+    Py_buffer view;
+    if (!BufferBytes(pin.get(), &view)) {
+      return std::nullopt;
+    }
     absl::string_view value(static_cast<const char*>(view.buf), view.len);
+    // `pin` still exports the buffer, so `value` stays valid.
     PyBuffer_Release(&view);
     if (descriptor->type() == FieldDescriptor::TYPE_STRING &&
         !AllowInvalidUTF8(descriptor)) {
@@ -735,7 +745,7 @@ std::optional<absl::string_view> CheckString(
       }
       Py_DECREF(unicode);
     }
-    return value;
+    return OwnedStringView{value, std::move(pin)};
   }
   FormatTypeError(arg, "bytes, unicode, memoryview");
   return std::nullopt;
@@ -744,10 +754,9 @@ std::optional<absl::string_view> CheckString(
 bool CheckAndSetString(PyObject* arg, Message* message,
                        const FieldDescriptor* field_descriptor,
                        const Reflection* reflection, bool append, int index) {
-  if (std::optional<absl::string_view> value =
-          CheckString(arg, field_descriptor);
+  if (std::optional<OwnedStringView> value = CheckString(arg, field_descriptor);
       value.has_value()) {
-    MessageReflectionFriend::SetString(*value, message, field_descriptor,
+    MessageReflectionFriend::SetString(value->view, message, field_descriptor,
                                        reflection, append, index);
     return true;
   }
@@ -2985,16 +2994,15 @@ PyObject* Contains(CMessage* self, PyObject* arg) {
         const FieldDescriptor* map_field =
             descriptor->FindFieldByName("fields");
         const FieldDescriptor* key_field = map_field->message_type()->map_key();
-        MapKey map_key;
-        std::optional<absl::string_view> key_string =
-            CheckString(arg, key_field);
+        std::optional<OwnedStringView> key_string = CheckString(arg, key_field);
         if (!key_string.has_value()) {
           PyErr_Clear();
           PyErr_SetString(PyExc_TypeError,
                           "The key passed to Struct message must be a str.");
           return nullptr;
         }
-        map_key.SetStringValue(*key_string);
+        MapKey map_key;  // Points into key_string, so it must not outlive it.
+        map_key.SetStringValue(key_string->view);
 
         auto map = reflection->GetMap(*message, map_field);
         return PyBool_FromLong(map.ok() && map->contains(map_key));

@@ -25,6 +25,7 @@
 #include "google/protobuf/pyext/free_threading/access_guard.h"
 #include "google/protobuf/pyext/free_threading/guarded.h"
 #include "google/protobuf/pyext/message_tree.h"
+#include "google/protobuf/pyext/scoped_pyobject_ptr.h"
 
 namespace google {
 namespace protobuf {
@@ -439,10 +440,24 @@ bool CheckAndGetDouble(PyObject* arg, double* value);
 bool CheckAndGetFloat(PyObject* arg, float* value);
 bool CheckAndGetBool(PyObject* arg, bool* value);
 
-// Validates arg for a string or bytes field, and returns the string view if
-// valid. Returns std::nullopt and sets a Python exception on failure.
-std::optional<absl::string_view> CheckString(PyObject* arg,
-                                             const FieldDescriptor* descriptor);
+// A string view together with a reference to the Python object that owns its
+// data. `view` is valid as long as `owner` is alive.
+struct OwnedStringView {
+  absl::string_view view;
+  ScopedPyObjectPtr owner;
+};
+
+// Validates arg for a string or bytes field, and returns a view of its contents
+// if valid. Returns std::nullopt and sets a Python exception on failure.
+//
+// For `str` and `bytes`, which are immutable, `owner` is `arg` itself. A
+// `memoryview` can be released at any time, after which its exporter (e.g. a
+// `bytearray`) may be resized or freed. So for a memoryview, `owner` is a new
+// memoryview of the same buffer, whose export keeps the exporter's memory from
+// being resized or freed. The data is not copied, so another thread may still
+// write to it (a data race on the bytes, but not a use-after-free).
+std::optional<OwnedStringView> CheckString(PyObject* arg,
+                                           const FieldDescriptor* descriptor);
 bool CheckAndSetString(PyObject* arg, Message* message,
                        const FieldDescriptor* descriptor,
                        const Reflection* reflection, bool append, int index);
