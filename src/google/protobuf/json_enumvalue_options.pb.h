@@ -55,6 +55,8 @@ PROTOBUF_EXPORT extern const JsonEnumValueOptionsGlobalsTypeInternal
 }  // namespace pb
 namespace google {
 namespace protobuf {
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOBUF_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::pb::enumvalue::JsonEnumValueOptions>(Arena* PROTOBUF_NULLABLE);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOBUF_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::pb::enumvalue::JsonEnumValueOptions>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
 template <>
 internal::GeneratedMessageTraitsT<&::pb::enumvalue::JsonEnumValueOptions_globals_>
     internal::MessageTraitsImpl::value<::pb::enumvalue::JsonEnumValueOptions>;

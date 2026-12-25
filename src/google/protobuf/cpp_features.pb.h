@@ -64,6 +64,8 @@ internal::EnumTraitsT<::pb::CppFeatures_RepeatedType_internal_data_>
 template <>
 internal::EnumTraitsT<::pb::CppFeatures_StringType_internal_data_>
     internal::EnumTraitsImpl::value<::pb::CppFeatures_StringType>;
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOBUF_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::pb::CppFeatures>(Arena* PROTOBUF_NULLABLE);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOBUF_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::pb::CppFeatures>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
 template <>
 internal::GeneratedMessageTraitsT<&::pb::CppFeatures_globals_>
     internal::MessageTraitsImpl::value<::pb::CppFeatures>;

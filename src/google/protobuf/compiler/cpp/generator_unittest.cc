@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>
@@ -679,6 +680,102 @@ TEST_F(CppGeneratorTest, LiteEnumEdition2024StringViewUsesOffsets) {
   ExpectFileContentContainsSubstring("foo.pb.cc", "{0u, 13u, 1},");
   ExpectFileContentContainsSubstring("foo.pb.cc", "{13u, 14u, 0},");
   ExpectFileContentContainsSubstring("foo.pb.cc", ".name(TestEnum_names)");
+}
+
+TEST_F(CppGeneratorTest, OssEmitsExternDefaultAndCopyConstructSpecializations) {
+  auto oss_generator = std::make_unique<CppGenerator>();
+  oss_generator->set_opensource_runtime(true);
+  RegisterGenerator("--cpp_oss_out", "--cpp_oss_opt", std::move(oss_generator),
+                    "OSS C++ test generator");
+
+  CreateTempFile("dep.proto", R"schema(
+    syntax = "proto2";
+    message Dep {
+      optional int32 x = 1;
+    })schema");
+  CreateTempFile("parent.proto", R"schema(
+    syntax = "proto2";
+    import "dep.proto";
+    message Parent {
+      optional Dep dep = 1;
+    })schema");
+
+  // Without proto_h or dllexport_decl: both header extern declarations and
+  // .pb.cc explicit instantiation definitions are emitted in OSS mode.
+  CreateTempDir("plain");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--cpp_oss_out=$tmpdir/plain dep.proto parent.proto");
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring(
+      "plain/dep.pb.h",
+      "extern template void* PROTOBUF_NONNULL "
+      "Arena::DefaultConstruct<::Dep>(Arena* PROTOBUF_NULLABLE);");
+  ExpectFileContentContainsSubstring(
+      "plain/dep.pb.h",
+      "extern template void* PROTOBUF_NONNULL "
+      "Arena::CopyConstruct<::Dep>(Arena* PROTOBUF_NULLABLE, const void* "
+      "PROTOBUF_NONNULL);");
+  ExpectFileContentContainsSubstring(
+      "plain/dep.pb.cc",
+      "template void* PROTOBUF_NONNULL "
+      "Arena::DefaultConstruct<::Dep>(Arena* PROTOBUF_NULLABLE);");
+  ExpectFileContentContainsSubstring(
+      "plain/dep.pb.cc",
+      "template void* PROTOBUF_NONNULL "
+      "Arena::CopyConstruct<::Dep>(Arena* PROTOBUF_NULLABLE, const void* "
+      "PROTOBUF_NONNULL);");
+
+  // With proto_h: parent.proto.h emits extern template declarations for
+  // imported message field types as well as its own messages.
+  CreateTempDir("proto_h");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--cpp_oss_out=proto_h:$tmpdir/proto_h dep.proto parent.proto");
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring(
+      "proto_h/parent.proto.h",
+      "extern template void* PROTOBUF_NONNULL "
+      "Arena::DefaultConstruct<::Dep>(Arena* PROTOBUF_NULLABLE);");
+  ExpectFileContentContainsSubstring(
+      "proto_h/parent.proto.h",
+      "extern template void* PROTOBUF_NONNULL "
+      "Arena::CopyConstruct<::Dep>(Arena* PROTOBUF_NULLABLE, const void* "
+      "PROTOBUF_NONNULL);");
+  ExpectFileContentContainsSubstring(
+      "proto_h/dep.pb.cc",
+      "template void* PROTOBUF_NONNULL "
+      "Arena::DefaultConstruct<::Dep>(Arena* PROTOBUF_NULLABLE);");
+
+  // With dllexport_decl: wrap extern declarations and definitions in the
+  // template export helpers.
+  CreateTempDir("dll");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--cpp_oss_out=dllexport_decl=MY_EXPORT:$tmpdir/dll dep.proto");
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring(
+      "dll/dep.pb.h",
+      "extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(MY_EXPORT) "
+      "void* PROTOBUF_NONNULL "
+      "Arena::DefaultConstruct<::Dep>(Arena* PROTOBUF_NULLABLE);");
+  ExpectFileContentContainsSubstring(
+      "dll/dep.pb.h",
+      "extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(MY_EXPORT) "
+      "void* PROTOBUF_NONNULL "
+      "Arena::CopyConstruct<::Dep>(Arena* PROTOBUF_NULLABLE, const void* "
+      "PROTOBUF_NONNULL);");
+  ExpectFileContentContainsSubstring(
+      "dll/dep.pb.cc",
+      "template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(MY_EXPORT) "
+      "void* PROTOBUF_NONNULL "
+      "Arena::DefaultConstruct<::Dep>(Arena* PROTOBUF_NULLABLE);");
+  ExpectFileContentContainsSubstring(
+      "dll/dep.pb.cc",
+      "template PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(MY_EXPORT) "
+      "void* PROTOBUF_NONNULL "
+      "Arena::CopyConstruct<::Dep>(Arena* PROTOBUF_NULLABLE, const void* "
+      "PROTOBUF_NONNULL);");
 }
 
 

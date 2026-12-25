@@ -1406,24 +1406,28 @@ class FileGenerator::ForwardDeclarations {
             $IGNORE_DEPRECATION_STOP$
           )cc");
     }
-    if (ShouldGenerateExternSpecializations(options)) {
-      for (const auto& c : classes_) {
-        if (!ShouldGenerateClass(c.second, options)) continue;
-        auto vars =
-            p->WithVars({{"class", QualifiedClassName(c.second, options)}});
-        // To reduce total linker input size in large binaries we make these
-        // functions extern and define then in the pb.cc file. This avoids bloat
-        // in callers by having duplicate definitions of the template.
-        // However, it increases the size of the pb.cc translation units so it
-        // is a tradeoff.
+    for (const auto& c : classes_) {
+      if (!ShouldGenerateClass(c.second, options)) continue;
+      auto vars = p->WithVars({
+          {"class", QualifiedClassName(c.second, options)},
+          {"dllexport_template_decl",
+           options.dllexport_decl.empty()
+               ? ""
+               : absl::StrCat("PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(",
+                              options.dllexport_decl, ")")},
+      });
+      // To reduce total linker input size in large binaries we make these
+      // functions extern and define them in the pb.cc file. This avoids bloat
+      // in callers by having duplicate definitions of the template.
+      // However, it increases the size of the pb.cc translation units so it
+      // is a tradeoff.
+      p->Emit(R"(
+        extern template $dllexport_template_decl $void* $nonnull$ Arena::DefaultConstruct<$class$>(Arena* $nullable$);
+      )");
+      if (!IsMapEntryMessage(c.second)) {
         p->Emit(R"(
-          extern template void* $nonnull$ Arena::DefaultConstruct<$class$>(Arena* $nullable$);
+          extern template $dllexport_template_decl $void* $nonnull$ Arena::CopyConstruct<$class$>(Arena* $nullable$, const void* $nonnull$);
         )");
-        if (!IsMapEntryMessage(c.second)) {
-          p->Emit(R"(
-            extern template void* $nonnull$ Arena::CopyConstruct<$class$>(Arena* $nullable$, const void* $nonnull$);
-          )");
-        }
       }
     }
     for (const auto& c : classes_) {

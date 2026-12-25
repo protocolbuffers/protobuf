@@ -367,6 +367,26 @@
 #define PROTOC_EXPORT
 #endif
 
+#ifdef PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL
+#error PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL was previously defined
+#endif
+#ifdef PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL
+#error PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL was previously defined
+#endif
+
+// Helpers for explicit template instantiations parameterized by a user
+// dllexport_decl macro (e.g. PROTOBUF_EXPORT, PROTOC_EXPORT, or FOO_EXPORT).
+// MSVC requires __declspec(dllexport) on the explicit instantiation definition
+// (using it on `extern template` triggers C4910), whereas GCC/Clang require
+// __attribute__((visibility("default"))) on the extern template declaration.
+#if defined(_MSC_VER)
+#define PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(dllexport_decl)
+#define PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(dllexport_decl) dllexport_decl
+#else
+#define PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(dllexport_decl) dllexport_decl
+#define PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(dllexport_decl)
+#endif
+
 #ifdef PROTOBUF_RESTRICT
 #error PROTOBUF_RESTRICT was previously defined
 #endif

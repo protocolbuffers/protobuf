@@ -3181,14 +3181,20 @@ void MessageGenerator::GenerateSourceInProto2Namespace(io::Printer* p) {
   auto v = p->WithVars(ClassVars(descriptor_, options_));
   auto t = p->WithVars(MakeTrackerCalls(descriptor_, options_));
   Formatter format(p);
-  if (ShouldGenerateExternSpecializations(options_) &&
-      ShouldGenerateClass(descriptor_, options_)) {
+  if (ShouldGenerateClass(descriptor_, options_)) {
+    auto export_var = p->WithVars({
+        {"dllexport_template_def",
+         options_.dllexport_decl.empty()
+             ? ""
+             : absl::StrCat("PROTOBUF_EXPORT_TEMPLATE_DEFINE_DECL(",
+                            options_.dllexport_decl, ")")},
+    });
     p->Emit(R"(
-      template void* $nonnull$ Arena::DefaultConstruct<$classtype$>(Arena* $nullable$);
+      template $dllexport_template_def $void* $nonnull$ Arena::DefaultConstruct<$classtype$>(Arena* $nullable$);
     )");
     if (!IsMapEntryMessage(descriptor_)) {
       p->Emit(R"(
-        template void* $nonnull$ Arena::CopyConstruct<$classtype$>(Arena* $nullable$, const void* $nonnull$);
+        template $dllexport_template_def $void* $nonnull$ Arena::CopyConstruct<$classtype$>(Arena* $nullable$, const void* $nonnull$);
       )");
     }
   }

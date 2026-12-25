@@ -77,6 +77,14 @@ PROTOC_EXPORT extern const VersionGlobalsTypeInternal
 template <>
 internal::EnumTraitsT<::google::protobuf::compiler::CodeGeneratorResponse_Feature_internal_data_>
     internal::EnumTraitsImpl::value<::google::protobuf::compiler::CodeGeneratorResponse_Feature>;
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::google::protobuf::compiler::CodeGeneratorRequest>(Arena* PROTOBUF_NULLABLE);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::google::protobuf::compiler::CodeGeneratorRequest>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::google::protobuf::compiler::CodeGeneratorResponse>(Arena* PROTOBUF_NULLABLE);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::google::protobuf::compiler::CodeGeneratorResponse>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::google::protobuf::compiler::CodeGeneratorResponse_File>(Arena* PROTOBUF_NULLABLE);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::google::protobuf::compiler::CodeGeneratorResponse_File>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::DefaultConstruct<::google::protobuf::compiler::Version>(Arena* PROTOBUF_NULLABLE);
+extern template PROTOBUF_EXPORT_TEMPLATE_DECLARE_DECL(PROTOC_EXPORT) void* PROTOBUF_NONNULL Arena::CopyConstruct<::google::protobuf::compiler::Version>(Arena* PROTOBUF_NULLABLE, const void* PROTOBUF_NONNULL);
 template <>
 internal::GeneratedMessageTraitsT<&::google::protobuf::compiler::CodeGeneratorRequest_globals_>
     internal::MessageTraitsImpl::value<::google::protobuf::compiler::CodeGeneratorRequest>;
