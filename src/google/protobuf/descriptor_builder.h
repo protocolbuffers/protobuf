@@ -299,11 +299,13 @@ class DescriptorBuilder {
                        internal::FlatAllocator& alloc);
 
   // Implementation for AllocateOptions(). Don't call this directly.
+  // Requires `proto.has_options()`.
   template <class DescriptorT>
   const typename DescriptorT::OptionsType* AllocateOptionsImpl(
       absl::string_view name_scope, absl::string_view element_name,
-      const typename DescriptorT::Proto& proto, SourceCodePath options_path,
-      absl::string_view option_name, internal::FlatAllocator& alloc);
+      const typename DescriptorT::Proto& proto, const DescriptorT* descriptor,
+      int options_field_tag, absl::string_view option_name,
+      internal::FlatAllocator& alloc);
 
   // Allocates and resolves any feature sets that need to be owned by a given
   // descriptor. This also strips features out of the mutable options message to
