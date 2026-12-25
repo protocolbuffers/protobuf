@@ -5137,7 +5137,10 @@ internal::DescriptorBuilder::AllocateOptionsImpl(
   const UnknownFieldSet& unknown_fields = orig_options.unknown_fields();
   if (!unknown_fields.empty()) {
     // Can not use options->GetDescriptor() which may case deadlock.
-    Symbol msg_symbol = tables_->FindSymbol(option_name);
+    // The options message may live in an underlay (e.g. the generated pool),
+    // so look there too, without building anything from a fallback database.
+    Symbol msg_symbol =
+        FindSymbolNotEnforcingDepsHelper(pool_, option_name, /*build_it=*/false);
     if (msg_symbol.type() == Symbol::MESSAGE) {
       for (int i = 0; i < unknown_fields.field_count(); ++i) {
         assert_mutex_held(pool_);
