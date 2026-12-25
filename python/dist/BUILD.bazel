@@ -419,6 +419,9 @@ py_wheel(
         ":windows_x86_64": "win_amd64",
         "//conditions:default": "any",
     }),
+    project_urls = {
+        "Source": "https://github.com/protocolbuffers/protobuf",
+    },
     python_requires = ">=3.11",
     # LINT.IfChange(python_tag)
     python_tag = select({
@@ -467,6 +470,9 @@ py_wheel(
     homepage = "https://developers.google.com/protocol-buffers/",
     license = "BSD-3-Clause",
     platform = "any",
+    project_urls = {
+        "Source": "https://github.com/protocolbuffers/protobuf",
+    },
     python_requires = ">=3.11",
     python_tag = "py3",
     strip_path_prefixes = [
