@@ -32,8 +32,10 @@
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
 #include "google/protobuf/descriptor.pb.h"
+#include "google/protobuf/generated_message_reflection.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/parse_context.h"
+#include "google/protobuf/port.h"
 #include "google/protobuf/wire_format_lite.h"
 
 
@@ -431,6 +433,7 @@ class EncodedDescriptorDatabase::DescriptorIndex {
   // to the index.
   template <typename FileProto>
   bool AddFile(const FileProto& file, Value value);
+  bool AddGeneratedFile(const internal::DescriptorTable* table);
 
   Value FindFile(absl::string_view filename);
   Value FindSymbol(absl::string_view name);
@@ -444,13 +447,18 @@ class EncodedDescriptorDatabase::DescriptorIndex {
  private:
   friend class EncodedDescriptorDatabase;
 
-  bool AddSymbol(absl::string_view symbol);
+  void EnsureSymbolsIndexed();
+  bool IndexSymbolsForFile(size_t index);
+  template <typename FileProto>
+  bool IndexSymbolsForParsedFile(const FileProto& file, int data_offset);
+  bool AddSymbol(absl::string_view symbol, int data_offset);
 
   template <typename DescProto>
   bool AddNestedExtensions(absl::string_view filename,
-                           const DescProto& message_type);
+                           const DescProto& message_type, int data_offset);
   template <typename FieldProto>
-  bool AddExtension(absl::string_view filename, const FieldProto& field);
+  bool AddExtension(absl::string_view filename, const FieldProto& field,
+                    int data_offset);
 
   // All the maps below have two representations:
   //  - a absl::btree_set<> where we insert initially.
@@ -463,8 +471,15 @@ class EncodedDescriptorDatabase::DescriptorIndex {
 
   using String = std::string;
 
-  String EncodeString(absl::string_view str) const { return String(str); }
+  String EncodeString(absl::string_view str, int) const { return String(str); }
   absl::string_view DecodeString(const String& str, int) const { return str; }
+
+  bool InsertFileName(int data_offset, absl::string_view filename,
+                      String encoded_name);
+
+  // Sentinel `EncodedEntry::size` value indicating that `EncodedEntry::data`
+  // points to a static `const internal::DescriptorTable*`.
+  static constexpr int kDescriptorTableSize = -1;
 
   struct EncodedEntry {
     // Do not use `Value` here to avoid the padding of that object.
@@ -473,7 +488,17 @@ class EncodedDescriptorDatabase::DescriptorIndex {
     // Keep the package here instead of each SymbolEntry to save space.
     String encoded_package;
 
-    Value value() const { return {data, size}; }
+    const internal::DescriptorTable* descriptor_table() const {
+      return size == kDescriptorTableSize
+                 ? static_cast<const internal::DescriptorTable*>(data)
+                 : nullptr;
+    }
+    Value value() const {
+      if (const auto* table = descriptor_table()) {
+        return {table->descriptor, table->size};
+      }
+      return {data, size};
+    }
   };
   std::vector<EncodedEntry> all_values_;
 
@@ -482,6 +507,10 @@ class EncodedDescriptorDatabase::DescriptorIndex {
     String encoded_name;
 
     absl::string_view name(const DescriptorIndex& index) const {
+      if (const auto* table =
+              index.all_values_[data_offset].descriptor_table()) {
+        return table->filename;
+      }
       return index.DecodeString(encoded_name, data_offset);
     }
   };
@@ -500,6 +529,7 @@ class EncodedDescriptorDatabase::DescriptorIndex {
   };
   absl::btree_set<FileEntry, FileCompare> by_name_{FileCompare{*this}};
   std::vector<FileEntry> by_name_flat_;
+  size_t indexed_symbols_count_ = 0;
 
   struct SymbolEntry {
     int data_offset;
@@ -633,6 +663,14 @@ bool EncodedDescriptorDatabase::Add(
   }
 }
 
+bool EncodedDescriptorDatabase::AddGeneratedFile(
+    const internal::DescriptorTable* PROTOBUF_NONNULL table) {
+  if (table->filename == nullptr) {
+    return Add(table->descriptor, table->size);
+  }
+  return index_->AddGeneratedFile(table);
+}
+
 bool EncodedDescriptorDatabase::AddCopy(
     const void* PROTOBUF_NONNULL encoded_file_descriptor, int size) {
   void* copy = internal::Allocate(size);
@@ -692,45 +730,94 @@ bool EncodedDescriptorDatabase::FindAllExtensionNumbers(
   return index_->FindAllExtensionNumbers(extendee_type, output);
 }
 
+bool EncodedDescriptorDatabase::DescriptorIndex::InsertFileName(
+    int data_offset, absl::string_view filename, String encoded_name) {
+  const bool inserted =
+      !std::binary_search(by_name_flat_.begin(), by_name_flat_.end(), filename,
+                          by_name_.key_comp()) &&
+      by_name_.insert({data_offset, std::move(encoded_name)}).second;
+  if (!inserted) {
+    ABSL_LOG(ERROR) << "File already exists in database: " << filename;
+    all_values_.pop_back();
+    return false;
+  }
+  return true;
+}
+
 template <typename FileProto>
 bool EncodedDescriptorDatabase::DescriptorIndex::AddFile(const FileProto& file,
                                                          Value value) {
-  // We push `value` into the array first. This is important because the AddXXX
-  // functions below will expect it to be there.
+  ABSL_DCHECK_GE(value.second, 0);
+  EnsureSymbolsIndexed();
   all_values_.push_back({value.first, value.second, {}});
+  const int data_offset = static_cast<int>(all_values_.size() - 1);
 
+  if (!InsertFileName(data_offset, file.name(),
+                      EncodeString(file.name(), data_offset))) {
+    return false;
+  }
+
+  indexed_symbols_count_ = all_values_.size();
+  return IndexSymbolsForParsedFile(file, data_offset);
+}
+
+bool EncodedDescriptorDatabase::DescriptorIndex::AddGeneratedFile(
+    const internal::DescriptorTable* table) {
+  ABSL_DCHECK(table->filename != nullptr);
+  all_values_.push_back({table, kDescriptorTableSize, {}});
+  const int data_offset = static_cast<int>(all_values_.size() - 1);
+  return InsertFileName(data_offset, table->filename, {});
+}
+
+bool EncodedDescriptorDatabase::DescriptorIndex::IndexSymbolsForFile(
+    size_t index) {
+  auto value = all_values_[index].value();
+  int data_offset = static_cast<int>(index);
+  FileDescriptorProto file;
+  absl::string_view source(static_cast<const char*>(value.first), value.second);
+  if (!internal::ParseNoReflection(source, file)) {
+    ABSL_LOG(ERROR) << "Invalid file descriptor data in database.";
+    return false;
+  }
+  return IndexSymbolsForParsedFile(file, data_offset);
+}
+
+template <typename FileProto>
+bool EncodedDescriptorDatabase::DescriptorIndex::IndexSymbolsForParsedFile(
+    const FileProto& file, int data_offset) {
   if (!ValidateSymbolName(file.package())) {
     ABSL_LOG(ERROR) << "Invalid package name: " << file.package();
     return false;
   }
-  all_values_.back().encoded_package = EncodeString(file.package());
-
-  if (std::binary_search(by_name_flat_.begin(), by_name_flat_.end(),
-                         file.name(), by_name_.key_comp()) ||
-      !by_name_
-           .insert({static_cast<int>(all_values_.size() - 1),
-                    EncodeString(file.name())})
-           .second) {
-    ABSL_LOG(ERROR) << "File already exists in database: " << file.name();
-    return false;
-  }
+  all_values_[data_offset].encoded_package =
+      EncodeString(file.package(), data_offset);
 
   for (const auto& message_type : file.message_type()) {
-    if (!AddSymbol(message_type.name())) return false;
-    if (!AddNestedExtensions(file.name(), message_type)) return false;
+    if (!AddSymbol(message_type.name(), data_offset)) return false;
+    if (!AddNestedExtensions(file.name(), message_type, data_offset)) {
+      return false;
+    }
   }
   for (const auto& enum_type : file.enum_type()) {
-    if (!AddSymbol(enum_type.name())) return false;
+    if (!AddSymbol(enum_type.name(), data_offset)) return false;
   }
   for (const auto& extension : file.extension()) {
-    if (!AddSymbol(extension.name())) return false;
-    if (!AddExtension(file.name(), extension)) return false;
+    if (!AddSymbol(extension.name(), data_offset)) return false;
+    if (!AddExtension(file.name(), extension, data_offset)) return false;
   }
   for (const auto& service : file.service()) {
-    if (!AddSymbol(service.name())) return false;
+    if (!AddSymbol(service.name(), data_offset)) return false;
   }
 
   return true;
+}
+
+void EncodedDescriptorDatabase::DescriptorIndex::EnsureSymbolsIndexed() {
+  if (indexed_symbols_count_ >= all_values_.size()) return;
+  for (size_t i = indexed_symbols_count_; i < all_values_.size(); ++i) {
+    (void)IndexSymbolsForFile(i);
+  }
+  indexed_symbols_count_ = all_values_.size();
 }
 
 template <typename SymbolEntry, typename Iter, typename Iter2, typename Index>
@@ -763,9 +850,8 @@ static bool CheckForMutualSubsymbols(const SymbolEntry& symbol_entry,
 }
 
 bool EncodedDescriptorDatabase::DescriptorIndex::AddSymbol(
-    absl::string_view symbol) {
-  SymbolEntry entry = {static_cast<int>(all_values_.size() - 1),
-                       EncodeString(symbol)};
+    absl::string_view symbol, int data_offset) {
+  SymbolEntry entry = {data_offset, EncodeString(symbol, data_offset)};
 
   // We need to make sure not to violate our map invariant.
 
@@ -801,19 +887,20 @@ bool EncodedDescriptorDatabase::DescriptorIndex::AddSymbol(
 
 template <typename DescProto>
 bool EncodedDescriptorDatabase::DescriptorIndex::AddNestedExtensions(
-    absl::string_view filename, const DescProto& message_type) {
+    absl::string_view filename, const DescProto& message_type,
+    int data_offset) {
   for (const auto& nested_type : message_type.nested_type()) {
-    if (!AddNestedExtensions(filename, nested_type)) return false;
+    if (!AddNestedExtensions(filename, nested_type, data_offset)) return false;
   }
   for (const auto& extension : message_type.extension()) {
-    if (!AddExtension(filename, extension)) return false;
+    if (!AddExtension(filename, extension, data_offset)) return false;
   }
   return true;
 }
 
 template <typename FieldProto>
 bool EncodedDescriptorDatabase::DescriptorIndex::AddExtension(
-    absl::string_view filename, const FieldProto& field) {
+    absl::string_view filename, const FieldProto& field, int data_offset) {
   if (!field.extendee().empty() && field.extendee()[0] == '.') {
     // The extension is fully-qualified.  We can use it as a lookup key in
     // the by_symbol_ table.
@@ -822,8 +909,8 @@ bool EncodedDescriptorDatabase::DescriptorIndex::AddExtension(
             std::make_pair(field.extendee().substr(1), field.number()),
             by_extension_.key_comp()) ||
         !by_extension_
-             .insert({static_cast<int>(all_values_.size() - 1),
-                      EncodeString(field.extendee()), field.number()})
+             .insert({data_offset, EncodeString(field.extendee(), data_offset),
+                      field.number()})
              .second) {
       ABSL_LOG(ERROR)
           << "Extension conflicts with extension already in database: "
@@ -842,6 +929,7 @@ bool EncodedDescriptorDatabase::DescriptorIndex::AddExtension(
 
 std::pair<const void*, int>
 EncodedDescriptorDatabase::DescriptorIndex::FindSymbol(absl::string_view name) {
+  EnsureSymbolsIndexed();
   EnsureFlat();
   return FindSymbolOnlyFlat(name);
 }
@@ -860,6 +948,7 @@ EncodedDescriptorDatabase::DescriptorIndex::FindSymbolOnlyFlat(
 std::pair<const void*, int>
 EncodedDescriptorDatabase::DescriptorIndex::FindExtension(
     absl::string_view containing_type, int field_number) {
+  EnsureSymbolsIndexed();
   EnsureFlat();
 
   auto it = std::lower_bound(
@@ -892,6 +981,7 @@ void EncodedDescriptorDatabase::DescriptorIndex::EnsureFlat() {
 
 bool EncodedDescriptorDatabase::DescriptorIndex::FindAllExtensionNumbers(
     absl::string_view containing_type, std::vector<int>* output) {
+  EnsureSymbolsIndexed();
   EnsureFlat();
 
   bool success = false;
