@@ -604,8 +604,9 @@ void FileGenerator::GenerateDescriptorInitializationCodeForImmutable(
     for (const FieldDescriptor* field : optional_extensions) {
       std::unique_ptr<ExtensionGenerator> generator(
           generator_factory_->NewExtensionGenerator(field));
+      // Class.forName() requires JVM binary names ("Outer$Nested").
       printer->Emit({{"scope", field->extension_scope() != nullptr
-                                   ? name_resolver_->GetImmutableClassName(
+                                   ? name_resolver_->GetJavaImmutableClassName(
                                          field->extension_scope())
                                    : name_resolver_->GetImmutableClassName(
                                          field->file())},
