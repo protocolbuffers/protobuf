@@ -1250,18 +1250,38 @@ def _ConvertFloat(value, field):
   if value == 'nan':
     raise ParseError('Couldn\'t parse float "nan", use "NaN" instead')
   try:
-    # Assume Python compatible syntax.
-    return float(value)
+    result = float(value)
   except ValueError as e:
-    # Check alternative spellings.
-    if value == _NEG_INFINITY:
-      return float('-inf')
-    elif value == _INFINITY:
-      return float('inf')
-    elif value == _NAN:
-      return float('nan')
+    raise ParseError("Couldn't parse float: {0}".format(value)) from e
+  # JSON strings and integer literals skip the checks above, which only run
+  # for JSON numbers (Python floats). Enforce the same rules on the converted
+  # result: only the three special string spellings may be non-finite, and
+  # the value must be representable in the field type.
+  if isinstance(value, str) and value in (_NEG_INFINITY, _INFINITY, _NAN):
+    return result
+  if math.isnan(result):
+    raise ParseError(
+        'Couldn\'t parse NaN, use quoted "NaN" instead'
+    )
+  if math.isinf(result):
+    if result > 0:
+      raise ParseError(
+          "Couldn't parse Infinity or value too large, "
+          'use quoted "Infinity" instead'
+      )
     else:
-      raise ParseError("Couldn't parse float: {0}".format(value)) from e
+      raise ParseError(
+          "Couldn't parse -Infinity or value too small, "
+          'use quoted "-Infinity" instead'
+      )
+  if field.cpp_type == descriptor.FieldDescriptor.CPPTYPE_FLOAT:
+    # pylint: disable=protected-access
+    if result > type_checkers._FLOAT_MAX:
+      raise ParseError('Float value too large')
+    # pylint: disable=protected-access
+    if result < type_checkers._FLOAT_MIN:
+      raise ParseError('Float value too small')
+  return result
 
 
 def _ConvertBool(value, require_str):
