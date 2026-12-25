@@ -49,6 +49,11 @@ _INFINITY = 'Infinity'
 _NEG_INFINITY = '-Infinity'
 _NAN = 'NaN'
 
+# The characters a JSON number can be built from. int() and float() also accept
+# Unicode decimal digits, '_' digit separators and surrounding whitespace, so a
+# quoted numeric value has to be screened before it is handed to them.
+_JSON_NUMBER_CHARS = frozenset('0123456789+-.eE')
+
 _UNPAIRED_SURROGATE_PATTERN = re.compile(
     '[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]'
 )
@@ -1154,6 +1159,10 @@ def _ConvertScalarFieldValue(
       # If not, try parsing it as an integer.
       if enum_value is None:
         try:
+          if isinstance(value, str) and not _JSON_NUMBER_CHARS.issuperset(
+              value
+          ):
+            raise ValueError('invalid characters in quoted number')
           number = int(value)
           enum_value = field.enum_type.values_by_number.get(number, None)
         except ValueError as e:
@@ -1196,7 +1205,7 @@ def _ConvertInteger(value):
   if isinstance(value, float) and not value.is_integer():
     raise ParseError("Couldn't parse integer: {0}".format(value))
 
-  if isinstance(value, str) and value.find(' ') != -1:
+  if isinstance(value, str) and not _JSON_NUMBER_CHARS.issuperset(value):
     raise ParseError('Couldn\'t parse integer: "{0}"'.format(value))
 
   if isinstance(value, bool):
@@ -1249,6 +1258,12 @@ def _ConvertFloat(value, field):
         raise ParseError('Float value too small')
   if value == 'nan':
     raise ParseError('Couldn\'t parse float "nan", use "NaN" instead')
+  if (
+      isinstance(value, str)
+      and value not in (_NAN, _INFINITY, _NEG_INFINITY)
+      and not _JSON_NUMBER_CHARS.issuperset(value)
+  ):
+    raise ParseError("Couldn't parse float: {0}".format(value))
   try:
     # Assume Python compatible syntax.
     return float(value)
