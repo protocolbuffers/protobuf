@@ -13,6 +13,7 @@ using NUnit.Framework;
 using System;
 using System.Buffers;
 using System.IO;
+using System.Linq;
 
 namespace Google.Protobuf
 {
@@ -464,6 +465,124 @@ namespace Google.Protobuf
         {
             CodedInputStream cis = new CodedInputStream(new byte[] { tag });
             Assert.Throws<InvalidProtocolBufferException>(() => cis.ReadTag());
+        }
+
+        // A varint that does not fit in 32 bits is not a tag. The first three are the inputs of the
+        // conformance tests BadTag_FieldNumberTooHigh, BadTag_FieldNumberSlightlyTooHigh and
+        // BadTag_OverlongVarint; each would read as the tag of field 1 if the upper bits were discarded.
+        private static readonly byte[][] TagsWiderThan32Bits =
+        {
+            new byte[] { 0x88, 0x80, 0x80, 0x80, 0x80, 0x80, 0x0f },
+            new byte[] { 0x88, 0x80, 0x80, 0x80, 0x40 },
+            new byte[] { 0x88, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00 },
+            new byte[] { 0x88, 0x80, 0x80, 0x80, 0x10 },
+            new byte[] { 0x88, 0x80, 0x80, 0x80, 0x80, 0x00 },
+        };
+
+        [Test]
+        [TestCaseSource(nameof(TagsWiderThan32Bits))]
+        public void ReadTag_WiderThan32BitsRejected(byte[] tag)
+        {
+            AssertRejectedFromArrayAndStream(tag, input => input.ReadTag());
+        }
+
+        [Test]
+        public void ReadTag_FiveBytesWithin32BitsAccepted()
+        {
+            // The largest valid tag (the highest field number with the highest defined wire type, 5),
+            // and an overlong encoding of the tag of field 1.
+            AssertReadFromArrayAndStream(new byte[] { 0xfd, 0xff, 0xff, 0xff, 0x0f }, input => input.ReadTag(), 0xfffffffdu);
+            AssertReadFromArrayAndStream(new byte[] { 0x88, 0x80, 0x80, 0x80, 0x00 }, input => input.ReadTag(), 8u);
+        }
+
+        // The first is the input of the conformance test BadLength_Varint32BitOverflow, which would
+        // read as a length of 0 if the upper bits were discarded.
+        private static readonly byte[][] LengthsWiderThan32Bits =
+        {
+            new byte[] { 0x80, 0x80, 0x80, 0x80, 0x10 },
+            new byte[] { 0x83, 0x80, 0x80, 0x80, 0x10 },
+            new byte[] { 0x83, 0x80, 0x80, 0x80, 0x80, 0x00 },
+            new byte[] { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01 },
+        };
+
+        [Test]
+        [TestCaseSource(nameof(LengthsWiderThan32Bits))]
+        public void ReadLength_WiderThan32BitsRejected(byte[] length)
+        {
+            AssertRejectedFromArrayAndStream(length, input => input.ReadLength());
+        }
+
+        [Test]
+        public void ReadLength_FiveBytesWithin32BitsAccepted()
+        {
+            AssertReadFromArrayAndStream(new byte[] { 0x83, 0x80, 0x80, 0x80, 0x00 }, input => input.ReadLength(), 3);
+            AssertReadFromArrayAndStream(new byte[] { 0xff, 0xff, 0xff, 0xff, 0x07 }, input => input.ReadLength(), int.MaxValue);
+        }
+
+        [Test]
+        public void ParseFrom_StringLengthWiderThan32BitsRejected()
+        {
+            // Tag of a length-delimited field 1, a length of 2^32 + 3, then three bytes.
+            byte[] data = { 0x0a, 0x83, 0x80, 0x80, 0x80, 0x10, 0x61, 0x62, 0x63 };
+            MessageParsingHelpers.AssertReadingMessageThrows<Google.Protobuf.WellKnownTypes.StringValue, InvalidProtocolBufferException>(
+                Google.Protobuf.WellKnownTypes.StringValue.Parser, data);
+        }
+
+        [Test]
+        public void ParseFrom_PackedLengthWiderThan32BitsRejected()
+        {
+            // Tag of the packed field repeated_int32 (31), a length of 2^32 + 1, then one element.
+            // Packed fields read their length through ParseContext.ReadLength.
+            byte[] data = { 0xfa, 0x01, 0x81, 0x80, 0x80, 0x80, 0x10, 0x05 };
+            MessageParsingHelpers.AssertReadingMessageThrows<TestAllTypes, InvalidProtocolBufferException>(
+                TestAllTypes.Parser, data);
+        }
+
+        // Lengths of 2^31 and 2^32 - 1: they fit in 32 bits but not in a non-negative int.
+        private static readonly byte[][] LengthsAboveIntMax =
+        {
+            new byte[] { 0x80, 0x80, 0x80, 0x80, 0x08 },
+            new byte[] { 0xff, 0xff, 0xff, 0xff, 0x0f },
+        };
+
+        [Test]
+        [TestCaseSource(nameof(LengthsAboveIntMax))]
+        public void ReadLength_AboveIntMaxRejected(byte[] length)
+        {
+            AssertRejectedFromArrayAndStream(length, input => input.ReadLength());
+        }
+
+        [Test]
+        [TestCaseSource(nameof(LengthsAboveIntMax))]
+        public void ParseFrom_PackedLengthAboveIntMaxRejected(byte[] length)
+        {
+            // Tag of the packed field repeated_int32 (31), the length, and no content. A length that
+            // reads as negative must not be taken for an empty field.
+            byte[] data = new byte[] { 0xfa, 0x01 }.Concat(length).ToArray();
+            MessageParsingHelpers.AssertReadingMessageThrows<TestAllTypes, InvalidProtocolBufferException>(
+                TestAllTypes.Parser, data);
+        }
+
+        [Test]
+        public void ReadInt32_TenByteVarintStillTruncated()
+        {
+            // A negative int32 value is written as ten bytes, so a field value keeps discarding the upper bits.
+            byte[] minusOne = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01 };
+            AssertReadFromArrayAndStream(minusOne, input => input.ReadInt32(), -1);
+        }
+
+        // Reads once with every byte already in the buffer and once from a stream that hands over a
+        // single byte at a time, which are the two code paths of the varint readers.
+        private static void AssertReadFromArrayAndStream<T>(byte[] data, Func<CodedInputStream, T> read, T expected)
+        {
+            Assert.AreEqual(expected, read(new CodedInputStream(data)));
+            Assert.AreEqual(expected, read(new CodedInputStream(new SmallBlockInputStream(data, 1))));
+        }
+
+        private static void AssertRejectedFromArrayAndStream<T>(byte[] data, Func<CodedInputStream, T> read)
+        {
+            Assert.Throws<InvalidProtocolBufferException>(() => read(new CodedInputStream(data)));
+            Assert.Throws<InvalidProtocolBufferException>(() => read(new CodedInputStream(new SmallBlockInputStream(data, 1))));
         }
 
         internal static TestRecursiveMessage MakeRecursiveMessage(int depth)
