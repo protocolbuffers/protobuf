@@ -25,23 +25,34 @@ jobs:
     strategy:
       fail-fast: false   # Don't cancel all jobs if one fails.
       matrix:
+        # Runs on both profiles of the zero-Rust composite Linux image from
+        # protocolbuffers/build-support#205 (`latest`: Clang 23.1.3 / Bazel
+        # 9.2.0, `floor`: Clang 14.0.6 / Bazel 8.7.0). Both Bazel targets and
+        # `//rust/release_crates:cargo_test` use the hermetic `@rules_rust`
+        # toolchain (1.92.0) rather than any preinstalled Rust in the container.
+        profile: [latest, floor]
         config:
           - { name: "Bzlmod and Workspace", flags: --enable_bzlmod --enable_workspace }
-          - { name: Optimized, flags: --config=opt }
-          - { name: ASAN, flags: --config=asan }
+          - { name: Optimized, flags: --config=opt, test_env: "--test_env=KOKORO_CPP_CONFIG=opt" }
+          - { name: ASAN, flags: --config=asan, test_env: "--test_env=KOKORO_CPP_CONFIG=asan,dbg" }
+          - { name: Cargo, bazel_cmd: run, targets: "//rust/release_crates:cargo_test", flags: -- 1.92.0 }
 
         include:
-          - targets: "//rust/... //src/google/protobuf/compiler/rust/..."
-          - image: "us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.2.0-4d8e80ef93b0219fb907af9dd4596b92946995d8"
+          - targets: "//rust/... //src/google/protobuf/compiler/rust/... //bazel/tests:bazel_version_test //src/google/protobuf/testing:cpp_version_test"
           - bazel_cmd: "test"
+          # Image, Bazel version, and Clang version per profile (explicit
+          # USE_BAZEL_VERSION overrides the repo-root `.bazeliskrc`), pinned by
+          # digest.
+          - profile: latest
+            bazel: "9.2.0"
+            cpp_version: "clang:23.1.3"
+            image: "us-docker.pkg.dev/protobuf-build/containers/test/linux/composite@sha256:7c449619e8e58652a4fac4835ebfc749fa21d0195a00ef348686743814975620"
+          - profile: floor
+            bazel: "8.7.0"
+            cpp_version: "clang:14.0.6"
+            image: "us-docker.pkg.dev/protobuf-build/containers/test/linux/composite@sha256:64eada9b081ac3aec086359722d2d6d269f8f2b84d8cf27d1a37fa84fd09e996"
 
-          # Override cases with custom images
-          - config: { name: Cargo, flags: -- 1.92.0 }
-            image: "us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.2.0-4d8e80ef93b0219fb907af9dd4596b92946995d8"
-            bazel_cmd: "run"
-            targets: "//rust/release_crates:cargo_test"
-
-    name: Linux ${{ matrix.config.name }}
+    name: Linux ${{ matrix.config.name }}${{ matrix.profile == 'floor' && ' (floor)' || '' }}
     runs-on: ubuntu-22-4core
     steps:
       - name: Checkout pending changes
@@ -53,11 +64,16 @@ jobs:
         with:
           image: ${{ matrix.image }}
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
-          bazel-cache: rust_linux
-          bazel: >-
-            ${{ matrix.bazel_cmd }} --crosstool_top=//toolchain:clang_suite --@rules_rust//rust/settings:experimental_use_cc_common_link=True
+          bazel-cache: rust_linux_${{ matrix.profile }}
+          bash: >-
+            USE_BAZEL_VERSION=${{ matrix.bazel }}
+            bazel ${{ matrix.config.bazel_cmd || matrix.bazel_cmd }}
             --test_env=KOKORO_RUST_VERSION=1.92.0
-            ${{ matrix.targets }} ${{ matrix.config.flags }}
+            --test_env=KOKORO_BAZEL_VERSION=${{ matrix.bazel }}
+            --test_env=KOKORO_CPP_VERSION=${{ matrix.cpp_version }}
+            ${{ matrix.config.test_env }}
+            $BAZEL_FLAGS
+            ${{ matrix.config.targets || matrix.targets }} ${{ matrix.config.flags }}
 
   windows:
     strategy:
@@ -101,6 +117,7 @@ jobs:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazel: >-
             test --test_env=KOKORO_RUST_VERSION=1.92.0
-            //rust/... //src/google/protobuf/compiler/rust/...
+            --test_env=KOKORO_BAZEL_VERSION=9.2.0
+            //rust/... //src/google/protobuf/compiler/rust/... //bazel/tests:bazel_version_test
           bazel-cache: rust_macos
           version: 9.2.0
