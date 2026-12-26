@@ -632,10 +632,8 @@ class FlatAllocatorImpl {
 };
 
 static auto DisableTracking() {
-  bool old_value = internal::cpp::IsTrackingEnabled();
-  internal::cpp::IsTrackingEnabledVar() = false;
-  return absl::MakeCleanup(
-      [=] { internal::cpp::IsTrackingEnabledVar() = old_value; });
+  ++internal::cpp::TrackingDisabledCountVar();
+  return absl::MakeCleanup([] { --internal::cpp::TrackingDisabledCountVar(); });
 }
 
 Descriptor::WellKnownType FindWellKnownType(absl::string_view name) {
@@ -1809,6 +1807,23 @@ inline auto FileDescriptorTables::FindNestedSymbol(
 }
 
 namespace {
+// Exclusive locks on DescriptorPool's mutex must use this wrapper (never
+// absl::MutexLockMaybe directly) so tracking and message hooks are disabled
+// while the lock is held, preventing self-deadlocks or lock-order inversion
+// if a hook calls back into DescriptorPool.
+class ABSL_SCOPED_LOCKABLE MutexLockMaybe {
+ public:
+  explicit MutexLockMaybe(absl::Mutex* mu) ABSL_EXCLUSIVE_LOCK_FUNCTION(mu)
+      : lock_(mu) {}
+  MutexLockMaybe(const MutexLockMaybe&) = delete;
+  MutexLockMaybe& operator=(const MutexLockMaybe&) = delete;
+  ~MutexLockMaybe() ABSL_UNLOCK_FUNCTION() = default;
+
+ private:
+  absl::MutexLockMaybe lock_;
+  decltype(DisableTracking()) disable_tracking_ = DisableTracking();
+};
+
 class ABSL_SCOPED_LOCKABLE ReaderMutexLockMaybe {
  public:
   explicit ReaderMutexLockMaybe(absl::Mutex* mu) ABSL_SHARED_LOCK_FUNCTION(mu)
@@ -1830,7 +1845,7 @@ bool DescriptorPool::WithBuildTransaction(ErrorCollector* error_collector,
                                           absl::FunctionRef<void()> fn) const {
   DeferredValidation deferred_validation(this, error_collector);
   {
-    absl::MutexLockMaybe lock(mutex());
+    MutexLockMaybe lock(mutex());
     build_started_ = true;
     Tables::ScopedBuildState build_state(*tables_, deferred_validation);
     fn();
@@ -2303,7 +2318,7 @@ bool DescriptorPool::IsReadyForCheckingDescriptorExtDecl(
 void DescriptorPool::ClearDirectInputFiles() { direct_input_files_.clear(); }
 
 bool DescriptorPool::InternalIsFileLoaded(absl::string_view filename) const {
-  absl::MutexLockMaybe lock(mutex());
+  MutexLockMaybe lock(mutex());
   return tables_->FindFile(filename) != nullptr;
 }
 
@@ -2377,7 +2392,7 @@ void DescriptorPool::InternalAddGeneratedFile(
   // Therefore, when we parse one, we have to be very careful to avoid using
   // any descriptor-based operations, since this might cause infinite recursion
   // or deadlock.
-  absl::MutexLockMaybe lock(internal_generated_pool()->mutex());
+  MutexLockMaybe lock(internal_generated_pool()->mutex());
   ABSL_CHECK(GeneratedDatabase()->Add(encoded_file_descriptor, size));
 }
 
@@ -2539,7 +2554,7 @@ void DescriptorPool::FindAllExtensions(
   DeferredValidation deferred_validation(this);
   std::vector<const FieldDescriptor*> extensions;
   {
-    absl::MutexLockMaybe lock(mutex());
+    MutexLockMaybe lock(mutex());
 
     // Initialize tables_->extensions_ from the fallback database first
     // (but do this only once per descriptor).
@@ -4332,6 +4347,9 @@ const FileDescriptor* DescriptorPool::BuildFileFromDatabase(
   }
   const FileDescriptor* result;
   const auto build_file = [&] {
+    // Re-disable tracking in case dispatcher_ runs build_file on another
+    // thread.
+    auto cleanup = DisableTracking();
     result = internal::DescriptorBuilder::New(this, tables_.get(),
                                               default_error_collector_)
                  ->BuildFile(proto);
@@ -4367,7 +4385,7 @@ absl::Status DescriptorPool::SetFeatureSetDefaults(FeatureSetDefaults spec) {
     }
     prev_edition = edition_default.edition();
   }
-  absl::MutexLockMaybe lock(mutex());
+  MutexLockMaybe lock(mutex());
   if (build_started_) {
     return absl::FailedPreconditionError(
         "Feature set defaults can't be changed once the pool has started "
@@ -4556,7 +4574,7 @@ Symbol internal::DescriptorBuilder::FindSymbolNotEnforcingDepsHelper(
     const DescriptorPool* pool, const absl::string_view name, bool build_it) {
   // If we are looking at an underlay, we must lock its mutex, since we are
   // accessing the underlay's tables_ directly.
-  absl::MutexLockMaybe lock((pool == pool_) ? nullptr : pool->mutex());
+  MutexLockMaybe lock((pool == pool_) ? nullptr : pool->mutex());
 
   Symbol result = pool->tables_->FindSymbol(name);
   if (result.IsNull() && pool->underlay_ != nullptr) {
@@ -4757,7 +4775,7 @@ static bool ValidateQualifiedName(absl::string_view name) {
 
 Symbol DescriptorPool::NewPlaceholder(absl::string_view name,
                                       PlaceholderType placeholder_type) const {
-  absl::MutexLockMaybe lock(mutex());
+  MutexLockMaybe lock(mutex());
   return NewPlaceholderWithMutexHeld(name, placeholder_type);
 }
 
@@ -4893,7 +4911,7 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
 
 FileDescriptor* DescriptorPool::NewPlaceholderFile(
     const absl::string_view name) const {
-  absl::MutexLockMaybe lock(mutex());
+  MutexLockMaybe lock(mutex());
   internal::FlatAllocator alloc;
   alloc.PlanArray<FileDescriptor>(1);
   alloc.PlanArray<std::string>(1);

@@ -1091,6 +1091,21 @@ static_assert(PROTOBUF_CPLUSPLUS_MIN(201703L),
 static_assert(PROTOBUF_ABSL_MIN(20250814, 0),
               "Protobuf only supports Abseil version 20250814.0 and newer.");
 
+namespace cpp {
+// Returns true during internal calls that should avoid calling trackers or
+// message hooks. These calls can be particularly dangerous during build steps
+// like feature resolution, where a MergeFrom call can wind up in a deadlock.
+PROTOBUF_FUTURE_ADD_EARLY_NODISCARD
+PROTOBUF_EXPORT inline uint64_t& TrackingDisabledCountVar() {
+  static PROTOBUF_THREAD_LOCAL uint64_t tracking_disabled_count = 0;
+  return tracking_disabled_count;
+}
+PROTOBUF_FUTURE_ADD_EARLY_NODISCARD
+PROTOBUF_EXPORT inline bool IsTrackingEnabled() {
+  return ABSL_PREDICT_TRUE(TrackingDisabledCountVar() == 0);
+}
+}  // namespace cpp
+
 }  // namespace internal
 }  // namespace protobuf
 }  // namespace google

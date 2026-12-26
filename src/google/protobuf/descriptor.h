@@ -3508,19 +3508,6 @@ PROTOBUF_EXPORT bool IsGroupLike(const FieldDescriptor& field);
 PROTOBUF_FUTURE_ADD_EARLY_NODISCARD
 PROTOBUF_EXPORT bool IsLazilyInitializedFile(absl::string_view filename);
 
-// Returns true during internal calls that should avoid calling trackers.  These
-// calls can be particularly dangerous during build steps like feature
-// resolution, where a MergeFrom call can wind up in a deadlock.
-PROTOBUF_FUTURE_ADD_EARLY_NODISCARD
-PROTOBUF_EXPORT inline bool& IsTrackingEnabledVar() {
-  static PROTOBUF_THREAD_LOCAL bool is_tracking_enabled = true;
-  return is_tracking_enabled;
-}
-PROTOBUF_FUTURE_ADD_EARLY_NODISCARD
-PROTOBUF_EXPORT inline bool IsTrackingEnabled() {
-  return ABSL_PREDICT_TRUE(IsTrackingEnabledVar());
-}
-
 template <typename F>
 auto VisitDescriptorsInFileOrder(const Descriptor* desc, F& f)
     -> decltype(f(desc)) {
