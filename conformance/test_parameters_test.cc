@@ -1,0 +1,93 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+#include "conformance/test_parameters.h"
+
+#include <algorithm>
+
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+#include "absl/strings/ascii.h"
+#include "conformance/test_protos/test_messages_edition2023.pb.h"
+#include "conformance/test_protos/test_messages_edition2026.pb.h"
+#include "conformance/test_protos/test_messages_edition_unstable.pb.h"
+#include "google/protobuf/descriptor.h"
+#include "editions/golden/test_messages_proto2_editions.pb.h"
+#include "editions/golden/test_messages_proto3_editions.pb.h"
+#include "google/protobuf/test_messages_proto2.pb.h"
+#include "google/protobuf/test_messages_proto3.pb.h"
+
+namespace google {
+namespace protobuf {
+namespace conformance {
+namespace {
+
+using ::protobuf_test_messages::editions::TestAllTypesEdition2023;
+using ::protobuf_test_messages::editions::TestAllTypesEdition2026;
+using ::protobuf_test_messages::edition_unstable::TestAllTypesEditionUnstable;
+using TestAllTypesProto2Editions =
+    ::protobuf_test_messages::editions::proto2::TestAllTypesProto2;
+using TestAllTypesProto3Editions =
+    ::protobuf_test_messages::editions::proto3::TestAllTypesProto3;
+using ::protobuf_test_messages::proto2::TestAllTypesProto2;
+using ::protobuf_test_messages::proto3::TestAllTypesProto3;
+using ::testing::ElementsAre;
+using ::testing::IsSubsetOf;
+
+// Matches a non-empty string of ASCII letters and digits.  (Not
+// MatchesRegex("[A-Za-z0-9]+"): gtest's own regex engine, which it falls back
+// to on Windows, has no bracket expressions.)
+MATCHER(IsAlphanumeric, negation ? "isn't alphanumeric" : "is alphanumeric") {
+  return !arg.empty() && std::all_of(arg.begin(), arg.end(), [](char c) {
+    return absl::ascii_isalnum(static_cast<unsigned char>(c));
+  });
+}
+
+TEST(AllTestMessageTypesTest, ExpectedOrder) {
+  EXPECT_THAT(AllTestMessageTypes(),
+              ElementsAre(TestAllTypesProto3::descriptor(),
+                          TestAllTypesProto2::descriptor(),
+                          TestAllTypesProto3Editions::descriptor(),
+                          TestAllTypesProto2Editions::descriptor()));
+}
+
+TEST(Proto2TestMessageTypesTest, ExpectedOrder) {
+  EXPECT_THAT(Proto2TestMessageTypes(),
+              ElementsAre(TestAllTypesProto2::descriptor(),
+                          TestAllTypesProto2Editions::descriptor()));
+}
+
+TEST(Proto2TestMessageTypesTest, IsSubsetOfAllTestMessageTypes) {
+  EXPECT_THAT(Proto2TestMessageTypes(), IsSubsetOf(AllTestMessageTypes()));
+}
+
+TEST(MessageTypeNameTest, IsTheEditionIdentifierWithoutUnderscore) {
+  EXPECT_EQ(MessageTypeName(TestAllTypesProto3::descriptor(), 0), "Proto3");
+  EXPECT_EQ(MessageTypeName(TestAllTypesProto2::descriptor(), 1), "Proto2");
+  EXPECT_EQ(MessageTypeName(TestAllTypesProto3Editions::descriptor(), 2),
+            "EditionsProto3");
+  EXPECT_EQ(MessageTypeName(TestAllTypesProto2Editions::descriptor(), 3),
+            "EditionsProto2");
+  EXPECT_EQ(MessageTypeName(TestAllTypesEdition2023::descriptor(), 0),
+            "Editions");
+  EXPECT_EQ(MessageTypeName(TestAllTypesEdition2026::descriptor(), 0),
+            "Edition2026");
+  EXPECT_EQ(MessageTypeName(TestAllTypesEditionUnstable::descriptor(), 0),
+            "EditionUnstable");
+}
+
+TEST(MessageTypeNameTest, ResultsAreValidGtestNameComponents) {
+  for (const Descriptor* message : AllTestMessageTypes()) {
+    EXPECT_THAT(MessageTypeName(message, 0), IsAlphanumeric())
+        << message->full_name();
+  }
+}
+
+}  // namespace
+}  // namespace conformance
+}  // namespace protobuf
+}  // namespace google

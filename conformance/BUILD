@@ -132,6 +132,7 @@ test_suite(
         "test_environment_integration_test",
         "test_environment_test",
         "test_fixture_test",
+        "test_parameters_test",
         "testee_test",
     ],
 )
@@ -187,6 +188,44 @@ cc_test(
     deps = [
         ":binary_test_util",
         "//src/google/protobuf",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Format-agnostic parameterization helpers shared across GoogleTest-based
+# conformance suites (message-type parameter sets and dimension printers).
+cc_library(
+    name = "test_parameters",
+    testonly = 1,
+    srcs = ["test_parameters.cc"],
+    hdrs = ["test_parameters.h"],
+    deps = [
+        ":naming",
+        "//:test_messages_proto2_cc_proto",
+        "//:test_messages_proto3_cc_proto",
+        "//editions:test_messages_proto2_editions_cc_proto",
+        "//editions:test_messages_proto3_editions_cc_proto",
+        "//src/google/protobuf",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "test_parameters_test",
+    srcs = ["test_parameters_test.cc"],
+    deps = [
+        ":test_parameters",
+        "//:test_messages_proto2_cc_proto",
+        "//:test_messages_proto3_cc_proto",
+        "//conformance/test_protos:test_messages_edition2023_cc_proto",
+        "//conformance/test_protos:test_messages_edition2026_cc_proto",
+        "//conformance/test_protos:test_messages_edition_unstable_cc_proto",
+        "//editions:test_messages_proto2_editions_cc_proto",
+        "//editions:test_messages_proto3_editions_cc_proto",
+        "//src/google/protobuf",
+        "@abseil-cpp//absl/strings",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
