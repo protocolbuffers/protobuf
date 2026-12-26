@@ -1129,11 +1129,21 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedVarint(
     auto ptr2 = ptr;
     do {
       ptr2 += sizeof(TagType);
-      // Defend against overflowing available data due to malformed input of
-      // infinite number of bytes with top bit set. Longest legal varint is 10
-      // bytes, which is also < 16 bytes of slop.
-      int limit = 10;
-      while ((*ptr2 & 0x80) && limit--) ptr2++;
+      // Find the terminating byte (top bit clear) among the first 8 bytes of
+      // the varint with a single endian-safe word load (no double byte-swap
+      // and no redundant prefetch).
+      uint64_t stop =
+          ~EndianHelper<8>::Load(ptr2) & uint64_t{0x8080808080808080};
+      if (ABSL_PREDICT_TRUE(stop != 0)) {
+        ptr2 += absl::countr_zero(stop) / 8;
+      } else {
+        ptr2 += 8;
+        // Defend against overflowing available data due to malformed input of
+        // infinite number of bytes with top bit set. Longest legal varint is
+        // 10 bytes, which is also < 16 bytes of slop.
+        int limit = 2;
+        while ((*ptr2 & 0x80) && limit--) ptr2++;
+      }
       len++;
       ptr2++;
     } while (ctx->DataAvailable(ptr2) &&
@@ -1718,22 +1728,71 @@ namespace {
 // Here are overloads of ReadStringIntoArena, ReadStringNoArena and IsValidUTF8
 // for every string class for which we provide fast-table parser support.
 
+PROTOBUF_ALWAYS_INLINE const char* ReadHeapArenaString(
+    const char* ptr, ParseContext* ctx, ArenaStringPtr& field,
+    const MessageLite& parent) {
+  int size = ReadSize(&ptr);
+  if (ABSL_PREDICT_FALSE(!ptr)) return nullptr;
+  // A default field needs a new string anyway. If the input is contiguous,
+  // construct it directly from the bytes.
+  if (field.IsDefault() && size <= ctx->MaximumReadSize(ptr)) {
+    field.SetFromDefault(absl::string_view(ptr, size), nullptr);
+    return ptr + size;
+  }
+  return ctx->ReadString(ptr, size, field.MutableNoCopy(parent));
+}
+
 PROTOBUF_ALWAYS_INLINE const char* ReadString(const char* ptr,
                                               ParseContext* ctx, TcFieldData,
                                               ArenaStringPtr& field,
                                               const MessageLite& parent) {
   Arena* arena = parent.GetArena();
   if (arena == nullptr) {
-    int size = ReadSize(&ptr);
-    if (!ptr) return nullptr;
-    return ctx->ReadString(ptr, size, field.MutableNoCopy(parent));
+    return ReadHeapArenaString(ptr, ctx, field, parent);
   } else {
     return ctx->ReadArenaString(ptr, &field, arena);
   }
 }
 
+// Returns true if `str` is valid UTF-8. Short ASCII strings are accepted
+// inline by checking the first 8-byte word immediately (so non-ASCII inputs
+// bail out early) and OR-ing the remaining words up to 64 bytes; everything
+// else goes through the full validator.
+PROTOBUF_ALWAYS_INLINE bool IsValidUTF8(absl::string_view str) {
+  const char* data = str.data();
+  size_t size = str.size();
+  if (size == 0) return true;
+  if (size <= 64) {
+    if (size >= 8) {
+      uint64_t w;
+      std::memcpy(&w, data, 8);
+      if ((w & uint64_t{0x8080808080808080}) == 0) {
+        if (size == 8) return true;
+        uint64_t acc;
+        std::memcpy(&acc, data + size - 8, 8);
+        for (size_t i = 8; i + 8 < size; i += 8) {
+          std::memcpy(&w, data + i, 8);
+          acc |= w;
+        }
+        if ((acc & uint64_t{0x8080808080808080}) == 0) return true;
+      }
+    } else if (size >= 4) {
+      uint32_t a, b;
+      std::memcpy(&a, data, 4);
+      std::memcpy(&b, data + size - 4, 4);
+      if (((a | b) & uint32_t{0x80808080}) == 0) return true;
+    } else if (((static_cast<unsigned char>(data[0]) |
+                 static_cast<unsigned char>(data[size >> 1]) |
+                 static_cast<unsigned char>(data[size - 1])) &
+                0x80) == 0) {
+      return true;
+    }
+  }
+  return utf8_range::IsStructurallyValid(str);
+}
+
 PROTOBUF_ALWAYS_INLINE bool IsValidUTF8(ArenaStringPtr& field) {
-  return utf8_range::IsStructurallyValid(field.Get());
+  return IsValidUTF8(field.Get());
 }
 
 
@@ -1746,7 +1805,7 @@ PROTOBUF_ALWAYS_INLINE const char* ReadString(const char* ptr,
 }
 
 PROTOBUF_ALWAYS_INLINE bool IsValidUTF8(const MicroString& field) {
-  return utf8_range::IsStructurallyValid(field.Get());
+  return IsValidUTF8(field.Get());
 }
 
 void EnsureArenaStringIsNotDefault(const MessageLite* msg,
@@ -1877,7 +1936,7 @@ PROTOBUF_ALWAYS_INLINE const char* TcParser::RepeatedString(
 
       if (ABSL_PREDICT_FALSE(ptr == nullptr)) goto error;
       if constexpr (utf8 == kUtf8) {
-        if (ABSL_PREDICT_FALSE(!utf8_range::IsStructurallyValid(*str))) {
+        if (ABSL_PREDICT_FALSE(!IsValidUTF8(*str))) {
           ReportFastUtf8Error(FastDecodeTag(expected_tag), table);
           goto error;
         }
@@ -2549,7 +2608,7 @@ bool TcParser::MpVerifyUtf8(absl::string_view wire_bytes,
                             const TcParseTableBase* table,
                             const FieldEntry& entry, uint16_t xform_val) {
   if (xform_val == field_layout::kTvUtf8) {
-    if (!utf8_range::IsStructurallyValid(wire_bytes)) {
+    if (!IsValidUTF8(wire_bytes)) {
       PrintUTF8ErrorLog(MessageName(table), FieldName(table, &entry), "parsing",
                         false);
       return false;
@@ -2601,8 +2660,7 @@ PROTOBUF_NOINLINE const char* TcParser::MpString(PROTOBUF_TC_PARAM_DECL) {
       if (arena) {
         ptr = ctx->ReadArenaString(ptr, &field, arena);
       } else {
-        std::string* str = field.MutableNoCopy(*msg);
-        ptr = InlineGreedyStringParser(str, ptr, ctx);
+        ptr = ReadHeapArenaString(ptr, ctx, field, *msg);
       }
       if (ABSL_PREDICT_FALSE(ptr == nullptr)) {
         EnsureArenaStringIsNotDefault(msg, &field);
@@ -3027,8 +3085,7 @@ const char* TcParser::ParseOneMapEntry(
           ptr = ctx->ReadString(ptr, size, str);
           if (ABSL_PREDICT_FALSE(ptr == nullptr)) return nullptr;
           bool do_utf8_check = map_info.fail_on_utf8_failure;
-          if (type_card.is_utf8() && do_utf8_check &&
-              !utf8_range::IsStructurallyValid(*str)) {
+          if (type_card.is_utf8() && do_utf8_check && !IsValidUTF8(*str)) {
             PrintUTF8ErrorLog(MessageName(table), FieldName(table, &entry),
                               "parsing", false);
             if (map_info.fail_on_utf8_failure) {

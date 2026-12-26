@@ -1021,6 +1021,354 @@ TEST(GeneratedMessageTctableLiteTest, PackedEnumSmallRangeLargeSize) {
   EXPECT_FALSE(proto.MergeFromString(serialized));
 }
 
+TEST(GeneratedMessageTctableLiteTest, UnpackedRepeatedVarintAllLengths) {
+  // Off the arena, the parser counts the elements of an unpacked repeated
+  // varint field before reserving. Cover every encoded length from 1 to 10
+  // bytes (including negative int32/int64), in an order where adjacent lengths
+  // differ.
+  std::vector<uint64_t> values;
+  for (int round = 0; round < 3; ++round) {
+    for (int len = 1; len <= 10; ++len) {
+      const int shifted = (len * (round + 3)) % 10 + 1;
+      values.push_back(uint64_t{1} << (7 * (shifted - 1)));
+    }
+  }
+  values.push_back(static_cast<uint64_t>(int64_t{-1}));
+  values.push_back(static_cast<uint64_t>(int64_t{-123456789}));
+
+  proto2_unittest::TestUnpackedTypes source;
+  for (uint64_t v : values) {
+    source.add_unpacked_uint64(v);
+    source.add_unpacked_int64(static_cast<int64_t>(v));
+    source.add_unpacked_sint64(static_cast<int64_t>(v - 1));
+    source.add_unpacked_int32(static_cast<int32_t>(v));
+  }
+  const std::string serialized = source.SerializeAsString();
+
+  proto2_unittest::TestUnpackedTypes parsed;
+  ASSERT_TRUE(parsed.ParseFromString(serialized));
+  EXPECT_THAT(parsed.unpacked_uint64(),
+              ElementsAreArray(source.unpacked_uint64()));
+  EXPECT_THAT(parsed.unpacked_int64(),
+              ElementsAreArray(source.unpacked_int64()));
+  EXPECT_THAT(parsed.unpacked_sint64(),
+              ElementsAreArray(source.unpacked_sint64()));
+  EXPECT_THAT(parsed.unpacked_int32(),
+              ElementsAreArray(source.unpacked_int32()));
+  EXPECT_EQ(parsed.SerializeAsString(), serialized);
+
+  // Also test chunked ArrayInputStream parsing across buffer boundaries.
+  for (int block_size : {1, 3, 7, 16}) {
+    SCOPED_TRACE(absl::StrCat("block_size=", block_size));
+    io::ArrayInputStream input(serialized.data(),
+                               static_cast<int>(serialized.size()), block_size);
+    proto2_unittest::TestUnpackedTypes chunked;
+    ASSERT_TRUE(chunked.ParseFromZeroCopyStream(&input));
+    EXPECT_THAT(chunked.unpacked_uint64(),
+                ElementsAreArray(source.unpacked_uint64()));
+    EXPECT_THAT(chunked.unpacked_int64(),
+                ElementsAreArray(source.unpacked_int64()));
+  }
+
+  // Test 1-byte tag (FastV64R1, field number 1) via DynamicMessage so both
+  // 1-byte and 2-byte TagType instantiations of RepeatedVarint are covered.
+  FileDescriptorProto fdp;
+  fdp.set_name("unpacked_r1.proto");
+  fdp.set_syntax("proto2");
+  DescriptorProto* md = fdp.add_message_type();
+  md->set_name("U1");
+  FieldDescriptorProto* fd = md->add_field();
+  fd->set_name("u64");
+  fd->set_number(1);
+  fd->set_label(FieldDescriptorProto::LABEL_REPEATED);
+  fd->set_type(FieldDescriptorProto::TYPE_UINT64);
+  DescriptorPool pool;
+  const FileDescriptor* file_desc = pool.BuildFile(fdp);
+  ASSERT_NE(file_desc, nullptr);
+  const Descriptor* desc = file_desc->FindMessageTypeByName("U1");
+  DynamicMessageFactory factory(&pool);
+  std::unique_ptr<Message> dyn_src(factory.GetPrototype(desc)->New());
+  const Reflection* refl = dyn_src->GetReflection();
+  for (uint64_t v : values) refl->AddUInt64(dyn_src.get(), desc->field(0), v);
+  const std::string dyn_wire = dyn_src->SerializeAsString();
+  for (int block_size : {-1, 1, 7, 16}) {
+    std::unique_ptr<Message> dyn_parsed(factory.GetPrototype(desc)->New());
+    if (block_size < 0) {
+      ASSERT_TRUE(dyn_parsed->ParseFromString(dyn_wire));
+    } else {
+      io::ArrayInputStream in(dyn_wire.data(),
+                              static_cast<int>(dyn_wire.size()), block_size);
+      ASSERT_TRUE(dyn_parsed->ParseFromZeroCopyStream(&in));
+    }
+    ASSERT_EQ(refl->FieldSize(*dyn_parsed, desc->field(0)),
+              static_cast<int>(values.size()));
+    for (size_t i = 0; i < values.size(); ++i) {
+      EXPECT_EQ(refl->GetRepeatedUInt64(*dyn_parsed, desc->field(0), i),
+                values[i]);
+    }
+  }
+}
+
+TEST(GeneratedMessageTctableLiteTest, UnpackedRepeatedVarintOverlong) {
+  uint8_t tag_buf[8];
+  uint8_t* tag_end = WireFormatLite::WriteTagToArray(
+      proto2_unittest::TestUnpackedTypes::kUnpackedUint64FieldNumber,
+      WireFormatLite::WIRETYPE_VARINT, tag_buf);
+  const std::string field_tag(reinterpret_cast<char*>(tag_buf),
+                              tag_end - tag_buf);
+  const std::string one = absl::StrCat(field_tag, "\x01");
+  // Trailing valid elements push `eleven_bytes` well before `limit_end_`.
+  std::string trailing;
+  for (int i = 0; i < 16; ++i) trailing += one;
+
+  // A 10-byte non-canonical encoding of zero is valid.
+  const std::string ten_bytes =
+      absl::StrCat(field_tag, std::string(9, '\x80'), std::string(1, '\0'));
+  proto2_unittest::TestUnpackedTypes parsed;
+  ASSERT_TRUE(parsed.ParseFromString(absl::StrCat(one, ten_bytes, one)));
+  EXPECT_THAT(parsed.unpacked_uint64(), ElementsAreArray<uint64_t>({1, 0, 1}));
+
+  // An 11-byte varint is malformed, at EOF and mid-buffer.
+  const std::string eleven_bytes =
+      absl::StrCat(field_tag, std::string(10, '\x80'), std::string(1, '\0'));
+  EXPECT_FALSE(parsed.ParseFromString(absl::StrCat(one, eleven_bytes)));
+  EXPECT_FALSE(
+      parsed.ParseFromString(absl::StrCat(one, eleven_bytes, trailing)));
+  EXPECT_FALSE(parsed.ParseFromString(
+      absl::StrCat(one, field_tag, std::string(40, '\x80'), trailing)));
+
+  // A varint truncated by the end of input is malformed.
+  EXPECT_FALSE(parsed.ParseFromString(
+      absl::StrCat(one, field_tag, std::string(5, '\x80'))));
+}
+
+TEST(GeneratedMessageTctableLiteTest, Utf8ValidationAllLengthsAndPositions) {
+  // proto3 message with a singular string, a repeated string and a
+  // map<string, string>, all of which are UTF-8 validated during parsing.
+  FileDescriptorProto file_proto;
+  file_proto.set_name("utf8_test.proto");
+  file_proto.set_syntax("proto3");
+  DescriptorProto* message_proto = file_proto.add_message_type();
+  message_proto->set_name("M");
+  DescriptorProto* entry_proto = message_proto->add_nested_type();
+  entry_proto->set_name("MEntry");
+  entry_proto->mutable_options()->set_map_entry(true);
+  for (int i = 1; i <= 2; ++i) {
+    FieldDescriptorProto* field = entry_proto->add_field();
+    field->set_name(i == 1 ? "key" : "value");
+    field->set_number(i);
+    field->set_label(FieldDescriptorProto::LABEL_OPTIONAL);
+    field->set_type(FieldDescriptorProto::TYPE_STRING);
+  }
+  for (int i = 1; i <= 3; ++i) {
+    FieldDescriptorProto* field = message_proto->add_field();
+    field->set_name(i == 3 ? "m" : absl::StrCat("f", i));
+    field->set_number(i);
+    field->set_label(i == 1 ? FieldDescriptorProto::LABEL_OPTIONAL
+                            : FieldDescriptorProto::LABEL_REPEATED);
+    if (i == 3) {
+      field->set_type(FieldDescriptorProto::TYPE_MESSAGE);
+      field->set_type_name(".M.MEntry");
+    } else {
+      field->set_type(FieldDescriptorProto::TYPE_STRING);
+    }
+  }
+  DescriptorPool pool;
+  const FileDescriptor* file_desc = pool.BuildFile(file_proto);
+  ASSERT_NE(file_desc, nullptr);
+  const Descriptor* desc = file_desc->FindMessageTypeByName("M");
+  ASSERT_NE(desc, nullptr);
+  DynamicMessageFactory factory(&pool);
+  const Message* prototype = factory.GetPrototype(desc);
+
+  auto length_delimited = [](int field_number, absl::string_view payload) {
+    std::string out(
+        1, static_cast<char>(WireFormatLite::MakeTag(
+               field_number, WireFormatLite::WIRETYPE_LENGTH_DELIMITED)));
+    for (uint32_t n = payload.size(); true; n >>= 7) {
+      out.push_back(static_cast<char>((n & 0x7F) | (n >= 0x80 ? 0x80 : 0)));
+      if (n < 0x80) break;
+    }
+    absl::StrAppend(&out, payload);
+    return out;
+  };
+  auto encode = [&](absl::string_view s) {
+    return std::vector<std::string>{
+        length_delimited(1, s),
+        absl::StrCat(length_delimited(2, "x"), length_delimited(2, s),
+                     length_delimited(2, "y")),
+        length_delimited(
+            3, absl::StrCat(length_delimited(1, s), length_delimited(2, "v"))),
+        length_delimited(
+            3, absl::StrCat(length_delimited(1, "k"), length_delimited(2, s))),
+    };
+  };
+  auto parses = [&](const std::string& wire, Arena* arena) {
+    Message* msg = prototype->New(arena);
+    bool ok = msg->ParseFromString(wire);
+    if (arena == nullptr) delete msg;
+    return ok;
+  };
+
+  // Cover all valid ASCII & multi-byte UTF-8 lengths 0..80.
+  for (int size = 0; size <= 80; ++size) {
+    SCOPED_TRACE(absl::StrCat("size ", size));
+    const std::string ascii(size, 'a');
+    for (const std::string& wire : encode(ascii)) {
+      Arena arena;
+      EXPECT_TRUE(parses(wire, nullptr));
+      EXPECT_TRUE(parses(wire, &arena));
+    }
+    std::unique_ptr<Message> msg(prototype->New());
+    ASSERT_TRUE(msg->ParseFromString(encode(ascii)[0] + encode(ascii)[1]));
+    const Reflection* reflection = msg->GetReflection();
+    EXPECT_EQ(reflection->GetString(*msg, desc->field(0)), ascii);
+    EXPECT_EQ(reflection->GetRepeatedString(*msg, desc->field(1), 1), ascii);
+    if (size >= 3) {
+      for (int pos : {0, (size - 3) / 2, size - 3}) {
+        std::string valid = ascii;
+        valid.replace(pos, 3, "\xE6\x97\xA5");
+        EXPECT_TRUE(parses(encode(valid)[0], nullptr));
+      }
+    }
+  }
+
+  // Test invalid high bytes at every position across all branch-boundary sizes
+  // (1..3, 4..7, 8, 9..16, 17..64, >64) without excessive ERROR log spam.
+  for (int size : {1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 63, 64, 65}) {
+    SCOPED_TRACE(absl::StrCat("invalid_size ", size));
+    const std::string ascii(size, 'a');
+    for (int pos = 0; pos < size; ++pos) {
+      std::string invalid = ascii;
+      invalid[pos] = '\xFF';
+      EXPECT_FALSE(parses(encode(invalid)[0], nullptr));
+      if (pos == 0 || pos == size - 1) {
+        Arena arena;
+        for (const std::string& wire : encode(invalid)) {
+          EXPECT_FALSE(parses(wire, nullptr));
+          EXPECT_FALSE(parses(wire, &arena));
+        }
+      }
+    }
+  }
+
+  // Surrogate, overlong, truncated, and > U+10FFFF sequences must be rejected.
+  for (absl::string_view bad :
+       {"\xC0\x80", "\xE0\x80\x80", "\xED\xA0\x80", "\xED\xBF\xBF",
+        "\xF0\x80\x80\x80", "\xF4\x90\x80\x80", "\xC3"}) {
+    for (int pad : {0, 8, 24, 60}) {
+      std::string s = absl::StrCat(std::string(pad, 'a'), bad);
+      for (const std::string& wire : encode(s)) {
+        EXPECT_FALSE(parses(wire, nullptr));
+      }
+    }
+  }
+}
+
+TEST(GeneratedMessageTctableLiteTest, HeapSingularStringDirectConstruct) {
+  proto2_unittest::TestAllTypes source;
+  source.set_optional_string("hello_direct_construct");
+  source.set_default_string("");
+  source.set_oneof_string("oneof_miniparse_direct_construct_value");
+  const std::string wire = source.SerializeAsString();
+
+  // Contiguous heap parse, chunked non-contiguous ZCIS parse, and repeated
+  // overwrites of an already-populated singular string field.
+  for (int block_size : {-1, 1, 5, 16, 64}) {
+    SCOPED_TRACE(absl::StrCat("block_size=", block_size));
+    proto2_unittest::TestAllTypes parsed;
+    if (block_size < 0) {
+      ASSERT_TRUE(parsed.ParseFromString(wire));
+    } else {
+      io::ArrayInputStream input(wire.data(), static_cast<int>(wire.size()),
+                                 block_size);
+      ASSERT_TRUE(parsed.ParseFromZeroCopyStream(&input));
+    }
+    EXPECT_TRUE(parsed.has_optional_string());
+    EXPECT_EQ(parsed.optional_string(), "hello_direct_construct");
+    EXPECT_TRUE(parsed.has_default_string());
+    EXPECT_EQ(parsed.default_string(), "");
+    EXPECT_EQ(parsed.oneof_string(), "oneof_miniparse_direct_construct_value");
+
+    // Merging a second copy exercises the non-default overwrite branch.
+    ASSERT_TRUE(parsed.MergeFromString(wire));
+    EXPECT_EQ(parsed.optional_string(), "hello_direct_construct");
+    EXPECT_EQ(parsed.oneof_string(), "oneof_miniparse_direct_construct_value");
+  }
+
+  // Empty string sets presence cleanly on a default heap field.
+  proto2_unittest::TestAllTypes empty_str_src;
+  empty_str_src.set_optional_string("");
+  proto2_unittest::TestAllTypes empty_str_parsed;
+  ASSERT_TRUE(
+      empty_str_parsed.ParseFromString(empty_str_src.SerializeAsString()));
+  EXPECT_TRUE(empty_str_parsed.has_optional_string());
+  EXPECT_EQ(empty_str_parsed.optional_string(), "");
+
+  // Switching active oneof member from uint32 to string during MergeFromString.
+  proto2_unittest::TestAllTypes oneof_msg;
+  oneof_msg.set_oneof_uint32(12345);
+  proto2_unittest::TestAllTypes oneof_str_src;
+  oneof_str_src.set_oneof_string("switched_to_string");
+  ASSERT_TRUE(oneof_msg.MergeFromString(oneof_str_src.SerializeAsString()));
+  EXPECT_TRUE(oneof_msg.has_oneof_string());
+  EXPECT_EQ(oneof_msg.oneof_string(), "switched_to_string");
+
+  // Submessage pushed-limit overrun: inner string claims length 14 inside a
+  // 6-byte submessage (within kSlopBytes of limit_end_) with trailing outer
+  // bytes. Must fail cleanly without leaking or corrupting the message.
+  {
+    // TestAllTypes::optional_nested_message is field 18 (tag 0x92 0x01);
+    // NestedMessage has no string, so use optional_foreign_message or dynamic
+    // wrapper with nested string field 14 (optional_string: tag 0x72).
+    // optional_lazy_message / optional_nested_message: use TestAllTypes
+    // recursive optional_optional_nested? Even simpler: TestAllTypes field 14
+    // inside a length-delimited TestAllTypes (parse via MergeFromString on
+    // length-delimited field 14 with truncated/invalid varint length).
+    std::string bad_len = "\x72" + std::string(11, '\x80');
+    proto2_unittest::TestAllTypes err_msg;
+    EXPECT_FALSE(err_msg.ParseFromString(bad_len));
+    // Message must remain safely destructible / readable after error.
+    EXPECT_EQ(err_msg.optional_string(), "");
+
+    // Submessage limit overrun on a dynamic outer/inner proto with string.
+    FileDescriptorProto fdp;
+    fdp.set_name("limit_overrun.proto");
+    fdp.set_syntax("proto2");
+    DescriptorProto* inner = fdp.add_message_type();
+    inner->set_name("Inner");
+    FieldDescriptorProto* sf = inner->add_field();
+    sf->set_name("s");
+    sf->set_number(1);
+    sf->set_label(FieldDescriptorProto::LABEL_OPTIONAL);
+    sf->set_type(FieldDescriptorProto::TYPE_STRING);
+    DescriptorProto* outer = fdp.add_message_type();
+    outer->set_name("Outer");
+    FieldDescriptorProto* sub = outer->add_field();
+    sub->set_name("sub");
+    sub->set_number(1);
+    sub->set_label(FieldDescriptorProto::LABEL_OPTIONAL);
+    sub->set_type(FieldDescriptorProto::TYPE_MESSAGE);
+    sub->set_type_name(".Inner");
+    FieldDescriptorProto* tail = outer->add_field();
+    tail->set_name("tail");
+    tail->set_number(2);
+    tail->set_label(FieldDescriptorProto::LABEL_OPTIONAL);
+    tail->set_type(FieldDescriptorProto::TYPE_STRING);
+    DescriptorPool pool;
+    const FileDescriptor* file_desc = pool.BuildFile(fdp);
+    ASSERT_NE(file_desc, nullptr);
+    DynamicMessageFactory factory(&pool);
+    std::unique_ptr<Message> out_msg(
+        factory.GetPrototype(file_desc->FindMessageTypeByName("Outer"))->New());
+    // sub has len=6, inner string s declares len=14 (overruns sub by 10B,
+    // inside kSlopBytes=16), followed by 24 bytes of trailing outer field.
+    std::string wire = std::string("\x0a\x06\x0a\x0e", 4) + "abcd" +
+                       std::string("\x12\x18", 2) + std::string(24, 'z');
+    EXPECT_FALSE(out_msg->ParseFromString(wire));
+  }
+}
+
 TEST(GeneratedMessageTctableLiteTest,
      PackedEnumSmallRangeSizeLargerThanInputSize) {
   // Create a serialized proto that contains just `field 1: length 2^20`.  We
