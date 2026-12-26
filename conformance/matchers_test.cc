@@ -276,9 +276,9 @@ TEST(PrintTestResultTest, UnparseableProtobufPayload) {
           R"( with response {protobuf_payload: "\001"} (unparseable))"));
 }
 
-TEST(PrintTestResultTest, TruncatedProtobufPayloadIsDecodedInFull) {
-  // The raw bytes are cut after 200 bytes, but the message they decode to is
-  // printed whole.
+TEST(PrintTestResultTest, DecodedProtobufPayloadIsTruncatedToo) {
+  // The raw bytes and the text of the message they decode to are both cut
+  // after 200 bytes.
   TestAllTypesProto2 message;
   message.set_optional_string(std::string(300, 'a'));
   const std::string payload = message.SerializeAsString();
@@ -289,7 +289,33 @@ TEST(PrintTestResultTest, TruncatedProtobufPayloadIsDecodedInFull) {
       absl::StrCat(kPrintedRequiredTest, " with response {protobuf_payload: \"",
                    absl::CEscape(payload.substr(0, 200)),
                    "...(truncated)\"} (decoded: {optional_string: \"",
-                   std::string(300, 'a'), "\"})"));
+                   // 200 minus the 18 bytes of `optional_string: "`.
+                   std::string(182, 'a'), "...(truncated)})"));
+}
+
+TEST(PrintTestResultTest, DecodedProtobufPayloadTruncationBoundary) {
+  // `optional_string: "` (18 bytes) + 181 'a's + `"` (1 byte) = 200 bytes.
+  TestAllTypesProto2 exact;
+  exact.set_optional_string(std::string(181, 'a'));
+  const std::string exact_payload = exact.SerializeAsString();
+  EXPECT_EQ(
+      PrintToString(ResultWithResponse(absl::StrCat(
+          "protobuf_payload: \"", absl::CEscape(exact_payload), "\""))),
+      absl::StrCat(kPrintedRequiredTest, " with response {protobuf_payload: \"",
+                   absl::CEscape(exact_payload),
+                   "\"} (decoded: {optional_string: \"", std::string(181, 'a'),
+                   "\"})"));
+
+  TestAllTypesProto2 over;
+  over.set_optional_string(std::string(182, 'a'));
+  const std::string over_payload = over.SerializeAsString();
+  EXPECT_EQ(
+      PrintToString(ResultWithResponse(absl::StrCat(
+          "protobuf_payload: \"", absl::CEscape(over_payload), "\""))),
+      absl::StrCat(kPrintedRequiredTest, " with response {protobuf_payload: \"",
+                   absl::CEscape(over_payload),
+                   "\"} (decoded: {optional_string: \"", std::string(182, 'a'),
+                   "...(truncated)})"));
 }
 
 TEST(PrintTestResultTest, LargePayloadsAreTruncated) {

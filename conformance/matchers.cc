@@ -569,7 +569,9 @@ void PrintTo(const TestResult& result, std::ostream* absl_nonnull os) {
   if (result.response().has_protobuf_payload()) {
     std::unique_ptr<Message> decoded = NewMessage(result.type());
     if (decoded->ParseFromString(result.response().protobuf_payload())) {
-      *os << " (decoded: {" << ToShortString(*decoded) << "})";
+      std::string text = ToShortString(*decoded);
+      TruncateDebugPayload(text);
+      *os << " (decoded: {" << text << "})";
     } else {
       *os << " (unparseable)";
     }
