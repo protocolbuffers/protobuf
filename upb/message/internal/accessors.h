@@ -570,6 +570,18 @@ upb_Message_GetString(const struct upb_Message* msg,
   return upb_Message_GetField(msg, f, def).str_val;
 }
 
+UPB_API_INLINE const char* upb_Message_GetStringData(
+    const struct upb_Message* msg, const upb_MiniTableField* f) {
+  return upb_Message_GetString(msg, f, upb_StringView_FromDataAndSize(NULL, 0))
+      .data;
+}
+
+UPB_API_INLINE size_t upb_Message_GetStringSize(const struct upb_Message* msg,
+                                                const upb_MiniTableField* f) {
+  return upb_Message_GetString(msg, f, upb_StringView_FromDataAndSize(NULL, 0))
+      .size;
+}
+
 UPB_API_INLINE uint32_t upb_Message_GetUInt32(const struct upb_Message* msg,
                                               const upb_MiniTableField* f,
                                               uint32_t default_val) {

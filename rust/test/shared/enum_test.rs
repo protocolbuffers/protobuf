@@ -42,6 +42,15 @@ fn test_enum_value_is_const_evaluable() {
     assert_that!(FOO, eq(i32::from(test_all_types::NestedEnum::Foo)));
 }
 
+#[gtest]
+fn test_enum_full_name() {
+    assert_that!(TestSparseEnum::FULL_NAME, eq("rust_unittest.TestSparseEnum"));
+    assert_that!(
+        test_all_types::NestedEnum::FULL_NAME,
+        eq("rust_unittest.TestAllTypes.NestedEnum")
+    );
+}
+
 // Forcing the lite runtime omits value names (see `protobuf::EnumValueNames`).
 #[gtest]
 fn test_enum_name() {

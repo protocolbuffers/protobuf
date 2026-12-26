@@ -112,6 +112,10 @@ class RepeatedPtrFieldTest : public testing::Test {
   static RepeatedPtrFieldBase& AsBase(RepeatedPtrField<T>& field) {
     return field;
   }
+  template <typename T>
+  static const RepeatedPtrFieldBase& AsBase(const RepeatedPtrField<T>& field) {
+    return field;
+  }
 };
 
 TEST(RepeatedPtrOverPtrsIteratorTest, Traits) {
@@ -409,9 +413,11 @@ namespace {
 template <typename Elem>
 void CheckAllocationSizes() {
   using Field = RepeatedPtrField<Elem>;
-  // Use a large initial block to make the checks below easier to predict.
-  std::string buf(1 << 20, 0);
-  Arena arena(&buf[0], buf.size());
+  // Use a large initial block to make the checks below easier to predict. It is
+  // aligned to its own size, so with arena seeding, the block's seed covers the
+  // whole block.
+  SelfAlignedBlock<64 * 1024> block;
+  Arena arena(block.data(), block.size());
   auto* field = Arena::Create<Field>(&arena);
   size_t prev_used = arena.SpaceUsed();
 
@@ -1029,6 +1035,66 @@ TEST_F(RepeatedPtrFieldTest, RustRepeatedMessageHelperCopyFrom) {
   ASSERT_EQ(dst.size(), 1);
   EXPECT_EQ(dst.Get(0).bb(), 123);
 }
+
+TEST_F(RepeatedPtrFieldTest, RustRepeatedMessageHelperAt) {
+  using Field = RepeatedPtrField<TestAllTypes::NestedMessage>;
+  Field field;
+  const Field& const_field = field;
+
+  // SSO path (size == 1).
+  field.Add()->set_bb(10);
+  EXPECT_EQ(static_cast<const TestAllTypes::NestedMessage&>(
+                RustRepeatedMessageHelper::At(AsBase(const_field), 0))
+                .bb(),
+            10);
+  static_cast<TestAllTypes::NestedMessage&>(
+      RustRepeatedMessageHelper::At(AsBase(field), 0))
+      .set_bb(20);
+  EXPECT_EQ(static_cast<const TestAllTypes::NestedMessage&>(
+                RustRepeatedMessageHelper::At(AsBase(const_field), 0))
+                .bb(),
+            20);
+
+  // Heap Rep path (size > 1).
+  field.Add()->set_bb(30);
+  field.Add()->set_bb(40);
+  static_cast<TestAllTypes::NestedMessage&>(
+      RustRepeatedMessageHelper::At(AsBase(field), 2))
+      .set_bb(50);
+  EXPECT_EQ(static_cast<const TestAllTypes::NestedMessage&>(
+                RustRepeatedMessageHelper::At(AsBase(const_field), 1))
+                .bb(),
+            30);
+  EXPECT_EQ(static_cast<const TestAllTypes::NestedMessage&>(
+                RustRepeatedMessageHelper::At(AsBase(const_field), 2))
+                .bb(),
+            50);
+}
+
+#if GTEST_HAS_DEATH_TEST
+TEST_F(RepeatedPtrFieldTest, RustRepeatedMessageHelperAtOutOfBoundsAborts) {
+  if (GetBoundsCheckMode() != BoundsCheckMode::kAbort) {
+    GTEST_SKIP() << "Preemptive abort is not enabled.";
+  }
+
+  using Field = RepeatedPtrField<TestAllTypes::NestedMessage>;
+  Field empty_field;
+  const Field& const_empty_field = empty_field;
+  EXPECT_DEATH(
+      (void)RustRepeatedMessageHelper::At(AsBase(const_empty_field), 0),
+      "Index \\(0\\) out of bounds of container with size \\(0\\)");
+  EXPECT_DEATH((void)RustRepeatedMessageHelper::At(AsBase(empty_field), 0),
+               "Index \\(0\\) out of bounds of container with size \\(0\\)");
+
+  Field field;
+  field.Add()->set_bb(1);
+  const Field& const_field = field;
+  EXPECT_DEATH((void)RustRepeatedMessageHelper::At(AsBase(const_field), 1),
+               "Index \\(1\\) out of bounds of container with size \\(1\\)");
+  EXPECT_DEATH((void)RustRepeatedMessageHelper::At(AsBase(field), 1),
+               "Index \\(1\\) out of bounds of container with size \\(1\\)");
+}
+#endif  // GTEST_HAS_DEATH_TEST
 
 TEST_F(RepeatedPtrFieldTest, Erase) {
   RepeatedPtrField<std::string> me;

@@ -312,9 +312,9 @@ namespace Google.Protobuf
         }
 
         /// <summary>
-        /// Tests that if we read an string that contains invalid UTF-8, no exception
-        /// is thrown.  Instead, the invalid bytes are replaced with the Unicode
-        /// "replacement character" U+FFFD.
+        /// Tests that if we read a string that contains invalid UTF-8, an exception
+        /// is thrown. In 3.0.0, invalid UTF-8 was replaced with U+FFFD instead of throwing
+        /// but this changed as of v3.30.0.
         /// </summary>
         [Test]
         public void ReadInvalidUtf8()
@@ -332,8 +332,7 @@ namespace Google.Protobuf
             CodedInputStream input = new CodedInputStream(ms);
 
             Assert.AreEqual(tag, input.ReadTag());
-            string text = input.ReadString();
-            Assert.AreEqual('\ufffd', text[0]);
+            Assert.Throws<InvalidProtocolBufferException>(() => input.ReadString());
         }
 
         /// <summary>

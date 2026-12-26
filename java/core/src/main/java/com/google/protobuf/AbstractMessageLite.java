@@ -323,7 +323,7 @@ public abstract class AbstractMessageLite<
       if (firstByte == -1) {
         return false;
       }
-      final int size = CodedInputStream.readRawVarint32(firstByte, input);
+      final int size = CodedInputStream.readSize(firstByte, input);
       final InputStream limitedInput = new LimitedInputStream(input, size);
       mergeFrom(limitedInput, extensionRegistry);
       return true;

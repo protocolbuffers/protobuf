@@ -878,4 +878,30 @@ enum TestEnumObjCNameCollision {
   BAR = 2;
   mumble = 2;
   MUMBLE = 2;
+
+  // Cross-number camelCase collision: FOO_BAR (3) and FooBar (4) both map to
+  // TestEnumObjCNameCollision_FooBar, while alias FooBar belongs to CANON (4).
+  FOO_BAR = 3;
+  CANON = 4;
+  FooBar = 4;
+
+  // Alias declared before a colliding base value of a different number:
+  // BAZ_QUX (5) collides with base value BazQux (6), so the alias is skipped
+  // and BazQux remains 6.
+  EARLY_BASE = 5;
+  BAZ_QUX = 5;
+  BazQux = 6;
+}
+
+message TestEnumObjCNameCollisionMessage {
+  optional TestEnumObjCNameCollision default_alias = 1 [default = FooBar];
+  optional TestEnumObjCNameCollision default_early_alias = 2
+      [default = BAZ_QUX];
+  extensions 100 to max;
+}
+
+extend TestEnumObjCNameCollisionMessage {
+  optional TestEnumObjCNameCollision ext_default_alias = 100 [default = FooBar];
+  optional TestEnumObjCNameCollision ext_default_early_alias = 101
+      [default = BAZ_QUX];
 }

@@ -1,5 +1,4 @@
 load("@rules_cc//cc:defs.bzl", "objc_library")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//conformance:defs.bzl", "conformance_test")
 load("//upb/cmake:build_defs.bzl", "staleness_test")
@@ -169,36 +168,4 @@ sh_test(
         "GPBBootstrap.h",
         "//src/google/protobuf/compiler/objectivec:file.cc",
     ],
-)
-
-################################################################################
-# Distribution files
-################################################################################
-
-pkg_files(
-    name = "dist_files",
-    srcs = glob([
-        "*.h",
-        "*.m",
-        "**/*.h",
-        "**/*.m",
-        "**/*.mm",
-        "**/*.swift",
-        "DevTools/*.sh",
-        "ProtocolBuffers_iOS.xcodeproj/**/*",
-        "ProtocolBuffers_OSX.xcodeproj/**/*",
-        "ProtocolBuffers_tvOS.xcodeproj/**/*",
-        "Tests/*.txt",
-        "Tests/*.plist",
-        "Tests/*.proto",
-    ]) + [
-        ".clang-format",
-        "BUILD.bazel",
-        "README.md",
-        "Tests/golden_message",
-        "Tests/golden_packed_fields_message",
-        "generate_well_known_types.sh",
-    ],
-    strip_prefix = strip_prefix.from_root(""),
-    visibility = ["//pkg:__pkg__"],
 )

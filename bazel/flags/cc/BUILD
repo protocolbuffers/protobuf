@@ -18,7 +18,7 @@ exports_files(["BUILD"])
 
 compat_label_flag(
     name = "proto_toolchain_for_cc",
-    build_setting_default = "@bazel_tools//tools/proto:cc_toolchain",
+    build_setting_default = "//:cc_toolchain",
     fragment_field = "proto_toolchain_for_cc",
 )
 

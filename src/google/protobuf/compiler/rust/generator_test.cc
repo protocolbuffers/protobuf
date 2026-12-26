@@ -792,6 +792,35 @@ TEST_F(RustGeneratorTest, PublicImportDiamondReexportsEachDepOnce) {
       << rs;
 }
 
+TEST_F(RustGeneratorTest, EmitsNonGenericMiniTableInitHelpers) {
+  CreateTempFile("foo.proto", R"schema(
+    syntax = "proto2";
+    package foo;
+    enum Color {
+      COLOR_UNSPECIFIED = 0;
+      COLOR_RED = 1;
+    }
+    message NodeA {
+      optional NodeB b = 1;
+      optional Color color = 2;
+    }
+    message NodeB {
+      optional NodeA a = 1;
+    })schema");
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir "
+      "--rust_out=$tmpdir "
+      "--rust_opt=experimental-codegen=enabled,kernel=upb "
+      "foo.proto");
+  ExpectNoErrors();
+
+  std::string rs = FileContents("foo.u.pb.rs");
+  EXPECT_THAT(rs, HasSubstr("get_or_init_mini_table(&ONCE_LOCK, || unsafe {"));
+  EXPECT_THAT(rs, HasSubstr("get_or_init_enum_mini_table(&MINI_TABLE,"));
+  EXPECT_THAT(rs, Not(HasSubstr("ONCE_LOCK.get_or_init(")));
+  EXPECT_THAT(rs, Not(HasSubstr("MINI_TABLE.get_or_init(")));
+}
+
 }  // namespace
 }  // namespace rust
 }  // namespace compiler

@@ -33,6 +33,8 @@ proto_lang_toolchain(
         "//:java_features_proto",
         "//:any_proto",
         "//:api_proto",
+        "//:compiler_plugin_proto",
+        "//:descriptor_proto",
         "//:duration_proto",
         "//:empty_proto",
         "//:field_mask_proto",

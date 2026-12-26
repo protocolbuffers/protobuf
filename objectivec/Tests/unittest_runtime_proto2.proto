@@ -108,3 +108,16 @@ message Message2 {
   map<int32   , Message2> map_int32_message     = 88;
   map<bool    , Enum    > map_bool_enum         = 89;
 }
+
+// Message whose only fields have -0.0 defaults so codegen exercises both
+// HasNonZeroDefaultValue and -0.0 floating-point literal emission.
+message NegativeZeroDefaults {
+  optional float default_neg_zero_float = 1 [default = -0.0];
+  optional double default_neg_zero_double = 2 [default = -0.0];
+  extensions 100 to max;
+}
+
+extend NegativeZeroDefaults {
+  optional float neg_zero_float_extension = 100 [default = -0.0];
+  optional double neg_zero_double_extension = 101 [default = -0.0];
+}

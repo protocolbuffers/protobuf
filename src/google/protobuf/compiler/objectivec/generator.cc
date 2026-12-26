@@ -466,9 +466,9 @@ bool ObjectiveCGenerator::GenerateAll(
   if (!generation_options.strip_custom_options &&
       !absl::StrContains(options_warnings_suppressions,
                          "strip_custom_options")) {
-    std::cerr << "WARNING: strip_custom_options is disabled, this is deprecated"
-                 "and will be removed in the future. If you have a need for "
-                 "disabling it please file an issue at "
+    std::cerr << "WARNING: strip_custom_options is disabled, this is "
+                 "deprecated and will be removed in the future. If you have a "
+                 "need for disabling it please file an issue at "
                  "https://github.com/protocolbuffers/protobuf/issues with "
                  "your use case."
               << std::endl;
@@ -495,6 +495,19 @@ bool ObjectiveCGenerator::GenerateAll(
   }
 
   // -----------------------------------------------------------------
+
+  if (generation_options.IsMultiSourceGeneration() && !headers_only) {
+    for (const auto& file : files) {
+      if (skip_impls.count(file->name()) == 0 &&
+          IsProtobufLibraryBundledProtoFile(file)) {
+        *error = absl::StrCat(
+            "error: experimental_multi_source_generation is not supported for "
+            "bundled proto file: ",
+            file->name());
+        return false;
+      }
+    }
+  }
 
   if (generation_options.annotation_guard_name.empty() !=
       generation_options.annotation_pragma_name.empty()) {

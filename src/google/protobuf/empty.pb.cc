@@ -48,9 +48,9 @@ class Empty::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -91,8 +91,8 @@ constexpr Empty::Empty(::_pbi::ConstantInitialized,
     : Super_(class_data) {}
 inline void* PROTOBUF_NONNULL Empty::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Empty(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Empty(arena_bundle);
 }
 constexpr auto Empty::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(Empty), alignof(Empty));
@@ -181,15 +181,17 @@ namespace google {
 namespace protobuf {
 // ===================================================================
 
-Empty::Empty(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Empty_globals_.class_data) {
+Empty::Empty(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Empty_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Empty)
 }
 Empty::Empty(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Empty& from)
-    : Super_(arena, &Empty_globals_.class_data) {
+    : Super_(arena_bundle, &Empty_globals_.class_data) {
   Empty& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 

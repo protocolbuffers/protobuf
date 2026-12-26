@@ -30,7 +30,7 @@ typedef NS_ENUM(uint8_t, GPBFileSyntax) {
 
 /** Type of proto field. */
 typedef NS_ENUM(uint8_t, GPBFieldType) {
-  /** Optional/required field. Only valid for proto2 fields. */
+  /** Singular (optional/required) field. */
   GPBFieldTypeSingle,
   /** Repeated field. */
   GPBFieldTypeRepeated,

@@ -40,6 +40,9 @@ jobs:
         include:
           - runner: macos-15
             continuous-only: true
+          - bazelversion: '9.2.0'
+            # Exercise MODULE.bazel flag_alias() resolution from a non-root module.
+            extra_flags: "--experimental_proto_descriptor_sets_include_source_info=true"
         exclude:
           - bazelversion: '9.2.0'
             bzlmod: false
@@ -98,9 +101,9 @@ jobs:
           bash: |
             set -e
             cd examples
-            bazel build //... @com_google_protobuf-examples-with-hyphen//... $BAZEL_FLAGS --enable_bzlmod=${{ matrix.bzlmod }} --enable_workspace=${{ !matrix.bzlmod }} ${{ !matrix.bzlmod && '--deleted_packages=rust' || '' }} --incompatible_enable_proto_toolchain_resolution=true ${{ matrix.toolchain_resolution }}
+            bazel build //... @com_google_protobuf-examples-with-hyphen//... $BAZEL_FLAGS --enable_bzlmod=${{ matrix.bzlmod }} --enable_workspace=${{ !matrix.bzlmod }} ${{ !matrix.bzlmod && '--deleted_packages=rust' || '' }} --incompatible_enable_proto_toolchain_resolution=true ${{ matrix.toolchain_resolution }} ${{ matrix.extra_flags }}
             if [ "${{ matrix.bzlmod }}" = "true" ]; then
-              bazel test rust:addressbook_test $BAZEL_FLAGS --enable_bzlmod=true --enable_workspace=false --incompatible_enable_proto_toolchain_resolution=true ${{ matrix.toolchain_resolution }}
+              bazel test rust:addressbook_test $BAZEL_FLAGS --enable_bzlmod=true --enable_workspace=false --incompatible_enable_proto_toolchain_resolution=true ${{ matrix.toolchain_resolution }} ${{ matrix.extra_flags }}
             fi
 
   bazel-tests-ubuntu:

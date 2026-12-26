@@ -9,6 +9,7 @@
 
 #include "python/descriptor.h"
 #include "python/descriptor_pool.h"
+#include "python/free_threading/access_guard.h"
 #include "python/protobuf.h"
 #include "upb/reflection/def.h"
 
@@ -53,6 +54,7 @@ typedef struct {
   const void* parent;  // upb_MessageDef*, upb_DefPool*, etc.
   PyObject* pool;      // DescriptorPool instance, we own a ref.
   int index;           // Current iterator index.
+  PyUpb_AccessGuard iter_guard;
 } PyUpb_ByNameIterator;
 
 static PyUpb_ByNameIterator* PyUpb_ByNameIterator_Self(PyObject* obj) {
@@ -71,20 +73,27 @@ static PyObject* PyUpb_ByNameIterator_New(const PyUpb_ByNameMap_Funcs* funcs,
   PyUpb_ModuleState* s = PyUpb_DescriptorPool_GetModuleState(pool);
   PyUpb_ByNameIterator* iter =
       (void*)PyType_GenericAlloc(s->by_name_iterator_type, 0);
+  if (!iter) return NULL;
   iter->funcs = funcs;
   iter->parent = parent;
   iter->pool = pool;
   iter->index = 0;
+  PyUpb_AccessGuard_Init(&iter->iter_guard);
   Py_INCREF(iter->pool);
   return &iter->ob_base;
 }
 
 static PyObject* PyUpb_ByNameIterator_IterNext(PyObject* _self) {
   PyUpb_ByNameIterator* self = PyUpb_ByNameIterator_Self(_self);
+  if (!PyUpb_AccessGuard_TryAcquireWrite(&self->iter_guard)) return NULL;
   int size = self->funcs->base.get_elem_count(self->parent);
-  if (self->index >= size) return NULL;
+  if (self->index >= size) {
+    PyUpb_AccessGuard_ReleaseWrite(&self->iter_guard);
+    return NULL;
+  }
   const void* elem = self->funcs->base.index(self->parent, self->index);
   self->index++;
+  PyUpb_AccessGuard_ReleaseWrite(&self->iter_guard);
   return PyUnicode_FromString(self->funcs->get_elem_name(elem));
 }
 
@@ -114,6 +123,7 @@ typedef struct {
   const void* parent;  // upb_MessageDef*, upb_DefPool*, etc.
   PyObject* pool;      // DescriptorPool instance, we own a ref.
   int index;           // Current iterator index.
+  PyUpb_AccessGuard iter_guard;
 } PyUpb_ByNumberIterator;
 
 static PyUpb_ByNumberIterator* PyUpb_ByNumberIterator_Self(PyObject* obj) {
@@ -132,20 +142,27 @@ static PyObject* PyUpb_ByNumberIterator_New(
   PyUpb_ModuleState* s = PyUpb_DescriptorPool_GetModuleState(pool);
   PyUpb_ByNumberIterator* iter =
       (void*)PyType_GenericAlloc(s->by_number_iterator_type, 0);
+  if (!iter) return NULL;
   iter->funcs = funcs;
   iter->parent = parent;
   iter->pool = pool;
   iter->index = 0;
+  PyUpb_AccessGuard_Init(&iter->iter_guard);
   Py_INCREF(iter->pool);
   return &iter->ob_base;
 }
 
 static PyObject* PyUpb_ByNumberIterator_IterNext(PyObject* _self) {
   PyUpb_ByNumberIterator* self = PyUpb_ByNumberIterator_Self(_self);
+  if (!PyUpb_AccessGuard_TryAcquireWrite(&self->iter_guard)) return NULL;
   int size = self->funcs->base.get_elem_count(self->parent);
-  if (self->index >= size) return NULL;
+  if (self->index >= size) {
+    PyUpb_AccessGuard_ReleaseWrite(&self->iter_guard);
+    return NULL;
+  }
   const void* elem = self->funcs->base.index(self->parent, self->index);
   self->index++;
+  PyUpb_AccessGuard_ReleaseWrite(&self->iter_guard);
   return PyLong_FromLong(self->funcs->get_elem_num(elem));
 }
 

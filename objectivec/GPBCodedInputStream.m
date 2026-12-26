@@ -56,23 +56,11 @@ GPB_INLINE void CheckRecursionLimit(GPBCodedInputStreamState *state) {
   }
 }
 
-GPB_INLINE void CheckFieldSize(uint64_t size) {
-  // Bytes and Strings have a max size of 2GB. And since messages are on the wire as bytes/length
-  // delimited, they also have a 2GB size limit. The C++ does the same sort of enforcement (see
-  // parse_context, delimited_message_util, message_lite, etc.).
-  // https://protobuf.dev/programming-guides/encoding/#cheat-sheet
-  if (size > 0x7fffffff) {
-    // TODO: Maybe a different error code for this, but adding one is a breaking
-    // change so reuse an existing one.
-    GPBRaiseStreamError(GPBCodedInputStreamErrorInvalidSize, nil);
-  }
-}
-
 static void CheckSize(GPBCodedInputStreamState *state, size_t size) {
-  size_t newSize = state->bufferPos + size;
-  if (newSize > state->bufferSize) {
+  if ((state->bufferPos > state->bufferSize) || (size > (state->bufferSize - state->bufferPos))) {
     GPBRaiseStreamError(GPBCodedInputStreamErrorInvalidSize, nil);
   }
+  size_t newSize = state->bufferPos + size;
   if (newSize > state->currentLimit) {
     // Fast forward to end of currentLimit;
     state->bufferPos = state->currentLimit;
@@ -236,22 +224,34 @@ int32_t GPBCodedInputStreamReadTag(GPBCodedInputStreamState *state) {
   return state->lastTag;
 }
 
+static size_t ReadLengthDelimitedSize(GPBCodedInputStreamState *state) {
+  // Bytes, strings, packed repeated fields, and embedded messages have a max size of 2GB.
+  // https://protobuf.dev/programming-guides/encoding/#cheat-sheet
+  // TODO: Consider tightening this to a 5-byte varint (matching C++ ReadSizeFallback
+  // and upb _upb_WireReader_ReadLongSize) in a breaking-change window.
+  uint64_t rawSize = GPBCodedInputStreamReadUInt64(state);
+  if (rawSize > (uint64_t)INT32_MAX) {
+    // TODO: Maybe a different error code for this, but adding one is a breaking
+    // change so reuse an existing one.
+    GPBRaiseStreamError(GPBCodedInputStreamErrorInvalidSize, nil);
+  }
+  // Cast is safe on 32-bit because rawSize <= INT32_MAX.
+  return (size_t)rawSize;
+}
+
 NSString *GPBCodedInputStreamReadRetainedString(GPBCodedInputStreamState *state) {
-  uint64_t size = GPBCodedInputStreamReadUInt64(state);
-  CheckFieldSize(size);
-  NSUInteger ns_size = (NSUInteger)size;
+  size_t size = ReadLengthDelimitedSize(state);
   NSString *result;
   if (size == 0) {
     result = @"";
   } else {
-    size_t size2 = (size_t)size;  // Cast safe on 32bit because of CheckFieldSize() above.
-    CheckSize(state, size2);
+    CheckSize(state, size);
     result = [[NSString alloc] initWithBytes:&state->bytes[state->bufferPos]
-                                      length:ns_size
+                                      length:(NSUInteger)size
                                     encoding:NSUTF8StringEncoding];
     state->bufferPos += size;
     if (!result) {
-#ifdef DEBUG
+#if defined(DEBUG) && DEBUG
       // https://developers.google.com/protocol-buffers/docs/proto#scalar
       NSLog(@"UTF-8 failure, is some field type 'string' when it should be "
             @"'bytes'?");
@@ -263,25 +263,20 @@ NSString *GPBCodedInputStreamReadRetainedString(GPBCodedInputStreamState *state)
 }
 
 NSData *GPBCodedInputStreamReadRetainedBytes(GPBCodedInputStreamState *state) {
-  uint64_t size = GPBCodedInputStreamReadUInt64(state);
-  CheckFieldSize(size);
-  size_t size2 = (size_t)size;  // Cast safe on 32bit because of CheckFieldSize() above.
-  CheckSize(state, size2);
-  NSUInteger ns_size = (NSUInteger)size;
-  NSData *result = [[NSData alloc] initWithBytes:state->bytes + state->bufferPos length:ns_size];
+  size_t size = ReadLengthDelimitedSize(state);
+  CheckSize(state, size);
+  NSData *result = [[NSData alloc] initWithBytes:state->bytes + state->bufferPos
+                                          length:(NSUInteger)size];
   state->bufferPos += size;
   return result;
 }
 
 NSData *GPBCodedInputStreamReadRetainedBytesNoCopy(GPBCodedInputStreamState *state) {
-  uint64_t size = GPBCodedInputStreamReadUInt64(state);
-  CheckFieldSize(size);
-  size_t size2 = (size_t)size;  // Cast safe on 32bit because of CheckFieldSize() above.
-  CheckSize(state, size2);
-  NSUInteger ns_size = (NSUInteger)size;
+  size_t size = ReadLengthDelimitedSize(state);
+  CheckSize(state, size);
   // Cast is safe because freeWhenDone is NO.
   NSData *result = [[NSData alloc] initWithBytesNoCopy:(void *)(state->bytes + state->bufferPos)
-                                                length:ns_size
+                                                length:(NSUInteger)size
                                           freeWhenDone:NO];
   state->bufferPos += size;
   return result;
@@ -305,10 +300,8 @@ static void SkipToEndGroupInternal(GPBCodedInputStreamState *state, uint32_t end
         SkipRawData(state, sizeof(uint64_t));
         break;
       case GPBWireFormatLengthDelimited: {
-        uint64_t size = ReadRawVarint64(state);
-        CheckFieldSize(size);
-        size_t size2 = (size_t)size;  // Cast safe on 32bit because of CheckFieldSize() above.
-        SkipRawData(state, size2);
+        size_t size = ReadLengthDelimitedSize(state);
+        SkipRawData(state, size);
         break;
       }
       case GPBWireFormatStartGroup:
@@ -342,12 +335,11 @@ NSData *GPBCodedInputStreamReadRetainedBytesToEndGroupNoCopy(GPBCodedInputStream
 }
 
 size_t GPBCodedInputStreamPushLimit(GPBCodedInputStreamState *state, size_t byteLimit) {
-  byteLimit += state->bufferPos;
   size_t oldLimit = state->currentLimit;
-  if (byteLimit > oldLimit) {
+  if ((state->bufferPos > oldLimit) || (byteLimit > (oldLimit - state->bufferPos))) {
     GPBRaiseStreamError(GPBCodedInputStreamErrorInvalidSubsectionLimit, nil);
   }
-  state->currentLimit = byteLimit;
+  state->currentLimit = state->bufferPos + byteLimit;
   return oldLimit;
 }
 
@@ -377,7 +369,7 @@ void GPBCodedInputStreamCheckLastTagWas(GPBCodedInputStreamState *state, int32_t
 
 - (instancetype)initWithData:(NSData *)data {
   if ((self = [super init])) {
-#ifdef DEBUG
+#if defined(DEBUG) && DEBUG
     NSCAssert([self class] == [GPBCodedInputStream class],
               @"Subclassing of GPBCodedInputStream is not allowed.");
 #endif
@@ -441,10 +433,8 @@ void GPBCodedInputStreamCheckLastTagWas(GPBCodedInputStreamState *state, int32_t
       SkipRawData(&state_, sizeof(int64_t));
       return YES;
     case GPBWireFormatLengthDelimited: {
-      uint64_t size = GPBCodedInputStreamReadUInt64(&state_);
-      CheckFieldSize(size);
-      size_t size2 = (size_t)size;  // Cast safe on 32bit because of CheckFieldSize() above.
-      SkipRawData(&state_, size2);
+      size_t size = ReadLengthDelimitedSize(&state_);
+      SkipRawData(&state_, size);
       return YES;
     }
     case GPBWireFormatStartGroup:
@@ -540,10 +530,8 @@ void GPBCodedInputStreamCheckLastTagWas(GPBCodedInputStreamState *state, int32_t
 - (void)readMessage:(GPBMessage *)message
     extensionRegistry:(id<GPBExtensionRegistry>)extensionRegistry {
   CheckRecursionLimit(&state_);
-  uint64_t length = GPBCodedInputStreamReadUInt64(&state_);
-  CheckFieldSize(length);
-  size_t length2 = (size_t)length;  // Cast safe on 32bit because of CheckFieldSize() above.
-  size_t oldLimit = GPBCodedInputStreamPushLimit(&state_, length2);
+  size_t length = ReadLengthDelimitedSize(&state_);
+  size_t oldLimit = GPBCodedInputStreamPushLimit(&state_, length);
   ++state_.recursionDepth;
   [message mergeFromCodedInputStream:self extensionRegistry:extensionRegistry endingTag:0];
   --state_.recursionDepth;
@@ -555,15 +543,17 @@ void GPBCodedInputStreamCheckLastTagWas(GPBCodedInputStreamState *state, int32_t
                 field:(GPBFieldDescriptor *)field
         parentMessage:(GPBMessage *)parentMessage {
   CheckRecursionLimit(&state_);
-  uint64_t length = GPBCodedInputStreamReadUInt64(&state_);
-  CheckFieldSize(length);
-  size_t length2 = (size_t)length;  // Cast safe on 32bit because of CheckFieldSize() above.
-  size_t oldLimit = GPBCodedInputStreamPushLimit(&state_, length2);
+  size_t length = ReadLengthDelimitedSize(&state_);
+  size_t oldLimit = GPBCodedInputStreamPushLimit(&state_, length);
   ++state_.recursionDepth;
   GPBDictionaryReadEntry(mapDictionary, self, extensionRegistry, field, parentMessage);
   GPBCodedInputStreamCheckLastTagWas(&state_, 0);
   --state_.recursionDepth;
   GPBCodedInputStreamPopLimit(&state_, oldLimit);
+}
+
+- (size_t)readLengthDelimitedSize {
+  return ReadLengthDelimitedSize(&state_);
 }
 
 - (NSData *)readBytes {

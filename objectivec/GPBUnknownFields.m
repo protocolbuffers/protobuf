@@ -21,8 +21,11 @@
 #import "GPBUnknownField_PackagePrivate.h"
 #import "GPBWireFormat.h"
 
+// Protobuf field numbers are 29-bit unsigned positive integers (1 .. 2^29 - 1).
+static const int32_t kMaxFieldNumber = 0x1FFFFFFF;
+
 #define CHECK_FIELD_NUMBER(number)                                                      \
-  if (number <= 0) {                                                                    \
+  if ((number) <= 0 || (number) > kMaxFieldNumber) {                                    \
     [NSException raise:NSInvalidArgumentException format:@"Not a valid field number."]; \
   }
 
@@ -125,6 +128,7 @@ static BOOL MergeFromInputStream(GPBUnknownFields *self, GPBCodedInputStream *in
           [self class], exception);
 #endif
   }
+  return NO;
 }
 
 @implementation GPBUnknownFields
@@ -165,7 +169,13 @@ static BOOL MergeFromInputStream(GPBUnknownFields *self, GPBCodedInputStream *in
 
 - (id)copyWithZone:(NSZone *)zone {
   GPBUnknownFields *copy = [[GPBUnknownFields allocWithZone:zone] init];
-  copy->fields_ = [[NSMutableArray allocWithZone:zone] initWithArray:fields_ copyItems:YES];
+  if (copy) {
+    for (GPBUnknownField *field in fields_) {
+      GPBUnknownField *fieldCopy = [field copyWithZone:zone];
+      [copy->fields_ addObject:fieldCopy];
+      [fieldCopy release];
+    }
+  }
   return copy;
 }
 

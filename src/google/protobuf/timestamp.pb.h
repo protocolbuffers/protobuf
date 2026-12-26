@@ -69,7 +69,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Timestamp final : p
   using Super_ = ::google::protobuf::Message;
 
  public:
-  Timestamp() : Timestamp(nullptr) {}
+  Timestamp() : Timestamp(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~Timestamp() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -88,8 +88,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Timestamp final : p
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  Timestamp(const Timestamp& from) : Timestamp(nullptr, from) {}
-  Timestamp(Timestamp&& from) noexcept : Timestamp(nullptr, ::std::move(from)) {}
+  Timestamp(const Timestamp& from) : Timestamp(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  Timestamp(Timestamp&& from) noexcept
+      : Timestamp(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   Timestamp& operator=(const Timestamp& from) {
     CopyFrom(from);
     return *this;
@@ -217,11 +218,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Timestamp final : p
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.Timestamp"; }
 
-  explicit Timestamp(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  Timestamp(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Timestamp& from);
+  explicit Timestamp(::google::protobuf::internal::ArenaBundle arena_bundle);
+  Timestamp(::google::protobuf::internal::ArenaBundle arena_bundle, const Timestamp& from);
   Timestamp(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, Timestamp&& from) noexcept
-      : Timestamp(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, Timestamp&& from) noexcept
+      : Timestamp(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

@@ -280,6 +280,23 @@ TEST(FuzzTest, DefaultWithValidHexEscapePrintable) {
            })pb"));
 }
 
+TEST(FuzzTest, DefaultWithDelEscape) {
+  RoundTripDescriptor(ParseTextProtoOrDie(
+      R"pb(file {
+             name: "5"
+             message_type {
+               name: "s"
+               field {
+                 name: "4"
+                 number: 15
+                 label: LABEL_OPTIONAL
+                 type: TYPE_BYTES
+                 default_value: "\\177"
+               }
+             }
+           })pb"));
+}
+
 TEST(FuzzTest, PackageStartsWithNumber) {
   RoundTripDescriptor(
       ParseTextProtoOrDie(R"pb(file { name: "" package: "0" })pb"));

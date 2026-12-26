@@ -352,6 +352,7 @@ exports_files(
     srcs = ["plugin.proto"],
     visibility = [
         "//:__pkg__",
+        "//java/core:__pkg__",
         "//python:__pkg__",
         "//ruby:__pkg__",
     ],

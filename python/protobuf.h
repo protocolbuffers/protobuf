@@ -19,7 +19,11 @@
 #include "python/descriptor.h"
 #include "python/free_threading/weak_map.h"
 #include "upb/mem/arena.h"
+#include "upb/port/atomic.h"
 #include "upb/reflection/def.h"
+
+// Must be last.
+#include "upb/port/def.inc"
 
 #define PYUPB_PROTOBUF_PUBLIC_PACKAGE "google.protobuf"
 #define PYUPB_PROTOBUF_INTERNAL_PACKAGE "google.protobuf.internal"
@@ -74,7 +78,7 @@ typedef struct {
   PyObject* listfields_item_key;
 
   // From protobuf.c
-  bool allow_oversize_protos;
+  UPB_ATOMIC(int32_t) allow_oversize_protos;
   PyObject* wkt_bases;
   PyTypeObject* arena_type;
 
@@ -136,7 +140,8 @@ PyTypeObject* PyUpb_AddClassWithRegister(PyObject* m, PyType_Spec* spec,
 
 // A function that implements the tp_new slot for types that we do not allow
 // users to create directly. This will immediately fail with an error message.
-PyObject* PyUpb_Forbidden_New(PyObject* cls, PyObject* args, PyObject* kwds);
+PyObject* PyUpb_Forbidden_New(PyTypeObject* cls, PyObject* args,
+                              PyObject* kwds);
 
 // Our standard dealloc func. It follows the guidance defined in:
 //   https://docs.python.org/3/c-api/typeobj.html#c.PyTypeObject.tp_dealloc
@@ -190,5 +195,7 @@ PyObject* PyUpb_SetFrozenErrorWithMsg(PyUpb_ModuleState* state,
 // message and returns false. Otherwise, returns true.
 bool PyUpb_CheckFrozen(PyUpb_ModuleState* state, bool is_frozen,
                        const char* error_msg);
+
+#include "upb/port/undef.inc"
 
 #endif  // PYUPB_PROTOBUF_H__

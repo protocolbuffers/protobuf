@@ -17,6 +17,12 @@ module Google
     class ParseError < Error; end
     class TypeError < ::TypeError; end
 
+    module Internal
+      # Default recursion depth limit, aligned with upb and JRuby's
+      # RubyMessage.DEFAULT_RECURSION_LIMIT.
+      DEFAULT_RECURSION_LIMIT = 100
+    end
+
     PREFER_FFI = case ENV['PROTOCOL_BUFFERS_RUBY_IMPLEMENTATION']
                  when nil, "", /^native$/i
                    false

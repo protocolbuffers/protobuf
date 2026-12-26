@@ -1617,7 +1617,6 @@ void SetOptionalFields(TestAllTypes* message) {
 
   // StringPiece and Cord fields are only accessible via reflection in the
   // open source release; see comments in compiler/cpp/string_field.cc.
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   message->GetReflection()->SetString(
       message,
       message->GetDescriptor()->FindFieldByName("optional_string_piece"),
@@ -1625,7 +1624,6 @@ void SetOptionalFields(TestAllTypes* message) {
   message->GetReflection()->SetString(
       message, message->GetDescriptor()->FindFieldByName("optional_cord"),
       "125");
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
   message->set_optional_bytes_cord("optional bytes cord");
 }
 
@@ -1659,7 +1657,6 @@ void AddRepeatedFields1(TestAllTypes* message) {
   message->add_repeated_foreign_enum(ForeignEnum<TestAllTypes>::FOREIGN_BAR);
   message->add_repeated_import_enum(ImportEnum<TestAllTypes>::IMPORT_BAR);
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   message->GetReflection()->AddString(
       message,
       message->GetDescriptor()->FindFieldByName("repeated_string_piece"),
@@ -1667,7 +1664,6 @@ void AddRepeatedFields1(TestAllTypes* message) {
   message->GetReflection()->AddString(
       message, message->GetDescriptor()->FindFieldByName("repeated_cord"),
       "225");
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 }
 
 template <typename TestAllTypes>
@@ -1699,7 +1695,6 @@ void AddRepeatedFields2(TestAllTypes* message) {
   message->add_repeated_foreign_enum(ForeignEnum<TestAllTypes>::FOREIGN_BAZ);
   message->add_repeated_import_enum(ImportEnum<TestAllTypes>::IMPORT_BAZ);
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   message->GetReflection()->AddString(
       message,
       message->GetDescriptor()->FindFieldByName("repeated_string_piece"),
@@ -1707,7 +1702,6 @@ void AddRepeatedFields2(TestAllTypes* message) {
   message->GetReflection()->AddString(
       message, message->GetDescriptor()->FindFieldByName("repeated_cord"),
       "325");
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 }
 
 template <typename TestAllTypes>
@@ -1732,14 +1726,12 @@ void SetDefaultFields(TestAllTypes* message) {
   message->set_default_foreign_enum(ForeignEnum<TestAllTypes>::FOREIGN_FOO);
   message->set_default_import_enum(ImportEnum<TestAllTypes>::IMPORT_FOO);
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   message->GetReflection()->SetString(
       message,
       message->GetDescriptor()->FindFieldByName("default_string_piece"), "424");
   message->GetReflection()->SetString(
       message, message->GetDescriptor()->FindFieldByName("default_cord"),
       "425");
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 }
 
 template <typename TestAllTypes>
@@ -1770,7 +1762,6 @@ void ModifyRepeatedFields(TestAllTypes* message) {
   message->set_repeated_foreign_enum(1, ForeignEnum<TestAllTypes>::FOREIGN_FOO);
   message->set_repeated_import_enum(1, ImportEnum<TestAllTypes>::IMPORT_FOO);
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   message->GetReflection()->SetRepeatedString(
       message,
       message->GetDescriptor()->FindFieldByName("repeated_string_piece"), 1,
@@ -1778,7 +1769,6 @@ void ModifyRepeatedFields(TestAllTypes* message) {
   message->GetReflection()->SetRepeatedString(
       message, message->GetDescriptor()->FindFieldByName("repeated_cord"), 1,
       "525");
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
 }
 
 template <typename TestAllTypes>
@@ -1787,13 +1777,11 @@ void SetOneofFields(TestAllTypes* message) {
   message->mutable_oneof_nested_message()->set_bb(602);
   message->mutable_oneof_lazy_nested_message()->set_bb(605);
   message->set_oneof_string("603");
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   message->GetReflection()->SetString(
       message, message->GetDescriptor()->FindFieldByName("oneof_cord"), "606");
   message->GetReflection()->SetString(
       message, message->GetDescriptor()->FindFieldByName("oneof_string_piece"),
       "607");
-#endif  // !PROTOBUF_TEST_NO_DESCRIPTORS
   // Must be last because tests are expecting it.
   message->set_oneof_bytes("604");
 }
@@ -1836,10 +1824,8 @@ void ExpectAllFieldsSet(const TestAllTypes& message) {
   EXPECT_TRUE(message.has_optional_foreign_enum());
   EXPECT_TRUE(message.has_optional_import_enum());
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   EXPECT_TRUE(message.has_optional_string_piece());
   EXPECT_TRUE(message.has_optional_cord());
-#endif
   EXPECT_TRUE(message.has_optional_bytes_cord());
 
   EXPECT_EQ(101, message.optional_int32());
@@ -1901,10 +1887,8 @@ void ExpectAllFieldsSet(const TestAllTypes& message) {
   ASSERT_EQ(2, message.repeated_foreign_enum_size());
   ASSERT_EQ(2, message.repeated_import_enum_size());
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   ASSERT_EQ(2, message.repeated_string_piece_size());
   ASSERT_EQ(2, message.repeated_cord_size());
-#endif
 
   EXPECT_EQ(201, message.repeated_int32(0));
   EXPECT_EQ(202, message.repeated_int64(0));
@@ -2207,10 +2191,8 @@ void ExpectRepeatedFieldsModified(const TestAllTypes& message) {
   ASSERT_EQ(2, message.repeated_foreign_enum_size());
   ASSERT_EQ(2, message.repeated_import_enum_size());
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   ASSERT_EQ(2, message.repeated_string_piece_size());
   ASSERT_EQ(2, message.repeated_cord_size());
-#endif
 
   EXPECT_EQ(201, message.repeated_int32(0));
   EXPECT_EQ(202, message.repeated_int64(0));
@@ -2299,10 +2281,8 @@ void ExpectLastRepeatedsRemoved(const TestAllTypes& message) {
   ASSERT_EQ(1, message.repeated_foreign_enum_size());
   ASSERT_EQ(1, message.repeated_import_enum_size());
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   ASSERT_EQ(1, message.repeated_string_piece_size());
   ASSERT_EQ(1, message.repeated_cord_size());
-#endif
 
   // Test that the remaining element is the correct one.
   EXPECT_EQ(201, message.repeated_int32(0));
@@ -2361,10 +2341,8 @@ void ExpectRepeatedsSwapped(const TestAllTypes& message) {
   ASSERT_EQ(2, message.repeated_foreign_enum_size());
   ASSERT_EQ(2, message.repeated_import_enum_size());
 
-#ifndef PROTOBUF_TEST_NO_DESCRIPTORS
   ASSERT_EQ(2, message.repeated_string_piece_size());
   ASSERT_EQ(2, message.repeated_cord_size());
-#endif
 
   // Test that the first element and second element are flipped.
   EXPECT_EQ(201, message.repeated_int32(1));

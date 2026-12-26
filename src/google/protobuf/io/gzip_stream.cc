@@ -173,15 +173,16 @@ void GzipInputStream::BackUp(int count) {
 bool GzipInputStream::Skip(int count) {
   const void* data;
   int size = 0;
-  bool ok = Next(&data, &size);
-  while (ok && (size < count)) {
+  while (true) {
+    if (!Next(&data, &size)) return false;
+    if (size >= count) {
+      if (size > count) {
+        BackUp(size - count);
+      }
+      return true;
+    }
     count -= size;
-    ok = Next(&data, &size);
   }
-  if (size > count) {
-    BackUp(size - count);
-  }
-  return ok;
 }
 int64_t GzipInputStream::ByteCount() const {
   int64_t ret = byte_count_ + zcontext_->context.total_out;

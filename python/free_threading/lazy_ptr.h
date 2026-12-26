@@ -69,8 +69,17 @@ static inline void* PyUpb_LazyPtr_LazyInit(void* lazy_ptr,
                                            void* ctx) {
   void** ptr = (void**)lazy_ptr;
   if (*ptr) return *ptr;
-  *ptr = init_fn(ctx);
-  return *ptr;
+  void* new_ptr = init_fn(ctx);
+  if (!new_ptr) return NULL;
+  // init_fn can run Python code, which can release the GIL or re-enter this
+  // function and initialize the pointer first.
+  void* existing = *ptr;
+  if (existing) {
+    if (free_fn) free_fn(new_ptr);
+    return existing;
+  }
+  *ptr = new_ptr;
+  return new_ptr;
 }
 #else
 static inline void* PyUpb_LazyPtr_RawGet(const void* lazy_ptr) {
@@ -89,12 +98,24 @@ static inline void PyUpb_PyObject_Decref(void* obj) {
 
 typedef PyObject* (*PyUpb_PyObjectInitFunc)(void* ctx);
 
+typedef struct {
+  PyUpb_PyObjectInitFunc init_fn;
+  void* ctx;
+} PyUpb_LazyPtr_PyObjInitCtx;
+
+static inline void* PyUpb_LazyPtr_InitPyObjAdapter(void* _ctx) {
+  PyUpb_LazyPtr_PyObjInitCtx* ctx = (PyUpb_LazyPtr_PyObjInitCtx*)_ctx;
+  return ctx->init_fn(ctx->ctx);
+}
+
 // Inline wrapper for PyObject* lazy fields. Automatically INCREFs the returned
 // reference to provide a new reference to the caller.
 static inline PyObject* PyUpb_LazyPtr_LazyInitPyObj(
     void* lazy_ptr, PyUpb_PyObjectInitFunc init_fn, void* ctx) {
+  PyUpb_LazyPtr_PyObjInitCtx adapter_ctx = {init_fn, ctx};
   PyObject* obj = (PyObject*)PyUpb_LazyPtr_LazyInit(
-      lazy_ptr, (PyUpb_PtrInitFunc)init_fn, PyUpb_PyObject_Decref, ctx);
+      lazy_ptr, PyUpb_LazyPtr_InitPyObjAdapter, PyUpb_PyObject_Decref,
+      &adapter_ctx);
   Py_XINCREF(obj);
   return obj;
 }
@@ -102,7 +123,7 @@ static inline PyObject* PyUpb_LazyPtr_LazyInitPyObj(
 static inline void PyUpb_LazyPtr_Clear(void* lazy_ptr) {
 #ifdef Py_GIL_DISABLED
   PyObject* old = (PyObject*)upb_Atomic_Exchange((UPB_ATOMIC(void*)*)lazy_ptr,
-                                                 NULL, memory_order_relaxed);
+                                                 NULL, memory_order_acq_rel);
 #else
   PyObject* old = *(PyObject**)lazy_ptr;
   *(PyObject**)lazy_ptr = NULL;

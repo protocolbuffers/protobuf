@@ -254,7 +254,7 @@ public abstract class AbstractParser<MessageType extends MessageLite>
       if (firstByte == -1) {
         return null;
       }
-      size = CodedInputStream.readRawVarint32(firstByte, input);
+      size = CodedInputStream.readSize(firstByte, input);
     } catch (IOException e) {
       throw new InvalidProtocolBufferException(e);
     }

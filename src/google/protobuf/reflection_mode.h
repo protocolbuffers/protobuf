@@ -44,8 +44,6 @@ enum class ReflectionMode {
 // Returns the current ReflectionMode of protobuf for the current thread. This
 // reflection mode can be used by interceptors to ignore any reflection calls
 // not affecting the application behavior.
-// Always returns `kDefault' if the current platform does not support thread
-// local data.
 ReflectionMode GetReflectionMode();
 
 // Scoping class to set the specific ReflectionMode for a given scope.
@@ -70,7 +68,6 @@ class PROTOBUF_EXPORT ScopedReflectionMode final {
   ScopedReflectionMode& operator=(const ScopedReflectionMode&) = delete;
 
  private:
-#if !defined(PROTOBUF_NO_THREADLOCAL)
   const ReflectionMode previous_mode_;
 #if defined(PROTOBUF_USE_DLLS) && defined(_WIN32)
   // Thread local variables cannot be exposed through MSVC DLL interface but we
@@ -79,17 +76,13 @@ class PROTOBUF_EXPORT ScopedReflectionMode final {
 #else
   PROTOBUF_CONSTINIT static PROTOBUF_THREAD_LOCAL ReflectionMode
       reflection_mode_;
-#endif  // PROTOBUF_USE_DLLS && _MSC_VER
-#endif  // !PROTOBUF_NO_THREADLOCAL
+  static ReflectionMode& reflection_mode() { return reflection_mode_; }
+#endif  // PROTOBUF_USE_DLLS && _WIN32
 };
-
-#if !defined(PROTOBUF_NO_THREADLOCAL)
-
-#if defined(PROTOBUF_USE_DLLS) && defined(_WIN32)
 
 inline ScopedReflectionMode::ScopedReflectionMode(ReflectionMode mode)
     : previous_mode_(reflection_mode()) {
-  if (mode > reflection_mode()) {
+  if (mode > previous_mode_) {
     reflection_mode() = mode;
   }
 }
@@ -101,35 +94,6 @@ inline ScopedReflectionMode::~ScopedReflectionMode() {
 inline ReflectionMode ScopedReflectionMode::current_reflection_mode() {
   return reflection_mode();
 }
-
-#else
-
-inline ScopedReflectionMode::ScopedReflectionMode(ReflectionMode mode)
-    : previous_mode_(reflection_mode_) {
-  if (mode > reflection_mode_) {
-    reflection_mode_ = mode;
-  }
-}
-
-inline ScopedReflectionMode::~ScopedReflectionMode() {
-  reflection_mode_ = previous_mode_;
-}
-
-inline ReflectionMode ScopedReflectionMode::current_reflection_mode() {
-  return reflection_mode_;
-}
-
-#endif  // PROTOBUF_USE_DLLS && _MSC_VER
-
-#else
-
-inline ScopedReflectionMode::ScopedReflectionMode(ReflectionMode mode) {}
-inline ScopedReflectionMode::~ScopedReflectionMode() {}
-inline ReflectionMode ScopedReflectionMode::current_reflection_mode() {
-  return ReflectionMode::kDefault;
-}
-
-#endif  // !PROTOBUF_NO_THREADLOCAL
 
 inline ReflectionMode GetReflectionMode() {
   return ScopedReflectionMode::current_reflection_mode();

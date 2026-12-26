@@ -48,7 +48,8 @@ individually filterable GoogleTest case with human-readable names.
 
 ## API Synopsis
 
-Include the header and depend on `//third_party/protobuf/testing:protobuf_test`:
+Include the header and depend on `//third_party/protobuf/testing:protobuf_test`
+(and `//src/google/protobuf/testing:protobuf_test` in `BUILD.bazel`):
 
 ```c++
 #include "third_party/protobuf/testing/protobuf_test.h"
@@ -98,8 +99,14 @@ T val = PB_TEST_CHOOSE_VALUE(iterable, printer);
 T val = PB_TEST_CHOOSE_VALUE(iterable, "prefix", printer);
 ```
 
-*   `printer` is a callable with signature `std::string(const T& value, size_t
-    index)`.
+*   `printer` is a callable invoked as `printer(value, index)`. If it returns a
+    string-like value (`std::string`, `absl::string_view`, `const char*`, or
+    `std::optional<std::string>`), that string is used directly (falling back
+    to literal/index naming on `std::nullopt` or `nullptr`). Otherwise, the
+    returned value is formatted using `DefaultValuePrinter` (supporting
+    arithmetic types, booleans, `char`, proto enums, non-message
+    `AbslStringify` types, and `std::pair`/`std::tuple`, plus non-proto enums
+    via their underlying integer) without the `kMaxPrintedLength` cap.
 *   Value expressions in `(v1, v2, ...)` may depend on types selected by
     `PB_TEST_CHOOSE_TYPE` or constants selected by `PB_TEST_CHOOSE_CONSTEXPR` in
     the same test, and may capture local variables or fixture members (`this`).
@@ -131,7 +138,8 @@ constexpr auto kVal = PB_TEST_CHOOSE_CONSTEXPR(tuple_or_seq, "prefix", printer);
 ```
 
 *   For heterogeneous elements, pass a generic lambda `[](const auto& value,
-    size_t index) -> std::string` as `printer`.
+    size_t index)` as `printer` (returning a string-like value or any
+    default-printable value).
 
 #### `PB_TEST_CHOOSE_TYPE`: Type Dimensions
 
@@ -167,12 +175,18 @@ Registered GoogleTest names have the form:
 TestSuiteName.TestName/<p1>/<p2>/...
 ```
 
-ordered by the lexical order of the `PB_TEST_CHOOSE_*` calls (if a test has no
-`PB_TEST_CHOOSE_*` calls, the `/...` suffix is omitted):
+ordered by the lexical order of the `PB_TEST_CHOOSE_*` calls, those of
+`PB_TEST_FIXTURE_BASE` classes first (outermost base first), then the fixture's,
+then the test body's (if a test has no `PB_TEST_CHOOSE_*` calls, the `/...`
+suffix is omitted):
 
 1.  **Values (`PB_TEST_CHOOSE_VALUE` / `PB_TEST_CHOOSE_CONSTEXPR`)**:
     *   Uses explicit names `{"name1", ...}` or `printer(value, index)` if
-        provided.
+        provided (string-like returns are used directly; other return values are
+        formatted with `DefaultValuePrinter` without the 20-character cap). Omit
+        explicit name lists when parenthesized inputs already have
+        self-describing names (such as `(Foo::kBar, Foo::kBaz)` or member
+        accesses), since those are derived automatically as described below.
     *   Otherwise, if the value expression does not capture local state, formats
         the value directly (supporting booleans, integers, floats, `char`,
         strings, generated Protobuf enums, and non-message `AbslStringify`
@@ -194,10 +208,11 @@ ordered by the lexical order of the `PB_TEST_CHOOSE_*` calls (if a test has no
         type names are unambiguous.
 3.  **Prefix, Sanitization, and Disambiguation**:
     *   If `"prefix"` is specified, prepends `<prefix>_` to each element name
-        (except for `bool` dimensions using the default printer, which format
-        `true` as `<prefix>` and `false` as `No<prefix>` or `no_<prefix>`
-        matching the prefix's casing, e.g., `"Arena"` becomes `Arena` and
-        `NoArena`, and `"arena"` becomes `arena` and `no_arena`).
+        (except for `bool` dimensions using the default printer or a custom
+        printer returning `bool`, which format `true` as `<prefix>` and `false`
+        as `No<prefix>` or `no_<prefix>` matching the prefix's casing, e.g.,
+        `"Arena"` becomes `Arena` and `NoArena`, and `"arena"` becomes `arena`
+        and `no_arena`).
     *   Non-alphanumeric characters are sanitized to `_` (with negative numbers
         formatted as `neg_<N>`, e.g., `-1` becomes `neg_1`, and empty strings as
         `_`).
@@ -293,8 +308,8 @@ PB_TEST_F(LazyFieldTest, ParseAndSerialize) {
 ```
 
 To share such a dimension across several fixtures, move it to a common base
-class that declares `PB_TEST_FIXTURE_BASE`; every `PB_TEST_F` on a derived
-fixture then runs with it:
+class that declares `PB_TEST_FIXTURE_BASE` (typically in a header shared by
+several test files); every `PB_TEST_F` on a derived fixture then runs with it:
 
 ```c++ {.good}
 class ArenaTest : public ::testing::Test {
@@ -405,7 +420,7 @@ PB_TEST(WireFormatTest, ZigZagEncodeDecode) {
   };
   auto [decoded, encoded] = PB_TEST_CHOOSE_VALUE(
       (Case{0, 0u}, Case{-1, 1u}, Case{1, 2u}, Case{-2, 3u}),
-      [](const Case& c, size_t) { return absl::StrCat(c.decoded); });
+      [](const Case& c, size_t) { return c.decoded; });
 
   EXPECT_EQ(WireFormatLite::ZigZagEncode32(decoded), encoded);
   EXPECT_EQ(WireFormatLite::ZigZagDecode32(encoded), decoded);
@@ -443,6 +458,15 @@ PB_TEST(MySuite, SeparateTestRuns) {
   }
 }
 ```
+
+Because `PB_TEST_CHOOSE_VALUE` identifies each call site by its owning class,
+file, line, and argument text, multiple `PB_TEST_CHOOSE_VALUE` calls in the same
+class or test on the **same line** (including via macro expansion) must also
+have distinct argument text; place them on separate lines or pass distinct
+`"prefix"` strings so they do not collide as a single call site. Relative
+parameter ordering when `PB_TEST_CHOOSE_VALUE` shares a line with another
+`PB_TEST_CHOOSE_*` call is unspecified, so place calls on separate lines when
+parameter order in test names matters.
 
 ### 2. Static Registration vs. Runtime Conditionals and Fixture Helpers
 
@@ -532,7 +556,9 @@ PB_TEST_F(MyStringFixture, HandlesStrings) {
     `SetUp()` **must** be used with `PB_TEST_F`, not `TEST_F` (calling
     `PB_TEST_CHOOSE_VALUE` outside an active `PB_TEST` / `PB_TEST_F`, its
     fixture, or a `PB_TEST_FIXTURE_BASE` base of that fixture fails the test).
-*   **Do not define `PB_TEST` or `PB_TEST_F` in header files.**
+*   **Do not define `PB_TEST` or `PB_TEST_F` in header files.** Fixtures and
+    `PB_TEST_FIXTURE_BASE` classes may be defined in headers shared by several
+    translation units of a test binary.
 
 ### 4. Capturing Local State in Value Expressions
 
@@ -599,3 +625,17 @@ In C++17 (which applies to OSS-exported `third_party/protobuf` code), nested
 type names on a dependent type `T` may also require `typename` in contexts where
 C++20's Down with `typename` (P0634R3) does not apply (though `using Sub =
 typename T::Sub;` or `using Sub = T::Sub;` in C++20 works directly).
+
+### 6. Avoid Unnecessary Parameterization
+
+Only use `PB_TEST` and `PB_TEST_CHOOSE_*` when they genuinely simplify the test
+(such as replacing `TEST_P`, `TYPED_TEST`, or `for` loops over parameter
+values). Do not force parameterization when it adds complexity:
+
+*   Avoid introducing `enum class` + `switch` scaffolding just to parameterize a
+    small fixed set of distinct operations or codepaths.
+*   Avoid custom wrapper structs or per-field lambda tables just to unify
+    heterogeneous fields.
+
+For distinct operations, prefer flat sequential blocks, a concise local helper
+lambda, or separate small tests.

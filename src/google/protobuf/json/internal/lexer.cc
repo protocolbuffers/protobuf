@@ -104,6 +104,13 @@ absl::Status JsonLocation::Invalid(absl::string_view message,
   return absl::InvalidArgumentError(std::move(status_message));
 }
 
+// Out of line so callers pass `this` directly instead of hoisting/spilling
+// `&json_loc_` across recursive loops.
+PROTOBUF_NOINLINE absl::Status JsonLexer::Invalid(absl::string_view message,
+                                                  SourceLocation sl) {
+  return json_loc_.Invalid(message, sl);
+}
+
 absl::StatusOr<JsonLexer::Kind> JsonLexer::PeekKind() {
   RETURN_IF_ERROR(SkipToToken());
   char c = stream_.PeekChar();

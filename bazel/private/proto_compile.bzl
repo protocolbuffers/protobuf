@@ -104,11 +104,7 @@ def _output_directory(proto_info, root):
     Returns:
       (str) The physical output directory path.
     """
-    proto_source_root = proto_info.proto_source_root
-    if proto_source_root.startswith(root.path):
-        #TODO: remove this branch when bin_dir is removed from proto_source_root
-        proto_source_root = proto_source_root.removeprefix(root.path).removeprefix("/")
-
+    proto_source_root = proto_info.internal_do_not_use.root_relative_proto_source_root
     if proto_source_root == "" or proto_source_root == ".":
         return root.path
 

@@ -27,12 +27,14 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/descriptor.h"
+#include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/json/internal/descriptor_traits.h"
 #include "google/protobuf/json/internal/param_traits.h"
 #include "google/protobuf/json/internal/status_macros.h"
+#include "google/protobuf/message.h"
 #include "google/protobuf/wire_format_lite.h"
 
 // Must be included last.
@@ -128,28 +130,20 @@ struct ParseProto2Descriptor : Proto2Descriptor {
     return body(*f->message_type(), wrapper);
   }
 
-  // Adds a new dynamic message with the given type name and calls body on it.
+  // Adds a new dynamic message with the given descriptor and calls body on it.
   //
   // Body should have a signature `absl::Status(const Desc&, Msg&)`.
   template <typename F>
-  static absl::Status NewDynamic(Field f, const std::string& type_url, Msg& msg,
+  static absl::Status NewDynamic(Field f, const Desc& desc, Msg& msg,
                                  GoodParam<F> body) {
-    return WithDynamicType(
-        *f->containing_type(), type_url, [&](const Desc& desc) -> absl::Status {
-          DynamicMessageFactory factory;
-          std::unique_ptr<Message> dynamic(factory.GetPrototype(&desc)->New());
-          Msg wrapper(dynamic.get());
-          PB_JSON_INTERNAL_RETURN_IF_ERROR(body(desc, wrapper));
+    // Heap-allocate the factory to keep it off the recursive stack frame.
+    auto factory = std::make_unique<DynamicMessageFactory>();
+    std::unique_ptr<Message> dynamic(factory->GetPrototype(&desc)->New());
+    Msg wrapper(dynamic.get());
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(body(desc, wrapper));
 
-          if (f->is_repeated()) {
-            msg.impl_->msg->GetReflection()->AddString(
-                msg.impl_->msg, f, dynamic->SerializePartialAsString());
-          } else {
-            msg.impl_->msg->GetReflection()->SetString(
-                msg.impl_->msg, f, dynamic->SerializePartialAsString());
-          }
-          return absl::OkStatus();
-        });
+    SerializeDynamicField(f, msg, *dynamic);
+    return absl::OkStatus();
   }
 
   static void SetFloat(Field f, Msg& msg, float x) {
@@ -225,6 +219,19 @@ struct ParseProto2Descriptor : Proto2Descriptor {
       msg.impl_->msg->GetReflection()->SetEnumValue(msg.impl_->msg, f, x);
     }
   }
+
+ private:
+  // Out of line to keep `std::string` temporaries off the recursive stack.
+  PROTOBUF_NOINLINE static void SerializeDynamicField(Field f, Msg& msg,
+                                                      const Message& dynamic) {
+    if (f->is_repeated()) {
+      msg.impl_->msg->GetReflection()->AddString(
+          msg.impl_->msg, f, dynamic.SerializePartialAsString());
+    } else {
+      msg.impl_->msg->GetReflection()->SetString(
+          msg.impl_->msg, f, dynamic.SerializePartialAsString());
+    }
+  }
 };
 
 // Traits for proto3-ish deserialization.
@@ -284,34 +291,33 @@ struct ParseProto3Type : Proto3Type {
 
   template <typename F>
   static absl::Status NewMsg(Field f, Msg& msg, GoodParam<F> body) {
-    return NewDynamic(f, f->proto().type_url(), msg, body);
+    return WithDynamicType(f->parent(), f->proto().type_url(),
+                           [f, &msg, &body](const Desc& desc) -> absl::Status {
+                             return NewDynamic(f, desc, msg, body);
+                           });
   }
 
   template <typename F>
-  static absl::Status NewDynamic(Field f, const std::string& type_url, Msg& msg,
+  static absl::Status NewDynamic(Field f, const Desc& desc, Msg& msg,
                                  GoodParam<F> body) {
-    return WithDynamicType(
-        f->parent(), type_url, [&](const Desc& desc) -> absl::Status {
-          if (f->proto().kind() == google::protobuf::Field::TYPE_GROUP) {
-            msg.impl_->stream.WriteTag(f->proto().number() << 3 |
-                                       WireFormatLite::WIRETYPE_START_GROUP);
-            PB_JSON_INTERNAL_RETURN_IF_ERROR(body(desc, msg));
-            msg.impl_->stream.WriteTag(f->proto().number() << 3 |
-                                       WireFormatLite::WIRETYPE_END_GROUP);
-            return absl::OkStatus();
-          }
+    if (f->proto().kind() == google::protobuf::Field::TYPE_GROUP) {
+      msg.impl_->stream.WriteTag(f->proto().number() << 3 |
+                                 WireFormatLite::WIRETYPE_START_GROUP);
+      PB_JSON_INTERNAL_RETURN_IF_ERROR(body(desc, msg));
+      msg.impl_->stream.WriteTag(f->proto().number() << 3 |
+                                 WireFormatLite::WIRETYPE_END_GROUP);
+      return absl::OkStatus();
+    }
 
-          Msg new_msg;
-          PB_JSON_INTERNAL_RETURN_IF_ERROR(body(desc, new_msg));
+    Msg new_msg;
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(body(desc, new_msg));
 
-          new_msg.impl_->stream.Trim();  // Should probably be called "Flush()".
-          absl::string_view written =
-              absl::string_view(new_msg.impl_->out)
-                  .substr(0, static_cast<size_t>(
-                                 new_msg.impl_->stream.ByteCount()));
-          SetString(f, msg, written);
-          return absl::OkStatus();
-        });
+    new_msg.impl_->stream.Trim();  // Should probably be called "Flush()".
+    absl::string_view written =
+        absl::string_view(new_msg.impl_->out)
+            .substr(0, static_cast<size_t>(new_msg.impl_->stream.ByteCount()));
+    SetString(f, msg, written);
+    return absl::OkStatus();
   }
 
   static void SetFloat(Field f, Msg& msg, float x) {

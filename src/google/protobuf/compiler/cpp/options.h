@@ -53,6 +53,7 @@ struct Options {
   bool proto_h = false;
   bool transitive_pb_h = true;
   bool annotate_headers = false;
+  bool inline_annotations = false;
   bool lite_implicit_weak_fields = false;
   bool descriptor_implicit_weak_messages = false;
   bool bootstrap = false;

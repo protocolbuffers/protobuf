@@ -11,6 +11,7 @@
 #import "GPBTestUtilities.h"
 #import "objectivec/Tests/MapUnittest.pbobjc.h"
 #import "objectivec/Tests/Unittest.pbobjc.h"
+#import "objectivec/Tests/UnittestMapAllTypes.pbobjc.h"
 #import "objectivec/Tests/UnittestPreserveUnknownEnum.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto3.pbobjc.h"
@@ -559,15 +560,413 @@
 
   [msg1 mergeFrom:msg2];
 
-  // Checks repeated field is overwritten.
+  // Checks repeated field is overwritten and deep-copied.
   XCTAssertEqual(msg1.mapInt32Message.count, 1U);
   subMsg = [msg1.mapInt32Message objectForKey:0];
   XCTAssertNotNil(subMsg);
+  XCTAssertNotEqual(subMsg, [msg2.mapInt32Message objectForKey:0]);  // Pointer comparison.
   XCTAssertEqual(subMsg.repeatedInt32Array.count, 1U);
   XCTAssertEqual([subMsg.repeatedInt32Array valueAtIndex:0], 101);
 
   [msg2 release];
   [msg1 release];
+}
+
+- (void)testMergeFromSelf_EmptyAndAutocreatedThrows {
+  TestAllTypes *msg = [[TestAllTypes alloc] init];
+  XCTAssertThrowsSpecificNamed([msg mergeFrom:msg], NSException, NSInvalidArgumentException);
+  TestAllTypes_NestedMessage *autocreated = msg.optionalNestedMessage;
+  XCTAssertThrowsSpecificNamed([autocreated mergeFrom:autocreated], NSException,
+                               NSInvalidArgumentException);
+  XCTAssertFalse(msg.hasOptionalNestedMessage);
+  [msg release];
+}
+
+- (void)testMergeFromSelf_PopulatedThrowsAndCopySucceeds {
+  TestAllTypes *msg = [[TestAllTypes alloc] init];
+  msg.optionalInt32 = 42;
+  [msg.repeatedInt32Array addValue:7];
+  msg.optionalNestedMessage.bb = 99;
+
+  XCTAssertThrowsSpecificNamed([msg mergeFrom:msg], NSException, NSInvalidArgumentException);
+  XCTAssertEqual(msg.optionalInt32, 42);
+  XCTAssertEqual(msg.repeatedInt32Array.count, (NSUInteger)1);
+  XCTAssertEqual([msg.repeatedInt32Array valueAtIndex:0], 7);
+  XCTAssertEqual(msg.optionalNestedMessage.bb, 99);
+
+  // Merging a copy works as expected.
+  TestAllTypes *copy = [msg copy];
+  XCTAssertNoThrow([msg mergeFrom:copy]);
+  XCTAssertEqual(msg.repeatedInt32Array.count, (NSUInteger)2);
+  [copy release];
+  [msg release];
+}
+
+- (void)testMergeFromSelf_SharedNestedSubmessageThrows {
+  TestAllTypes *dst = [[TestAllTypes alloc] init];
+  TestAllTypes *src = [[TestAllTypes alloc] init];
+  TestAllTypes_NestedMessage *shared = [[TestAllTypes_NestedMessage alloc] init];
+  shared.bb = 12;
+  dst.optionalNestedMessage = shared;
+  src.optionalNestedMessage = shared;
+
+  XCTAssertThrowsSpecificNamed([dst mergeFrom:src], NSException, NSInvalidArgumentException);
+
+  [shared release];
+  [src release];
+  [dst release];
+}
+
+- (void)testMergeFrom_MismatchedClassAndNilThrow {
+  TestAllTypes *msg = [[TestAllTypes alloc] init];
+  ForeignMessage *other = [[ForeignMessage alloc] init];
+  XCTAssertThrowsSpecificNamed([msg mergeFrom:(id)other], NSException, NSInvalidArgumentException);
+  GPBMessage *nilMsg = nil;
+  XCTAssertThrowsSpecificNamed([msg mergeFrom:nilMsg], NSException, NSInvalidArgumentException);
+  [other release];
+  [msg release];
+}
+
+- (void)testMergeFrom_RepeatedSubmessagesAreDeepCopied {
+  Message2 *src = [[Message2 alloc] init];
+  Message2 *srcItem = [Message2 message];
+  srcItem.optionalInt32 = 10;
+  srcItem.optionalMessage.optionalInt32 = 20;
+  [src.repeatedMessageArray addObject:srcItem];
+
+  // Merge into empty destination.
+  Message2 *dstEmpty = [[Message2 alloc] init];
+  [dstEmpty mergeFrom:src];
+  XCTAssertEqual(dstEmpty.repeatedMessageArray.count, 1U);
+  Message2 *copiedFromEmpty = dstEmpty.repeatedMessageArray[0];
+  XCTAssertNotEqual(copiedFromEmpty, srcItem);  // Pointer comparison.
+  XCTAssertNotEqual(copiedFromEmpty.optionalMessage, srcItem.optionalMessage);
+  XCTAssertEqualObjects(copiedFromEmpty, srcItem);
+
+  // Merge into destination with an existing element and verify independence.
+  Message2 *dstPopulated = [[Message2 alloc] init];
+  Message2 *existingItem = [Message2 message];
+  existingItem.optionalInt32 = 5;
+  [dstPopulated.repeatedMessageArray addObject:existingItem];
+  [dstPopulated mergeFrom:src];
+  XCTAssertEqual(dstPopulated.repeatedMessageArray.count, 2U);
+  XCTAssertEqual(dstPopulated.repeatedMessageArray[0], existingItem);  // Preserved in place.
+  Message2 *copiedIntoPopulated = dstPopulated.repeatedMessageArray[1];
+  XCTAssertNotEqual(copiedIntoPopulated, srcItem);
+  XCTAssertEqualObjects(copiedIntoPopulated, srcItem);
+
+  // Merge into a destination with a pre-fetched autocreated array.
+  Message2 *dstAuto = [[Message2 alloc] init];
+  NSMutableArray *autoArray = dstAuto.repeatedMessageArray;
+  [dstAuto mergeFrom:src];
+  XCTAssertEqual(dstAuto.repeatedMessageArray, autoArray);
+  XCTAssertEqual(autoArray.count, 1U);
+  XCTAssertNotEqual(autoArray[0], srcItem);
+
+  // Mutating src after merge must not affect any destination.
+  srcItem.optionalInt32 = 999;
+  srcItem.optionalMessage.optionalInt32 = 888;
+  XCTAssertEqual(copiedFromEmpty.optionalInt32, 10);
+  XCTAssertEqual(copiedFromEmpty.optionalMessage.optionalInt32, 20);
+  XCTAssertEqual(copiedIntoPopulated.optionalInt32, 10);
+  XCTAssertEqual(copiedIntoPopulated.optionalMessage.optionalInt32, 20);
+  XCTAssertEqual([(Message2 *)autoArray[0] optionalInt32], 10);
+
+  [dstAuto release];
+  [dstPopulated release];
+  [dstEmpty release];
+  [src release];
+}
+
+- (void)testMergeFrom_RepeatedGroupsAreDeepCopied {
+  Message2 *src = [[Message2 alloc] init];
+  Message2_RepeatedGroup *srcGroup = [Message2_RepeatedGroup message];
+  srcGroup.a = 42;
+  [src.repeatedGroupArray addObject:srcGroup];
+
+  Message2 *dst = [[Message2 alloc] init];
+  [dst mergeFrom:src];
+  XCTAssertEqual(dst.repeatedGroupArray.count, 1U);
+  Message2_RepeatedGroup *dstGroup = dst.repeatedGroupArray[0];
+  XCTAssertNotEqual(dstGroup, srcGroup);  // Pointer comparison.
+  XCTAssertEqualObjects(dstGroup, srcGroup);
+
+  srcGroup.a = 999;
+  XCTAssertEqual(dstGroup.a, 42);
+
+  [dst release];
+  [src release];
+}
+
+- (void)testMergeFrom_StringKeyedMessageMapIsDeepCopied {
+  Message2 *src = [[Message2 alloc] init];
+  Message2 *srcA = [Message2 message];
+  srcA.optionalInt32 = 11;
+  srcA.optionalMessage.optionalInt32 = 111;
+  Message2 *srcB = [Message2 message];
+  srcB.optionalInt32 = 22;
+  src.mapStringMessage[@"a"] = srcA;
+  src.mapStringMessage[@"b"] = srcB;
+
+  // Merge into empty destination.
+  Message2 *dstEmpty = [[Message2 alloc] init];
+  [dstEmpty mergeFrom:src];
+  XCTAssertEqual(dstEmpty.mapStringMessage.count, 2U);
+  Message2 *emptyA = dstEmpty.mapStringMessage[@"a"];
+  XCTAssertNotEqual(emptyA, srcA);  // Pointer comparison.
+  XCTAssertNotEqual(emptyA.optionalMessage, srcA.optionalMessage);
+  XCTAssertEqualObjects(emptyA, srcA);
+
+  // Merge into non-empty destination (one untouched key, one overwritten key, one new key).
+  Message2 *dstPopulated = [[Message2 alloc] init];
+  Message2 *dstKeep = [Message2 message];
+  dstKeep.optionalInt32 = 1;
+  Message2 *dstOldA = [Message2 message];
+  dstOldA.optionalInt32 = 2;
+  dstOldA.optionalInt64 = 3;
+  dstPopulated.mapStringMessage[@"keep"] = dstKeep;
+  dstPopulated.mapStringMessage[@"a"] = dstOldA;
+  [dstPopulated mergeFrom:src];
+  XCTAssertEqual(dstPopulated.mapStringMessage.count, 3U);
+  XCTAssertEqual(dstPopulated.mapStringMessage[@"keep"], dstKeep);
+  Message2 *popA = dstPopulated.mapStringMessage[@"a"];
+  XCTAssertNotEqual(popA, srcA);
+  XCTAssertNotEqual(popA, dstOldA);
+  XCTAssertEqual(popA.optionalInt32, 11);
+  XCTAssertFalse(popA.hasOptionalInt64);  // Map entry replaces, does not merge.
+  XCTAssertNotEqual(dstPopulated.mapStringMessage[@"b"], srcB);
+
+  // Merge into pre-fetched autocreated dictionary.
+  Message2 *dstAuto = [[Message2 alloc] init];
+  NSMutableDictionary *autoDict = dstAuto.mapStringMessage;
+  [dstAuto mergeFrom:src];
+  XCTAssertEqual(dstAuto.mapStringMessage, autoDict);
+  XCTAssertEqual(autoDict.count, 2U);
+  XCTAssertNotEqual(autoDict[@"a"], srcA);
+
+  // Mutating src must not affect any destination.
+  srcA.optionalInt32 = 999;
+  srcA.optionalMessage.optionalInt32 = 888;
+  XCTAssertEqual(emptyA.optionalInt32, 11);
+  XCTAssertEqual(emptyA.optionalMessage.optionalInt32, 111);
+  XCTAssertEqual(popA.optionalInt32, 11);
+  XCTAssertEqual([(Message2 *)autoDict[@"a"] optionalInt32], 11);
+
+  [dstAuto release];
+  [dstPopulated release];
+  [dstEmpty release];
+  [src release];
+}
+
+- (void)testMergeFrom_TypedMessageMapsAreDeepCopied {
+  TestMapAllTypes *src = [[TestMapAllTypes alloc] init];
+  TestMapAllTypes_NestedMessage *srcInt32 = [TestMapAllTypes_NestedMessage message];
+  srcInt32.a = 1;
+  [src.mapInt32Message setObject:srcInt32 forKey:10];
+
+  TestMapAllTypes_NestedMessage *srcUint32 = [TestMapAllTypes_NestedMessage message];
+  srcUint32.a = 2;
+  [src.mapUint32Message setObject:srcUint32 forKey:20U];
+
+  TestMapAllTypes_NestedMessage *srcInt64 = [TestMapAllTypes_NestedMessage message];
+  srcInt64.a = 3;
+  [src.mapInt64Message setObject:srcInt64 forKey:30LL];
+
+  TestMapAllTypes_NestedMessage *srcUint64 = [TestMapAllTypes_NestedMessage message];
+  srcUint64.a = 4;
+  [src.mapUint64Message setObject:srcUint64 forKey:40ULL];
+
+  TestMapAllTypes_NestedMessage *srcBool = [TestMapAllTypes_NestedMessage message];
+  srcBool.a = 5;
+  [src.mapBoolMessage setObject:srcBool forKey:YES];
+
+  // Merge into empty destination (exercises nil existing map path).
+  TestMapAllTypes *dstEmpty = [[TestMapAllTypes alloc] init];
+  [dstEmpty mergeFrom:src];
+  TestMapAllTypes_NestedMessage *emptyInt32 = [dstEmpty.mapInt32Message objectForKey:10];
+  TestMapAllTypes_NestedMessage *emptyUint32 = [dstEmpty.mapUint32Message objectForKey:20U];
+  TestMapAllTypes_NestedMessage *emptyInt64 = [dstEmpty.mapInt64Message objectForKey:30LL];
+  TestMapAllTypes_NestedMessage *emptyUint64 = [dstEmpty.mapUint64Message objectForKey:40ULL];
+  TestMapAllTypes_NestedMessage *emptyBool = [dstEmpty.mapBoolMessage objectForKey:YES];
+  XCTAssertNotEqual(emptyInt32, srcInt32);
+  XCTAssertNotEqual(emptyUint32, srcUint32);
+  XCTAssertNotEqual(emptyInt64, srcInt64);
+  XCTAssertNotEqual(emptyUint64, srcUint64);
+  XCTAssertNotEqual(emptyBool, srcBool);
+  XCTAssertEqualObjects(dstEmpty, src);
+
+  // Merge into populated destination (existing keys preserved, colliding keys replaced across all
+  // 5 typed object dictionaries).
+  TestMapAllTypes *dstPopulated = [[TestMapAllTypes alloc] init];
+  TestMapAllTypes_NestedMessage *keepInt32 = [TestMapAllTypes_NestedMessage message];
+  keepInt32.a = 100;
+  [dstPopulated.mapInt32Message setObject:keepInt32 forKey:11];
+  TestMapAllTypes_NestedMessage *oldInt32 = [TestMapAllTypes_NestedMessage message];
+  oldInt32.a = 101;
+  [dstPopulated.mapInt32Message setObject:oldInt32 forKey:10];
+
+  TestMapAllTypes_NestedMessage *keepUint32 = [TestMapAllTypes_NestedMessage message];
+  keepUint32.a = 102;
+  [dstPopulated.mapUint32Message setObject:keepUint32 forKey:21U];
+  TestMapAllTypes_NestedMessage *oldUint32 = [TestMapAllTypes_NestedMessage message];
+  oldUint32.a = 103;
+  [dstPopulated.mapUint32Message setObject:oldUint32 forKey:20U];
+
+  TestMapAllTypes_NestedMessage *keepInt64 = [TestMapAllTypes_NestedMessage message];
+  keepInt64.a = 104;
+  [dstPopulated.mapInt64Message setObject:keepInt64 forKey:31LL];
+  TestMapAllTypes_NestedMessage *oldInt64 = [TestMapAllTypes_NestedMessage message];
+  oldInt64.a = 105;
+  [dstPopulated.mapInt64Message setObject:oldInt64 forKey:30LL];
+
+  TestMapAllTypes_NestedMessage *keepUint64 = [TestMapAllTypes_NestedMessage message];
+  keepUint64.a = 106;
+  [dstPopulated.mapUint64Message setObject:keepUint64 forKey:41ULL];
+  TestMapAllTypes_NestedMessage *oldUint64 = [TestMapAllTypes_NestedMessage message];
+  oldUint64.a = 107;
+  [dstPopulated.mapUint64Message setObject:oldUint64 forKey:40ULL];
+
+  TestMapAllTypes_NestedMessage *keepBool = [TestMapAllTypes_NestedMessage message];
+  keepBool.a = 200;
+  [dstPopulated.mapBoolMessage setObject:keepBool forKey:NO];
+
+  [dstPopulated mergeFrom:src];
+  XCTAssertEqual([dstPopulated.mapInt32Message objectForKey:11], keepInt32);
+  TestMapAllTypes_NestedMessage *popInt32 = [dstPopulated.mapInt32Message objectForKey:10];
+  XCTAssertNotEqual(popInt32, srcInt32);
+  XCTAssertNotEqual(popInt32, oldInt32);
+  XCTAssertEqual(popInt32.a, 1);
+
+  XCTAssertEqual([dstPopulated.mapUint32Message objectForKey:21U], keepUint32);
+  TestMapAllTypes_NestedMessage *popUint32 = [dstPopulated.mapUint32Message objectForKey:20U];
+  XCTAssertNotEqual(popUint32, srcUint32);
+  XCTAssertNotEqual(popUint32, oldUint32);
+  XCTAssertEqual(popUint32.a, 2);
+
+  XCTAssertEqual([dstPopulated.mapInt64Message objectForKey:31LL], keepInt64);
+  TestMapAllTypes_NestedMessage *popInt64 = [dstPopulated.mapInt64Message objectForKey:30LL];
+  XCTAssertNotEqual(popInt64, srcInt64);
+  XCTAssertNotEqual(popInt64, oldInt64);
+  XCTAssertEqual(popInt64.a, 3);
+
+  XCTAssertEqual([dstPopulated.mapUint64Message objectForKey:41ULL], keepUint64);
+  TestMapAllTypes_NestedMessage *popUint64 = [dstPopulated.mapUint64Message objectForKey:40ULL];
+  XCTAssertNotEqual(popUint64, srcUint64);
+  XCTAssertNotEqual(popUint64, oldUint64);
+  XCTAssertEqual(popUint64.a, 4);
+
+  XCTAssertEqual([dstPopulated.mapBoolMessage objectForKey:NO], keepBool);
+  TestMapAllTypes_NestedMessage *popBool = [dstPopulated.mapBoolMessage objectForKey:YES];
+  XCTAssertNotEqual(popBool, srcBool);
+  XCTAssertEqual(popBool.a, 5);
+
+  // Mutating src values must not affect any destination.
+  srcInt32.a = 999;
+  srcUint32.a = 999;
+  srcInt64.a = 999;
+  srcUint64.a = 999;
+  srcBool.a = 999;
+  XCTAssertEqual(emptyInt32.a, 1);
+  XCTAssertEqual(emptyUint32.a, 2);
+  XCTAssertEqual(emptyInt64.a, 3);
+  XCTAssertEqual(emptyUint64.a, 4);
+  XCTAssertEqual(emptyBool.a, 5);
+  XCTAssertEqual(popInt32.a, 1);
+  XCTAssertEqual(popUint32.a, 2);
+  XCTAssertEqual(popInt64.a, 3);
+  XCTAssertEqual(popUint64.a, 4);
+  XCTAssertEqual(popBool.a, 5);
+
+  [dstPopulated release];
+  [dstEmpty release];
+  [src release];
+}
+
+- (void)testMergeFrom_AutocreatedTypedMessageMapPreservesIdentityAndDeepCopies {
+  TestMapAllTypes *src = [[TestMapAllTypes alloc] init];
+  TestMapAllTypes_NestedMessage *srcInt32 = [TestMapAllTypes_NestedMessage message];
+  srcInt32.a = 7;
+  [src.mapInt32Message setObject:srcInt32 forKey:1];
+  TestMapAllTypes_NestedMessage *srcBool = [TestMapAllTypes_NestedMessage message];
+  srcBool.a = 8;
+  [src.mapBoolMessage setObject:srcBool forKey:YES];
+
+  TestMapAllTypes *dst = [[TestMapAllTypes alloc] init];
+  GPBInt32ObjectDictionary *autoInt32Map = dst.mapInt32Message;
+  GPBBoolObjectDictionary *autoBoolMap = dst.mapBoolMessage;
+
+  [dst mergeFrom:src];
+  XCTAssertEqual(dst.mapInt32Message, autoInt32Map);
+  XCTAssertEqual(dst.mapBoolMessage, autoBoolMap);
+  TestMapAllTypes_NestedMessage *dstInt32 = [autoInt32Map objectForKey:1];
+  TestMapAllTypes_NestedMessage *dstBool = [autoBoolMap objectForKey:YES];
+  XCTAssertNotEqual(dstInt32, srcInt32);
+  XCTAssertNotEqual(dstBool, srcBool);
+
+  srcInt32.a = 999;
+  srcBool.a = 999;
+  XCTAssertEqual(dstInt32.a, 7);
+  XCTAssertEqual(dstBool.a, 8);
+
+  [dst release];
+  [src release];
+}
+
+- (void)testMergeFrom_EmptyAutocreatedContainersInSource {
+  // Touch getters on src to create empty autocreated containers.
+  Message2 *srcMsg = [[Message2 alloc] init];
+  XCTAssertEqual(srcMsg.repeatedMessageArray.count, 0U);
+  XCTAssertEqual(srcMsg.mapStringMessage.count, 0U);
+  XCTAssertEqual(srcMsg.mapInt32Message.count, 0U);
+
+  Message2 *dstEmpty = [[Message2 alloc] init];
+  [dstEmpty mergeFrom:srcMsg];
+  XCTAssertEqual(dstEmpty.repeatedMessageArray_Count, 0U);
+  XCTAssertEqual(dstEmpty.mapStringMessage_Count, 0U);
+  XCTAssertEqual(dstEmpty.mapInt32Message_Count, 0U);
+
+  Message2 *dstAuto = [[Message2 alloc] init];
+  NSMutableArray *autoArray = dstAuto.repeatedMessageArray;
+  NSMutableDictionary *autoStringMap = dstAuto.mapStringMessage;
+  GPBInt32ObjectDictionary *autoInt32Map = dstAuto.mapInt32Message;
+  [dstAuto mergeFrom:srcMsg];
+  XCTAssertEqual(dstAuto.repeatedMessageArray, autoArray);
+  XCTAssertEqual(dstAuto.mapStringMessage, autoStringMap);
+  XCTAssertEqual(dstAuto.mapInt32Message, autoInt32Map);
+  XCTAssertEqual(autoArray.count, 0U);
+  XCTAssertEqual(autoStringMap.count, 0U);
+  XCTAssertEqual(autoInt32Map.count, 0U);
+
+  Message2 *dstPopulated = [[Message2 alloc] init];
+  Message2 *existingRepeated = [Message2 message];
+  existingRepeated.optionalInt32 = 77;
+  Message2 *existingStringVal = [Message2 message];
+  existingStringVal.optionalInt32 = 78;
+  Message2 *existingInt32Val = [Message2 message];
+  existingInt32Val.optionalInt32 = 79;
+  [dstPopulated.repeatedMessageArray addObject:existingRepeated];
+  dstPopulated.mapStringMessage[@"k"] = existingStringVal;
+  [dstPopulated.mapInt32Message setObject:existingInt32Val forKey:1];
+  [dstPopulated mergeFrom:srcMsg];
+  XCTAssertEqual(dstPopulated.repeatedMessageArray.count, 1U);
+  XCTAssertEqual(dstPopulated.repeatedMessageArray[0], existingRepeated);
+  XCTAssertEqual(dstPopulated.mapStringMessage[@"k"], existingStringVal);
+  XCTAssertEqual([dstPopulated.mapInt32Message objectForKey:1], existingInt32Val);
+
+  TestMapAllTypes *srcMap = [[TestMapAllTypes alloc] init];
+  XCTAssertEqual(srcMap.mapBoolMessage.count, 0U);
+  TestMapAllTypes *dstMapAuto = [[TestMapAllTypes alloc] init];
+  GPBBoolObjectDictionary *autoBoolMap = dstMapAuto.mapBoolMessage;
+  [dstMapAuto mergeFrom:srcMap];
+  XCTAssertEqual(dstMapAuto.mapBoolMessage, autoBoolMap);
+  XCTAssertEqual(autoBoolMap.count, 0U);
+
+  [dstMapAuto release];
+  [srcMap release];
+  [dstPopulated release];
+  [dstAuto release];
+  [dstEmpty release];
+  [srcMsg release];
 }
 
 @end

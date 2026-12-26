@@ -253,9 +253,10 @@ const char* ExtensionSet::ParseMessageSetItemTmpl(MessageLite& parent,
     // Use Spawn to transfer all attributes for recursion.
     // However, use Spawn<1> to decrease depth an extra time to take into
     // account that `payload` came from a subfield.
-    ParseContext tmp_ctx(ParseContext::Spawn<1>{}, *ctx, &p, item_payload);
+    ParseContext::Spawned tmp_ctx(ParseContext::Spawn<1>{}, *ctx, &p,
+                                  item_payload);
     if (p == nullptr) return false;
-    return value->_InternalParse(p, &tmp_ctx) && tmp_ctx.EndedAtLimit();
+    return value->_InternalParse(p, tmp_ctx.get()) && tmp_ctx->EndedAtLimit();
   };
 
   while (!ctx->Done(&ptr)) {

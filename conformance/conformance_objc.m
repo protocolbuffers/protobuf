@@ -16,9 +16,8 @@
 #import "test_protos/TestMessagesEdition2026.pbobjc.h"
 #import "test_protos/TestMessagesEditionUnstable.pbobjc.h"
 
-static void Die(NSString *format, ...) __dead2;
+static void Die(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2) __dead2;
 
-static BOOL gVerbose = NO;
 static int32_t gTestCount = 0;
 
 static void Die(NSString *format, ...) {
@@ -38,7 +37,7 @@ static NSData *CheckedReadDataOfLength(NSFileHandle *handle, NSUInteger numBytes
     return nil;  // EOF.
   }
   if (dataLen != numBytes) {
-    Die(@"Failed to read the request length (%d), only got: %@", numBytes, data);
+    Die(@"Failed to read the request length (%lu), only got: %@", (unsigned long)numBytes, data);
   }
   return data;
 }
@@ -195,11 +194,6 @@ static BOOL DoTestIo(NSFileHandle *input, NSFileHandle *output) {
   data = response.data;
   [output writeData:UInt32ToLittleEndianData((uint32_t)data.length)];
   [output writeData:data];
-
-  if (gVerbose) {
-    NSLog(@"Request: %@", request);
-    NSLog(@"Response: %@", response);
-  }
 
   ++gTestCount;
   return YES;

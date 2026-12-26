@@ -77,7 +77,8 @@ struct GenerationOptions {
 
   // The mode to use when generating extension code (C function, class based or
   // migration mode)
-  ExtensionGenerationMode extension_generation_mode;
+  ExtensionGenerationMode extension_generation_mode =
+      ExtensionGenerationMode::kClassBased;
 
   bool EmitClassBasedExtensions() const {
     return extension_generation_mode == ExtensionGenerationMode::kClassBased ||

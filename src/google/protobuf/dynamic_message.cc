@@ -52,6 +52,7 @@
 
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/arenastring.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
@@ -323,7 +324,7 @@ class DynamicMessage final : public Message {
 
  private:
   DynamicMessage(const DynamicMessageFactory::TypeInfo* type_info,
-                 Arena* arena);
+                 internal::ArenaBundle arena_bundle);
 
   void SharedCtor(bool lock_factory);
 
@@ -339,7 +340,8 @@ class DynamicMessage final : public Message {
     return reinterpret_cast<const uint8_t*>(this) + offset;
   }
 
-  static void* NewImpl(const void* prototype, void* mem, Arena* arena);
+  static void* NewImpl(const void* prototype, void* mem,
+                       internal::ArenaBundle arena_bundle);
   static void DestroyImpl(MessageLite& msg);
 
   uint32_t FieldOffset(int i) const;
@@ -432,8 +434,9 @@ struct DynamicMessageFactory::TypeInfo {
 };
 
 DynamicMessage::DynamicMessage(const DynamicMessageFactory::TypeInfo* type_info,
-                               Arena* arena)
-    : Message(arena, &type_info->globals->class_data), type_info_(type_info) {
+                               internal::ArenaBundle arena_bundle)
+    : Message(arena_bundle, &type_info->globals->class_data),
+      type_info_(type_info) {
   SharedCtor(true);
 }
 
@@ -761,11 +764,12 @@ DynamicMessage::~DynamicMessage() {
   }
 }
 
-void* DynamicMessage::NewImpl(const void* prototype, void* mem, Arena* arena) {
+void* DynamicMessage::NewImpl(const void* prototype, void* mem,
+                              internal::ArenaBundle arena_bundle) {
   const auto* type_info =
       static_cast<const DynamicMessage*>(prototype)->type_info_;
   memset(mem, 0, type_info->globals->class_data.allocation_size());
-  return new (mem) DynamicMessage(type_info, arena);
+  return new (mem) DynamicMessage(type_info, arena_bundle);
 }
 
 void DynamicMessage::DestroyImpl(MessageLite& msg) {

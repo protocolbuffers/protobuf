@@ -190,7 +190,7 @@ public class MapEntryLite<K, V> {
   public void parseInto(
       MapFieldLite<K, V> map, CodedInputStream input, ExtensionRegistryLite extensionRegistry)
       throws IOException {
-    int length = input.readRawVarint32();
+    int length = input.readSize();
     final int oldLimit = input.pushLimit(length);
     K key = metadata.defaultKey;
     V value = metadata.defaultValue;

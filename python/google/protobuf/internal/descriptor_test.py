@@ -9,9 +9,13 @@
 
 __author__ = 'robinson@google.com (Will Robinson)'
 
+import copy
 import gc
+import importlib.machinery
+import sys
 import unittest
 import warnings
+import weakref
 
 from google.protobuf import descriptor
 from google.protobuf import descriptor_pb2
@@ -119,17 +123,422 @@ class DescriptorTest(unittest.TestCase):
     pool.AddSerializedFile(unittest_import_public_pb2.DESCRIPTOR.serialized_pb)
     pool.AddSerializedFile(unittest_import_pb2.DESCRIPTOR.serialized_pb)
     pool.AddSerializedFile(unittest_pb2.DESCRIPTOR.serialized_pb)
+
+    # Descriptors without created message classes are weakly cached and evicted
+    # as soon as user references drop, even while the pool stays alive.
+    desc = pool.FindMessageTypeByName('proto2_unittest.TestAllTypes')
+    enum_desc = pool.FindEnumTypeByName('proto2_unittest.ForeignEnum')
+    self.assertGreater(pool._obj_cache_count, 0)
+    del desc
+    del enum_desc
+    gc.collect()
+    self.assertEqual(0, pool._obj_cache_count)
+
+    # Created message classes are strongly owned by their DescriptorPool for
+    # the pool's lifetime, and are collected together with the pool.
     desc = pool.FindMessageTypeByName('proto2_unittest.TestAllTypes')
     msg_cls = message_factory.GetMessageClass(desc)
-
     self.assertIsNotNone(desc._concrete_class)
     self.assertIs(desc._concrete_class, msg_cls)
 
+    try:
+      pool_ref = weakref.ref(pool)
+    except TypeError:
+      # DescriptorPool enables Py_TPFLAGS_MANAGED_WEAKREF only on Python 3.12+
+      # non-limited-API builds.
+      pool_ref = None
+    cls_ref = weakref.ref(msg_cls)
     del desc
     del msg_cls
     gc.collect()
+    self.assertIsNotNone(cls_ref())
 
-    self.assertEqual(0, pool._obj_cache_count)
+    del pool
+    gc.collect()
+    if pool_ref is not None:
+      self.assertIsNone(pool_ref())
+    self.assertIsNone(cls_ref())
+
+  def testPoolCollectionWithDescriptorCycles(self):
+    def MakePoolRef(pool):
+      try:
+        return weakref.ref(pool)
+      except TypeError:
+        return None
+
+    with self.subTest('nested_extension_attr'):
+      pool = descriptor_pool.DescriptorPool()
+      pool.AddSerializedFile(
+          unittest_import_public_pb2.DESCRIPTOR.serialized_pb
+      )
+      pool.AddSerializedFile(unittest_import_pb2.DESCRIPTOR.serialized_pb)
+      pool.AddSerializedFile(unittest_pb2.DESCRIPTOR.serialized_pb)
+      ext_cls = message_factory.GetMessageClass(
+          pool.FindMessageTypeByName('proto2_unittest.TestNestedExtension')
+      )
+      # Reading a nested extension caches its FieldDescriptor on ext_cls.
+      self.assertEqual(ext_cls.test.name, 'test')
+      pool_ref = MakePoolRef(pool)
+      cls_ref = weakref.ref(ext_cls)
+      del ext_cls
+      del pool
+      gc.collect()
+      self.assertIsNone(cls_ref())
+      if pool_ref is not None:
+        self.assertIsNone(pool_ref())
+
+    file_proto = descriptor_pb2.FileDescriptorProto(name='all_descs.proto')
+    msg_proto = file_proto.message_type.add(name='M')
+    msg_proto.oneof_decl.add(name='o')
+    msg_proto.field.add(
+        name='x',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+        oneof_index=0,
+    )
+    enum_proto = msg_proto.enum_type.add(name='E')
+    enum_proto.value.add(name='V', number=0)
+    svc_proto = file_proto.service.add(name='S')
+    svc_proto.method.add(name='R', input_type='.M', output_type='.M')
+
+    descriptor_getters = [
+        ('Descriptor', lambda p: p.FindMessageTypeByName('M')),
+        ('EnumDescriptor', lambda p: p.FindEnumTypeByName('M.E')),
+        (
+            'EnumValueDescriptor',
+            lambda p: p.FindEnumTypeByName('M.E').values_by_name['V'],
+        ),
+        (
+            'FieldDescriptor',
+            lambda p: p.FindMessageTypeByName('M').fields_by_name['x'],
+        ),
+        ('FileDescriptor', lambda p: p.FindFileByName('all_descs.proto')),
+        (
+            'MethodDescriptor',
+            lambda p: p.FindServiceByName('S').FindMethodByName('R'),
+        ),
+        (
+            'OneofDescriptor',
+            lambda p: p.FindMessageTypeByName('M').oneofs_by_name['o'],
+        ),
+        ('ServiceDescriptor', lambda p: p.FindServiceByName('S')),
+    ]
+
+    for desc_name, getter in descriptor_getters:
+      with self.subTest(desc_name):
+        pool = descriptor_pool.DescriptorPool()
+        pool.Add(file_proto)
+        msg_cls = message_factory.GetMessageClass(
+            pool.FindMessageTypeByName('M')
+        )
+        # Attach each descriptor kind to the pool-owned message class to verify
+        # GC can break the cycle pool -> msg_cls -> descriptor -> pool.
+        msg_cls._cached_desc = getter(pool)
+        pool_ref = MakePoolRef(pool)
+        cls_ref = weakref.ref(msg_cls)
+        del msg_cls
+        del pool
+        gc.collect()
+        self.assertIsNone(cls_ref())
+        if pool_ref is not None:
+          self.assertIsNone(pool_ref())
+
+  def testPoolCollectionWithLiveMessageAndOptions(self):
+    def MakePoolRef(pool):
+      try:
+        return weakref.ref(pool)
+      except TypeError:
+        return None
+
+    with self.subTest('live_message_keeps_pool_alive'):
+      pool = descriptor_pool.DescriptorPool()
+      pool.AddSerializedFile(
+          unittest_import_public_pb2.DESCRIPTOR.serialized_pb
+      )
+      pool.AddSerializedFile(unittest_import_pb2.DESCRIPTOR.serialized_pb)
+      pool.AddSerializedFile(unittest_pb2.DESCRIPTOR.serialized_pb)
+      msg_cls = message_factory.GetMessageClass(
+          pool.FindMessageTypeByName('proto2_unittest.TestAllTypes')
+      )
+      msg = msg_cls(optional_int32=42)
+      pool_ref = MakePoolRef(pool)
+      cls_ref = weakref.ref(msg_cls)
+      del msg_cls
+      del pool
+      gc.collect()
+      self.assertIsNotNone(cls_ref())
+      if pool_ref is not None:
+        self.assertIsNotNone(pool_ref())
+      self.assertEqual(msg.optional_int32, 42)
+      del msg
+      gc.collect()
+      self.assertIsNone(cls_ref())
+      if pool_ref is not None:
+        self.assertIsNone(pool_ref())
+
+    with self.subTest('custom_pool_cached_options'):
+      pool = descriptor_pool.DescriptorPool()
+      file_proto = descriptor_pb2.FileDescriptorProto(name='opts_gc.proto')
+      msg_proto = file_proto.message_type.add(name='M')
+      msg_proto.options.deprecated = True
+      pool.Add(file_proto)
+      desc = pool.FindMessageTypeByName('M')
+      msg_cls = message_factory.GetMessageClass(desc)
+      opts = desc.GetOptions()
+      self.assertTrue(opts.deprecated)
+      pool_ref = MakePoolRef(pool)
+      cls_ref = weakref.ref(msg_cls)
+      del opts
+      del desc
+      del msg_cls
+      del pool
+      gc.collect()
+      self.assertIsNone(cls_ref())
+      if pool_ref is not None:
+        self.assertIsNone(pool_ref())
+
+  def testSubmessageAndRepeatedClassCachingCollection(self):
+    def MakePoolRef(pool):
+      try:
+        return weakref.ref(pool)
+      except TypeError:
+        return None
+
+    def RunScenario():
+      pool = descriptor_pool.DescriptorPool()
+      pool.AddSerializedFile(
+          unittest_import_public_pb2.DESCRIPTOR.serialized_pb
+      )
+      pool.AddSerializedFile(unittest_import_pb2.DESCRIPTOR.serialized_pb)
+      pool.AddSerializedFile(unittest_pb2.DESCRIPTOR.serialized_pb)
+
+      # Also add a message that has BOTH regular submessage fields (so
+      # sub_classes[] is allocated) and an extension range, plus an extension.
+      ext_file = descriptor_pb2.FileDescriptorProto(name='ext_with_sub.proto')
+      leaf_proto = ext_file.message_type.add(name='Leaf')
+      leaf_proto.field.add(
+          name='v',
+          number=1,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+      )
+      holder_proto = ext_file.message_type.add(name='Holder')
+      holder_proto.field.add(
+          name='sub',
+          number=1,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.Leaf',
+      )
+      holder_proto.extension_range.add(start=100, end=200)
+      ext_file.extension.add(
+          name='ext_leaf',
+          extendee='.Holder',
+          number=100,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.Leaf',
+      )
+      ext_file.extension.add(
+          name='ext_leaves',
+          extendee='.Holder',
+          number=101,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.Leaf',
+      )
+      pool.Add(ext_file)
+
+      nested_all_cls = message_factory.GetMessageClass(
+          pool.FindMessageTypeByName('proto2_unittest.NestedTestAllTypes')
+      )
+      holder_cls = message_factory.GetMessageClass(
+          pool.FindMessageTypeByName('Holder')
+      )
+
+      # Exercise recursive submessage (`child`), singular submessage,
+      # deepcopy on unset stubs, reification via add()/extend(), index, slice,
+      # ToList (repr/==), deepcopy on reified containers, and ParseFromString
+      # (pre-reified GetOrCreateWrapper + GetFieldMessage).
+      msg = nested_all_cls()
+      self.assertEqual(msg.child.payload.optional_nested_message.bb, 0)
+      msg.child.payload.optional_nested_message.bb = 7
+      self.assertEqual(msg.child.payload.optional_nested_message.bb, 7)
+
+      # Deepcopy unset stub repeated containers (composite + scalar).
+      unset_copied_rep = copy.deepcopy(msg.payload.repeated_nested_message)
+      unset_copied_rep.add(bb=9)
+      self.assertEqual(unset_copied_rep[0].bb, 9)
+      unset_copied_scalar = copy.deepcopy(msg.payload.repeated_int32)
+      unset_copied_scalar.append(4)
+      self.assertEqual(unset_copied_scalar[0], 4)
+
+      # Reify stub repeated containers and exercise Item/Subscript/ToList.
+      rep_stub = msg.payload.repeated_nested_message
+      self.assertEqual(len(rep_stub), 0)
+      rep_stub.add(bb=11)
+      self.assertEqual(rep_stub[0].bb, 11)
+      self.assertEqual([m.bb for m in rep_stub[:]], [11])
+      self.assertEqual(list(rep_stub)[0].bb, 11)
+      copied_rep = copy.deepcopy(rep_stub)
+      self.assertEqual(rep_stub, copied_rep)
+      self.assertIn('bb: 11', repr(rep_stub))
+
+      scalar_stub = msg.payload.repeated_int32
+      scalar_stub.extend([5, 6])
+      copied_scalar_rep = copy.deepcopy(scalar_stub)
+      self.assertEqual(scalar_stub, copied_scalar_rep)
+      self.assertEqual(copied_scalar_rep[0], 5)
+      self.assertEqual(copied_scalar_rep[:], [5, 6])
+
+      # Exercise pre-reified GetOrCreateWrapper & clone via ParseFromString.
+      parsed = nested_all_cls.FromString(msg.SerializeToString())
+      self.assertEqual(parsed.payload.repeated_nested_message[0].bb, 11)
+      self.assertEqual(parsed.child.payload.optional_nested_message.bb, 7)
+      cloned = copy.deepcopy(parsed)
+      self.assertEqual(cloned.payload.repeated_nested_message[0].bb, 11)
+
+      # Exercise extension fallback on a message whose sub_classes[] != NULL.
+      ext_opt = pool.FindExtensionByName('ext_leaf')
+      ext_rep = pool.FindExtensionByName('ext_leaves')
+      holder = holder_cls()
+      holder.sub.v = 1
+      holder.Extensions[ext_opt].v = 13
+      self.assertEqual(holder.Extensions[ext_opt].v, 13)
+      holder.Extensions[ext_rep].add(v=17)
+      self.assertEqual(holder.Extensions[ext_rep][0].v, 17)
+
+      cls_refs = [
+          weakref.ref(nested_all_cls),
+          weakref.ref(type(msg.payload)),
+          weakref.ref(type(msg.payload.optional_nested_message)),
+          weakref.ref(holder_cls),
+          weakref.ref(type(holder.sub)),
+      ]
+      return (
+          MakePoolRef(pool),
+          cls_refs,
+          rep_stub,
+          copied_rep,
+          copied_scalar_rep,
+      )
+
+    pool_ref, cls_refs, detached_rep, copied_rep, copied_scalar_rep = (
+        RunScenario()
+    )
+    gc.collect()
+    # 1. Detached container keeps pool and element class alive.
+    if pool_ref is not None:
+      self.assertIsNotNone(pool_ref())
+    for ref in cls_refs:
+      self.assertIsNotNone(ref())
+    self.assertEqual(detached_rep[0].bb, 11)
+    detached_rep.add(bb=22)
+    self.assertEqual([m.bb for m in detached_rep], [11, 22])
+    self.assertIn('bb: 22', repr(detached_rep))
+
+    # 2. Drop detached_rep; copied_rep alone keeps pool and elem_class alive.
+    del detached_rep
+    gc.collect()
+    if pool_ref is not None:
+      self.assertIsNotNone(pool_ref())
+    for ref in cls_refs:
+      self.assertIsNotNone(ref())
+    self.assertEqual(copied_rep[0].bb, 11)
+    copied_rep.add(bb=33)
+    self.assertEqual([m.bb for m in copied_rep], [11, 33])
+    self.assertIn('bb: 33', repr(copied_rep))
+
+    # 3. Drop copied_rep; copied_scalar_rep alone keeps pool alive.
+    del copied_rep
+    gc.collect()
+    if pool_ref is not None:
+      self.assertIsNotNone(pool_ref())
+    self.assertEqual(copied_scalar_rep, [5, 6])
+    self.assertEqual(copied_scalar_rep[0], 5)
+    self.assertEqual(copied_scalar_rep[:], [5, 6])
+
+    # 4. Drop last container; pool and all cached classes collect cleanly.
+    del copied_scalar_rep
+    gc.collect()
+    if pool_ref is not None:
+      self.assertIsNone(pool_ref())
+    for ref in cls_refs:
+      self.assertIsNone(ref())
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Exercises upb PyUpb_LazyPtr_LazyInit re-entrancy via descriptor_pb2'
+      ' import.',
+  )
+  def testReentrantGetOptions(self):
+    mod_name = 'google.protobuf.descriptor_pb2'
+    saved_mod = sys.modules[mod_name]
+    saved_spec = saved_mod.__spec__
+    saved_loader = getattr(saved_mod, '__loader__', None)
+
+    def RunReentrantCase(fail_outer):
+      pool = descriptor_pool.DescriptorPool()
+      file_proto = descriptor_pb2.FileDescriptorProto(
+          name='reentrant_opts.proto'
+      )
+      msg_proto = file_proto.message_type.add(name='M')
+      msg_proto.options.deprecated = True
+      pool.Add(file_proto)
+      desc = pool.FindMessageTypeByName('M')
+      inner_opts = []
+
+      class ReentrantLoader:
+
+        def create_module(self, spec):
+          del spec
+          return saved_mod
+
+        def exec_module(self, module):
+          del module
+
+      class ReentrantFinder:
+
+        def find_spec(self, fullname, path, target=None):
+          del path, target
+          if fullname != mod_name:
+            return None
+          sys.modules[mod_name] = saved_mod
+          sys.meta_path.remove(self)
+          inner_opts.append(desc.GetOptions())
+          if fail_outer:
+            raise RuntimeError('simulated import failure')
+          return importlib.machinery.ModuleSpec(fullname, ReentrantLoader())
+
+      finder = ReentrantFinder()
+      try:
+        sys.meta_path.insert(0, finder)
+        del sys.modules[mod_name]
+        if fail_outer:
+          with self.assertRaisesRegex(RuntimeError, 'simulated import failure'):
+            desc.GetOptions()
+          after_opts = desc.GetOptions()
+          self.assertEqual(len(inner_opts), 1)
+          self.assertTrue(inner_opts[0].deprecated)
+          self.assertIs(after_opts, inner_opts[0])
+        else:
+          outer_opts = desc.GetOptions()
+          self.assertEqual(len(inner_opts), 1)
+          self.assertTrue(inner_opts[0].deprecated)
+          self.assertIs(outer_opts, inner_opts[0])
+          self.assertIs(desc.GetOptions(), inner_opts[0])
+      finally:
+        sys.modules[mod_name] = saved_mod
+        saved_mod.__spec__ = saved_spec
+        saved_mod.__loader__ = saved_loader
+        if finder in sys.meta_path:
+          sys.meta_path.remove(finder)
+
+    with self.subTest('reentrant_success'):
+      RunReentrantCase(fail_outer=False)
+    with self.subTest('reentrant_failure'):
+      RunReentrantCase(fail_outer=True)
 
   def testMissingPackage(self):
     file_proto = descriptor_pb2.FileDescriptorProto(
