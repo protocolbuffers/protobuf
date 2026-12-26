@@ -77,8 +77,6 @@ class TestZeroCopyInputStream final : public ZeroCopyInputStream {
         last_returned_buffer_->substr(last_returned_buffer_->size() - count));
     // Note that last_returned_buffer_ is moved to last_backed_up_buffer_ to
     // avoid use-after-free of data that was exposed to users but not backed up.
-    // For example, ZCIS::ReadCord() reads data, then backs up unused data
-    // before copying the data to Cord.
     last_backed_up_buffer_ = std::move(last_returned_buffer_);
     byte_count_ -= count;
   }
