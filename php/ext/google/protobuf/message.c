@@ -1069,6 +1069,28 @@ PHP_METHOD(Message, whichOneof) {
   RETURN_STRING(field ? upb_FieldDef_Name(field) : "");
 }
 
+static const upb_FieldDef* find_oneof_field(Message* intern,
+                                            zend_long field_num) {
+  const upb_FieldDef* f = NULL;
+
+  // upb_MessageDef_FindFieldByNumber takes uint32_t; reject out-of-range
+  // zend_long values before casting so 64-bit values cannot alias valid tags.
+  if (field_num >= 0 && field_num <= INT32_MAX) {
+    f = upb_MessageDef_FindFieldByNumber(intern->desc->msgdef,
+                                         (uint32_t)field_num);
+  }
+
+  if (!f || !upb_FieldDef_RealContainingOneof(f)) {
+    php_error_docref(NULL, E_USER_ERROR,
+                     "Internal error, no such oneof field %" PRId64 "\n",
+                     (int64_t)field_num);
+    // Only reachable if a custom error handler bypasses the E_USER_ERROR.
+    return NULL;
+  }
+
+  return f;
+}
+
 /**
  * Message::hasOneof()
  *
@@ -1091,12 +1113,9 @@ PHP_METHOD(Message, hasOneof) {
     return;
   }
 
-  f = upb_MessageDef_FindFieldByNumber(intern->desc->msgdef, field_num);
-
-  if (!f || !upb_FieldDef_RealContainingOneof(f)) {
-    php_error_docref(NULL, E_USER_ERROR,
-                     "Internal error, no such oneof field %d\n",
-                     (int)field_num);
+  f = find_oneof_field(intern, field_num);
+  if (!f) {
+    RETURN_FALSE;
   }
 
   RETVAL_BOOL(upb_Message_HasFieldByDef(intern->msg, f));
@@ -1125,12 +1144,9 @@ PHP_METHOD(Message, readOneof) {
     return;
   }
 
-  f = upb_MessageDef_FindFieldByNumber(intern->desc->msgdef, field_num);
-
-  if (!f || !upb_FieldDef_RealContainingOneof(f)) {
-    php_error_docref(NULL, E_USER_ERROR,
-                     "Internal error, no such oneof field %d\n",
-                     (int)field_num);
+  f = find_oneof_field(intern, field_num);
+  if (!f) {
+    RETURN_NULL();
   }
 
   if (upb_FieldDef_IsSubMessage(f) &&
@@ -1179,7 +1195,10 @@ PHP_METHOD(Message, writeOneof) {
     return;
   }
 
-  f = upb_MessageDef_FindFieldByNumber(intern->desc->msgdef, field_num);
+  f = find_oneof_field(intern, field_num);
+  if (!f) {
+    return;
+  }
 
   if (upb_FieldDef_IsSubMessage(f) && Z_TYPE_P(val) == IS_NULL) {
     upb_Message_ClearFieldByDef(intern->msg, f);

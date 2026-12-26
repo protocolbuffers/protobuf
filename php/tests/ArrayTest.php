@@ -757,4 +757,33 @@ class ArrayTest extends TestBase
             $this->assertStringContainsString("1", $triggeredErrstr);
         }
     }
+
+    public function testWrongTypeRepeatedFieldWithCustomErrorHandler()
+    {
+        if (!extension_loaded('protobuf')) {
+            $this->markTestSkipped('PHP Protobuf extension is not loaded');
+        }
+
+        $rf = new RepeatedField(GPBType::INT64);
+        $rf[] = 0x41414141;
+
+        $errors = [];
+        set_error_handler(function ($errno, $errstr) use (&$errors) {
+            $errors[] = [$errno, $errstr];
+            return true;
+        });
+
+        try {
+            $m = new TestMessage();
+            $m->setRepeatedMessage($rf);
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertCount(1, $errors);
+        $this->assertSame(E_USER_ERROR, $errors[0][0]);
+        $this->assertStringContainsString('Wrong type for this repeated field', $errors[0][1]);
+        $this->assertCount(0, $m->getRepeatedMessage());
+        $this->assertSame('', $m->serializeToString());
+    }
 }
