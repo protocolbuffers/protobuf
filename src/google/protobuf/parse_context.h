@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -127,6 +128,20 @@ bool VerifyBoolsAssumingLargeArray(const char* ptr, const char* end);
 class PROTOBUF_EXPORT EpsCopyInputStream {
  public:
   enum { kMaxCordBytesToCopy = 512 };
+
+  // Pairs a non-null stream with its optional already-consumed remainder up
+  // to its limit.  When `flat` is present, `flat->size()` must be at most
+  // `INT_MAX`, `zcis->BackUp()` must rewind into `flat` so subsequent reads
+  // re-yield its remaining bytes (for early termination or zero-copy reads),
+  // and `zcis->Next()` must return `false` without blocking at the end of
+  // `flat` (since `ReadCordFallback()` re-enters `InitFrom(zcis_)` even when
+  // `overall_limit_ == 0`).  Normal completion with `flat` present signals
+  // `EndedAtLimit()` rather than `EndedAtEndOfStream()`.
+  struct PreconsumedZCIS {
+    io::ZeroCopyInputStream* zcis;
+    std::optional<absl::string_view> flat;
+  };
+
   explicit EpsCopyInputStream(bool enable_aliasing)
       : aliasing_(enable_aliasing ? kOnPatch : kNoAliasing) {}
 
@@ -513,29 +528,26 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
   }
 
   const char* InitFrom(absl::string_view flat) {
-    overall_limit_ = 0;
-    if (flat.size() > kSlopBytes) {
-      limit_ = kSlopBytes;
-      limit_end_ = buffer_end_ = flat.data() + flat.size() - kSlopBytes;
-      next_chunk_ = patch_buffer_;
-      if (aliasing_ == kOnPatch) aliasing_ = kNoDelta;
-      return flat.data();
-    } else {
-      if (!flat.empty()) {
-        std::memcpy(patch_buffer_, flat.data(), flat.size());
-      }
-      limit_ = 0;
-      limit_end_ = buffer_end_ = patch_buffer_ + flat.size();
-      next_chunk_ = nullptr;
-      if (aliasing_ == kOnPatch) {
-        aliasing_ = reinterpret_cast<std::uintptr_t>(flat.data()) -
-                    reinterpret_cast<std::uintptr_t>(patch_buffer_);
-      }
-      return patch_buffer_;
-    }
+    return InitFromFlat(flat, /*alias_patch=*/true);
   }
 
   const char* InitFrom(io::ZeroCopyInputStream* zcis);
+
+  // Construction-only: initializes from `input.flat` when present, keeping
+  // `input.zcis` attached.  Sets `size_ = 0` so `BackUp()` sees no buffered
+  // next chunk when `next_chunk_ == nullptr`; `InitFromFlat()` sets
+  // `overall_limit_ = 0`, which `StreamBackUp()` raises before zero-copy reads
+  // re-enter `InitFrom(zcis_)`.  Leaves `aliasing_` unchanged for
+  // `<= kSlopBytes` to match `InitFrom(ZeroCopyInputStream*)`.
+  const char* InitFrom(const PreconsumedZCIS& input) {
+    ABSL_DCHECK_NE(input.zcis, nullptr);
+    if (!input.flat.has_value()) return InitFrom(input.zcis);
+    ABSL_DCHECK(aliasing_ == kNoAliasing || aliasing_ == kOnPatch);
+    ABSL_DCHECK_LE(input.flat->size(), static_cast<size_t>(INT_MAX));
+    zcis_ = input.zcis;
+    size_ = 0;
+    return InitFromFlat(*input.flat, /*alias_patch=*/false);
+  }
 
   const char* InitFrom(const BoundedZCIS& bounded_zcis) {
     const int limit = bounded_zcis.limit;
@@ -595,6 +607,28 @@ class PROTOBUF_EXPORT EpsCopyInputStream {
   // DoneFallback.
   uint32_t last_tag_minus_1_ = 0;
   int overall_limit_ = INT_MAX;  // Overall limit independent of pushed limits.
+
+  const char* InitFromFlat(absl::string_view flat, bool alias_patch) {
+    overall_limit_ = 0;
+    if (flat.size() > kSlopBytes) {
+      limit_ = kSlopBytes;
+      limit_end_ = buffer_end_ = flat.data() + flat.size() - kSlopBytes;
+      next_chunk_ = patch_buffer_;
+      if (aliasing_ == kOnPatch) aliasing_ = kNoDelta;
+      return flat.data();
+    }
+    if (!flat.empty()) {
+      std::memcpy(patch_buffer_, flat.data(), flat.size());
+    }
+    limit_ = 0;
+    limit_end_ = buffer_end_ = patch_buffer_ + flat.size();
+    next_chunk_ = nullptr;
+    if (alias_patch && aliasing_ == kOnPatch) {
+      aliasing_ = reinterpret_cast<std::uintptr_t>(flat.data()) -
+                  reinterpret_cast<std::uintptr_t>(patch_buffer_);
+    }
+    return patch_buffer_;
+  }
 
   // Returns true if it has enough available data given requested. Note that
   // "available" can be negative but "requested" must not. Casting is done to

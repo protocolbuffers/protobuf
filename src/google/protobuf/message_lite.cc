@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <istream>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -314,6 +315,25 @@ class ZeroCopyCodedInputStream : public io::ZeroCopyInputStream {
 
   bool aliasing_enabled() { return cis_->aliasing_enabled_; }
 
+  // Returns the remaining input when a limit is set (`current_limit_ !=
+  // INT_MAX`), it already sits in the current buffer up to `current_limit_`,
+  // and it is not capped by a stricter `total_bytes_limit_` (so
+  // `CodedInputStream::Refresh()` still logs when that limit is hit, including
+  // after a failed `Skip()`).  Advances to `buffer_end_` to match `Next()`.
+  std::optional<absl::string_view> TryConsumeFlat() {
+    if (cis_->current_limit_ == INT_MAX ||
+        cis_->total_bytes_read_ - cis_->buffer_size_after_limit_ !=
+            cis_->current_limit_ ||
+        cis_->current_limit_ > cis_->total_bytes_limit_) {
+      return std::nullopt;
+    }
+    const int size = cis_->BufferSize();
+    if (size < 0) return std::nullopt;
+    absl::string_view flat = as_string_view(cis_->buffer_, size);
+    cis_->buffer_ = cis_->buffer_end_;
+    return flat;
+  }
+
   bool ReadCord(absl::Cord* cord, int count) final {
     // Fast path: tail call into ReadCord reading new value.
     if (ABSL_PREDICT_TRUE(cord->empty())) {
@@ -333,8 +353,10 @@ bool MessageLite::MergeFromImpl(io::CodedInputStream* input,
                                 MessageLite::ParseFlags parse_flags) {
   ZeroCopyCodedInputStream zcis(input);
   const char* ptr;
-  internal::ParseContext ctx(input->RecursionBudget(), zcis.aliasing_enabled(),
-                             &ptr, &zcis);
+  const std::optional<absl::string_view> flat = zcis.TryConsumeFlat();
+  internal::ParseContext ctx(
+      input->RecursionBudget(), zcis.aliasing_enabled(), &ptr,
+      internal::ParseContext::PreconsumedZCIS{&zcis, flat});
   // MergePartialFromCodedStream allows terminating the wireformat by 0 or
   // end-group tag. Leaving it up to the caller to verify correct ending by
   // calling LastTagWas on input. We need to maintain this behavior.
@@ -344,12 +366,13 @@ bool MessageLite::MergeFromImpl(io::CodedInputStream* input,
   ptr = internal::TcParser::ParseLoop(this, ptr, &ctx, GetTcParseTable());
   if (ABSL_PREDICT_FALSE(!ptr)) return false;
   ctx.BackUp(ptr);
-  if (!ctx.EndedAtEndOfStream()) {
+  // Bounded flat inputs stop at the pushed limit rather than signaling EOS.
+  if (ctx.EndedAtEndOfStream() || (flat.has_value() && ctx.EndedAtLimit())) {
+    input->SetConsumed();
+  } else {
     ABSL_DCHECK_NE(ctx.LastTag(), 1u);  // We can't end on a pushed limit.
     if (ctx.IsExceedingLimit(ptr)) return false;
     input->SetLastTag(ctx.LastTag());
-  } else {
-    input->SetConsumed();
   }
   return CheckFieldPresenceImpl(ctx, *this, parse_flags);
 }
