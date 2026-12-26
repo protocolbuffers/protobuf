@@ -110,8 +110,6 @@ static bool PyUpb_CPythonBits_Init(PyUpb_CPythonBits* bits) {
   PyObject* bases = NULL;
   PyTypeObject* type = NULL;
   PyObject* size = NULL;
-  PyObject* sys = NULL;
-  PyObject* hex_version = NULL;
   bool ret = false;
 
   // PyType_GetSlot() only works on heap types, so we cannot use it on
@@ -162,8 +160,6 @@ static bool PyUpb_CPythonBits_Init(PyUpb_CPythonBits* bits) {
   assert(bits->type_clear == PyType_Type.tp_clear);
 #endif
 
-  sys = PyImport_ImportModule("sys");
-  hex_version = PyObject_GetAttrString(sys, "hexversion");
   ret = true;
 
 err:
@@ -172,8 +168,6 @@ err:
   // rather than a upb struct.
   Py_XDECREF((PyObject*)type);
   Py_XDECREF(size);
-  Py_XDECREF(sys);
-  Py_XDECREF(hex_version);
   return ret;
 }
 
@@ -1741,6 +1735,7 @@ PyObject* PyUpb_Message_MergeFrom(PyObject* self, PyObject* arg) {
   if (((PyUpb_Message*)arg)->arena == dst->arena) {
     // OPT: exit if src is empty.
     PyObject* subargs = PyTuple_New(0);
+    if (!subargs) return NULL;
     PyObject* serialized =
         PyUpb_Message_SerializePartialToString(arg, subargs, NULL);
     Py_DECREF(subargs);
@@ -1905,15 +1900,17 @@ static PyObject* PyUpb_Message_ByteSize(PyObject* self, PyObject* args) {
   // moment upb does not have a "byte size" function, so we just serialize to
   // string and get the size of the string.
   PyObject* subargs = PyTuple_New(0);
+  if (!subargs) return NULL;
   // SerializePartialToString because Message.ByteSize should not raise
   // EncodeError if required fields are not set, unlike SerializeToString.
   PyObject* serialized =
       PyUpb_Message_SerializePartialToString(self, subargs, NULL);
   Py_DECREF(subargs);
   if (!serialized) return NULL;
-  size_t size = PyBytes_Size(serialized);
+  Py_ssize_t size = PyBytes_Size(serialized);
   Py_DECREF(serialized);
-  return PyLong_FromSize_t(size);
+  if (size < 0) return NULL;
+  return PyLong_FromSize_t((size_t)size);
 }
 
 static PyObject* PyUpb_Message_Clear(PyObject* _self, PyObject* arg) {
@@ -2221,10 +2218,12 @@ PyObject* PyUpb_Message_SerializeInternal(PyObject* _self, PyObject* args,
       PyErr_SetString(PyExc_RecursionError, "Messages nested too deeply.");
     } else {
       PyObject* errors = PyUpb_Message_FindInitializationErrors(_self, NULL);
+      if (!errors) goto done;
       if (PyList_Size(errors) != 0) {
         PyUpb_Message_ReportInitializationErrors(msgdef, errors,
                                                  state->encode_error_class);
       } else {
+        Py_DECREF(errors);
         PyErr_Format(state->encode_error_class, "Failed to serialize proto");
       }
     }
