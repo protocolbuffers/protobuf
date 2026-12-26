@@ -553,6 +553,174 @@ PB_TEST(ReadPackedFixedTest, HugeLengthReserveIsCapped) {
   EXPECT_EQ(space_allocated(2 * uint32_t{kSafeStringSize}), at_cap);
 }
 
+// Appends `value` as a varint padded with redundant continuation bytes to at
+// least `min_length` bytes (a non-canonical encoding if longer than needed).
+void AppendVarint(uint64_t value, int min_length, std::string& out) {
+  for (int i = 1; value >= 0x80 || i < min_length; ++i) {
+    out.push_back(static_cast<char>((value & 0x7F) | 0x80));
+    value >>= 7;
+  }
+  out.push_back(static_cast<char>(value));
+}
+
+std::string PackedField(int field_number, absl::string_view payload) {
+  std::string wire;
+  {
+    io::StringOutputStream output(&wire);
+    io::CodedOutputStream coded(&output);
+    coded.WriteTag(WireFormatLite::MakeTag(
+        field_number, WireFormatLite::WIRETYPE_LENGTH_DELIMITED));
+    coded.WriteVarint32(static_cast<uint32_t>(payload.size()));
+  }
+  absl::StrAppend(&wire, payload);
+  return wire;
+}
+
+// Packed varints of every encoded length 1..10, canonical, padded, negative,
+// and non-canonical 10th-byte upper bits must decode identically regardless of
+// how the input is chunked.
+TEST(ReadPackedVarintTest, AllEncodedLengthsAndNegativeVarints) {
+  std::vector<uint64_t> values;
+  std::string payload;
+  for (int rep = 0; rep < 3; ++rep) {
+    for (int length = 1; length <= 10; ++length) {
+      const uint64_t min = length == 1 ? 0 : uint64_t{1} << (7 * (length - 1));
+      const uint64_t max =
+          length >= 10 ? ~uint64_t{0} : (uint64_t{1} << (7 * length)) - 1;
+      for (uint64_t v : {min, max, min | (max >> 1), uint64_t{0x55} & max}) {
+        values.push_back(v);
+        AppendVarint(v, length, payload);
+      }
+      // Non-canonical encodings of small values padded to `length` bytes.
+      for (uint64_t v : {uint64_t{0}, uint64_t{1}, uint64_t{0x7F}}) {
+        values.push_back(v);
+        AppendVarint(v, length, payload);
+      }
+    }
+  }
+  // Negative int32/int64 values (10-byte two's-complement varints).
+  for (int64_t neg : {int64_t{-1}, int64_t{-2}, int64_t{-128},
+                      int64_t{-1000000}, std::numeric_limits<int64_t>::min()}) {
+    values.push_back(static_cast<uint64_t>(neg));
+    AppendVarint(static_cast<uint64_t>(neg), 10, payload);
+  }
+  // Non-canonical 10th byte with upper bits set (0x7F -> bit 63 = 1, 0x02 ->
+  // 0).
+  values.push_back(~uint64_t{0});
+  payload.append(9, '\xFF');
+  payload.push_back('\x7F');
+  values.push_back((uint64_t{1} << 63) - 1);
+  payload.append(9, '\xFF');
+  payload.push_back('\x02');
+
+  using proto2_unittest::TestPackedTypes;
+  const std::string wire =
+      PackedField(TestPackedTypes::kPackedInt64FieldNumber, payload) +
+      PackedField(TestPackedTypes::kPackedSint64FieldNumber, payload) +
+      PackedField(TestPackedTypes::kPackedUint32FieldNumber, payload) +
+      PackedField(TestPackedTypes::kPackedInt32FieldNumber, payload);
+
+  std::vector<int64_t> want_int64;
+  std::vector<int64_t> want_sint64;
+  std::vector<uint32_t> want_uint32;
+  std::vector<int32_t> want_int32;
+  for (uint64_t v : values) {
+    want_int64.push_back(static_cast<int64_t>(v));
+    want_sint64.push_back(WireFormatLite::ZigZagDecode64(v));
+    want_uint32.push_back(static_cast<uint32_t>(v));
+    want_int32.push_back(static_cast<int32_t>(v));
+  }
+  for (int block_size : {-1, 1, 3, 7, 15, 16, 17, 23}) {
+    SCOPED_TRACE(absl::StrCat("block_size=", block_size));
+    TestPackedTypes msg;
+    ASSERT_TRUE(ParseInChunks(wire, block_size, msg));
+    EXPECT_THAT(msg.packed_int64(), ElementsAreArray(want_int64));
+    EXPECT_THAT(msg.packed_sint64(), ElementsAreArray(want_sint64));
+    EXPECT_THAT(msg.packed_uint32(), ElementsAreArray(want_uint32));
+    EXPECT_THAT(msg.packed_int32(), ElementsAreArray(want_int32));
+  }
+}
+
+TEST(ReadPackedVarintTest, RejectsMalformed) {
+  using proto2_unittest::TestPackedTypes;
+  std::string prefix;
+  for (int i = 0; i < 20; ++i) {
+    AppendVarint(uint64_t{1} << (7 * (i % 9)), 1, prefix);
+  }
+  // An 11-byte varint is invalid.
+  const std::string too_long = prefix + std::string(10, '\x80') + '\x01';
+  // 10-byte and 9-byte all-continuation varints cut off at end of packed field.
+  const std::string truncated_10 = prefix + std::string(10, '\xFF');
+  const std::string truncated_9 = prefix + std::string(9, '\xFF');
+  // Shorter varints cut off at end of packed field.
+  const std::string truncated_3 = prefix + std::string(3, '\xFF');
+  const std::string truncated_1 = prefix + std::string(1, '\x80');
+  // Trailing non-zero valid field (> kSlopBytes) forces the direct
+  // `end <= buffer_end_` path (not just the zero-filled stack patch buffer).
+  const std::string trailing_field = PackedField(
+      TestPackedTypes::kPackedUint32FieldNumber, std::string(32, '\x05'));
+  for (const std::string& payload :
+       {too_long, truncated_10, truncated_9, truncated_3, truncated_1}) {
+    for (int field : {TestPackedTypes::kPackedInt64FieldNumber,
+                      TestPackedTypes::kPackedUint32FieldNumber}) {
+      for (const std::string& suffix : {std::string(), trailing_field}) {
+        const std::string wire = PackedField(field, payload) + suffix;
+        for (int block_size : {-1, 1, 3, 7, 16}) {
+          TestPackedTypes msg;
+          EXPECT_FALSE(ParseInChunks(wire, block_size, msg));
+        }
+      }
+    }
+  }
+
+  // Empty packed field (size == 0), short (< 16 bytes) packed field, and exact
+  // 9-byte varint ending right at `end` followed by non-zero trailing bytes.
+  {
+    TestPackedTypes msg;
+    ASSERT_TRUE(msg.ParseFromString(
+        PackedField(TestPackedTypes::kPackedInt64FieldNumber, "") +
+        trailing_field));
+    EXPECT_TRUE(msg.packed_int64().empty());
+    EXPECT_EQ(msg.packed_uint32_size(), 32);
+  }
+  {
+    std::string exact9;
+    AppendVarint(uint64_t{1} << 56, 9, exact9);
+    // Exact 9-byte varint (< 16B total) followed by 32 bytes of 0xFF-heavy
+    // data.
+    std::string trailing_ff =
+        PackedField(TestPackedTypes::kPackedUint32FieldNumber,
+                    std::string(8, '\x7F') + std::string(24, '\x01'));
+    TestPackedTypes msg;
+    ASSERT_TRUE(msg.ParseFromString(
+        PackedField(TestPackedTypes::kPackedInt64FieldNumber, exact9) +
+        trailing_ff));
+    EXPECT_THAT(msg.packed_int64(),
+                ElementsAreArray<int64_t>({int64_t{1} << 56}));
+  }
+  // Exercise direct EpsCopyInputStream::ReadPackedVarint (non-WithField path).
+  {
+    std::string payload;
+    for (int len = 1; len <= 10; ++len) {
+      AppendVarint(len == 10 ? ~uint64_t{0} : (uint64_t{1} << (7 * (len - 1))),
+                   len, payload);
+    }
+    std::string length_prefixed;
+    AppendVarint(payload.size(), 1, length_prefixed);
+    length_prefixed += payload;
+    std::vector<uint64_t> out;
+    const char* ptr = nullptr;
+    ParseContext arr_ctx(100, /*aliasing=*/false, &ptr,
+                         absl::string_view(length_prefixed));
+    ptr = arr_ctx.ReadPackedVarint(ptr, [&](uint64_t v) { out.push_back(v); });
+    ASSERT_NE(ptr, nullptr);
+    ASSERT_EQ(out.size(), 10);
+    EXPECT_EQ(out[0], 1);
+    EXPECT_EQ(out[8], uint64_t{1} << 56);
+    EXPECT_EQ(out[9], ~uint64_t{0});
+  }
+}
+
 TEST(CordParseTest, FragmentedCordLengthPastLimitIsNotReserved) {
   const std::string wire =
       TruncatedPackedFixed<uint32_t>(uint32_t{kSafeStringSize});
