@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "google/protobuf/duration.upb.h"
+#include "google/protobuf/duration.upbdefs.h"
 #include "google/protobuf/timestamp.upb.h"
 #include "google/protobuf/timestamp.upbdefs.h"
 #include "google/protobuf/descriptor.upb.h"
@@ -484,6 +486,132 @@ TEST(JsonTest, RejectsTimestampOutsideNormalizedBounds) {
     EXPECT_NE(
         std::string(status.error_message()).find("Timestamp out of range"),
         std::string::npos);
+  }
+}
+
+TEST(JsonTest, AcceptsValidTimestampCalendarAndOffsetBounds) {
+  const struct {
+    const char* json;
+    int64_t seconds;
+    int32_t nanos;
+  } cases[] = {
+      {R"("2000-02-29T00:00:00Z")", 951782400, 0},
+      {R"("2024-02-29T00:00:00Z")", 1709164800, 0},
+      {R"("1900-02-28T00:00:00Z")", -2203977600, 0},
+      {R"("1970-01-01T23:59:59+23:59")", 59, 0},
+      {R"("1970-01-01T00:00:00-23:59")", 86340, 0},
+  };
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.json);
+    upb::Arena arena;
+    upb::DefPool pool;
+    upb::Status status;
+    google_protobuf_Timestamp* message =
+        google_protobuf_Timestamp_new(arena.ptr());
+    const upb_MessageDef* def = google_protobuf_Timestamp_getmsgdef(pool.ptr());
+    ASSERT_NE(message, nullptr);
+    ASSERT_NE(def, nullptr);
+    ASSERT_TRUE(upb_JsonDecode(test.json, strlen(test.json),
+                               UPB_UPCAST(message), def, pool.ptr(), 0,
+                               arena.ptr(), status.ptr()))
+        << status.error_message();
+    EXPECT_TRUE(status.ok());
+    EXPECT_EQ(google_protobuf_Timestamp_seconds(message), test.seconds);
+    EXPECT_EQ(google_protobuf_Timestamp_nanos(message), test.nanos);
+  }
+}
+
+TEST(JsonTest, RejectsInvalidTimestampComponents) {
+  for (const char* json : {
+           R"("0000-12-31T23:59:59-01:00")",
+           R"("1970-00-01T00:00:00Z")",
+           R"("1970-13-01T00:00:00Z")",
+           R"("1970-01-00T00:00:00Z")",
+           R"("1970-01-32T00:00:00Z")",
+           R"("1970-04-31T00:00:00Z")",
+           R"("2001-02-29T00:00:00Z")",
+           R"("1900-02-29T00:00:00Z")",
+           R"("2000-02-30T00:00:00Z")",
+           R"("1970-01-01T24:00:00Z")",
+           R"("1970-01-01T00:60:00Z")",
+           R"("1970-01-01T00:00:60Z")",
+           R"("1970-01-01T00:00:00+24:00")",
+           R"("1970-01-01T00:00:00-24:00")",
+           R"("1970-01-01T00:00:00+00:60")",
+           R"("1970-01-01T00:00:00-00:60")",
+           R"("1970-01-01T00:00:00.Z")",
+       }) {
+    SCOPED_TRACE(json);
+    upb::Arena arena;
+    upb::DefPool pool;
+    upb::Status status;
+    google_protobuf_Timestamp* message =
+        google_protobuf_Timestamp_new(arena.ptr());
+    const upb_MessageDef* def = google_protobuf_Timestamp_getmsgdef(pool.ptr());
+    ASSERT_NE(message, nullptr);
+    ASSERT_NE(def, nullptr);
+    EXPECT_FALSE(upb_JsonDecode(json, strlen(json), UPB_UPCAST(message), def,
+                                pool.ptr(), 0, arena.ptr(), status.ptr()));
+    EXPECT_FALSE(status.ok());
+  }
+}
+
+TEST(JsonTest, AcceptsValidDuration) {
+  const struct {
+    const char* json;
+    int64_t seconds;
+    int32_t nanos;
+  } cases[] = {
+      {R"("0s")", 0, 0},
+      {R"("-0s")", 0, 0},
+      {R"("0.5s")", 0, 500000000},
+      {R"("-0.5s")", 0, -500000000},
+      {R"("3.000000001s")", 3, 1},
+      {R"("-315576000000s")", -315576000000, 0},
+      {R"("315576000000s")", 315576000000, 0},
+  };
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.json);
+    upb::Arena arena;
+    upb::DefPool pool;
+    upb::Status status;
+    google_protobuf_Duration* message =
+        google_protobuf_Duration_new(arena.ptr());
+    const upb_MessageDef* def = google_protobuf_Duration_getmsgdef(pool.ptr());
+    ASSERT_NE(message, nullptr);
+    ASSERT_NE(def, nullptr);
+    ASSERT_TRUE(upb_JsonDecode(test.json, strlen(test.json),
+                               UPB_UPCAST(message), def, pool.ptr(), 0,
+                               arena.ptr(), status.ptr()))
+        << status.error_message();
+    EXPECT_TRUE(status.ok());
+    EXPECT_EQ(google_protobuf_Duration_seconds(message), test.seconds);
+    EXPECT_EQ(google_protobuf_Duration_nanos(message), test.nanos);
+  }
+}
+
+TEST(JsonTest, RejectsInvalidDuration) {
+  for (const char* json : {
+           R"("s")",
+           R"("-s")",
+           R"(".5s")",
+           R"("-.5s")",
+           R"("1.s")",
+           R"("+1s")",
+           R"("")",
+       }) {
+    SCOPED_TRACE(json);
+    upb::Arena arena;
+    upb::DefPool pool;
+    upb::Status status;
+    google_protobuf_Duration* message =
+        google_protobuf_Duration_new(arena.ptr());
+    const upb_MessageDef* def = google_protobuf_Duration_getmsgdef(pool.ptr());
+    ASSERT_NE(message, nullptr);
+    ASSERT_NE(def, nullptr);
+    EXPECT_FALSE(upb_JsonDecode(json, strlen(json), UPB_UPCAST(message), def,
+                                pool.ptr(), 0, arena.ptr(), status.ptr()));
+    EXPECT_FALSE(status.ok());
   }
 }
 
