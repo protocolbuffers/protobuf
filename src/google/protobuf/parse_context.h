@@ -25,6 +25,7 @@
 #include "absl/cleanup/cleanup.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
+#include "absl/numeric/bits.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/internal/resize_uninitialized.h"
 #include "absl/strings/string_view.h"
@@ -1618,15 +1619,48 @@ const char* EpsCopyInputStream::ReadPackedFixed(const MessageLite& parent,
   return ptr;
 }
 
+// Compacts 8 bytes of 7-bit varint payload into the low 56 bits.
+PROTOBUF_ALWAYS_INLINE uint64_t CompactVarint8(uint64_t x) {
+  x = ((x & uint64_t{0x7F007F007F007F00}) >> 1) |
+      (x & uint64_t{0x007F007F007F007F});
+  x = ((x & uint64_t{0x3FFF00003FFF0000}) >> 2) |
+      (x & uint64_t{0x00003FFF00003FFF});
+  return ((x & uint64_t{0x0FFFFFFF00000000}) >> 4) |
+         (x & uint64_t{0x000000000FFFFFFF});
+}
+
 template <typename Add>
 const char* EpsCopyInputStream::ReadPackedVarintArray(const char* ptr,
                                                       const char* end,
                                                       Add add) {
+  // All callers guarantee at least kSlopBytes (16) readable bytes past `end`
+  // (or >= 10 bytes past `end` in the stack patch buffer), so loading 8..10
+  // bytes at any `ptr < end` is strictly in bounds.
   while (ptr < end) {
-    uint64_t varint;
-    ptr = VarintParse(ptr, &varint);
-    if (ptr == nullptr) return nullptr;
-    add(varint);
+    AssertBytesAreReadable(ptr, 10);
+    uint64_t w = EndianHelper<8>::Load(ptr);
+    uint64_t stop = ~w & uint64_t{0x8080808080808080};
+    if (ABSL_PREDICT_TRUE(stop != 0)) {
+      // Varint is 1..8 bytes: mask off trailing bytes and compact the 7-bit
+      // groups branchlessly.
+      int bits = absl::countr_zero(stop) + 1;
+      uint64_t x = CompactVarint8(w & (~uint64_t{0} >> (64 - bits)));
+      ptr += bits / 8;
+      add(x);
+    } else {
+      // Varint is 9 or 10 bytes (e.g., negative int32/int64 or >= 2^56): reuse
+      // the 8 bytes already loaded in `w` and finish bytes 8..9 inline.
+      uint64_t b8 = static_cast<uint8_t>(ptr[8]);
+      if (ABSL_PREDICT_TRUE(b8 < 0x80)) {
+        ptr += 9;
+        add(CompactVarint8(w) | (b8 << 56));
+      } else {
+        uint64_t b9 = static_cast<uint8_t>(ptr[9]);
+        if (ABSL_PREDICT_FALSE(b9 >= 0x80)) return nullptr;
+        ptr += 10;
+        add(CompactVarint8(w) | ((b8 & 0x7F) << 56) | (b9 << 63));
+      }
+    }
   }
   return ptr;
 }
