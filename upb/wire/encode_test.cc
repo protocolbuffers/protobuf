@@ -859,6 +859,70 @@ TEST(EncodeTest, EncodeOutOfMemoryOnFixedSizeArenaPartialSteal) {
   upb_Arena_Free(msg_arena);
 }
 
+TEST(EncodeTest, EncodeVarintBoundariesAndZeroOnEmptyBuffer) {
+  uint64_t values[20];
+  size_t num_values = 0;
+  values[num_values++] = 0;
+  for (int k = 1; k <= 9; ++k) {
+    uint64_t boundary = uint64_t{1} << (7 * k);
+    values[num_values++] = boundary - 1;
+    values[num_values++] = boundary;
+  }
+  values[num_values++] = UINT64_MAX;
+
+  const upb_MiniTable* mt = &upb_0wire_0test__TestVarints_msg_init;
+  for (int mode = 0; mode < 2; ++mode) {
+    bool append_trailing_zero = mode == 1;
+    for (size_t v_idx = 0; v_idx < num_values; ++v_idx) {
+      uint64_t val = values[v_idx];
+      SCOPED_TRACE(val);
+      SCOPED_TRACE(append_trailing_zero);
+
+      upb_Arena* arena = upb_Arena_New();
+      ASSERT_NE(arena, nullptr);
+      upb_wire_test_TestVarints* msg = upb_wire_test_TestVarints_new(arena);
+      // Packed repeated uint64 goes through encode_varint (not the pre-reserved
+      // scalar path), so the final element enters encode_longvarint on the
+      // empty initial buffer, including val == 0.
+      upb_wire_test_TestVarints_add_packed_values(msg, val, arena);
+      if (append_trailing_zero) {
+        // Encoded before `val`, so `val == 0` grows the buffer and `val` then
+        // takes the non-growing path.
+        upb_wire_test_TestVarints_add_packed_values(msg, 0, arena);
+      }
+
+      uint8_t payload[11];
+      size_t payload_len = 0;
+      uint64_t tmp = val;
+      do {
+        uint8_t byte = static_cast<uint8_t>(tmp & 0x7fU);
+        tmp >>= 7;
+        if (tmp != 0) byte |= 0x80U;
+        payload[payload_len++] = byte;
+      } while (tmp != 0);
+      if (append_trailing_zero) {
+        payload[payload_len++] = 0x00;
+      }
+
+      char* out = nullptr;
+      size_t out_size = 0;
+      EXPECT_EQ(upb_Encode(UPB_UPCAST(msg), mt, /*options=*/0, arena, &out,
+                           &out_size),
+                kUpb_EncodeStatus_Ok);
+      EXPECT_EQ(out_size, payload_len + 2);
+      if (out_size == payload_len + 2) {
+        EXPECT_EQ(static_cast<uint8_t>(out[0]), 0x0a);  // field 1, delimited
+        EXPECT_EQ(static_cast<uint8_t>(out[1]), payload_len);
+        for (size_t i = 0; i < payload_len; ++i) {
+          EXPECT_EQ(static_cast<uint8_t>(out[i + 2]), payload[i]);
+        }
+      }
+
+      upb_Arena_Free(arena);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace upb
 

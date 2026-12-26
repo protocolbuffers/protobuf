@@ -16,6 +16,10 @@ message TestInt32 {
   optional int32 i32 = 1;
 }
 
+message TestVarints {
+  repeated uint64 packed_values = 1 [packed = true];
+}
+
 message TestRecursive {
   optional TestRecursive recursive = 1;
 }

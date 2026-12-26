@@ -245,6 +245,19 @@ UPB_NOINLINE static char* encode_longvarint(char* ptr, upb_encstate* e,
 UPB_NOINLINE
 static char* encode_longvarint(char* ptr, upb_encstate* e, uint64_t val) {
   ptr = encode_reserve(ptr, e, UPB_PB_VARINT_MAX_LEN);
+#if UPB_HAS_BUILTIN(__builtin_clzll)
+  UPB_STATIC_ASSERT(sizeof(unsigned long long) == sizeof(uint64_t),
+                    "expected 64-bit unsigned long long");
+  // Set bit 0 so val == 0 stays defined when a buffer has no bytes left.
+  uint32_t clz = (uint32_t)__builtin_clzll(val | 1);
+  uint32_t skip =
+      UPB_PRIVATE(upb_WireWriter_VarintUnusedSizeFromLeadingZeros64)(clz);
+  char* start = ptr + skip;
+  char* end = upb_Encoder_EncodeVarint64(val, start);
+  UPB_ASSERT(end == ptr + UPB_PB_VARINT_MAX_LEN);
+  UPB_UNUSED(end);
+  return start;
+#else
   size_t len = 0;
   do {
     uint8_t byte = val & 0x7fU;
@@ -255,6 +268,7 @@ static char* encode_longvarint(char* ptr, upb_encstate* e, uint64_t val) {
   char* start = ptr + UPB_PB_VARINT_MAX_LEN - len;
   memmove(start, ptr, len);
   return start;
+#endif
 }
 #endif
 
