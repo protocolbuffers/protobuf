@@ -66,8 +66,15 @@
 //     To customize value names, pass either:
 //       - an explicit braced list of names `{"name1", "name2", ...}` with the
 //         same number of elements as `(v1, v2, ...)`, or
-//       - a `printer` callable with signature
-//         `std::string(const T& value, size_t index)`.
+//       - a `printer` callable invoked as `printer(value, index)`. If it
+//         returns a string-like value (`std::string`, `absl::string_view`,
+//         `const char*`, or `std::optional<std::string>`), that string is used
+//         directly (falling back to literal/index naming on `std::nullopt` or
+//         `nullptr`). Otherwise, the returned value is formatted using
+//         `DefaultValuePrinter` (supporting arithmetic types, booleans,
+//         `char`, proto enums, non-message `AbslStringify` types, and
+//         `std::pair`/`std::tuple`, plus non-proto enums via their underlying
+//         integer), without the `kMaxPrintedLength` cap.
 //     When no explicit names or printer are provided:
 //       - If the value expressions do not capture local state, names are
 //         formatted from the values (supporting arithmetic types, character
@@ -233,6 +240,7 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include "absl/base/casts.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/flat_hash_map.h"
@@ -474,9 +482,8 @@ struct DefaultValuePrinter {
     return out;
   }
 
- private:
   template <typename T>
-  std::optional<std::string> Print(const T& value, size_t i) const {
+  static std::optional<std::string> Print(const T& value, size_t i) {
     if constexpr (std::is_same_v<T, bool>) {
       return value ? "true" : "false";
     } else if constexpr (std::is_same_v<T, char>) {
@@ -500,9 +507,17 @@ struct DefaultValuePrinter {
       return absl::StrCat(value);
     } else if constexpr (std::is_base_of_v<MessageLite, T>) {
       return std::nullopt;
-    } else if constexpr (absl::HasAbslStringify<T>::value ||
-                         std::is_convertible_v<T, absl::string_view>) {
+    } else if constexpr (absl::HasAbslStringify<T>::value) {
       return absl::StrCat(value);
+    } else if constexpr (std::is_convertible_v<const T&, absl::string_view> &&
+                         !std::is_null_pointer_v<T>) {
+      if constexpr (std::is_pointer_v<T>) {
+        const char* ptr = value;
+        if (ptr == nullptr) return std::nullopt;
+        return std::string(ptr);
+      } else {
+        return std::string(absl::implicit_cast<absl::string_view>(value));
+      }
     } else if constexpr (IsTupleOrPair<T>::value) {
       return std::apply(
           [&](const auto&... elems) -> std::optional<std::string> {
@@ -526,6 +541,16 @@ struct DefaultValuePrinter {
     }
   }
 };
+
+template <typename Printer, typename Elem>
+inline constexpr bool kIsBoolValuePrinter =
+    std::is_same_v<absl::remove_cvref_t<std::invoke_result_t<
+                       Printer&, const absl::remove_cvref_t<Elem>&, size_t>>,
+                   bool>;
+
+template <typename Elem>
+inline constexpr bool kIsBoolValuePrinter<DefaultValuePrinter, Elem> =
+    std::is_same_v<absl::remove_cvref_t<Elem>, bool>;
 
 class PartialTestRegistry {
  public:
@@ -608,7 +633,10 @@ class PartialTestRegistry {
       Printer& printer, const Elem& elem, size_t i, size_t size,
       absl::string_view literal,
       std::optional<std::vector<std::string>>& literal_names) {
-    if (std::optional<std::string> res = printer(elem, i)) {
+    static_assert(!std::is_void_v<decltype(printer(elem, i))>,
+                  "PB_TEST custom printer must return a value");
+    if (std::optional<std::string> res =
+            FormatPrinterResult(printer(elem, i), i)) {
       return *std::move(res);
     }
     if (!literal_names.has_value()) {
@@ -618,7 +646,7 @@ class PartialTestRegistry {
     }
     if (literal_names->size() == size) return (*literal_names)[i];
     if constexpr (std::is_enum_v<Elem>) {
-      return *DefaultValuePrinter{}(
+      return *DefaultValuePrinter::Print(
           static_cast<std::underlying_type_t<Elem>>(elem), i);
     }
     return absl::StrCat(i);
@@ -666,8 +694,7 @@ class PartialTestRegistry {
                                           size, info.literal, literal_names));
     }
     SanitizeNames(d->names, values.name_prefix,
-                  std::is_same_v<T, bool> &&
-                      std::is_same_v<Printer, DefaultValuePrinter>);
+                  kIsBoolValuePrinter<Printer, T>);
   }
 
   template <typename Fixture, CounterT id, int line, typename Tuple,
@@ -684,10 +711,7 @@ class PartialTestRegistry {
     bool is_bool = false;
     std::apply(
         [&](const auto&... elems) {
-          is_bool =
-              std::is_same_v<Printer, DefaultValuePrinter> &&
-              (std::is_same_v<absl::remove_cvref_t<decltype(elems)>, bool> &&
-               ...);
+          is_bool = (kIsBoolValuePrinter<Printer, decltype(elems)> && ...);
           size_t i = 0;
           ((d->names.push_back(GetValueElementName(
                 values.printer, elems, i, kSize, literal, literal_names)),
@@ -739,6 +763,27 @@ class PartialTestRegistry {
 
  private:
   PartialTestRegistry() = default;
+
+  static std::optional<std::string> FormatPrinterResult(
+      std::optional<std::string> raw, size_t) {
+    return raw;
+  }
+  static std::optional<std::string> FormatPrinterResult(std::string raw,
+                                                        size_t) {
+    return raw;
+  }
+  template <typename T>
+  static std::optional<std::string> FormatPrinterResult(const T& raw,
+                                                        size_t i) {
+    if (std::optional<std::string> res = DefaultValuePrinter::Print(raw, i)) {
+      return res;
+    }
+    if constexpr (std::is_enum_v<T>) {
+      return DefaultValuePrinter::Print(
+          static_cast<std::underlying_type_t<T>>(raw), i);
+    }
+    return std::nullopt;
+  }
 
   template <typename Parent>
   static std::vector<const void*> MakeParentKeys(std::tuple<>*) {

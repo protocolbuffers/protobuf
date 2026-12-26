@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -921,6 +922,210 @@ PB_TEST(ProtobufStandaloneTest, ChooseConstexprHeterogeneous) {
       ::testing::UnitTest::GetInstance()->current_test_info()->name()));
 }
 
+enum class TransformScopedEnum : int { kNeg = -1, kPos = 5 };
+
+struct NonCopyableStringify {
+  int v;
+  constexpr explicit NonCopyableStringify(int v) : v(v) {}
+  NonCopyableStringify(const NonCopyableStringify&) = delete;
+  NonCopyableStringify& operator=(const NonCopyableStringify&) = delete;
+
+  template <typename Sink>
+  friend void AbslStringify(Sink& sink, const NonCopyableStringify& x) {
+    sink.Append(absl::StrCat("nc_", x.v));
+  }
+};
+
+struct NonCopyableRefBox {
+  const NonCopyableStringify* ptr;
+};
+
+struct CustomConstSV {
+  absl::string_view sv;
+  operator absl::string_view() const { return sv; }
+};
+
+struct OnlyNonConstSV {
+  operator absl::string_view() { return "nonconst"; }
+};
+
+template <typename T>
+struct ValueBox {
+  T value;
+};
+
+PB_TEST(ProtobufStandaloneTest, CustomValueTransformInts) {
+  static constexpr ValueBox<int32_t> kI32Cases[] = {{-1}, {0}, {1}};
+  static constexpr ValueBox<int64_t> kI64Cases[] = {
+      {std::numeric_limits<int64_t>::min()}};
+  static constexpr ValueBox<uint32_t> kU32Cases[] = {{0u}};
+  static constexpr ValueBox<uint64_t> kU64Cases[] = {
+      {std::numeric_limits<uint64_t>::max()}};
+  auto i32 = PB_TEST_CHOOSE_VALUE(
+      kI32Cases, [](const ValueBox<int32_t>& b, size_t) { return b.value; });
+  auto i64 = PB_TEST_CHOOSE_VALUE(
+      kI64Cases, [](const ValueBox<int64_t>& b, size_t) { return b.value; });
+  auto u32 = PB_TEST_CHOOSE_VALUE(
+      kU32Cases, [](const ValueBox<uint32_t>& b, size_t) { return b.value; });
+  auto u64 = PB_TEST_CHOOSE_VALUE(
+      kU64Cases, [](const ValueBox<uint64_t>& b, size_t) { return b.value; });
+  EXPECT_EQ(i64.value, std::numeric_limits<int64_t>::min());
+  EXPECT_EQ(u32.value, 0u);
+  EXPECT_EQ(u64.value, std::numeric_limits<uint64_t>::max());
+  EXPECT_TRUE(i32.value == -1 || i32.value == 0 || i32.value == 1);
+}
+
+PB_TEST(ProtobufStandaloneTest, CustomValueTransformFloats) {
+  static constexpr ValueBox<float> kFloatCases[] = {{-1.0f}, {0.0f}, {1.5f}};
+  static constexpr ValueBox<double> kDoubleCases[] = {{-1.5}, {1.123456}};
+  auto f = PB_TEST_CHOOSE_VALUE(
+      kFloatCases, [](const ValueBox<float>& b, size_t) { return b.value; });
+  auto d = PB_TEST_CHOOSE_VALUE(
+      kDoubleCases, [](const ValueBox<double>& b, size_t) { return b.value; });
+  EXPECT_NE(f.value, 99.0f);
+  EXPECT_NE(d.value, 99.0);
+}
+
+PB_TEST(ProtobufStandaloneTest, CustomValueTransformBool) {
+  static constexpr ValueBox<bool> kBoolCases[] = {{false}, {true}};
+  auto raw_flag = PB_TEST_CHOOSE_VALUE(
+      kBoolCases, [](const ValueBox<bool>& b, size_t) { return b.value; });
+  auto prefixed_flag = PB_TEST_CHOOSE_VALUE(
+      kBoolCases, "Flag",
+      [](const ValueBox<bool>& b, size_t) -> const bool& { return b.value; });
+  auto str_flag = PB_TEST_CHOOSE_VALUE(
+      kBoolCases, "Flag", [](const ValueBox<bool>& b, size_t) {
+        return std::string(b.value ? "true" : "false");
+      });
+  EXPECT_TRUE(raw_flag.value || !raw_flag.value);
+  EXPECT_TRUE(prefixed_flag.value || !prefixed_flag.value);
+  EXPECT_TRUE(str_flag.value || !str_flag.value);
+}
+
+std::vector<ValueBox<TransformScopedEnum>> MakeScopedEnumCases() {
+  return {{TransformScopedEnum::kNeg}, {TransformScopedEnum::kPos}};
+}
+
+std::vector<ValueBox<std::optional<std::string>>> MakeOptStringCases() {
+  return {{std::nullopt}, {std::string("opt_name")}};
+}
+
+PB_TEST(ProtobufStandaloneTest, CustomValueTransformEnumsAndTypes) {
+  static constexpr ValueBox<ForeignEnum> kProtoEnumCases[] = {
+      {FOREIGN_FOO}, {static_cast<ForeignEnum>(-1)}};
+  static constexpr ValueBox<std::pair<int, int>> kPairCases[] = {{{1, -2}}};
+  static constexpr ValueBox<int> kSingleInt[] = {{1}};
+  static constexpr NonCopyableStringify kNonCopyable(42);
+  auto proto_enum = PB_TEST_CHOOSE_VALUE(
+      kProtoEnumCases,
+      [](const ValueBox<ForeignEnum>& b, size_t) { return b.value; });
+  auto vec_enum = PB_TEST_CHOOSE_VALUE(
+      MakeScopedEnumCases(),
+      [](const ValueBox<TransformScopedEnum>& b, size_t) { return b.value; });
+  auto lit_enum = PB_TEST_CHOOSE_VALUE(
+      (ValueBox<TransformScopedEnum>{TransformScopedEnum::kNeg}),
+      [](const ValueBox<TransformScopedEnum>& b, size_t) { return b.value; });
+  auto nc = PB_TEST_CHOOSE_VALUE(
+      (NonCopyableRefBox{&kNonCopyable}),
+      [](const NonCopyableRefBox& b, size_t) -> const NonCopyableStringify& {
+        return *b.ptr;
+      });
+  auto pair_val = PB_TEST_CHOOSE_VALUE(
+      kPairCases,
+      [](const ValueBox<std::pair<int, int>>& b, size_t) { return b.value; });
+  auto sv_pair = PB_TEST_CHOOSE_VALUE(
+      (ValueBox<int>{1}), [](const ValueBox<int>& b, size_t) {
+        return std::pair<CustomConstSV, int>{CustomConstSV{"hi"}, b.value};
+      });
+  auto nonconst_sv = PB_TEST_CHOOSE_VALUE(
+      kSingleInt,
+      [](const ValueBox<int>&, size_t) { return OnlyNonConstSV{}; });
+  auto unprintable_idx =
+      PB_TEST_CHOOSE_VALUE(kSingleInt, [](const ValueBox<int>& b, size_t) {
+        return UnprintableValue{b.value, 2};
+      });
+  static constexpr ValueBox<int> kUnprintableLitBox{7};
+  auto unprintable_lit = PB_TEST_CHOOSE_VALUE(
+      (kUnprintableLitBox), [](const ValueBox<int>& b, size_t) {
+        return UnprintableValue{b.value, 2};
+      });
+  EXPECT_EQ(lit_enum.value, TransformScopedEnum::kNeg);
+  EXPECT_EQ(nc.ptr->v, 42);
+  EXPECT_EQ(pair_val.value, std::pair(1, -2));
+  EXPECT_EQ(sv_pair.value, 1);
+  EXPECT_EQ(nonconst_sv.value, 1);
+  EXPECT_EQ(unprintable_idx.value, 1);
+  EXPECT_EQ(unprintable_lit.value, 7);
+  EXPECT_TRUE(proto_enum.value == FOREIGN_FOO ||
+              proto_enum.value == static_cast<ForeignEnum>(-1));
+  EXPECT_TRUE(vec_enum.value == TransformScopedEnum::kNeg ||
+              vec_enum.value == TransformScopedEnum::kPos);
+}
+
+PB_TEST(ProtobufStandaloneTest, CustomValueTransformStrings) {
+  static constexpr ValueBox<const char*> kCstrCases[] = {{nullptr},
+                                                         {"cstr_name"}};
+  static constexpr ValueBox<int> kSingleInt[] = {{1}};
+  static constexpr ValueBox<int> kNullLitBox{2};
+  static constexpr ValueBox<int> kOptLitBox{3};
+  auto long_str = PB_TEST_CHOOSE_VALUE(
+      (ValueBox<std::string>{"EditionUnstable_EDITION_PROTO3"}),
+      [](const ValueBox<std::string>& b, size_t) { return b.value; });
+  auto sv = PB_TEST_CHOOSE_VALUE(
+      (ValueBox<absl::string_view>{"sv_name"}),
+      [](const ValueBox<absl::string_view>& b, size_t) { return b.value; });
+  auto cstr = PB_TEST_CHOOSE_VALUE(
+      kCstrCases,
+      [](const ValueBox<const char*>& b, size_t) { return b.value; });
+  auto lit = PB_TEST_CHOOSE_VALUE(
+      (ValueBox<int>{1}),
+      [](const ValueBox<int>&, size_t) -> const char (&)[9] {
+        return "lit_name";
+      });
+  auto opt = PB_TEST_CHOOSE_VALUE(
+      MakeOptStringCases(), [](const ValueBox<std::optional<std::string>>& b,
+                               size_t) { return b.value; });
+  auto null_t = PB_TEST_CHOOSE_VALUE(
+      kSingleInt, [](const ValueBox<int>&, size_t) { return nullptr; });
+  auto null_lit = PB_TEST_CHOOSE_VALUE(
+      (kNullLitBox), [](const ValueBox<int>&, size_t) { return nullptr; });
+  auto opt_lit = PB_TEST_CHOOSE_VALUE(
+      (kOptLitBox),
+      [](const ValueBox<int>&, size_t) -> std::optional<std::string> {
+        return std::nullopt;
+      });
+  EXPECT_EQ(long_str.value.size(), 30u);
+  EXPECT_EQ(sv.value, "sv_name");
+  EXPECT_EQ(lit.value, 1);
+  EXPECT_EQ(null_t.value, 1);
+  EXPECT_EQ(null_lit.value, 2);
+  EXPECT_EQ(opt_lit.value, 3);
+  EXPECT_TRUE(cstr.value == nullptr ||
+              absl::string_view(cstr.value) == "cstr_name");
+  EXPECT_TRUE(!opt.value.has_value() || *opt.value == "opt_name");
+}
+
+PB_TEST(ProtobufStandaloneTest, CustomConstexprTransform) {
+  constexpr auto int_box =
+      PB_TEST_CHOOSE_CONSTEXPR(std::tuple{ValueBox<int>{-1}, ValueBox<int>{1}},
+                               [](const auto& b, size_t) { return b.value; });
+  constexpr auto bool_box = PB_TEST_CHOOSE_CONSTEXPR(
+      std::tuple{ValueBox<bool>{false}, ValueBox<bool>{true}}, "Flag",
+      [](const auto& b, size_t) -> const bool& { return b.value; });
+  constexpr auto mixed_box = PB_TEST_CHOOSE_CONSTEXPR(
+      std::tuple{ValueBox<int>{-1}, ValueBox<bool>{true}}, "Flag",
+      [](const auto& b, size_t) { return b.value; });
+  constexpr auto long_str_box = PB_TEST_CHOOSE_CONSTEXPR(
+      std::tuple{ValueBox<int>{1}}, [](const auto&, size_t) {
+        return std::string("ConstexprTransformLongStringName");
+      });
+  EXPECT_TRUE(int_box.value == -1 || int_box.value == 1);
+  EXPECT_TRUE(bool_box.value || !bool_box.value);
+  const int mixed_value = mixed_box.value;
+  EXPECT_TRUE(mixed_value == -1 || mixed_value == 1);
+  EXPECT_EQ(long_str_box.value, 1);
+}
+
 class ProtobufValueInFixtureTest : public testing::Test {
  public:
   static std::vector<std::string>& runs() {
@@ -1585,6 +1790,58 @@ TEST(ProtobufTestRegistryTest, RegistersExpectedTestsWithoutDummySuite) {
       "ChooseConstexprHeterogeneous/ConstexprTag_int64_t_2/1_a/c_idx1_4",
       "ChooseConstexprHeterogeneous/ConstexprTag_int64_t_2/2_b/c_idx0_3",
       "ChooseConstexprHeterogeneous/ConstexprTag_int64_t_2/2_b/c_idx1_4",
+      "CustomValueTransformInts/neg_1/neg_9223372036854775808/0/"
+      "18446744073709551615",
+      "CustomValueTransformInts/0/neg_9223372036854775808/0/"
+      "18446744073709551615",
+      "CustomValueTransformInts/1/neg_9223372036854775808/0/"
+      "18446744073709551615",
+      "CustomValueTransformFloats/neg_1/neg_1_5",
+      "CustomValueTransformFloats/0/neg_1_5",
+      "CustomValueTransformFloats/1_5/neg_1_5",
+      "CustomValueTransformFloats/neg_1/1_12346",
+      "CustomValueTransformFloats/0/1_12346",
+      "CustomValueTransformFloats/1_5/1_12346",
+      "CustomValueTransformBool/false/NoFlag/Flag_false",
+      "CustomValueTransformBool/true/NoFlag/Flag_false",
+      "CustomValueTransformBool/false/Flag/Flag_false",
+      "CustomValueTransformBool/true/Flag/Flag_false",
+      "CustomValueTransformBool/false/NoFlag/Flag_true",
+      "CustomValueTransformBool/true/NoFlag/Flag_true",
+      "CustomValueTransformBool/false/Flag/Flag_true",
+      "CustomValueTransformBool/true/Flag/Flag_true",
+      "CustomValueTransformEnumsAndTypes/FOREIGN_FOO/neg_1/neg_1/nc_42/1_neg_2/"
+      "hi_1/0/0/kUnprintableLitBox",
+      "CustomValueTransformEnumsAndTypes/neg_1/neg_1/neg_1/nc_42/1_neg_2/hi_1/"
+      "0/0/kUnprintableLitBox",
+      "CustomValueTransformEnumsAndTypes/FOREIGN_FOO/5/neg_1/nc_42/1_neg_2/"
+      "hi_1/0/0/kUnprintableLitBox",
+      "CustomValueTransformEnumsAndTypes/neg_1/5/neg_1/nc_42/1_neg_2/hi_1/0/0/"
+      "kUnprintableLitBox",
+      "CustomValueTransformStrings/EditionUnstable_EDITION_PROTO3/sv_name/0/"
+      "lit_name/0/0/kNullLitBox/kOptLitBox",
+      "CustomValueTransformStrings/EditionUnstable_EDITION_PROTO3/sv_name/"
+      "cstr_name/lit_name/0/0/kNullLitBox/kOptLitBox",
+      "CustomValueTransformStrings/EditionUnstable_EDITION_PROTO3/sv_name/0/"
+      "lit_name/opt_name/0/kNullLitBox/kOptLitBox",
+      "CustomValueTransformStrings/EditionUnstable_EDITION_PROTO3/sv_name/"
+      "cstr_name/lit_name/opt_name/0/kNullLitBox/kOptLitBox",
+      "CustomConstexprTransform/neg_1/NoFlag/Flag_neg_1/"
+      "ConstexprTransformLongStringName",
+      "CustomConstexprTransform/neg_1/NoFlag/Flag_true/"
+      "ConstexprTransformLongStringName",
+      "CustomConstexprTransform/neg_1/Flag/Flag_neg_1/"
+      "ConstexprTransformLongStringName",
+      "CustomConstexprTransform/neg_1/Flag/Flag_true/"
+      "ConstexprTransformLongStringName",
+      "CustomConstexprTransform/1/NoFlag/Flag_neg_1/"
+      "ConstexprTransformLongStringName",
+      "CustomConstexprTransform/1/NoFlag/Flag_true/"
+      "ConstexprTransformLongStringName",
+      "CustomConstexprTransform/1/Flag/Flag_neg_1/"
+      "ConstexprTransformLongStringName",
+      "CustomConstexprTransform/1/Flag/Flag_true/"
+      "ConstexprTransformLongStringName",
   };
   EXPECT_THAT(test_names, ElementsAreArray(expected_test_names));
 }
@@ -1818,6 +2075,28 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
   // "neg_9223372036854775808" is 23 chars (> kMaxPrintedLength = 20).
   EXPECT_EQ(default_printer(std::numeric_limits<int64_t>::min(), 0),
             std::nullopt);
+  EXPECT_EQ(DefaultValuePrinter::Print(std::numeric_limits<int64_t>::min(), 0),
+            "neg_9223372036854775808");
+  EXPECT_EQ(DefaultValuePrinter::Print(nullptr, 0), std::nullopt);
+  EXPECT_EQ(DefaultValuePrinter::Print(static_cast<const char*>(nullptr), 0),
+            std::nullopt);
+  EXPECT_EQ(DefaultValuePrinter::Print(
+                std::pair<CustomConstSV, int>{CustomConstSV{"hi"}, 1}, 0),
+            "hi_1");
+  EXPECT_EQ(
+      DefaultValuePrinter::Print(std::pair<const char*, int>{nullptr, 1}, 0),
+      std::nullopt);
+  enum class Int64Enum : int64_t {
+    kMin = std::numeric_limits<int64_t>::min(),
+  };
+  static constexpr Int64Enum kInt64EnumArr[] = {Int64Enum::kMin};
+  auto int64_enum_arr = ChooseValueImpl(kInt64EnumArr);
+  std::optional<std::vector<std::string>> int64_enum_names;
+  EXPECT_EQ(
+      PartialTestRegistry::GetValueElementName(
+          int64_enum_arr.printer, Int64Enum::kMin, 0,
+          int64_enum_arr.values.size(), "kInt64EnumArr", int64_enum_names),
+      "neg_9223372036854775808");
   EXPECT_EQ(default_printer(static_cast<char>(-5), 0),
             std::is_signed_v<char>
                 ? "neg_5"
@@ -1871,6 +2150,71 @@ TEST(ProtobufTestRegistryTest, ChooseValueImplNoAmbiguityForDifferentN) {
                 long_str_literal.values.size(),
                 "(too_long_str_a, too_long_str_b)", long_str_literal_names),
             "too_long_str_b");
+}
+
+template <typename Printer>
+std::string GetPrinterName(Printer printer) {
+  std::optional<std::vector<std::string>> literal_names;
+  return PartialTestRegistry::GetValueElementName(
+      printer, 0, /*i=*/0, /*size=*/2, "(fallback_0, fallback_1)",
+      literal_names);
+}
+
+TEST(ProtobufTestRegistryTest, PrinterReturnDoesNotConvertToStringOverloads) {
+  struct ConvToString {
+    operator std::string() const { return "conv_str"; }
+  };
+  struct ConvToOptString {
+    operator std::optional<std::string>() const { return "conv_opt"; }
+  };
+  struct DerivedOptString : std::optional<std::string> {
+    using std::optional<std::string>::optional;
+  };
+  struct DualStringAndSV {
+    operator std::string() const { return "from_string"; }
+    operator absl::string_view() const { return "from_sv"; }
+  };
+
+  EXPECT_EQ(GetPrinterName([](int, size_t) { return std::nullopt; }),
+            "fallback_0");
+  EXPECT_EQ(GetPrinterName(
+                [](int, size_t) { return std::optional<const char*>("opt"); }),
+            "fallback_0");
+  EXPECT_EQ(GetPrinterName([](int, size_t) { return ConvToString{}; }),
+            "fallback_0");
+  EXPECT_EQ(GetPrinterName([](int, size_t) { return ConvToOptString{}; }),
+            "fallback_0");
+  EXPECT_EQ(GetPrinterName([](int, size_t) {
+              return DerivedOptString(std::string("derived"));
+            }),
+            "fallback_0");
+  EXPECT_EQ(GetPrinterName([](int, size_t) { return DualStringAndSV{}; }),
+            "from_sv");
+}
+
+TEST(ProtobufTestRegistryTest, PrinterReturnPreservesStringLvalues) {
+  const std::string kLong(DefaultValuePrinter::kMaxPrintedLength + 10, 's');
+  std::string s = kLong;
+  EXPECT_EQ(GetPrinterName([&](int, size_t) -> std::string& { return s; }),
+            kLong);
+  EXPECT_EQ(s, kLong);
+
+  std::optional<std::string> opt = kLong;
+  EXPECT_EQ(GetPrinterName([&](int, size_t) -> std::optional<std::string>& {
+              return opt;
+            }),
+            kLong);
+  EXPECT_EQ(opt, kLong);
+}
+
+TEST(ProtobufTestRegistryTest, IsBoolValuePrinterTrait) {
+  auto mutable_printer = [n = 0](int, size_t) mutable { return ++n > 0; };
+  static_assert(kIsBoolValuePrinter<const bool& (*)(int, size_t), int>);
+  static_assert(!kIsBoolValuePrinter<std::string (*)(int, size_t), int>);
+  static_assert(kIsBoolValuePrinter<decltype(mutable_printer), int>);
+  static_assert(kIsBoolValuePrinter<DefaultValuePrinter, bool>);
+  static_assert(kIsBoolValuePrinter<DefaultValuePrinter, const bool&>);
+  static_assert(!kIsBoolValuePrinter<DefaultValuePrinter, int>);
 }
 
 }  // namespace

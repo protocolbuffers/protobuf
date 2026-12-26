@@ -99,8 +99,14 @@ T val = PB_TEST_CHOOSE_VALUE(iterable, printer);
 T val = PB_TEST_CHOOSE_VALUE(iterable, "prefix", printer);
 ```
 
-*   `printer` is a callable with signature `std::string(const T& value, size_t
-    index)`.
+*   `printer` is a callable invoked as `printer(value, index)`. If it returns a
+    string-like value (`std::string`, `absl::string_view`, `const char*`, or
+    `std::optional<std::string>`), that string is used directly (falling back
+    to literal/index naming on `std::nullopt` or `nullptr`). Otherwise, the
+    returned value is formatted using `DefaultValuePrinter` (supporting
+    arithmetic types, booleans, `char`, proto enums, non-message
+    `AbslStringify` types, and `std::pair`/`std::tuple`, plus non-proto enums
+    via their underlying integer) without the `kMaxPrintedLength` cap.
 *   Value expressions in `(v1, v2, ...)` may depend on types selected by
     `PB_TEST_CHOOSE_TYPE` or constants selected by `PB_TEST_CHOOSE_CONSTEXPR` in
     the same test, and may capture local variables or fixture members (`this`).
@@ -132,7 +138,8 @@ constexpr auto kVal = PB_TEST_CHOOSE_CONSTEXPR(tuple_or_seq, "prefix", printer);
 ```
 
 *   For heterogeneous elements, pass a generic lambda `[](const auto& value,
-    size_t index) -> std::string` as `printer`.
+    size_t index)` as `printer` (returning a string-like value or any
+    default-printable value).
 
 #### `PB_TEST_CHOOSE_TYPE`: Type Dimensions
 
@@ -175,8 +182,10 @@ suffix is omitted):
 
 1.  **Values (`PB_TEST_CHOOSE_VALUE` / `PB_TEST_CHOOSE_CONSTEXPR`)**:
     *   Uses explicit names `{"name1", ...}` or `printer(value, index)` if
-        provided. Omit explicit name lists when parenthesized inputs already
-        have self-describing names (such as `(Foo::kBar, Foo::kBaz)` or member
+        provided (string-like returns are used directly; other return values are
+        formatted with `DefaultValuePrinter` without the 20-character cap). Omit
+        explicit name lists when parenthesized inputs already have
+        self-describing names (such as `(Foo::kBar, Foo::kBaz)` or member
         accesses), since those are derived automatically as described below.
     *   Otherwise, if the value expression does not capture local state, formats
         the value directly (supporting booleans, integers, floats, `char`,
@@ -199,10 +208,11 @@ suffix is omitted):
         type names are unambiguous.
 3.  **Prefix, Sanitization, and Disambiguation**:
     *   If `"prefix"` is specified, prepends `<prefix>_` to each element name
-        (except for `bool` dimensions using the default printer, which format
-        `true` as `<prefix>` and `false` as `No<prefix>` or `no_<prefix>`
-        matching the prefix's casing, e.g., `"Arena"` becomes `Arena` and
-        `NoArena`, and `"arena"` becomes `arena` and `no_arena`).
+        (except for `bool` dimensions using the default printer or a custom
+        printer returning `bool`, which format `true` as `<prefix>` and `false`
+        as `No<prefix>` or `no_<prefix>` matching the prefix's casing, e.g.,
+        `"Arena"` becomes `Arena` and `NoArena`, and `"arena"` becomes `arena`
+        and `no_arena`).
     *   Non-alphanumeric characters are sanitized to `_` (with negative numbers
         formatted as `neg_<N>`, e.g., `-1` becomes `neg_1`, and empty strings as
         `_`).
@@ -410,7 +420,7 @@ PB_TEST(WireFormatTest, ZigZagEncodeDecode) {
   };
   auto [decoded, encoded] = PB_TEST_CHOOSE_VALUE(
       (Case{0, 0u}, Case{-1, 1u}, Case{1, 2u}, Case{-2, 3u}),
-      [](const Case& c, size_t) { return absl::StrCat(c.decoded); });
+      [](const Case& c, size_t) { return c.decoded; });
 
   EXPECT_EQ(WireFormatLite::ZigZagEncode32(decoded), encoded);
   EXPECT_EQ(WireFormatLite::ZigZagDecode32(encoded), decoded);
