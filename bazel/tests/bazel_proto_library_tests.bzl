@@ -37,6 +37,10 @@ def bazel_proto_library_test_suite(name):
         _test_strict_public_imports_default,
         _test_strict_public_imports_transitive_exports,
         _test_strip_import_prefix_with_deps,
+        _test_descriptor_set_omits_dep_proto_paths,
+        _test_descriptor_set_omits_option_dep_proto_paths,
+        _test_descriptor_set_omits_generated_dep_proto_path,
+        _test_descriptor_set_includes_direct_stripped_proto_path,
         _test_exported_stripped_import_prefixes,
         _test_illegal_strip_import_prefix,
         _test_relative_strip_import_prefix,
@@ -761,6 +765,159 @@ def _test_strip_import_prefix_with_deps_impl(env, target):
         binfiles + "/" + package + "/_virtual_imports/" + target.label.name.replace("withdeps", "dep2"),
         ".",
     ])
+
+def _proto_path_flags(action):
+    return [arg for arg in action.actual.argv if arg.startswith("-I")]
+
+def _test_descriptor_set_omits_dep_proto_paths(name):
+    util.helper_target(
+        proto_library,
+        name = name + "_transitive_dep",
+        srcs = ["transitive_dep.proto"],
+        strip_import_prefix = _STRIP_IMPORT_PREFIX,
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_dep",
+        srcs = ["dep.proto"],
+        strip_import_prefix = _STRIP_IMPORT_PREFIX,
+        deps = [name + "_transitive_dep"],
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_consumer",
+        srcs = ["consumer.proto"],
+        deps = [name + "_dep"],
+    )
+
+    analysis_test(
+        name = name,
+        target = name + "_consumer",
+        impl = _test_descriptor_set_omits_dep_proto_paths_impl,
+    )
+
+def _test_descriptor_set_omits_dep_proto_paths_impl(env, target):
+    virtual_imports = env.ctx.bin_dir.path + "/" + env.ctx.label.package + "/_virtual_imports"
+
+    # ProtoInfo.transitive_proto_path still includes direct and transitive deps.
+    env.expect.that_collection(target[ProtoInfo].transitive_proto_path).contains_exactly([
+        ".",
+        virtual_imports + "/test_descriptor_set_omits_dep_proto_paths_dep",
+        virtual_imports + "/test_descriptor_set_omits_dep_proto_paths_transitive_dep",
+    ])
+
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}-descriptor-set.proto.bin",
+    )
+    env.expect.that_collection(_proto_path_flags(action)).contains_exactly([
+        "-I.",
+    ]).in_order()
+
+def _test_descriptor_set_omits_option_dep_proto_paths(name):
+    util.helper_target(
+        proto_library,
+        name = name + "_option_dep",
+        srcs = ["option_dep.proto"],
+        strip_import_prefix = _STRIP_IMPORT_PREFIX,
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_consumer",
+        srcs = ["consumer.proto"],
+        option_deps = [name + "_option_dep"],
+    )
+
+    analysis_test(
+        name = name,
+        target = name + "_consumer",
+        impl = _test_descriptor_set_omits_option_dep_proto_paths_impl,
+    )
+
+def _test_descriptor_set_omits_option_dep_proto_paths_impl(env, target):
+    virtual_imports = env.ctx.bin_dir.path + "/" + env.ctx.label.package + "/_virtual_imports"
+
+    env.expect.that_collection(target[ProtoInfo].transitive_proto_path).contains_exactly([
+        ".",
+        virtual_imports + "/test_descriptor_set_omits_option_dep_proto_paths_option_dep",
+    ])
+
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}-descriptor-set.proto.bin",
+    )
+    env.expect.that_collection(_proto_path_flags(action)).contains_exactly([
+        "-I.",
+    ]).in_order()
+
+def _test_descriptor_set_omits_generated_dep_proto_path(name):
+    util.helper_target(
+        native.genrule,
+        name = name + "_dep_src",
+        outs = [name + "_dep.proto"],
+        cmd = "",
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_dep",
+        srcs = [":" + name + "_dep.proto"],
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_consumer",
+        srcs = ["consumer.proto"],
+        deps = [name + "_dep"],
+    )
+
+    analysis_test(
+        name = name,
+        target = name + "_consumer",
+        impl = _test_descriptor_set_omits_generated_dep_proto_path_impl,
+    )
+
+def _test_descriptor_set_omits_generated_dep_proto_path_impl(env, target):
+    env.expect.that_collection(target[ProtoInfo].transitive_proto_path).contains_exactly([
+        ".",
+        env.ctx.genfiles_dir.path,
+    ])
+
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}-descriptor-set.proto.bin",
+    )
+    env.expect.that_collection(_proto_path_flags(action)).contains_exactly([
+        "-I.",
+    ]).in_order()
+
+def _test_descriptor_set_includes_direct_stripped_proto_path(name):
+    util.helper_target(
+        proto_library,
+        name = name + "_dep",
+        srcs = ["dep.proto"],
+        strip_import_prefix = _STRIP_IMPORT_PREFIX,
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_consumer",
+        srcs = ["a.proto", "b.proto"],
+        strip_import_prefix = _STRIP_IMPORT_PREFIX,
+        deps = [name + "_dep"],
+    )
+
+    analysis_test(
+        name = name,
+        target = name + "_consumer",
+        impl = _test_descriptor_set_includes_direct_stripped_proto_path_impl,
+    )
+
+def _test_descriptor_set_includes_direct_stripped_proto_path_impl(env, target):
+    virtual_imports = env.ctx.bin_dir.path + "/" + env.ctx.label.package + "/_virtual_imports"
+
+    # Multiple direct srcs in the same virtual root emit a single deduplicated -I before -I.
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}-descriptor-set.proto.bin",
+    )
+    env.expect.that_collection(_proto_path_flags(action)).contains_exactly([
+        "-I" + virtual_imports + "/test_descriptor_set_includes_direct_stripped_proto_path_consumer",
+        "-I.",
+    ]).in_order()
 
 def _test_exported_stripped_import_prefixes(name):
     util.helper_target(proto_library, name = name + "_ad", strip_import_prefix = _STRIP_IMPORT_PREFIX, srcs = ["ad.proto"])
