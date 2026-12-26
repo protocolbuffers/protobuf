@@ -919,6 +919,130 @@ TEST(GeneratedCode, RejectsRepeatedMessageAuxFieldOnPromoteUnknownToMap) {
   EXPECT_EQ(promote_result, kUpb_UnknownToMessage_ParseError);
 }
 
+TEST(GeneratedCode, PromoteUnknownToMapUnlinkedMessageValue) {
+  upb::Arena arena;
+  upb_Status status;
+  upb_Status_Clear(&status);
+  upb::MtDataEncoder entry_encoder, message_encoder, value_encoder;
+  entry_encoder.EncodeMap(kUpb_FieldType_Int32, kUpb_FieldType_Message, 0, 0);
+  message_encoder.StartMessage(0);
+  message_encoder.PutField(kUpb_FieldType_Message, 1,
+                           kUpb_FieldModifier_IsRepeated);
+  value_encoder.StartMessage(0);
+  auto build = [&](const upb::MtDataEncoder& e) {
+    return upb_MiniTable_Build(e.data().data(), e.data().size(), arena.ptr(),
+                               &status);
+  };
+  auto map_field = [](const upb_MiniTable* table) {
+    return const_cast<upb_MiniTableField*>(
+        upb_MiniTable_GetFieldByIndex(table, 0));
+  };
+
+  // Four tables with the same layout. `table` is linked completely. In
+  // `no_value` the entry table has no table for the message value, in `no_map`
+  // the map field has no entry table. `scalar` has an int32 value.
+  upb_MiniTable* table = build(message_encoder);
+  upb_MiniTable* no_value = build(message_encoder);
+  upb_MiniTable* no_map = build(message_encoder);
+  upb_MiniTable* scalar = build(message_encoder);
+  upb_MiniTable* entry_table = build(entry_encoder);
+  upb_MiniTable* unlinked_entry_table = build(entry_encoder);
+  upb_MiniTable* value_table = build(value_encoder);
+  upb::MtDataEncoder scalar_encoder;
+  scalar_encoder.EncodeMap(kUpb_FieldType_Int32, kUpb_FieldType_Int32, 0, 0);
+  upb_MiniTable* scalar_entry_table = build(scalar_encoder);
+  ASSERT_TRUE(status.ok);
+  ASSERT_TRUE(upb_MiniTable_SetSubMessage(
+      entry_table,
+      const_cast<upb_MiniTableField*>(upb_MiniTable_MapValue(entry_table)),
+      value_table));
+  ASSERT_TRUE(
+      upb_MiniTable_SetSubMessage(table, map_field(table), entry_table));
+  ASSERT_TRUE(upb_MiniTable_SetSubMessage(no_value, map_field(no_value),
+                                          unlinked_entry_table));
+  ASSERT_TRUE(upb_MiniTable_SetSubMessage(scalar, map_field(scalar),
+                                          scalar_entry_table));
+
+  // One entry with key 10 and no value.
+  const std::string payload = "\x0a\x02\x08\x0a";
+  upb_MessageValue key, val;
+  key.int32_val = 10;
+  auto decode = [&](const upb_MiniTable* mt) {
+    upb_Message* msg = upb_Message_New(mt, arena.ptr());
+    EXPECT_EQ(upb_Decode(payload.data(), payload.size(), msg, mt, nullptr, 0,
+                         arena.ptr()),
+              kUpb_DecodeStatus_Ok);
+    return msg;
+  };
+
+  // Decoding with `no_value` creates an empty map, decoding with `no_map` does
+  // not, so that promotion has to create it.
+  for (const upb_MiniTable* source : {no_value, no_map}) {
+    // Without the value table the entry stays where it is.
+    upb_Message* msg = decode(source);
+    EXPECT_EQ(upb_MiniTable_PromoteUnknownToMap(
+                  msg, no_value, map_field(no_value), 0, arena.ptr()),
+              kUpb_UnknownToMessage_Ok);
+    const upb_Map* map = upb_Message_GetMap(msg, map_field(no_value));
+    EXPECT_TRUE(map == nullptr || upb_Map_Size(map) == 0);
+    std::string unknown;
+    upb_StringView data;
+    uintptr_t iter = kUpb_Message_UnknownBegin;
+    while (upb_Message_NextUnknown(msg, &data, &iter)) {
+      unknown.append(data.data, data.size);
+    }
+    EXPECT_EQ(unknown, payload);
+
+    // With it the same entry is promoted with an empty message.
+    EXPECT_EQ(upb_MiniTable_PromoteUnknownToMap(msg, table, map_field(table), 0,
+                                                arena.ptr()),
+              kUpb_UnknownToMessage_Ok);
+    EXPECT_FALSE(upb_Message_HasUnknown(msg));
+    map = upb_Message_GetMap(msg, map_field(table));
+    ASSERT_NE(map, nullptr);
+    ASSERT_TRUE(upb_Map_Get(map, key, &val));
+    ASSERT_NE(val.msg_val, nullptr);
+    EXPECT_FALSE(upb_Message_HasUnknown(val.msg_val));
+
+    // A failed allocation is reported and never leaves a NULL value behind.
+    for (size_t block_size = 8; block_size <= 1024; block_size += 8) {
+      std::string block(block_size, '\0');
+      upb_Arena* small = upb_Arena_Init(&block[0], block.size(), nullptr);
+      if (small == nullptr) continue;
+      msg = decode(source);
+      if (source == no_value) {
+        // A map with room for the entry, so that only the value allocation
+        // can fail once the entry is decoded.
+        upb_MessageValue other_key, other_val;
+        other_key.int32_val = 11;
+        other_val.msg_val = upb_Message_New(value_table, arena.ptr());
+        ASSERT_TRUE(
+            upb_Map_Set(upb_Message_GetMutableMap(msg, map_field(table)),
+                        other_key, other_val, arena.ptr()));
+      }
+      upb_UnknownToMessage_Status result = upb_MiniTable_PromoteUnknownToMap(
+          msg, table, map_field(table), 0, small);
+      EXPECT_TRUE(result == kUpb_UnknownToMessage_Ok ||
+                  result == kUpb_UnknownToMessage_OutOfMemory);
+      map = upb_Message_GetMap(msg, map_field(table));
+      if (map != nullptr && upb_Map_Get(map, key, &val)) {
+        EXPECT_NE(val.msg_val, nullptr);
+      }
+      upb_Arena_Free(small);
+    }
+  }
+
+  // A scalar value needs no table.
+  upb_Message* msg = decode(no_map);
+  EXPECT_EQ(upb_MiniTable_PromoteUnknownToMap(msg, scalar, map_field(scalar), 0,
+                                              arena.ptr()),
+            kUpb_UnknownToMessage_Ok);
+  const upb_Map* map = upb_Message_GetMap(msg, map_field(scalar));
+  ASSERT_NE(map, nullptr);
+  ASSERT_TRUE(upb_Map_Get(map, key, &val));
+  EXPECT_EQ(val.int32_val, 0);
+}
+
 TEST(GeneratedCode, RejectsNullMessageAuxFieldOnGetOrPromoteExtension) {
   upb::Arena arena;
   upb_test_ModelWithExtensions* msg =

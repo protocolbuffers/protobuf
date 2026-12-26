@@ -526,7 +526,10 @@ static const char* _upb_Decoder_DecodeToMap(upb_Decoder* d, const char* ptr,
     _upb_Decoder_CheckRequired(d, ptr, sub_msg, sub_table);
   }
 
-  if (upb_Message_HasUnknown(&ent.message)) {
+  // A message value cannot be created without a linked sub-table, even when the
+  // entry omits it. Keep such entries as unknown rather than storing NULL.
+  if (upb_Message_HasUnknown(&ent.message) ||
+      (value_is_message && !sub_table)) {
     if (!_upb_Encoder_AddMapEntryUnknown(msg, field, &ent.message, entry,
                                          &d->arena)) {
       upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
