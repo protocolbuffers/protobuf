@@ -113,6 +113,20 @@ namespace Google.Protobuf
             Assert.AreEqual(message.ToByteArray(), otherEmptyMessage.ToByteArray());
         }
 
+        [TestCase(new byte[0], new byte[0])]
+        [TestCase(new byte[] { 8, 1 }, new byte[] { 8, 1, 8, 1 })] // Varint
+        [TestCase(new byte[] { 11, 16, 1, 12 }, new byte[] { 11, 16, 1, 12, 11, 16, 1, 12 })] // Group
+        public void MergeIntoCloneLeavesOriginalUnchanged(byte[] data, byte[] expectedMerged)
+        {
+            var original = TestEmptyMessage.Parser.ParseFrom(data);
+            var clone = original.Clone();
+
+            clone.MergeFrom(original);
+
+            Assert.AreEqual(expected: data, actual: original.ToByteArray());
+            Assert.AreEqual(expected: expectedMerged, actual: clone.ToByteArray());
+        }
+
         [Test]
         public void TestClone_LengthDelimited()
         {
