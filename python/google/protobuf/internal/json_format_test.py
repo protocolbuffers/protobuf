@@ -14,6 +14,7 @@ import math
 import struct
 import unittest
 from unittest import mock
+import warnings
 
 from absl.testing import parameterized
 from google.protobuf import descriptor_pb2
@@ -1161,6 +1162,13 @@ class JsonFormatTest(JsonFormatBase):
     text = '{"bytesValue": "AQI*"}'
     json_format.Parse(text, message)
     self.assertEqual(message.bytes_value, b'\x01\x02')
+    # Test standard base64, which must not warn: urlsafe_b64decode() warns
+    # about '+' and '/' since Python 3.15.
+    text = '{"bytesValue": "+/8="}'
+    with warnings.catch_warnings():
+      warnings.simplefilter('error')
+      json_format.Parse(text, message)
+    self.assertEqual(message.bytes_value, b'\xfb\xff')
 
   def testParseBadIdentifier(self):
     self.CheckError(
