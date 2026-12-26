@@ -635,6 +635,46 @@ namespace Google.Protobuf
             Assert.Throws<InvalidProtocolBufferException>(() => input.ReadBytes());
         }
 
+        [Test]
+        public void ReadLengthOverflowing32BitsThrowsInvalidProtocolBufferException()
+        {
+            // A five byte length varint for 2^32, which wraps to 0 in 32 bit arithmetic.
+            byte[] data = Bytes(0x80, 0x80, 0x80, 0x80, 0x10);
+
+            Assert.Throws<InvalidProtocolBufferException>(() => new CodedInputStream(data).ReadLength());
+
+            AssertReadFromParseContext(new ReadOnlySequence<byte>(data), (ref ParseContext ctx) =>
+            {
+                try
+                {
+                    ctx.ReadLength();
+                    Assert.Fail();
+                }
+                catch (InvalidProtocolBufferException)
+                {
+                }
+            }, false);
+        }
+
+        [Test]
+        public void ReadStringWithLengthOverflowing32BitsThrowsInvalidProtocolBufferException()
+        {
+            uint tag = WireFormat.MakeTag(1, WireFormat.WireType.LengthDelimited);
+            CodedInputStream input = new CodedInputStream(Bytes(0x0a, 0x80, 0x80, 0x80, 0x80, 0x10));
+
+            Assert.AreEqual(tag, input.ReadTag());
+            Assert.Throws<InvalidProtocolBufferException>(() => input.ReadString());
+        }
+
+        [Test]
+        public void ParseMessageWithLengthOverflowing32BitsThrowsInvalidProtocolBufferException()
+        {
+            // single_string (field 14) with a five byte length varint for 2^32.
+            byte[] data = Bytes(0x72, 0x80, 0x80, 0x80, 0x80, 0x10);
+
+            Assert.Throws<InvalidProtocolBufferException>(() => TestAllTypes.Parser.ParseFrom(data));
+        }
+
         /// <summary>
         /// A stream which limits the number of bytes it reads at a time.
         /// We use this to make sure that CodedInputStream doesn't screw up when
