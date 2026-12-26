@@ -61,8 +61,8 @@ public class BooleanArrayListTest {
     list.addAll(asList(true, false, true, false));
     Iterator<Boolean> iterator = list.iterator();
     assertThat(list).hasSize(4);
-    assertThat((boolean) list.get(0)).isEqualTo(true);
-    assertThat((boolean) iterator.next()).isEqualTo(true);
+    assertThat((boolean) list.get(0)).isTrue();
+    assertThat((boolean) iterator.next()).isTrue();
     list.set(0, true);
     assertThat((boolean) iterator.next()).isFalse();
 
@@ -86,9 +86,9 @@ public class BooleanArrayListTest {
 
   @Test
   public void testGet() {
-    assertThat((boolean) TERTIARY_LIST.get(0)).isEqualTo(true);
-    assertThat((boolean) TERTIARY_LIST.get(1)).isEqualTo(false);
-    assertThat((boolean) TERTIARY_LIST.get(2)).isEqualTo(true);
+    assertThat((boolean) TERTIARY_LIST.get(0)).isTrue();
+    assertThat((boolean) TERTIARY_LIST.get(1)).isFalse();
+    assertThat((boolean) TERTIARY_LIST.get(2)).isTrue();
 
     try {
       TERTIARY_LIST.get(-1);
@@ -107,9 +107,9 @@ public class BooleanArrayListTest {
 
   @Test
   public void testGetBoolean() {
-    assertThat(TERTIARY_LIST.getBoolean(0)).isEqualTo(true);
-    assertThat(TERTIARY_LIST.getBoolean(1)).isEqualTo(false);
-    assertThat(TERTIARY_LIST.getBoolean(2)).isEqualTo(true);
+    assertThat(TERTIARY_LIST.getBoolean(0)).isTrue();
+    assertThat(TERTIARY_LIST.getBoolean(1)).isFalse();
+    assertThat(TERTIARY_LIST.getBoolean(2)).isTrue();
 
     try {
       TERTIARY_LIST.get(-1);
@@ -226,11 +226,11 @@ public class BooleanArrayListTest {
     list.addBoolean(false);
     list.addBoolean(false);
 
-    assertThat((boolean) list.set(0, true)).isEqualTo(false);
-    assertThat(list.getBoolean(0)).isEqualTo(true);
+    assertThat((boolean) list.set(0, true)).isFalse();
+    assertThat(list.getBoolean(0)).isTrue();
 
-    assertThat((boolean) list.set(1, false)).isEqualTo(false);
-    assertThat(list.getBoolean(1)).isEqualTo(false);
+    assertThat((boolean) list.set(1, false)).isFalse();
+    assertThat(list.getBoolean(1)).isFalse();
 
     try {
       list.set(-1, false);
@@ -252,11 +252,11 @@ public class BooleanArrayListTest {
     list.addBoolean(true);
     list.addBoolean(true);
 
-    assertThat(list.setBoolean(0, false)).isEqualTo(true);
-    assertThat(list.getBoolean(0)).isEqualTo(false);
+    assertThat(list.setBoolean(0, false)).isTrue();
+    assertThat(list.getBoolean(0)).isFalse();
 
-    assertThat(list.setBoolean(1, false)).isEqualTo(true);
-    assertThat(list.getBoolean(1)).isEqualTo(false);
+    assertThat(list.setBoolean(1, false)).isTrue();
+    assertThat(list.getBoolean(1)).isFalse();
 
     try {
       list.setBoolean(-1, false);
@@ -324,8 +324,8 @@ public class BooleanArrayListTest {
 
     assertThat(list.addAll(Collections.singleton(true))).isTrue();
     assertThat(list).hasSize(1);
-    assertThat((boolean) list.get(0)).isEqualTo(true);
-    assertThat(list.getBoolean(0)).isEqualTo(true);
+    assertThat((boolean) list.get(0)).isTrue();
+    assertThat(list.getBoolean(0)).isTrue();
 
     assertThat(list.addAll(asList(false, true, false, true, false))).isTrue();
     assertThat(list).containsExactly(true, false, true, false, true, false).inOrder();
@@ -350,16 +350,16 @@ public class BooleanArrayListTest {
   @Test
   public void testRemove() {
     list.addAll(TERTIARY_LIST);
-    assertThat((boolean) list.remove(0)).isEqualTo(true);
+    assertThat((boolean) list.remove(0)).isTrue();
     assertThat(list).containsExactly(false, true).inOrder();
 
-    assertThat(list.remove(Boolean.TRUE)).isTrue();
+    assertThat(list.remove(true)).isTrue();
     assertThat(list).containsExactly(false);
 
-    assertThat(list.remove(Boolean.TRUE)).isFalse();
+    assertThat(list.remove(true)).isFalse();
     assertThat(list).containsExactly(false);
 
-    assertThat((boolean) list.remove(0)).isEqualTo(false);
+    assertThat((boolean) list.remove(0)).isFalse();
     assertThat(list).isEmpty();
 
     try {
