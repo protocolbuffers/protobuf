@@ -835,6 +835,15 @@ TEST_F(CodedStreamTest, ReadStringImpossiblyLargeFromStringOnHeap) {
   EXPECT_FALSE(coded_input.ReadString(&str, 1 << 30));
 }
 
+TEST_F(CodedStreamTest, ReadEmptyStringWithoutBuffer) {
+  ArrayInputStream input(buffer_, 0);
+  CodedInputStream coded_input(&input);
+  std::string str = "stale";
+  EXPECT_TRUE(coded_input.ReadString(&str, 0));
+  EXPECT_TRUE(str.empty());
+  EXPECT_EQ(0, coded_input.CurrentPosition());
+}
+
 TEST_P(BlockSizes, ReadStringReservesMemoryOnTotalLimit) {
   int kBlockSizes_case = GetParam();
   memcpy(buffer_, kRawBytes, sizeof(kRawBytes));
