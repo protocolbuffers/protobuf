@@ -100,6 +100,10 @@ class YieldedResult {
 // printed.
 void PrintTo(const TestResult& result, std::ostream* absl_nonnull os);
 
+// Implements TextPayload() below.
+testing::Matcher<const YieldedResult&> MakeTextPayloadMatcher(
+    testing::Matcher<absl::string_view> m);
+
 // Implements WhenParsed() and WhenParsedAs() below.  The payload is
 // decoded as `type_override` if it is non-null, and as the test's message type
 // otherwise.
@@ -145,6 +149,23 @@ template <typename T, typename M>
 testing::Matcher<const internal::YieldedResult&> WhenParsedAs(M m) {
   return internal::MakeWhenParsedMatcher(
       testing::SafeMatcherCast<const Message&>(std::move(m)), T::descriptor());
+}
+
+// Matches a result whose raw TEXT_FORMAT payload matches `m`.  `m` is any
+// matcher on `absl::string_view`.  The test must have asked for TEXT_FORMAT
+// output.
+//
+//   EXPECT_THAT(Testee().ParseText(type, input).SerializeText(),
+//               Yields(AllOf(WhenParsed(EqualsTextProto(input)),
+//                            TextPayload(HasSubstr("FOO")))));
+//
+// Use this alongside WhenParsed() when the serialized text itself matters, for
+// example to check which enum value name is emitted.  The failure message comes
+// from `m`, or quotes the actual payload when `m` produces no explanation.
+template <typename M>
+testing::Matcher<const internal::YieldedResult&> TextPayload(M m) {
+  return internal::MakeTextPayloadMatcher(
+      testing::SafeMatcherCast<absl::string_view>(std::move(m)));
 }
 
 // Matches a result whose raw payload is exactly `bytes`, whatever the output

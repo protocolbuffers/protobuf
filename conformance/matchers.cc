@@ -442,6 +442,53 @@ void WhenParsedMatcher::DescribeInnerTo(std::ostream* os, bool negation) const {
   *os << ", " << testing::DescribeMatcher<const Message&>(matcher_, negation);
 }
 
+// Implements TextPayload().
+class TextPayloadMatcher : public PayloadMatcher {
+ public:
+  explicit TextPayloadMatcher(testing::Matcher<absl::string_view> matcher)
+      : matcher_(std::move(matcher)) {}
+
+ private:
+  bool MatchPayload(const TestResult& result,
+                    testing::MatchResultListener* listener) const override;
+  void DescribeInnerTo(std::ostream* os, bool negation) const override;
+
+  testing::Matcher<absl::string_view> matcher_;
+};
+
+bool TextPayloadMatcher::MatchPayload(
+    const TestResult& result, testing::MatchResultListener* listener) const {
+  if (result.format() != ::conformance::TEXT_FORMAT) {
+    *listener << "TextPayload() needs TEXT_FORMAT output, but the test asked "
+                 "for "
+              << WireFormat_Name(result.format()) << " output.";
+    return false;
+  }
+
+  absl::string_view payload = result.response().text_payload();
+  testing::StringMatchResultListener inner_listener;
+  if (matcher_.MatchAndExplain(payload, &inner_listener)) {
+    *listener << inner_listener.str();
+    return true;
+  }
+  if (inner_listener.str().empty()) {
+    std::string display_payload(payload);
+    TruncateDebugPayload(display_payload);
+    *listener << "Expect: TEXT_FORMAT payload "
+              << testing::DescribeMatcher<absl::string_view>(matcher_)
+              << ", but got: \"" << absl::CEscape(display_payload) << "\"";
+  } else {
+    *listener << inner_listener.str();
+  }
+  return false;
+}
+
+void TextPayloadMatcher::DescribeInnerTo(std::ostream* os,
+                                         bool negation) const {
+  *os << "TEXT_FORMAT payload "
+      << testing::DescribeMatcher<absl::string_view>(matcher_, negation);
+}
+
 // Implements RawPayload().
 class RawPayloadMatcher : public PayloadMatcher {
  public:
@@ -574,6 +621,11 @@ void PrintTo(const TestResult& result, std::ostream* absl_nonnull os) {
       *os << " (unparseable)";
     }
   }
+}
+
+testing::Matcher<const YieldedResult&> MakeTextPayloadMatcher(
+    testing::Matcher<absl::string_view> m) {
+  return TextPayloadMatcher(std::move(m));
 }
 
 testing::Matcher<const YieldedResult&> MakeWhenParsedMatcher(
