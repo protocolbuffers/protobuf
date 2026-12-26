@@ -100,6 +100,8 @@ class ResultLedger {
   //   - Tests that failed but matched no entry are inserted in name order
   //     with their messages.
   //
+  // Entry lines are aligned to the longest name.
+  //
   // Returns an error if `filename` can't be opened for writing or the write
   // fails.
   absl::Status SaveFailureList(absl::string_view filename) const;
@@ -263,6 +265,20 @@ class ResultLedger {
     // The formatted failure message, for kOtherFailure.
     std::string message;
   };
+
+  // The lines SaveFailureList() writes: RewriteLines() over the loaded lines,
+  // with the new failures.
+  std::vector<std::string> RewriteFailureList() const;
+
+  // Rewrites `lines`, lines of the failure list as loaded, the way
+  // SaveFailureList() writes them: unseen entries dropped and changed ones
+  // rewritten (see AppendSavedLines()), `new_failures` (test name to message)
+  // inserted in name order, each in front of the first entry that sorts after
+  // it or else at the end, and every entry aligned to the longest name among
+  // them.
+  std::vector<std::string> RewriteLines(
+      const std::vector<std::string>& lines,
+      const absl::btree_map<std::string, std::string>& new_failures) const;
 
   // Appends to `lines` what SaveFailureList() writes for `line`, a line of the
   // failure list as loaded.  That is the line itself, nothing, or the entry's

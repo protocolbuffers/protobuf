@@ -74,6 +74,13 @@ std::string EntryKeyOf(absl::string_view line) {
   return key;
 }
 
+// The test name of a failure list line as written (an entry as listed, see
+// EntryKeyOf() for the key it is looked up by), or empty for a comment or
+// blank line.
+absl::string_view EntryOf(absl::string_view line) {
+  return absl::StripAsciiWhitespace(line.substr(0, line.find('#')));
+}
+
 }  // namespace
 
 ResultLedger::~ResultLedger() {
@@ -137,43 +144,8 @@ absl::Status ResultLedger::SaveFailureList(absl::string_view filename) const {
         "Couldn't open failure list file for writing: ", filename));
   }
 
-  // The loaded lines with unseen entries dropped and changed entries rewritten
-  // (see AppendSavedLines()); the new failures are merged in below.
-  std::vector<std::string> lines;
-  for (const std::string& line : failure_list_lines_) {
-    AppendSavedLines(line, lines);
-  }
-
-  // Calculate alignment.
-  size_t alignment = 0;
-  for (const std::string& line : lines) {
-    absl::string_view test_name = absl::StripAsciiWhitespace(
-        absl::string_view(line).substr(0, line.find('#')));
-    alignment = std::max(alignment, test_name.length());
-  }
-  for (const auto& failure : new_failures_) {
-    alignment = std::max(alignment, failure.first.length());
-  }
-
-  // Output the lines, inserting the new failures by name.
-  auto to_add = new_failures_.begin();
-  for (const std::string& line : lines) {
-    absl::string_view test_name = absl::StripAsciiWhitespace(
-        absl::string_view(line).substr(0, line.find('#')));
-    while (to_add != new_failures_.end() && test_name > to_add->first) {
-      outfile << ReformatLine(alignment,
-                              EntryLine(to_add->first, to_add->second))
-              << "\n";
-      ++to_add;
-    }
-    outfile << ReformatLine(alignment, line) << "\n";
-  }
-
-  // Add any remaining new failures.
-  while (to_add != new_failures_.end()) {
-    outfile << ReformatLine(alignment, EntryLine(to_add->first, to_add->second))
-            << "\n";
-    ++to_add;
+  for (const std::string& line : RewriteFailureList()) {
+    outfile << line << "\n";
   }
 
   outfile.close();
@@ -182,6 +154,53 @@ absl::Status ResultLedger::SaveFailureList(absl::string_view filename) const {
         absl::StrCat("Failed to write failure list file: ", filename));
   }
   return absl::OkStatus();
+}
+
+std::vector<std::string> ResultLedger::RewriteLines(
+    const std::vector<std::string>& lines,
+    const absl::btree_map<std::string, std::string>& new_failures) const {
+  // The lines with unseen entries dropped and changed entries rewritten (see
+  // AppendSavedLines()); the new failures are merged in below.
+  std::vector<std::string> kept;
+  for (const std::string& line : lines) {
+    AppendSavedLines(line, kept);
+  }
+
+  // Calculate alignment.
+  size_t alignment = 0;
+  for (const std::string& line : kept) {
+    alignment = std::max(alignment, EntryOf(line).length());
+  }
+  for (const auto& failure : new_failures) {
+    alignment = std::max(alignment, failure.first.length());
+  }
+
+  // Output the lines, inserting the new failures by name.
+  std::vector<std::string> output;
+  output.reserve(kept.size() + new_failures.size());
+  auto to_add = new_failures.begin();
+  for (const std::string& line : kept) {
+    absl::string_view test_name = EntryOf(line);
+    while (to_add != new_failures.end() && test_name > to_add->first) {
+      output.push_back(
+          ReformatLine(alignment, EntryLine(to_add->first, to_add->second)));
+      ++to_add;
+    }
+    output.push_back(ReformatLine(alignment, line));
+  }
+
+  // Add any remaining new failures.
+  while (to_add != new_failures.end()) {
+    output.push_back(
+        ReformatLine(alignment, EntryLine(to_add->first, to_add->second)));
+    ++to_add;
+  }
+  return output;
+}
+
+
+std::vector<std::string> ResultLedger::RewriteFailureList() const {
+  return RewriteLines(failure_list_lines_, new_failures_);
 }
 
 void ResultLedger::AppendSavedLines(absl::string_view line,
