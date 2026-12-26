@@ -922,18 +922,116 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
   uint8_t* WriteCordOutline(const absl::Cord& c, uint8_t* ptr);
 
   template <typename T, typename E>
-  PROTOBUF_ALWAYS_INLINE uint8_t* WriteVarintPacked(int num, const T& r,
-                                                    int size, uint8_t* ptr,
-                                                    const E& encode) {
+  inline uint8_t* WriteVarintPacked(int num, const T& r, int size, uint8_t* ptr,
+                                    const E& encode) {
     ptr = EnsureSpace(ptr);
     ptr = WriteLengthDelim(num, size, ptr);
     auto it = r.data();
     auto end = it + r.size();
-    do {
-      ptr = EnsureSpace(ptr);
-      ptr = UnsafeVarint(encode(*it++), ptr);
-    } while (it < end);
+    // When every element encodes to 1 byte (size == r.size()), write the low
+    // byte directly without varint framing or per-element EnsureSpace checks.
+    // Accumulate OR of encoded values to preserve ByteSizeConsistencyError if
+    // `size` was stale or the repeated field was mutated concurrently.
+    if (size > 0 &&
+        static_cast<size_t>(size) == static_cast<size_t>(r.size()) &&
+        ABSL_PREDICT_TRUE(end_ - ptr >= size)) {
+      uint8_t* start = ptr;
+      decltype(encode(*it)) acc = 0;
+      do {
+        auto v = encode(*it++);
+        acc |= v;
+        *ptr++ = static_cast<uint8_t>(v);
+      } while (it < end);
+      if (ABSL_PREDICT_TRUE(acc < 0x80)) return ptr;
+      ptr = start;
+      it = r.data();
+    }
+    if constexpr (sizeof(typename T::value_type) == 8) {
+      do {
+        ptr = EnsureSpace(ptr);
+        // Array-mode streams have no slop region past end_. Note: when spare
+        // capacity exists past the written field (end_ - ptr >= 10), up to 9
+        // scratch bytes past the returned ptr (within [ptr, end_)) may be
+        // overwritten.
+        if (ABSL_PREDICT_TRUE(end_ - ptr >= 10)) {
+          ptr = UnsafeVarint64Branchless(encode(*it++), ptr);
+        } else {
+          ptr = UnsafeVarint(encode(*it++), ptr);
+        }
+      } while (it < end);
+    } else if constexpr (std::is_same_v<decltype(encode(*it)), uint32_t>) {
+      // UInt32 and SInt32 only; Int32 and Enum sign-extend to 64 bits and
+      // typically hold small 1-2 byte values where UnsafeVarint is smaller and
+      // faster.
+      do {
+        ptr = EnsureSpace(ptr);
+        if (ABSL_PREDICT_TRUE(end_ - ptr >= 5)) {
+          ptr = UnsafeVarint32Branchless(encode(*it++), ptr);
+        } else {
+          ptr = UnsafeVarint(encode(*it++), ptr);
+        }
+      } while (it < end);
+    } else {
+      do {
+        ptr = EnsureSpace(ptr);
+        ptr = UnsafeVarint(encode(*it++), ptr);
+      } while (it < end);
+    }
     return ptr;
+  }
+
+  // Encodes `value` as a varint without a data-dependent loop. Always writes
+  // 10 bytes, so the caller must guarantee that much writable space; bytes
+  // past the returned pointer are scratch and get overwritten by later writes.
+  PROTOBUF_ALWAYS_INLINE static uint8_t* UnsafeVarint64Branchless(
+      uint64_t value, uint8_t* ptr) {
+    // OR with 1 avoids the zero-input branch on x86-64 without LZCNT while
+    // yielding the exact same 1..10 byte length as VarintSize64.
+    uint32_t clz = absl::countl_zero(value | uint64_t{1});
+    uint32_t n =
+        ((std::numeric_limits<uint64_t>::digits * 9 + 64) - (clz * 9)) / 64;
+    // Spread the low 56 bits into 7-bit groups, one per byte.
+    uint64_t lo = (value & uint64_t{0x7F}) | ((value << 1) & uint64_t{0x7F00}) |
+                  ((value << 2) & uint64_t{0x7F0000}) |
+                  ((value << 3) & uint64_t{0x7F000000}) |
+                  ((value << 4) & uint64_t{0x7F00000000}) |
+                  ((value << 5) & uint64_t{0x7F0000000000}) |
+                  ((value << 6) & uint64_t{0x7F000000000000}) |
+                  ((value << 7) & uint64_t{0x7F00000000000000});
+    // Continuation bits on all of the first n - 1 bytes (up to 8 here).
+    uint64_t cont_mask =
+        n > 8 ? ~uint64_t{0} : (uint64_t{1} << (8 * (n - 1))) - 1;
+    lo |= uint64_t{0x8080808080808080} & cont_mask;
+    lo = google::protobuf::internal::little_endian::FromHost(lo);
+    std::memcpy(ptr, &lo, sizeof(lo));
+    // Byte 8 holds bits 56..62; bit 63 is its continuation bit since it is
+    // set exactly when n == 10. Byte 9 is bit 63. Both are scratch if n < 9.
+    ptr[8] = static_cast<uint8_t>(value >> 56);
+    ptr[9] = static_cast<uint8_t>(value >> 63);
+    return ptr + n;
+  }
+
+  // 32-bit counterpart of UnsafeVarint64Branchless. Always writes 5 bytes.
+  PROTOBUF_ALWAYS_INLINE static uint8_t* UnsafeVarint32Branchless(
+      uint32_t value, uint8_t* ptr) {
+    // OR with 1 avoids the zero-input branch on x86-64 without LZCNT; yields
+    // 1..5, matching CodedOutputStream::VarintSize32.
+    uint32_t clz = absl::countl_zero(value | uint32_t{1});
+    uint32_t n =
+        ((std::numeric_limits<uint32_t>::digits * 9 + 64) - (clz * 9)) / 64;
+    // Spread the low 28 bits into 7-bit groups, one per byte.
+    uint32_t lo = (value & uint32_t{0x7F}) | ((value << 1) & uint32_t{0x7F00}) |
+                  ((value << 2) & uint32_t{0x7F0000}) |
+                  ((value << 3) & uint32_t{0x7F000000});
+    // Continuation bits on the first n - 1 bytes (up to 4); 64-bit math keeps
+    // the shift by 32 defined when n == 5.
+    lo |= static_cast<uint32_t>(uint64_t{0x80808080} &
+                                ((uint64_t{1} << (8 * (n - 1))) - 1));
+    lo = google::protobuf::internal::little_endian::FromHost(lo);
+    std::memcpy(ptr, &lo, sizeof(lo));
+    // Byte 4 holds bits 28..31; scratch if n < 5.
+    ptr[4] = static_cast<uint8_t>(value >> 28);
+    return ptr + n;
   }
 
   static uint32_t Encode32(uint32_t v) { return v; }

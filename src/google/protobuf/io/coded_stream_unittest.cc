@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ios>
+#include <limits>
 #include <memory>
 #include <ostream>
 #include <string>
@@ -1346,6 +1347,311 @@ TEST_F(CodedStreamTest, SkipOutputNegativeCountErrors) {
     EXPECT_FALSE(coded_output.Skip(count));
     EXPECT_TRUE(coded_output.HadError());
   }
+}
+
+TEST_F(CodedStreamTest, EpsCopyOutputStreamWriteVarint64PackedAllLengths) {
+  // Values covering every varint length 1..10, including negative int64.
+  std::vector<uint64_t> values = {0, 1, ~uint64_t{0}, uint64_t{1} << 63};
+  for (int bits = 7; bits < 64; bits += 7) {
+    values.push_back((uint64_t{1} << bits) - 1);
+    values.push_back(uint64_t{1} << bits);
+    values.push_back((uint64_t{1} << bits) | 0x55);
+  }
+  std::vector<int64_t> signed_values;
+  for (uint64_t v : values) signed_values.push_back(static_cast<int64_t>(v));
+  signed_values.push_back(-1);
+  signed_values.push_back(std::numeric_limits<int64_t>::min());
+
+  auto zigzag64 = [](int64_t v) {
+    uint64_t uv = static_cast<uint64_t>(v);
+    return (uv << 1) ^ (uint64_t{0} - (uv >> 63));
+  };
+  auto expected_payload = [&](int kind) {
+    std::string out;
+    auto append = [&](uint64_t e) {
+      uint8_t buf[10];
+      uint8_t* end = CodedOutputStream::WriteVarint64ToArray(e, buf);
+      out.append(reinterpret_cast<char*>(buf), end - buf);
+    };
+    if (kind == 0) {
+      for (uint64_t v : values) append(v);
+    } else if (kind == 1) {
+      for (int64_t v : signed_values) append(static_cast<uint64_t>(v));
+    } else {
+      for (int64_t v : signed_values) append(zigzag64(v));
+    }
+    return out;
+  };
+  auto write = [&](EpsCopyOutputStream& stream, int kind, int size,
+                   uint8_t* ptr) {
+    if (kind == 0) return stream.WriteUInt64Packed(1, values, size, ptr);
+    if (kind == 1) return stream.WriteInt64Packed(1, signed_values, size, ptr);
+    return stream.WriteSInt64Packed(1, signed_values, size, ptr);
+  };
+
+  for (int kind = 0; kind < 3; ++kind) {
+    SCOPED_TRACE(absl::StrCat("kind=", kind));
+    std::string payload = expected_payload(kind);
+    int size = static_cast<int>(payload.size());
+    std::string expected = "\x0a";
+    uint8_t len_buf[10];
+    uint8_t* len_end = CodedOutputStream::WriteVarint32ToArray(
+        static_cast<uint32_t>(size), len_buf);
+    expected.append(reinterpret_cast<char*>(len_buf), len_end - len_buf);
+    expected += payload;
+
+    // Small block sizes force the patch-buffer path across element boundaries.
+    for (int block_size : {1, 3, 7, 16, 4096}) {
+      SCOPED_TRACE(absl::StrCat("block_size=", block_size));
+      std::string out_buf(4096, '\xAA');
+      ArrayOutputStream raw_output(
+          out_buf.data(), static_cast<int>(out_buf.size()), block_size);
+      {
+        uint8_t* ptr = nullptr;
+        EpsCopyOutputStream stream(&raw_output, /*deterministic=*/false, &ptr);
+        ptr = write(stream, kind, size, ptr);
+        ptr = stream.Trim(ptr);
+        ASSERT_FALSE(stream.HadError());
+      }
+      EXPECT_EQ(out_buf.substr(0, raw_output.ByteCount()), expected);
+    }
+
+    // Array mode has no slop past the end; use an exact-size heap buffer so
+    // ASan catches any write beyond it.
+    auto array = std::make_unique<uint8_t[]>(expected.size());
+    EpsCopyOutputStream stream(array.get(), static_cast<int>(expected.size()),
+                               /*deterministic=*/false);
+    uint8_t* end = write(stream, kind, size, array.get());
+    EXPECT_EQ(end, array.get() + expected.size());
+    EXPECT_EQ(absl::string_view(reinterpret_cast<char*>(array.get()),
+                                expected.size()),
+              expected);
+  }
+}
+
+TEST_F(CodedStreamTest, EpsCopyOutputStreamWriteVarint32PackedAllLengths) {
+  // Values at every varint length boundary 1..5.
+  std::vector<uint32_t> values = {0,
+                                  1,
+                                  127,
+                                  128,
+                                  16383,
+                                  16384,
+                                  (uint32_t{1} << 21) - 1,
+                                  uint32_t{1} << 21,
+                                  (uint32_t{1} << 28) - 1,
+                                  uint32_t{1} << 28,
+                                  uint32_t{1} << 31,
+                                  std::numeric_limits<uint32_t>::max()};
+  std::vector<int32_t> signed_values;
+  for (uint32_t v : values) signed_values.push_back(static_cast<int32_t>(v));
+  signed_values.push_back(std::numeric_limits<int32_t>::min());
+  signed_values.push_back(std::numeric_limits<int32_t>::max());
+  signed_values.push_back(-64);
+  signed_values.push_back(-65);
+
+  auto expected_payload = [&](int kind) {
+    std::string out;
+    auto append = [&](uint32_t e) {
+      uint8_t buf[5];
+      uint8_t* end = CodedOutputStream::WriteVarint32ToArray(e, buf);
+      out.append(reinterpret_cast<char*>(buf), end - buf);
+    };
+    if (kind == 0) {
+      for (uint32_t v : values) append(v);
+    } else {
+      for (int32_t v : signed_values) {
+        uint32_t uv = static_cast<uint32_t>(v);
+        append((uv << 1) ^ (uint32_t{0} - (uv >> 31)));
+      }
+    }
+    return out;
+  };
+  auto write = [&](EpsCopyOutputStream& stream, int kind, int size,
+                   uint8_t* ptr) {
+    if (kind == 0) return stream.WriteUInt32Packed(1, values, size, ptr);
+    return stream.WriteSInt32Packed(1, signed_values, size, ptr);
+  };
+
+  for (int kind = 0; kind < 2; ++kind) {
+    SCOPED_TRACE(absl::StrCat("kind=", kind));
+    std::string payload = expected_payload(kind);
+    int size = static_cast<int>(payload.size());
+    std::string expected = "\x0a";
+    uint8_t len_buf[5];
+    uint8_t* len_end = CodedOutputStream::WriteVarint32ToArray(
+        static_cast<uint32_t>(size), len_buf);
+    expected.append(reinterpret_cast<char*>(len_buf), len_end - len_buf);
+    expected += payload;
+
+    // Small block sizes force the patch-buffer path across element boundaries.
+    for (int block_size : {1, 3, 7, 16, 4096}) {
+      SCOPED_TRACE(absl::StrCat("block_size=", block_size));
+      std::string out_buf(4096, '\xAA');
+      ArrayOutputStream raw_output(
+          out_buf.data(), static_cast<int>(out_buf.size()), block_size);
+      {
+        uint8_t* ptr = nullptr;
+        EpsCopyOutputStream stream(&raw_output, /*deterministic=*/false, &ptr);
+        ptr = write(stream, kind, size, ptr);
+        ptr = stream.Trim(ptr);
+        ASSERT_FALSE(stream.HadError());
+      }
+      EXPECT_EQ(out_buf.substr(0, raw_output.ByteCount()), expected);
+    }
+
+    // Array mode has no slop past the end; use an exact-size heap buffer so
+    // ASan catches any write beyond it, including in the last few elements.
+    auto array = std::make_unique<uint8_t[]>(expected.size());
+    EpsCopyOutputStream stream(array.get(), static_cast<int>(expected.size()),
+                               /*deterministic=*/false);
+    uint8_t* end = write(stream, kind, size, array.get());
+    EXPECT_EQ(end, array.get() + expected.size());
+    EXPECT_EQ(absl::string_view(reinterpret_cast<char*>(array.get()),
+                                expected.size()),
+              expected);
+  }
+}
+
+TEST_F(CodedStreamTest, EpsCopyOutputStreamWriteVarintPackedAllOneByte) {
+  auto zigzag32 = [](int32_t v) {
+    uint32_t uv = static_cast<uint32_t>(v);
+    return (uv << 1) ^ (uint32_t{0} - (uv >> 31));
+  };
+  std::vector<int64_t> small_i64;
+  std::vector<uint64_t> small_u64;
+  std::vector<int64_t> small_s64;
+  std::vector<uint32_t> small_u32;
+  std::vector<int32_t> small_i32;
+  std::vector<int32_t> small_s32;
+  std::string exp_i64, exp_s32;
+  for (int i = 0; i < 64; ++i) {
+    small_i64.push_back(i * 2);
+    small_u64.push_back(static_cast<uint64_t>(i * 2));
+    small_u32.push_back(static_cast<uint32_t>(i * 2));
+    small_i32.push_back(i * 2);
+    exp_i64.push_back(static_cast<char>(i * 2));
+    int32_t sv = (i & 1) ? -(i / 2 + 1) : (i / 2);
+    small_s32.push_back(sv);
+    small_s64.push_back(sv);
+    exp_s32.push_back(static_cast<char>(zigzag32(sv)));
+  }
+  const int size = static_cast<int>(small_i64.size());
+  const std::string expected_i64 =
+      absl::StrCat("\x0a", std::string(1, static_cast<char>(size)), exp_i64);
+  const std::string expected_s32 =
+      absl::StrCat("\x0a", std::string(1, static_cast<char>(size)), exp_s32);
+
+  for (int block_size : {1, 3, 7, 16, 4096}) {
+    std::string out_buf(1024, '\xAA');
+    ArrayOutputStream raw_output(out_buf.data(),
+                                 static_cast<int>(out_buf.size()), block_size);
+    uint8_t* ptr = nullptr;
+    {
+      EpsCopyOutputStream stream(&raw_output, /*deterministic=*/false, &ptr);
+      ptr = stream.WriteInt64Packed(1, small_i64, size, ptr);
+      ptr = stream.Trim(ptr);
+      ASSERT_FALSE(stream.HadError());
+    }
+    EXPECT_EQ(out_buf.substr(0, raw_output.ByteCount()), expected_i64);
+  }
+
+  // Exact-size heap buffers in array mode for all packed varint writers.
+  auto check_array = [&](const std::string& exp, auto write_fn) {
+    auto arr = std::make_unique<uint8_t[]>(exp.size());
+    EpsCopyOutputStream stream(arr.get(), static_cast<int>(exp.size()), false);
+    EXPECT_EQ(write_fn(stream, arr.get()), arr.get() + exp.size());
+    EXPECT_EQ(absl::string_view(reinterpret_cast<char*>(arr.get()), exp.size()),
+              exp);
+  };
+  check_array(expected_i64, [&](auto& s, uint8_t* p) {
+    return s.WriteInt64Packed(1, small_i64, size, p);
+  });
+  check_array(expected_i64, [&](auto& s, uint8_t* p) {
+    return s.WriteUInt64Packed(1, small_u64, size, p);
+  });
+  check_array(expected_s32, [&](auto& s, uint8_t* p) {
+    return s.WriteSInt64Packed(1, small_s64, size, p);
+  });
+  check_array(expected_s32, [&](auto& s, uint8_t* p) {
+    return s.WriteSInt32Packed(1, small_s32, size, p);
+  });
+  check_array(expected_i64, [&](auto& s, uint8_t* p) {
+    return s.WriteUInt32Packed(1, small_u32, size, p);
+  });
+  check_array(expected_i64, [&](auto& s, uint8_t* p) {
+    return s.WriteInt32Packed(1, small_i32, size, p);
+  });
+  check_array(expected_i64, [&](auto& s, uint8_t* p) {
+    return s.WriteEnumPacked(1, small_i32, size, p);
+  });
+}
+
+TEST_F(CodedStreamTest, EpsCopyOutputStreamArrayModeTailBoundsAndStaleSize) {
+  // Explicitly exercise the array-mode `end_ - ptr < 10` / `< 5` fallback by
+  // ending exact-size heap arrays with 1..9-byte tails across all varint types.
+  for (int tail_len = 1; tail_len <= 9; ++tail_len) {
+    const uint64_t tail_u64 =
+        tail_len == 1 ? 0x42 : (uint64_t{1} << (7 * (tail_len - 1))) | 0x15;
+    std::vector<uint64_t> u64_vals = {~uint64_t{0}, tail_u64};
+    std::vector<int64_t> i64_vals = {int64_t{-1},
+                                     static_cast<int64_t>(tail_u64)};
+    auto verify_u64 = [&](bool is_signed) {
+      std::string payload;
+      for (uint64_t v : u64_vals) {
+        uint8_t b[10];
+        uint8_t* e = CodedOutputStream::WriteVarint64ToArray(v, b);
+        payload.append(reinterpret_cast<char*>(b), e - b);
+      }
+      const int psz = static_cast<int>(payload.size());
+      std::string exp =
+          absl::StrCat("\x0a", std::string(1, static_cast<char>(psz)), payload);
+      auto arr = std::make_unique<uint8_t[]>(exp.size());
+      EpsCopyOutputStream stream(arr.get(), static_cast<int>(exp.size()),
+                                 false);
+      uint8_t* end =
+          is_signed ? stream.WriteInt64Packed(1, i64_vals, psz, arr.get())
+                    : stream.WriteUInt64Packed(1, u64_vals, psz, arr.get());
+      EXPECT_EQ(end, arr.get() + exp.size());
+      EXPECT_EQ(
+          absl::string_view(reinterpret_cast<char*>(arr.get()), exp.size()),
+          exp);
+    };
+    verify_u64(false);
+    verify_u64(true);
+  }
+  for (int tail_len = 1; tail_len <= 4; ++tail_len) {
+    const uint32_t tail_u32 =
+        tail_len == 1 ? 0x2A : (uint32_t{1} << (7 * (tail_len - 1))) | 0x11;
+    std::vector<uint32_t> u32_vals = {std::numeric_limits<uint32_t>::max(),
+                                      tail_u32};
+    std::string payload;
+    for (uint32_t v : u32_vals) {
+      uint8_t b[5];
+      uint8_t* e = CodedOutputStream::WriteVarint32ToArray(v, b);
+      payload.append(reinterpret_cast<char*>(b), e - b);
+    }
+    const int psz = static_cast<int>(payload.size());
+    std::string exp =
+        absl::StrCat("\x0a", std::string(1, static_cast<char>(psz)), payload);
+    auto arr = std::make_unique<uint8_t[]>(exp.size());
+    EpsCopyOutputStream stream(arr.get(), static_cast<int>(exp.size()), false);
+    uint8_t* end = stream.WriteUInt32Packed(1, u32_vals, psz, arr.get());
+    EXPECT_EQ(end, arr.get() + exp.size());
+    EXPECT_EQ(absl::string_view(reinterpret_cast<char*>(arr.get()), exp.size()),
+              exp);
+  }
+
+  // Defensive consistency check: if a stale `size == r.size()` is passed while
+  // an element actually requires > 1 byte, WriteVarintPacked must NOT silently
+  // truncate it to 1 byte (which would defeat ByteSizeConsistencyError).
+  std::vector<uint64_t> mutated = {1, 200, 3};
+  uint8_t scratch[64];
+  EpsCopyOutputStream stream(scratch, sizeof(scratch), false);
+  uint8_t* end = stream.WriteUInt64Packed(
+      1, mutated, /*size=*/static_cast<int>(mutated.size()), scratch);
+  // 2-byte header (tag + stale size=3) + actual encoded bytes (1 + 2 + 1 = 4).
+  EXPECT_EQ(end - scratch, 2 + 4);
 }
 
 // -------------------------------------------------------------------
