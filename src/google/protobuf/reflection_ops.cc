@@ -10,6 +10,7 @@
 //  Sanjay Ghemawat, Jeff Dean, and others.
 #include "google/protobuf/reflection_ops.h"
 
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,10 +19,12 @@
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
 #include "absl/strings/str_cat.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/map_field.h"
 #include "google/protobuf/message_lite.h"
+#include "google/protobuf/message_traits.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/unknown_field_set.h"
 
@@ -60,21 +63,14 @@ void ReflectionOps::Merge(const Message& from, Message* to) {
 
   const Reflection* from_reflection = GetReflectionOrDie(from);
   const Reflection* to_reflection = GetReflectionOrDie(*to);
-  bool is_from_generated = (from_reflection->GetMessageFactory() ==
-                            google::protobuf::MessageFactory::generated_factory());
-  bool is_to_generated = (to_reflection->GetMessageFactory() ==
-                          google::protobuf::MessageFactory::generated_factory());
 
   std::vector<const FieldDescriptor*> fields;
   from_reflection->ListFields(from, &fields);
   for (const FieldDescriptor* field : fields) {
     if (field->is_repeated()) {
-      // Use map reflection if both are in map status and have the
-      // same map type to avoid sync with repeated field.
-      // Note: As from and to messages have the same descriptor, the
-      // map field types are the same if they are both generated
-      // messages or both dynamic messages.
-      if (is_from_generated == is_to_generated && field->is_map()) {
+      // Use map reflection if both are in map status to avoid sync with
+      // repeated field.
+      if (field->is_map()) {
         const MapFieldBase* from_field =
             from_reflection->GetMapData(from, field);
         MapFieldBase* to_field = to_reflection->MutableMapData(to, field);
@@ -100,7 +96,7 @@ void ReflectionOps::Merge(const Message& from, Message* to) {
           HANDLE_TYPE(DOUBLE, Double);
           HANDLE_TYPE(BOOL, Bool);
           HANDLE_TYPE(STRING, String);
-          HANDLE_TYPE(ENUM, Enum);
+          HANDLE_TYPE(ENUM, EnumValue);
 #undef HANDLE_TYPE
 
           case FieldDescriptor::CPPTYPE_MESSAGE:
@@ -133,7 +129,7 @@ void ReflectionOps::Merge(const Message& from, Message* to) {
         HANDLE_TYPE(DOUBLE, Double);
         HANDLE_TYPE(BOOL, Bool);
         HANDLE_TYPE(STRING, String);
-        HANDLE_TYPE(ENUM, Enum);
+        HANDLE_TYPE(ENUM, EnumValue);
 #undef HANDLE_TYPE
 
         case FieldDescriptor::CPPTYPE_MESSAGE:
@@ -199,12 +195,10 @@ bool ReflectionOps::IsInitialized(const Message& message, bool check_fields,
               const MapFieldBase* map_field =
                   reflection->GetMapData(message, field);
               if (map_field->IsMapValid()) {
-                ConstMapIterator it(&message, field);
-                ConstMapIterator end_map(&message, field);
-                for (map_field->ConstMapBegin(&it),
-                     map_field->ConstMapEnd(&end_map);
-                     it != end_map; ++it) {
-                  if (!it.GetValueRef().GetMessageValue().IsInitialized()) {
+                auto map = reflection->GetMap(message, field);
+                ABSL_DCHECK(map.ok());
+                for (auto entry : *map) {
+                  if (!entry.value().GetMessageValue().IsInitialized()) {
                     return false;
                   }
                 }
@@ -228,9 +222,8 @@ bool ReflectionOps::IsInitialized(const Message& message, bool check_fields,
     }
   }
   if (check_descendants && reflection->HasExtensionSet(message)) {
-    // Note that "extendee" is only referenced if the extension is lazily parsed
-    // (e.g. LazyMessageExtensionImpl), which requires a verification function
-    // to be generated.
+    // Note that "extendee" is only referenced if the extension is lazily
+    // parsed, which requires a verification function to be generated.
     //
     // Dynamic messages would get null prototype from the generated message
     // factory but their verification functions are not generated. Therefore, it
@@ -238,7 +231,7 @@ bool ReflectionOps::IsInitialized(const Message& message, bool check_fields,
     // referenced.
     const Message* extendee =
         MessageFactory::generated_factory()->GetPrototype(descriptor);
-    if (!reflection->GetExtensionSet(message).IsInitialized(message.GetArena(),
+    if (!reflection->GetExtensionSet(message).IsInitialized(message,
                                                             extendee)) {
       return false;
     }
@@ -282,11 +275,10 @@ bool ReflectionOps::IsInitialized(const Message& message) {
           const MapFieldBase* map_field =
               reflection->GetMapData(message, field);
           if (map_field->IsMapValid()) {
-            ConstMapIterator iter(&message, field);
-            ConstMapIterator end(&message, field);
-            for (map_field->ConstMapBegin(&iter), map_field->ConstMapEnd(&end);
-                 iter != end; ++iter) {
-              if (!iter.GetValueRef().GetMessageValue().IsInitialized()) {
+            auto map = reflection->GetMap(message, field);
+            ABSL_DCHECK(map.ok());
+            for (auto entry : *map) {
+              if (!entry.value().GetMessageValue().IsInitialized()) {
                 return false;
               }
             }
@@ -343,11 +335,10 @@ void ReflectionOps::DiscardUnknownFields(Message* message) {
         field->is_map() ? reflection->MutableMapData(message, field) : nullptr;
     if (map_field != nullptr && map_field->IsMapValid()) {
       if (IsMapValueMessageTyped(field)) {
-        MapIterator iter(message, field);
-        MapIterator end(message, field);
-        for (map_field->MapBegin(&iter), map_field->MapEnd(&end); iter != end;
-             ++iter) {
-          iter.MutableValueRef()->MutableMessageValue()->DiscardUnknownFields();
+        auto map = reflection->MutableMap(message, field);
+        ABSL_DCHECK(map.ok());
+        for (auto entry : *map) {
+          entry.value().MutableMessageValue()->DiscardUnknownFields();
         }
       }
       // Discard every unknown field inside messages in a repeated field.
@@ -364,24 +355,33 @@ void ReflectionOps::DiscardUnknownFields(Message* message) {
   }
 }
 
-static std::string SubMessagePrefix(const std::string& prefix,
-                                    const FieldDescriptor* field, int index) {
-  std::string result(prefix);
+static void AppendSubMessagePrefix(std::string& prefix,
+                                   const FieldDescriptor* field, int index) {
   if (field->is_extension()) {
-    absl::StrAppend(&result, "(", field->full_name(), ")");
+    absl::StrAppend(&prefix, "(", field->full_name(), ")");
   } else {
-    absl::StrAppend(&result, field->name());
+    absl::StrAppend(&prefix, field->name());
   }
   if (index != -1) {
-    absl::StrAppend(&result, "[", index, "]");
+    absl::StrAppend(&prefix, "[", index, "]");
   }
-  result.append(".");
-  return result;
+  prefix.push_back('.');
 }
+
+// Truncate error output past this size so error messages remain readable.
+constexpr size_t kMaxInitializationErrorBytes = 1024;
 
 void ReflectionOps::FindInitializationErrors(const Message& message,
                                              const std::string& prefix,
                                              std::vector<std::string>* errors) {
+  std::string current_prefix = prefix;
+  size_t bytes_used = 0;
+  FindInitializationErrorsImpl(message, current_prefix, *errors, bytes_used);
+}
+
+bool ReflectionOps::FindInitializationErrorsImpl(
+    const Message& message, std::string& prefix,
+    std::vector<std::string>& errors, size_t& bytes_used) {
   const Descriptor* descriptor = message.GetDescriptor();
   const Reflection* reflection = GetReflectionOrDie(message);
 
@@ -389,42 +389,57 @@ void ReflectionOps::FindInitializationErrors(const Message& message,
   {
     const int field_count = descriptor->field_count();
     for (int i = 0; i < field_count; i++) {
-      if (descriptor->field(i)->is_required()) {
-        if (!reflection->HasField(message, descriptor->field(i))) {
-          errors->push_back(absl::StrCat(prefix, descriptor->field(i)->name()));
-        }
+      const FieldDescriptor* field = descriptor->field(i);
+      if (!field->is_required() || reflection->HasField(message, field)) {
+        continue;
       }
+      // Always report at least one error so callers never see an empty list
+      // for an uninitialized message.
+      if (bytes_used >= kMaxInitializationErrorBytes) {
+        errors.push_back("...");
+        return false;
+      }
+      errors.push_back(absl::StrCat(prefix, field->name()));
+      // Count the error length plus 2 bytes for the ", " separator used when
+      // joining errors.
+      bytes_used += errors.back().size() + 2;
     }
   }
 
   // Check sub-messages.
   std::vector<const FieldDescriptor*> fields;
   reflection->ListFields(message, &fields);
+  const size_t saved_prefix_size = prefix.size();
   for (const FieldDescriptor* field : fields) {
-    if (field->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
+    if (field->cpp_type() != FieldDescriptor::CPPTYPE_MESSAGE) continue;
 
-      if (field->is_repeated()) {
-        int size = reflection->FieldSize(message, field);
-
-        for (int j = 0; j < size; j++) {
-          const Message& sub_message =
-              reflection->GetRepeatedMessage(message, field, j);
-          FindInitializationErrors(sub_message,
-                                   SubMessagePrefix(prefix, field, j), errors);
+    if (field->is_repeated()) {
+      const int size = reflection->FieldSize(message, field);
+      for (int j = 0; j < size; j++) {
+        AppendSubMessagePrefix(prefix, field, j);
+        if (!FindInitializationErrorsImpl(
+                reflection->GetRepeatedMessage(message, field, j), prefix,
+                errors, bytes_used)) {
+          return false;
         }
-      } else {
-        const Message& sub_message = reflection->GetMessage(message, field);
-        FindInitializationErrors(sub_message,
-                                 SubMessagePrefix(prefix, field, -1), errors);
+        prefix.resize(saved_prefix_size);
       }
+    } else {
+      AppendSubMessagePrefix(prefix, field, -1);
+      if (!FindInitializationErrorsImpl(reflection->GetMessage(message, field),
+                                        prefix, errors, bytes_used)) {
+        return false;
+      }
+      prefix.resize(saved_prefix_size);
     }
   }
+  return true;
 }
 
 void GenericSwap(Message* lhs, Message* rhs) {
   if (!internal::DebugHardenForceCopyInSwap()) {
     ABSL_DCHECK(lhs->GetArena() != rhs->GetArena());
-    ABSL_DCHECK(lhs->GetArena() != nullptr || rhs->GetArena() != nullptr);
+    ABSL_DCHECK(internal::HasArena(*lhs) || internal::HasArena(*rhs));
   }
   // At least one of these must have an arena, so make `rhs` point to it.
   Arena* arena = rhs->GetArena();
@@ -435,13 +450,14 @@ void GenericSwap(Message* lhs, Message* rhs) {
 
   // Improve efficiency by placing the temporary on an arena so that messages
   // are copied twice rather than three times.
-  Message* tmp = rhs->New(arena);
-  tmp->CheckTypeAndMergeFrom(*lhs);
+  const ClassData* class_data = GetClassData(*lhs);
+  Message* tmp = static_cast<Message*>(class_data->New(arena));
+  class_data->MergeToFrom(*tmp, *lhs);
   lhs->Clear();
-  lhs->CheckTypeAndMergeFrom(*rhs);
+  class_data->MergeToFrom(*lhs, *rhs);
   if (internal::DebugHardenForceCopyInSwap()) {
     rhs->Clear();
-    rhs->CheckTypeAndMergeFrom(*tmp);
+    class_data->MergeToFrom(*rhs, *tmp);
     if (arena == nullptr) delete tmp;
   } else {
     rhs->GetReflection()->Swap(tmp, rhs);

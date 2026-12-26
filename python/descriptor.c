@@ -7,18 +7,36 @@
 
 #include "python/descriptor.h"
 
-#include "google/protobuf/breaking_changes.h"
+// clang-format off
+#include "Python.h"
+// clang-format on
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "google/protobuf/descriptor.upb_minitable.h"
 #include "python/convert.h"
 #include "python/descriptor_containers.h"
 #include "python/descriptor_pool.h"
+#include "python/free_threading/lazy_ptr.h"
+#include "python/free_threading/weak_map.h"
 #include "python/message.h"
 #include "python/protobuf.h"
+#include "upb/base/descriptor_constants.h"
 #include "upb/base/upcast.h"
+#include "upb/mem/arena.h"
+#include "upb/message/message.h"
+#include "upb/mini_table/message.h"
+#include "upb/port/atomic.h"
 #include "upb/reflection/def.h"
+#include "upb/reflection/message.h"
 #include "upb/util/def_to_proto.h"
 
 // Must be last.
 #include "upb/port/def.inc"
+#include "upb/wire/decode.h"
+#include "upb/wire/encode.h"
 
 // -----------------------------------------------------------------------------
 // DescriptorBase
@@ -31,10 +49,9 @@ typedef struct {
   PyObject_HEAD
   PyObject* pool;          // We own a ref.
   // clang-format on
-  const void* def;         // Type depends on the class. Kept alive by "pool".
-  PyObject* options;       // NULL if not present or not cached.
-  PyObject* features;      // NULL if not present or not cached.
-  PyObject* message_meta;  // We own a ref.
+  const void* def;  // Type depends on the class. Kept alive by "pool".
+  PYUPB_LAZYPTR(PyObject) options;   // NULL if not present or not cached.
+  PYUPB_LAZYPTR(PyObject) features;  // NULL if not present or not cached.
 } PyUpb_DescriptorBase;
 
 PyObject* PyUpb_AnyDescriptor_GetPool(PyObject* desc) {
@@ -48,19 +65,21 @@ const void* PyUpb_AnyDescriptor_GetDef(PyObject* desc) {
 }
 
 static PyUpb_DescriptorBase* PyUpb_DescriptorBase_DoCreate(
-    PyUpb_DescriptorType type, const void* def, const upb_FileDef* file) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_Get();
+    PyUpb_DescriptorType type, const void* def, PyObject* pool) {
+  PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(pool);
   PyTypeObject* type_obj = state->descriptor_types[type];
   assert(def);
+  assert(pool);
+  assert(type_obj);
 
   PyUpb_DescriptorBase* base = (void*)PyType_GenericAlloc(type_obj, 0);
-  base->pool = PyUpb_DescriptorPool_Get(upb_FileDef_Pool(file));
+  if (!base) return NULL;
+  base->pool = pool;
+  Py_INCREF(base->pool);
   base->def = def;
   base->options = NULL;
   base->features = NULL;
-  base->message_meta = NULL;
 
-  PyUpb_ObjCache_Add(def, &base->ob_base);
   return base;
 }
 
@@ -68,100 +87,178 @@ static PyUpb_DescriptorBase* PyUpb_DescriptorBase_DoCreate(
 // wrapper was previously created for this def, returns it, otherwise creates a
 // new wrapper.
 static PyObject* PyUpb_DescriptorBase_Get(PyUpb_DescriptorType type,
-                                          const void* def,
-                                          const upb_FileDef* file) {
-  PyUpb_DescriptorBase* base = (PyUpb_DescriptorBase*)PyUpb_ObjCache_Get(def);
+                                          const void* def, PyObject* pool) {
+  assert(pool);
+  PyObject* ret = PyUpb_DescriptorPool_CacheGet(pool, def);
+  if (ret) return ret;
 
-  if (!base) {
-    base = PyUpb_DescriptorBase_DoCreate(type, def, file);
+  PyUpb_DescriptorBase* base = PyUpb_DescriptorBase_DoCreate(type, def, pool);
+  if (!base) return NULL;
+
+  PyObject* py_base = &base->ob_base;
+  if (!PyUpb_DescriptorPool_CacheAdd(pool, def, &py_base)) {
+    Py_DECREF(&base->ob_base);
+    return NULL;
   }
+  return py_base;
+}
 
-  return &base->ob_base;
+static void PyUpb_DescriptorBase_Dealloc(PyObject* _base);
+
+static const char* const PyUpb_DescriptorTypeNames[kPyUpb_Descriptor_Count] = {
+    [kPyUpb_Descriptor] = PYUPB_MODULE_NAME ".Descriptor",
+    [kPyUpb_EnumDescriptor] = PYUPB_MODULE_NAME ".EnumDescriptor",
+    [kPyUpb_EnumValueDescriptor] = PYUPB_MODULE_NAME ".EnumValueDescriptor",
+    [kPyUpb_FieldDescriptor] = PYUPB_MODULE_NAME ".FieldDescriptor",
+    [kPyUpb_FileDescriptor] = PYUPB_MODULE_NAME ".FileDescriptor",
+    [kPyUpb_MethodDescriptor] = PYUPB_MODULE_NAME ".MethodDescriptor",
+    [kPyUpb_OneofDescriptor] = PYUPB_MODULE_NAME ".OneofDescriptor",
+    [kPyUpb_ServiceDescriptor] = PYUPB_MODULE_NAME ".ServiceDescriptor",
+};
+
+// Identifies descriptor objects without looking up module state via
+// PyState_FindModule(): first checks the shared tp_dealloc slot to verify `obj`
+// is a PyUpb_DescriptorBase (so `base->pool` is safe to read), then compares
+// Py_TYPE(obj) against the pool's module state.
+static bool PyUpb_IsDescriptorBase(PyObject* obj) {
+  return (destructor)PyType_GetSlot(Py_TYPE(obj), Py_tp_dealloc) ==
+         PyUpb_DescriptorBase_Dealloc;
+}
+
+bool PyUpb_Descriptor_Check(PyObject* obj) {
+  if (!PyUpb_IsDescriptorBase(obj)) return false;
+  PyUpb_DescriptorBase* base = (PyUpb_DescriptorBase*)obj;
+  PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(base->pool);
+  return Py_TYPE(obj) == state->descriptor_types[kPyUpb_Descriptor];
 }
 
 static PyUpb_DescriptorBase* PyUpb_DescriptorBase_Check(
     PyObject* obj, PyUpb_DescriptorType type) {
-  PyUpb_ModuleState* state = PyUpb_ModuleState_MaybeGet();
-  if (!state) {
-    return (PyUpb_DescriptorBase*)obj;
-  }
-  PyTypeObject* type_obj = state->descriptor_types[type];
-  if (!PyObject_TypeCheck(obj, type_obj)) {
+  if (PyUpb_IsDescriptorBase(obj)) {
+    PyUpb_DescriptorBase* base = (PyUpb_DescriptorBase*)obj;
+    PyUpb_ModuleState* state = PyUpb_DescriptorPool_GetModuleState(base->pool);
+    if (Py_TYPE(obj) == state->descriptor_types[type]) {
+      return base;
+    }
     PyErr_Format(PyExc_TypeError, "Expected object of type %S, but got %R",
-                 type_obj, obj);
+                 state->descriptor_types[type], obj);
     return NULL;
   }
-  return (PyUpb_DescriptorBase*)obj;
+  PyErr_Format(PyExc_TypeError,
+               "Expected object of type <class '%s'>, but got %R",
+               PyUpb_DescriptorTypeNames[type], obj);
+  return NULL;
 }
 
-static PyObject* PyUpb_DescriptorBase_GetCached(PyObject** cached,
+typedef struct {
+  PyUpb_ModuleState* state;
+  const upb_Message* opts;
+  const upb_MiniTable* layout;
+  const char* msg_name;
+  const char* strip_field;
+} PyUpb_GetCachedArgs;
+
+static PyObject* PyUpb_DescriptorBase_CreateCachedOptions(void* _args) {
+  PyUpb_GetCachedArgs* args = _args;
+  PyObject* py_arena = NULL;
+
+  // Load descriptor protos if they are not loaded already. This is kept here as
+  // a fallback. We cannot import descriptor_pb2 when _message is initialized,
+  // as that would lead to circular imports.
+  //
+  // Normally this just costs a sys.modules lookup, since DescriptorPool has
+  // already eagerly imported descriptor_pb2 for every file except
+  // descriptor.proto.
+  if (!PyUpb_ImportDescriptorModule()) return NULL;
+
+  // Find the correct options message.
+  PyObject* default_pool = args->state->default_pool;
+  const upb_DefPool* symtab = PyUpb_DescriptorPool_GetSymtab(default_pool);
+  const upb_MessageDef* m =
+      upb_DefPool_FindMessageByName(symtab, args->msg_name);
+  assert(m);
+
+  // Copy the options message from C to Python using serialize+parse.
+  // We don't wrap the C object directly because there is no guarantee that
+  // the descriptor_pb2 that was loaded at runtime has the same members or
+  // layout as the C types that were compiled in.
+  size_t size;
+  py_arena = PyUpb_Arena_New(default_pool);
+  if (!py_arena) goto err;
+  upb_Arena* arena = PyUpb_Arena_Get(py_arena);
+  char* pb;
+  upb_EncodeStatus es =
+      upb_Encode(args->opts, args->layout, 0, arena, &pb, &size);
+  if (es != kUpb_EncodeStatus_Ok) {
+    if (es == kUpb_EncodeStatus_OutOfMemory) {
+      PyErr_SetNone(PyExc_MemoryError);
+    } else {
+      PyErr_Format(args->state->decode_error_class,
+                   "Error parsing descriptor: %s", upb_EncodeStatus_String(es));
+    }
+    goto err;
+  }
+  const upb_MiniTable* opts2_layout = upb_MessageDef_MiniTable(m);
+  upb_Message* opts2 = upb_Message_New(opts2_layout, arena);
+  if (!opts2) {
+    PyErr_SetNone(PyExc_MemoryError);
+    goto err;
+  }
+  upb_DecodeStatus ds =
+      upb_Decode(pb, size, opts2, opts2_layout,
+                 upb_DefPool_ExtensionRegistry(symtab), 0, arena);
+  if (ds != kUpb_DecodeStatus_Ok) {
+    if (ds == kUpb_DecodeStatus_OutOfMemory) {
+      PyErr_SetNone(PyExc_MemoryError);
+    } else {
+      PyErr_Format(args->state->decode_error_class,
+                   "Error parsing descriptor: %s", upb_DecodeStatus_String(ds));
+    }
+    goto err;
+  }
+
+  if (args->strip_field) {
+    const upb_FieldDef* field =
+        upb_MessageDef_FindFieldByName(m, args->strip_field);
+    assert(field);
+    upb_Message_ClearFieldByDef(opts2, field);
+  }
+
+  upb_Message_Freeze(opts2, opts2_layout);
+  PyObject* val = PyUpb_Message_Get(default_pool, opts2, m, py_arena);
+  Py_DECREF(py_arena);
+  return val;
+
+err:
+  Py_XDECREF(py_arena);
+  return NULL;
+}
+
+static PyObject* PyUpb_DescriptorBase_GetCached(PyUpb_ModuleState* state,
+                                                void* cached,
                                                 const upb_Message* opts,
                                                 const upb_MiniTable* layout,
                                                 const char* msg_name,
                                                 const char* strip_field) {
-  if (!*cached) {
-    // Load descriptors protos if they are not loaded already. We have to do
-    // this lazily, otherwise, it would lead to circular imports.
-    PyObject* mod = PyImport_ImportModuleLevel(PYUPB_DESCRIPTOR_MODULE, NULL,
-                                               NULL, NULL, 0);
-    if (mod == NULL) return NULL;
-    Py_DECREF(mod);
-
-    // Find the correct options message.
-    PyObject* default_pool = PyUpb_DescriptorPool_GetDefaultPool();
-    const upb_DefPool* symtab = PyUpb_DescriptorPool_GetSymtab(default_pool);
-    const upb_MessageDef* m = upb_DefPool_FindMessageByName(symtab, msg_name);
-    assert(m);
-
-    // Copy the options message from C to Python using serialize+parse.
-    // We don't wrap the C object directly because there is no guarantee that
-    // the descriptor_pb2 that was loaded at runtime has the same members or
-    // layout as the C types that were compiled in.
-    size_t size;
-    PyObject* py_arena = PyUpb_Arena_New();
-    upb_Arena* arena = PyUpb_Arena_Get(py_arena);
-    char* pb;
-    // TODO: Need to correctly handle failed return codes.
-    (void)upb_Encode(opts, layout, 0, arena, &pb, &size);
-    const upb_MiniTable* opts2_layout = upb_MessageDef_MiniTable(m);
-    upb_Message* opts2 = upb_Message_New(opts2_layout, arena);
-    assert(opts2);
-    upb_DecodeStatus ds =
-        upb_Decode(pb, size, opts2, opts2_layout,
-                   upb_DefPool_ExtensionRegistry(symtab), 0, arena);
-    (void)ds;
-    assert(ds == kUpb_DecodeStatus_Ok);
-
-    if (strip_field) {
-      const upb_FieldDef* field =
-          upb_MessageDef_FindFieldByName(m, strip_field);
-      assert(field);
-      upb_Message_ClearFieldByDef(opts2, field);
-    }
-
-#if PROTOBUF_PY_FUTURE_FREEZE_OPTIONS
-    upb_Message_Freeze(opts2, opts2_layout);
-#endif
-    *cached = PyUpb_Message_Get(opts2, m, py_arena);
-    Py_DECREF(py_arena);
-  }
-
-  Py_INCREF(*cached);
-  return *cached;
+  PyUpb_GetCachedArgs args = {state, opts, layout, msg_name, strip_field};
+  return PyUpb_LazyPtr_LazyInitPyObj(
+      cached, PyUpb_DescriptorBase_CreateCachedOptions, &args);
 }
 
-static PyObject* PyUpb_DescriptorBase_GetOptions(PyObject** cached,
+static PyObject* PyUpb_DescriptorBase_GetOptions(PyUpb_DescriptorBase* self,
                                                  const upb_Message* opts,
                                                  const upb_MiniTable* layout,
                                                  const char* msg_name) {
-  return PyUpb_DescriptorBase_GetCached(cached, opts, layout, msg_name,
-                                        "features");
+  return PyUpb_DescriptorBase_GetCached(
+      PyUpb_DescriptorPool_GetModuleState(self->pool), &self->options, opts,
+      layout, msg_name, "features");
 }
 
-static PyObject* PyUpb_DescriptorBase_GetFeatures(PyObject** cached,
+static PyObject* PyUpb_DescriptorBase_GetFeatures(PyUpb_DescriptorBase* self,
                                                   const upb_Message* opts) {
   return PyUpb_DescriptorBase_GetCached(
-      cached, opts, &google__protobuf__FeatureSet_msg_init,
+      PyUpb_DescriptorPool_GetModuleState(self->pool), &self->features, opts,
+      &google__protobuf__FeatureSet_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".FeatureSet", NULL);
 }
 
@@ -211,95 +308,168 @@ static PyObject* PyUpb_DescriptorBase_CopyToProto(PyObject* _self,
   return ret;
 }
 
-static void PyUpb_DescriptorBase_Dealloc(PyUpb_DescriptorBase* base) {
-  // This deallocator can be called on different types (which, despite
-  // 'Base' in the name of one of them, do not inherit from each other).
-  // Some of these types are GC types (they have Py_TPFLAGS_HAVE_GC set),
-  // which means Python's GC can visit them (via tp_visit and/or tp_clear
-  // methods) at any time. This also means we *must* stop GC from tracking
-  // instances of them before we start destructing the object. In Python
-  // 3.11, failing to do so would raise a runtime warning.
-  if (PyType_HasFeature(Py_TYPE(base), Py_TPFLAGS_HAVE_GC)) {
-    PyObject_GC_UnTrack(base);
-  }
-  PyUpb_ObjCache_Delete(base->def);
-  // In addition to being visited by GC, instances can also (potentially) be
-  // accessed whenever arbitrary code is executed. Destructors can execute
-  // arbitrary code, so any struct members we DECREF should be set to NULL
-  // or a new value *before* calling Py_DECREF on them. The Py_CLEAR macro
-  // (and Py_SETREF in Python 3.8+) takes care to do this safely.
-  Py_CLEAR(base->message_meta);
+static void PyUpb_DescriptorBase_Dealloc(PyObject* _base) {
+  PyUpb_DescriptorBase* base = (PyUpb_DescriptorBase*)_base;
+  // All descriptor types are GC types (Py_TPFLAGS_HAVE_GC), so we must stop GC
+  // from tracking instances before destructing them.
+  PyObject_GC_UnTrack(base);
+  PyUpb_DescriptorPool_CacheEraseIfEqual(base->pool, base->def, _base);
+  // Destructors can execute arbitrary code, so any struct members we DECREF
+  // should be set to NULL before calling Py_DECREF on them.
   Py_CLEAR(base->pool);
-  Py_CLEAR(base->options);
-  Py_CLEAR(base->features);
+  PyUpb_LazyPtr_Clear(&base->options);
+  PyUpb_LazyPtr_Clear(&base->features);
   PyUpb_Dealloc(base);
 }
 
-static int PyUpb_Descriptor_Traverse(PyUpb_DescriptorBase* base,
-                                     visitproc visit, void* arg) {
-  Py_VISIT(base->message_meta);
-  return 0;
-}
-
-static int PyUpb_Descriptor_Clear(PyUpb_DescriptorBase* base) {
-  Py_CLEAR(base->message_meta);
+static int PyUpb_DescriptorBase_Traverse(PyObject* _base, visitproc visit,
+                                         void* arg) {
+  PyUpb_DescriptorBase* base = (PyUpb_DescriptorBase*)_base;
+  Py_VISIT(Py_TYPE(_base));
+  // We deliberately don't clear `pool` in tp_clear
+  // (PyUpb_DescriptorBase_Dealloc needs it to erase itself from
+  // pool->obj_cache), but we report the edge so GC can see cycles through
+  // DescriptorPool -> classes -> MessageMeta -> descriptor -> DescriptorPool
+  // and break them via DescriptorPool/MessageMeta.
+  Py_VISIT(base->pool);
   return 0;
 }
 
 #define DESCRIPTOR_BASE_SLOTS                           \
-  {Py_tp_new, (void*)&PyUpb_Forbidden_New}, {           \
-    Py_tp_dealloc, (void*)&PyUpb_DescriptorBase_Dealloc \
+  {Py_tp_new, &PyUpb_Forbidden_New},                    \
+      {Py_tp_dealloc, &PyUpb_DescriptorBase_Dealloc}, { \
+    Py_tp_traverse, &PyUpb_DescriptorBase_Traverse      \
   }
+
+#define PYUPB_DEFINE_INT_ADAPTER(fn) \
+  static int PyUpb_Wrap_##fn(const void* ptr) { return fn(ptr); }
+
+#define PYUPB_DEFINE_INDEX_ADAPTER(fn)                           \
+  static const void* PyUpb_Wrap_##fn(const void* ptr, int idx) { \
+    return fn(ptr, idx);                                         \
+  }
+
+#define PYUPB_DEFINE_LOOKUP_ADAPTER(fn)                                  \
+  static const void* PyUpb_Wrap_##fn(const void* ptr, const char* key) { \
+    return fn(ptr, key);                                                 \
+  }
+
+#define PYUPB_DEFINE_NAME_ADAPTER(fn) \
+  static const char* PyUpb_Wrap_##fn(const void* ptr) { return fn(ptr); }
+
+#define PYUPB_DEFINE_WRAPPER_ADAPTER(fn)                               \
+  static PyObject* PyUpb_Wrap_##fn(PyObject* pool, const void* elem) { \
+    return fn(pool, elem);                                             \
+  }
+
+#define PYUPB_DEFINE_TO_PROTO_ADAPTER(fn)                           \
+  static void* PyUpb_Wrap_##fn(const void* def, upb_Arena* arena) { \
+    return fn(def, arena);                                          \
+  }
+
+PYUPB_DEFINE_INT_ADAPTER(upb_MessageDef_NestedExtensionCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_MessageDef_NestedEnumCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_MessageDef_OneofCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_MessageDef_FieldCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_MessageDef_NestedMessageCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_EnumDef_ValueCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_EnumValueDef_Number)
+PYUPB_DEFINE_INT_ADAPTER(upb_FileDef_TopLevelMessageCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_FileDef_TopLevelEnumCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_FileDef_TopLevelExtensionCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_FileDef_ServiceCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_FileDef_DependencyCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_FileDef_PublicDependencyCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_OneofDef_FieldCount)
+PYUPB_DEFINE_INT_ADAPTER(upb_ServiceDef_MethodCount)
+
+PYUPB_DEFINE_INDEX_ADAPTER(upb_MessageDef_NestedExtension)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_MessageDef_NestedEnum)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_MessageDef_Oneof)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_MessageDef_Field)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_MessageDef_NestedMessage)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_EnumDef_Value)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_EnumDef_FindValueByNumber)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_FileDef_TopLevelMessage)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_FileDef_TopLevelEnum)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_FileDef_TopLevelExtension)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_FileDef_Service)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_FileDef_Dependency)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_FileDef_PublicDependency)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_OneofDef_Field)
+PYUPB_DEFINE_INDEX_ADAPTER(upb_ServiceDef_Method)
+
+PYUPB_DEFINE_LOOKUP_ADAPTER(upb_MessageDef_FindFieldByName)
+PYUPB_DEFINE_LOOKUP_ADAPTER(upb_MessageDef_FindByJsonName)
+PYUPB_DEFINE_LOOKUP_ADAPTER(upb_MessageDef_FindOneofByName)
+PYUPB_DEFINE_LOOKUP_ADAPTER(upb_EnumDef_FindValueByName)
+PYUPB_DEFINE_LOOKUP_ADAPTER(upb_ServiceDef_FindMethodByName)
+PYUPB_DEFINE_LOOKUP_ADAPTER(upb_DefPool_FindMessageByName)
+PYUPB_DEFINE_LOOKUP_ADAPTER(upb_DefPool_FindEnumByName)
+PYUPB_DEFINE_LOOKUP_ADAPTER(upb_DefPool_FindExtensionByName)
+PYUPB_DEFINE_LOOKUP_ADAPTER(upb_DefPool_FindServiceByName)
+
+PYUPB_DEFINE_NAME_ADAPTER(upb_FieldDef_Name)
+PYUPB_DEFINE_NAME_ADAPTER(upb_FieldDef_JsonName)
+PYUPB_DEFINE_NAME_ADAPTER(upb_MessageDef_Name)
+PYUPB_DEFINE_NAME_ADAPTER(upb_EnumDef_Name)
+PYUPB_DEFINE_NAME_ADAPTER(upb_OneofDef_Name)
+PYUPB_DEFINE_NAME_ADAPTER(upb_EnumValueDef_Name)
+PYUPB_DEFINE_NAME_ADAPTER(upb_ServiceDef_Name)
+PYUPB_DEFINE_NAME_ADAPTER(upb_MethodDef_Name)
+
+PYUPB_DEFINE_WRAPPER_ADAPTER(PyUpb_Descriptor_Get)
+PYUPB_DEFINE_WRAPPER_ADAPTER(PyUpb_EnumDescriptor_Get)
+PYUPB_DEFINE_WRAPPER_ADAPTER(PyUpb_EnumValueDescriptor_Get)
+PYUPB_DEFINE_WRAPPER_ADAPTER(PyUpb_FieldDescriptor_Get)
+PYUPB_DEFINE_WRAPPER_ADAPTER(PyUpb_FileDescriptor_Get)
+PYUPB_DEFINE_WRAPPER_ADAPTER(PyUpb_MethodDescriptor_Get)
+PYUPB_DEFINE_WRAPPER_ADAPTER(PyUpb_OneofDescriptor_Get)
+PYUPB_DEFINE_WRAPPER_ADAPTER(PyUpb_ServiceDescriptor_Get)
+
+PYUPB_DEFINE_TO_PROTO_ADAPTER(upb_MessageDef_ToProto)
+PYUPB_DEFINE_TO_PROTO_ADAPTER(upb_EnumDef_ToProto)
+PYUPB_DEFINE_TO_PROTO_ADAPTER(upb_FileDef_ToProto)
+PYUPB_DEFINE_TO_PROTO_ADAPTER(upb_MethodDef_ToProto)
+PYUPB_DEFINE_TO_PROTO_ADAPTER(upb_ServiceDef_ToProto)
+
+#undef PYUPB_DEFINE_INT_ADAPTER
+#undef PYUPB_DEFINE_INDEX_ADAPTER
+#undef PYUPB_DEFINE_LOOKUP_ADAPTER
+#undef PYUPB_DEFINE_NAME_ADAPTER
+#undef PYUPB_DEFINE_WRAPPER_ADAPTER
+#undef PYUPB_DEFINE_TO_PROTO_ADAPTER
 
 // -----------------------------------------------------------------------------
 // Descriptor
 // -----------------------------------------------------------------------------
 
-PyObject* PyUpb_Descriptor_Get(const upb_MessageDef* m) {
+PyObject* PyUpb_Descriptor_Get(PyObject* pool, const upb_MessageDef* m) {
   assert(m);
-  const upb_FileDef* file = upb_MessageDef_File(m);
-  return PyUpb_DescriptorBase_Get(kPyUpb_Descriptor, m, file);
+  assert(pool);
+  return PyUpb_DescriptorBase_Get(kPyUpb_Descriptor, m, pool);
 }
 
-PyObject* PyUpb_Descriptor_GetClass(const upb_MessageDef* m) {
-  PyObject* ret = PyUpb_ObjCache_Get(upb_MessageDef_MiniTable(m));
+PyObject* PyUpb_Descriptor_GetClass(PyObject* pool, const upb_MessageDef* m) {
+  assert(pool != NULL);
+  PyObject* ret =
+      PyUpb_DescriptorPool_CacheGet(pool, upb_MessageDef_MiniTable(m));
   if (ret) return ret;
 
-  PyUpb_ModuleState* state = PyUpb_ModuleState_MaybeGet();
-  if (!state) {
-    PyErr_SetString(PyExc_RuntimeError, "Interpreter is finalizing");
-    return NULL;
-  }
-
-  // On demand create the clss if not exist. However, if users repeatedly
-  // create and destroy a class, it could trigger a loop. This is not an
-  // issue now, but if we see CPU waste for repeatedly create and destroy
-  // in the future, we could make PyUpb_Descriptor_Get() append the descriptor
-  // to an internal list in DescriptorPool, let the pool keep descriptors alive.
-  PyObject* py_descriptor = PyUpb_Descriptor_Get(m);
-  if (py_descriptor == NULL) return NULL;
-  const char* name = upb_MessageDef_Name(m);
+  // On demand create the class if it does not exist. The class is strongly
+  // owned by `pool` for the pool's lifetime.
+  PyObject* py_descriptor = PyUpb_Descriptor_Get(pool, m);
+  PyObject* name = PyUnicode_FromString(upb_MessageDef_Name(m));
   PyObject* dict = PyDict_New();
-  if (dict == NULL) goto err;
-  int status = PyDict_SetItemString(dict, "DESCRIPTOR", py_descriptor);
-  if (status < 0) goto err;
+  if (!py_descriptor || !name || !dict) goto err;
+  if (PyDict_SetItemString(dict, "DESCRIPTOR", py_descriptor) < 0) goto err;
   ret = PyUpb_MessageMeta_DoCreateClass(py_descriptor, name, dict);
 
 err:
   Py_XDECREF(py_descriptor);
+  Py_XDECREF(name);
   Py_XDECREF(dict);
   return ret;
-}
-
-void PyUpb_Descriptor_SetClass(PyObject* py_descriptor, PyObject* meta) {
-  PyUpb_DescriptorBase* base = (PyUpb_DescriptorBase*)py_descriptor;
-  Py_INCREF(meta);
-  // Py_SETREF replaces strong references without an intermediate invalid
-  // object state, which code executed by base->message_meta's destructor
-  // might see, but it's Python 3.8+.
-  PyObject* tmp = base->message_meta;
-  base->message_meta = meta;
-  Py_XDECREF(tmp);
 }
 
 // The LookupNested*() functions provide name lookup for entities nested inside
@@ -308,8 +478,9 @@ void PyUpb_Descriptor_SetClass(PyObject* py_descriptor, PyObject* meta) {
 // symtabs, but upb cannot guarantee it in general for an arbitrary
 // `const upb_MessageDef*`.
 
-static const void* PyUpb_Descriptor_LookupNestedMessage(const upb_MessageDef* m,
+static const void* PyUpb_Descriptor_LookupNestedMessage(const void* _m,
                                                         const char* name) {
+  const upb_MessageDef* m = _m;
   const upb_FileDef* filedef = upb_MessageDef_File(m);
   const upb_DefPool* symtab = upb_FileDef_Pool(filedef);
   PyObject* qname =
@@ -320,8 +491,9 @@ static const void* PyUpb_Descriptor_LookupNestedMessage(const upb_MessageDef* m,
   return ret;
 }
 
-static const void* PyUpb_Descriptor_LookupNestedEnum(const upb_MessageDef* m,
+static const void* PyUpb_Descriptor_LookupNestedEnum(const void* _m,
                                                      const char* name) {
+  const upb_MessageDef* m = _m;
   const upb_FileDef* filedef = upb_MessageDef_File(m);
   const upb_DefPool* symtab = upb_FileDef_Pool(filedef);
   PyObject* qname =
@@ -332,8 +504,9 @@ static const void* PyUpb_Descriptor_LookupNestedEnum(const upb_MessageDef* m,
   return ret;
 }
 
-static const void* PyUpb_Descriptor_LookupNestedExtension(
-    const upb_MessageDef* m, const char* name) {
+static const void* PyUpb_Descriptor_LookupNestedExtension(const void* _m,
+                                                          const char* name) {
+  const upb_MessageDef* m = _m;
   const upb_FileDef* filedef = upb_MessageDef_File(m);
   const upb_DefPool* symtab = upb_FileDef_Pool(filedef);
   PyObject* qname =
@@ -368,9 +541,9 @@ static PyObject* PyUpb_Descriptor_GetExtensions(PyObject* _self,
                                                 void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_MessageDef_NestedExtensionCount,
-      (void*)&upb_MessageDef_NestedExtension,
-      (void*)&PyUpb_FieldDescriptor_Get,
+      &PyUpb_Wrap_upb_MessageDef_NestedExtensionCount,
+      &PyUpb_Wrap_upb_MessageDef_NestedExtension,
+      &PyUpb_Wrap_PyUpb_FieldDescriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -380,12 +553,12 @@ static PyObject* PyUpb_Descriptor_GetExtensionsByName(PyObject* _self,
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_MessageDef_NestedExtensionCount,
-          (void*)&upb_MessageDef_NestedExtension,
-          (void*)&PyUpb_FieldDescriptor_Get,
+          &PyUpb_Wrap_upb_MessageDef_NestedExtensionCount,
+          &PyUpb_Wrap_upb_MessageDef_NestedExtension,
+          &PyUpb_Wrap_PyUpb_FieldDescriptor_Get,
       },
-      (void*)&PyUpb_Descriptor_LookupNestedExtension,
-      (void*)&upb_FieldDef_Name,
+      &PyUpb_Descriptor_LookupNestedExtension,
+      &PyUpb_Wrap_upb_FieldDef_Name,
   };
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
 }
@@ -393,9 +566,9 @@ static PyObject* PyUpb_Descriptor_GetExtensionsByName(PyObject* _self,
 static PyObject* PyUpb_Descriptor_GetEnumTypes(PyObject* _self, void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_MessageDef_NestedEnumCount,
-      (void*)&upb_MessageDef_NestedEnum,
-      (void*)&PyUpb_EnumDescriptor_Get,
+      &PyUpb_Wrap_upb_MessageDef_NestedEnumCount,
+      &PyUpb_Wrap_upb_MessageDef_NestedEnum,
+      &PyUpb_Wrap_PyUpb_EnumDescriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -403,9 +576,9 @@ static PyObject* PyUpb_Descriptor_GetEnumTypes(PyObject* _self, void* closure) {
 static PyObject* PyUpb_Descriptor_GetOneofs(PyObject* _self, void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_MessageDef_OneofCount,
-      (void*)&upb_MessageDef_Oneof,
-      (void*)&PyUpb_OneofDescriptor_Get,
+      &PyUpb_Wrap_upb_MessageDef_OneofCount,
+      &PyUpb_Wrap_upb_MessageDef_Oneof,
+      &PyUpb_Wrap_PyUpb_OneofDescriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -413,7 +586,7 @@ static PyObject* PyUpb_Descriptor_GetOneofs(PyObject* _self, void* closure) {
 static PyObject* PyUpb_Descriptor_GetOptions(PyObject* _self, PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetOptions(
-      &self->options, UPB_UPCAST(upb_MessageDef_Options(self->def)),
+      self, UPB_UPCAST(upb_MessageDef_Options(self->def)),
       &google__protobuf__MessageOptions_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".MessageOptions");
 }
@@ -421,13 +594,13 @@ static PyObject* PyUpb_Descriptor_GetOptions(PyObject* _self, PyObject* args) {
 static PyObject* PyUpb_Descriptor_GetFeatures(PyObject* _self, PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetFeatures(
-      &self->features, UPB_UPCAST(upb_MessageDef_ResolvedFeatures(self->def)));
+      self, UPB_UPCAST(upb_MessageDef_ResolvedFeatures(self->def)));
 }
 
 static PyObject* PyUpb_Descriptor_CopyToProto(PyObject* _self,
                                               PyObject* py_proto) {
   return PyUpb_DescriptorBase_CopyToProto(
-      _self, (PyUpb_ToProto_Func*)&upb_MessageDef_ToProto,
+      _self, &PyUpb_Wrap_upb_MessageDef_ToProto,
       &google__protobuf__DescriptorProto_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".DescriptorProto", py_proto);
 }
@@ -457,12 +630,12 @@ static PyObject* PyUpb_Descriptor_GetFieldsByName(PyObject* _self,
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_MessageDef_FieldCount,
-          (void*)&upb_MessageDef_Field,
-          (void*)&PyUpb_FieldDescriptor_Get,
+          &PyUpb_Wrap_upb_MessageDef_FieldCount,
+          &PyUpb_Wrap_upb_MessageDef_Field,
+          &PyUpb_Wrap_PyUpb_FieldDescriptor_Get,
       },
-      (void*)&upb_MessageDef_FindFieldByName,
-      (void*)&upb_FieldDef_Name,
+      &PyUpb_Wrap_upb_MessageDef_FindFieldByName,
+      &PyUpb_Wrap_upb_FieldDef_Name,
   };
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
 }
@@ -472,26 +645,34 @@ static PyObject* PyUpb_Descriptor_GetFieldsByCamelCaseName(PyObject* _self,
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_MessageDef_FieldCount,
-          (void*)&upb_MessageDef_Field,
-          (void*)&PyUpb_FieldDescriptor_Get,
+          &PyUpb_Wrap_upb_MessageDef_FieldCount,
+          &PyUpb_Wrap_upb_MessageDef_Field,
+          &PyUpb_Wrap_PyUpb_FieldDescriptor_Get,
       },
-      (void*)&upb_MessageDef_FindByJsonName,
-      (void*)&upb_FieldDef_JsonName,
+      &PyUpb_Wrap_upb_MessageDef_FindByJsonName,
+      &PyUpb_Wrap_upb_FieldDef_JsonName,
   };
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
+}
+
+static const void* PyUpb_Descriptor_FindFieldByNumber(const void* m, int num) {
+  return upb_MessageDef_FindFieldByNumber(m, num);
+}
+
+static int PyUpb_Descriptor_FieldNumber(const void* f) {
+  return upb_FieldDef_Number(f);
 }
 
 static PyObject* PyUpb_Descriptor_GetFieldsByNumber(PyObject* _self,
                                                     void* closure) {
   static PyUpb_ByNumberMap_Funcs funcs = {
       {
-          (void*)&upb_MessageDef_FieldCount,
-          (void*)&upb_MessageDef_Field,
-          (void*)&PyUpb_FieldDescriptor_Get,
+          &PyUpb_Wrap_upb_MessageDef_FieldCount,
+          &PyUpb_Wrap_upb_MessageDef_Field,
+          &PyUpb_Wrap_PyUpb_FieldDescriptor_Get,
       },
-      (void*)&upb_MessageDef_FindFieldByNumber,
-      (void*)&upb_FieldDef_Number,
+      &PyUpb_Descriptor_FindFieldByNumber,
+      &PyUpb_Descriptor_FieldNumber,
   };
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_ByNumberMap_New(&funcs, self->def, self->pool);
@@ -501,9 +682,9 @@ static PyObject* PyUpb_Descriptor_GetNestedTypes(PyObject* _self,
                                                  void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_MessageDef_NestedMessageCount,
-      (void*)&upb_MessageDef_NestedMessage,
-      (void*)&PyUpb_Descriptor_Get,
+      &PyUpb_Wrap_upb_MessageDef_NestedMessageCount,
+      &PyUpb_Wrap_upb_MessageDef_NestedMessage,
+      &PyUpb_Wrap_PyUpb_Descriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -513,31 +694,22 @@ static PyObject* PyUpb_Descriptor_GetNestedTypesByName(PyObject* _self,
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_MessageDef_NestedMessageCount,
-          (void*)&upb_MessageDef_NestedMessage,
-          (void*)&PyUpb_Descriptor_Get,
+          &PyUpb_Wrap_upb_MessageDef_NestedMessageCount,
+          &PyUpb_Wrap_upb_MessageDef_NestedMessage,
+          &PyUpb_Wrap_PyUpb_Descriptor_Get,
       },
-      (void*)&PyUpb_Descriptor_LookupNestedMessage,
-      (void*)&upb_MessageDef_Name,
+      &PyUpb_Descriptor_LookupNestedMessage,
+      &PyUpb_Wrap_upb_MessageDef_Name,
   };
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
 }
 
 static PyObject* PyUpb_Descriptor_GetContainingType(PyObject* _self,
                                                     void* closure) {
-  // upb does not natively store the lexical parent of a message type, but we
-  // can derive it with some string manipulation and a lookup.
   PyUpb_DescriptorBase* self = (void*)_self;
-  const upb_MessageDef* m = self->def;
-  const upb_FileDef* file = upb_MessageDef_File(m);
-  const upb_DefPool* symtab = upb_FileDef_Pool(file);
-  const char* full_name = upb_MessageDef_FullName(m);
-  const char* last_dot = strrchr(full_name, '.');
-  if (!last_dot) Py_RETURN_NONE;
-  const upb_MessageDef* parent = upb_DefPool_FindMessageByNameWithSize(
-      symtab, full_name, last_dot - full_name);
+  const upb_MessageDef* parent = upb_MessageDef_ContainingType(self->def);
   if (!parent) Py_RETURN_NONE;
-  return PyUpb_Descriptor_Get(parent);
+  return PyUpb_Descriptor_Get(self->pool, parent);
 }
 
 static PyObject* PyUpb_Descriptor_GetEnumTypesByName(PyObject* _self,
@@ -545,12 +717,12 @@ static PyObject* PyUpb_Descriptor_GetEnumTypesByName(PyObject* _self,
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_MessageDef_NestedEnumCount,
-          (void*)&upb_MessageDef_NestedEnum,
-          (void*)&PyUpb_EnumDescriptor_Get,
+          &PyUpb_Wrap_upb_MessageDef_NestedEnumCount,
+          &PyUpb_Wrap_upb_MessageDef_NestedEnum,
+          &PyUpb_Wrap_PyUpb_EnumDescriptor_Get,
       },
-      (void*)&PyUpb_Descriptor_LookupNestedEnum,
-      (void*)&upb_EnumDef_Name,
+      &PyUpb_Descriptor_LookupNestedEnum,
+      &PyUpb_Wrap_upb_EnumDef_Name,
   };
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
 }
@@ -572,21 +744,24 @@ static PyObject* PyUpb_Descriptor_GetFullName(PyObject* self, void* closure) {
 
 static PyObject* PyUpb_Descriptor_GetConcreteClass(PyObject* self,
                                                    void* closure) {
+  PyUpb_DescriptorBase* base = (void*)self;
   const upb_MessageDef* msgdef = PyUpb_Descriptor_GetDef(self);
-  return PyUpb_ObjCache_Get(upb_MessageDef_MiniTable(msgdef));
+  return PyUpb_DescriptorPool_CacheGet(base->pool,
+                                       upb_MessageDef_MiniTable(msgdef));
 }
 
-static PyObject* PyUpb_Descriptor_GetFile(PyObject* self, void* closure) {
-  const upb_MessageDef* msgdef = PyUpb_Descriptor_GetDef(self);
-  return PyUpb_FileDescriptor_Get(upb_MessageDef_File(msgdef));
+static PyObject* PyUpb_Descriptor_GetFile(PyObject* _self, void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
+  const upb_MessageDef* msgdef = PyUpb_Descriptor_GetDef(_self);
+  return PyUpb_FileDescriptor_Get(self->pool, upb_MessageDef_File(msgdef));
 }
 
 static PyObject* PyUpb_Descriptor_GetFields(PyObject* _self, void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_MessageDef_FieldCount,
-      (void*)&upb_MessageDef_Field,
-      (void*)&PyUpb_FieldDescriptor_Get,
+      &PyUpb_Wrap_upb_MessageDef_FieldCount,
+      &PyUpb_Wrap_upb_MessageDef_Field,
+      &PyUpb_Wrap_PyUpb_FieldDescriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -643,7 +818,7 @@ static PyObject* PyUpb_Descriptor_GetEnumValuesByName(PyObject* _self,
       // bang for the buck.
       const upb_EnumValueDef* ev = upb_EnumDef_Value(e, j);
       const char* name = upb_EnumValueDef_Name(ev);
-      PyObject* val = PyUpb_EnumValueDescriptor_Get(ev);
+      PyObject* val = PyUpb_EnumValueDescriptor_Get(self->pool, ev);
       if (!val || PyDict_SetItemString(ret, name, val) < 0) {
         Py_XDECREF(val);
         Py_DECREF(ret);
@@ -660,12 +835,12 @@ static PyObject* PyUpb_Descriptor_GetOneofsByName(PyObject* _self,
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_MessageDef_OneofCount,
-          (void*)&upb_MessageDef_Oneof,
-          (void*)&PyUpb_OneofDescriptor_Get,
+          &PyUpb_Wrap_upb_MessageDef_OneofCount,
+          &PyUpb_Wrap_upb_MessageDef_Oneof,
+          &PyUpb_Wrap_PyUpb_OneofDescriptor_Get,
       },
-      (void*)&upb_MessageDef_FindOneofByName,
-      (void*)&upb_OneofDef_Name,
+      &PyUpb_Wrap_upb_MessageDef_FindOneofByName,
+      &PyUpb_Wrap_upb_OneofDef_Name,
   };
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
 }
@@ -717,8 +892,6 @@ static PyType_Slot PyUpb_Descriptor_Slots[] = {
     DESCRIPTOR_BASE_SLOTS,
     {Py_tp_methods, PyUpb_Descriptor_Methods},
     {Py_tp_getset, PyUpb_Descriptor_Getters},
-    {Py_tp_traverse, PyUpb_Descriptor_Traverse},
-    {Py_tp_clear, PyUpb_Descriptor_Clear},
     {0, NULL}};
 
 static PyType_Spec PyUpb_Descriptor_Spec = {
@@ -739,9 +912,10 @@ const upb_MessageDef* PyUpb_Descriptor_GetDef(PyObject* _self) {
 // EnumDescriptor
 // -----------------------------------------------------------------------------
 
-PyObject* PyUpb_EnumDescriptor_Get(const upb_EnumDef* enumdef) {
-  const upb_FileDef* file = upb_EnumDef_File(enumdef);
-  return PyUpb_DescriptorBase_Get(kPyUpb_EnumDescriptor, enumdef, file);
+PyObject* PyUpb_EnumDescriptor_Get(PyObject* pool, const upb_EnumDef* enumdef) {
+  assert(enumdef);
+  assert(pool);
+  return PyUpb_DescriptorBase_Get(kPyUpb_EnumDescriptor, enumdef, pool);
 }
 
 const upb_EnumDef* PyUpb_EnumDescriptor_GetDef(PyObject* _self) {
@@ -761,18 +935,19 @@ static PyObject* PyUpb_EnumDescriptor_GetName(PyObject* self, void* closure) {
   return PyUnicode_FromString(upb_EnumDef_Name(enumdef));
 }
 
-static PyObject* PyUpb_EnumDescriptor_GetFile(PyObject* self, void* closure) {
-  const upb_EnumDef* enumdef = PyUpb_EnumDescriptor_GetDef(self);
-  return PyUpb_FileDescriptor_Get(upb_EnumDef_File(enumdef));
+static PyObject* PyUpb_EnumDescriptor_GetFile(PyObject* _self, void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
+  const upb_EnumDef* enumdef = PyUpb_EnumDescriptor_GetDef(_self);
+  return PyUpb_FileDescriptor_Get(self->pool, upb_EnumDef_File(enumdef));
 }
 
 static PyObject* PyUpb_EnumDescriptor_GetValues(PyObject* _self,
                                                 void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_EnumDef_ValueCount,
-      (void*)&upb_EnumDef_Value,
-      (void*)&PyUpb_EnumValueDescriptor_Get,
+      &PyUpb_Wrap_upb_EnumDef_ValueCount,
+      &PyUpb_Wrap_upb_EnumDef_Value,
+      &PyUpb_Wrap_PyUpb_EnumValueDescriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -781,12 +956,12 @@ static PyObject* PyUpb_EnumDescriptor_GetValuesByName(PyObject* _self,
                                                       void* closure) {
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_EnumDef_ValueCount,
-          (void*)&upb_EnumDef_Value,
-          (void*)&PyUpb_EnumValueDescriptor_Get,
+          &PyUpb_Wrap_upb_EnumDef_ValueCount,
+          &PyUpb_Wrap_upb_EnumDef_Value,
+          &PyUpb_Wrap_PyUpb_EnumValueDescriptor_Get,
       },
-      (void*)&upb_EnumDef_FindValueByName,
-      (void*)&upb_EnumValueDef_Name,
+      &PyUpb_Wrap_upb_EnumDef_FindValueByName,
+      &PyUpb_Wrap_upb_EnumValueDef_Name,
   };
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
@@ -796,12 +971,12 @@ static PyObject* PyUpb_EnumDescriptor_GetValuesByNumber(PyObject* _self,
                                                         void* closure) {
   static PyUpb_ByNumberMap_Funcs funcs = {
       {
-          (void*)&upb_EnumDef_ValueCount,
-          (void*)&upb_EnumDef_Value,
-          (void*)&PyUpb_EnumValueDescriptor_Get,
+          &PyUpb_Wrap_upb_EnumDef_ValueCount,
+          &PyUpb_Wrap_upb_EnumDef_Value,
+          &PyUpb_Wrap_PyUpb_EnumValueDescriptor_Get,
       },
-      (void*)&upb_EnumDef_FindValueByNumber,
-      (void*)&upb_EnumValueDef_Number,
+      &PyUpb_Wrap_upb_EnumDef_FindValueByNumber,
+      &PyUpb_Wrap_upb_EnumValueDef_Number,
   };
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_ByNumberMap_New(&funcs, self->def, self->pool);
@@ -812,7 +987,7 @@ static PyObject* PyUpb_EnumDescriptor_GetContainingType(PyObject* _self,
   PyUpb_DescriptorBase* self = (void*)_self;
   const upb_MessageDef* m = upb_EnumDef_ContainingType(self->def);
   if (!m) Py_RETURN_NONE;
-  return PyUpb_Descriptor_Get(m);
+  return PyUpb_Descriptor_Get(self->pool, m);
 }
 
 static PyObject* PyUpb_EnumDescriptor_GetHasOptions(PyObject* _self,
@@ -831,7 +1006,7 @@ static PyObject* PyUpb_EnumDescriptor_GetOptions(PyObject* _self,
                                                  PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetOptions(
-      &self->options, UPB_UPCAST(upb_EnumDef_Options(self->def)),
+      self, UPB_UPCAST(upb_EnumDef_Options(self->def)),
       &google__protobuf__EnumOptions_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".EnumOptions");
 }
@@ -840,13 +1015,13 @@ static PyObject* PyUpb_EnumDescriptor_GetFeatures(PyObject* _self,
                                                   PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetFeatures(
-      &self->features, UPB_UPCAST(upb_EnumDef_ResolvedFeatures(self->def)));
+      self, UPB_UPCAST(upb_EnumDef_ResolvedFeatures(self->def)));
 }
 
 static PyObject* PyUpb_EnumDescriptor_CopyToProto(PyObject* _self,
                                                   PyObject* py_proto) {
   return PyUpb_DescriptorBase_CopyToProto(
-      _self, (PyUpb_ToProto_Func*)&upb_EnumDef_ToProto,
+      _self, &PyUpb_Wrap_upb_EnumDef_ToProto,
       &google__protobuf__EnumDescriptorProto_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".EnumDescriptorProto", py_proto);
 }
@@ -880,10 +1055,10 @@ static PyType_Slot PyUpb_EnumDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_EnumDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".EnumDescriptor",  // tp_name
-    sizeof(PyUpb_DescriptorBase),         // tp_basicsize
-    0,                                    // tp_itemsize
-    Py_TPFLAGS_DEFAULT,                   // tp_flags
+    PYUPB_MODULE_NAME ".EnumDescriptor",      // tp_name
+    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
+    0,                                        // tp_itemsize
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
     PyUpb_EnumDescriptor_Slots,
 };
 
@@ -891,9 +1066,9 @@ static PyType_Spec PyUpb_EnumDescriptor_Spec = {
 // EnumValueDescriptor
 // -----------------------------------------------------------------------------
 
-PyObject* PyUpb_EnumValueDescriptor_Get(const upb_EnumValueDef* ev) {
-  const upb_FileDef* file = upb_EnumDef_File(upb_EnumValueDef_Enum(ev));
-  return PyUpb_DescriptorBase_Get(kPyUpb_EnumValueDescriptor, ev, file);
+PyObject* PyUpb_EnumValueDescriptor_Get(PyObject* pool,
+                                        const upb_EnumValueDef* ev) {
+  return PyUpb_DescriptorBase_Get(kPyUpb_EnumValueDescriptor, ev, pool);
 }
 
 static PyObject* PyUpb_EnumValueDescriptor_GetName(PyObject* self,
@@ -917,7 +1092,7 @@ static PyObject* PyUpb_EnumValueDescriptor_GetIndex(PyObject* self,
 static PyObject* PyUpb_EnumValueDescriptor_GetType(PyObject* self,
                                                    void* closure) {
   PyUpb_DescriptorBase* base = (PyUpb_DescriptorBase*)self;
-  return PyUpb_EnumDescriptor_Get(upb_EnumValueDef_Enum(base->def));
+  return PyUpb_EnumDescriptor_Get(base->pool, upb_EnumValueDef_Enum(base->def));
 }
 
 static PyObject* PyUpb_EnumValueDescriptor_GetHasOptions(PyObject* _self,
@@ -930,7 +1105,7 @@ static PyObject* PyUpb_EnumValueDescriptor_GetOptions(PyObject* _self,
                                                       PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetOptions(
-      &self->options, UPB_UPCAST(upb_EnumValueDef_Options(self->def)),
+      self, UPB_UPCAST(upb_EnumValueDef_Options(self->def)),
       &google__protobuf__EnumValueOptions_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".EnumValueOptions");
 }
@@ -939,8 +1114,7 @@ static PyObject* PyUpb_EnumValueDescriptor_GetFeatures(PyObject* _self,
                                                        PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetFeatures(
-      &self->features,
-      UPB_UPCAST(upb_EnumValueDef_ResolvedFeatures(self->def)));
+      self, UPB_UPCAST(upb_EnumValueDef_ResolvedFeatures(self->def)));
 }
 
 static PyGetSetDef PyUpb_EnumValueDescriptor_Getters[] = {
@@ -975,7 +1149,7 @@ static PyType_Spec PyUpb_EnumValueDescriptor_Spec = {
     PYUPB_MODULE_NAME ".EnumValueDescriptor",  // tp_name
     sizeof(PyUpb_DescriptorBase),              // tp_basicsize
     0,                                         // tp_itemsize
-    Py_TPFLAGS_DEFAULT,                        // tp_flags
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,   // tp_flags
     PyUpb_EnumValueDescriptor_Slots,
 };
 
@@ -984,23 +1158,26 @@ static PyType_Spec PyUpb_EnumValueDescriptor_Spec = {
 // -----------------------------------------------------------------------------
 
 const upb_FieldDef* PyUpb_FieldDescriptor_GetDef(PyObject* _self) {
+  assert(_self);
   PyUpb_DescriptorBase* self =
       PyUpb_DescriptorBase_Check(_self, kPyUpb_FieldDescriptor);
   return self ? self->def : NULL;
 }
 
-PyObject* PyUpb_FieldDescriptor_Get(const upb_FieldDef* field) {
-  const upb_FileDef* file = upb_FieldDef_File(field);
-  return PyUpb_DescriptorBase_Get(kPyUpb_FieldDescriptor, field, file);
+PyObject* PyUpb_FieldDescriptor_Get(PyObject* pool, const upb_FieldDef* field) {
+  assert(field);
+  assert(pool);
+  return PyUpb_DescriptorBase_Get(kPyUpb_FieldDescriptor, field, pool);
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetFullName(PyUpb_DescriptorBase* self,
+static PyObject* PyUpb_FieldDescriptor_GetFullName(PyObject* _self,
                                                    void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyUnicode_FromString(upb_FieldDef_FullName(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetName(PyUpb_DescriptorBase* self,
-                                               void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetName(PyObject* _self, void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyUnicode_FromString(upb_FieldDef_Name(self->def));
 }
 
@@ -1011,8 +1188,9 @@ static char PyUpb_AsciiToLower(char ch) {
   return ch + ('a' - 'A');
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetCamelCaseName(
-    PyUpb_DescriptorBase* self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetCamelCaseName(PyObject* _self,
+                                                        void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   // Camelcase is equivalent to JSON name except for potentially the first
   // character.
   const char* name = upb_FieldDef_JsonName(self->def);
@@ -1023,20 +1201,21 @@ static PyObject* PyUpb_FieldDescriptor_GetCamelCaseName(
              : PyUnicode_FromStringAndSize(name, size);
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetJsonName(PyUpb_DescriptorBase* self,
+static PyObject* PyUpb_FieldDescriptor_GetJsonName(PyObject* _self,
                                                    void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyUnicode_FromString(upb_FieldDef_JsonName(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetFile(PyUpb_DescriptorBase* self,
-                                               void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetFile(PyObject* _self, void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   const upb_FileDef* file = upb_FieldDef_File(self->def);
   if (!file) Py_RETURN_NONE;
-  return PyUpb_FileDescriptor_Get(file);
+  return PyUpb_FileDescriptor_Get(self->pool, file);
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetType(PyUpb_DescriptorBase* self,
-                                               void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetType(PyObject* _self, void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyLong_FromLong(upb_FieldDef_Type(self->def));
 }
 
@@ -1054,8 +1233,9 @@ enum CppType {
   CPPTYPE_MESSAGE = 10,  // TYPE_MESSAGE, TYPE_GROUP
 };
 
-static PyObject* PyUpb_FieldDescriptor_GetCppType(PyUpb_DescriptorBase* self,
+static PyObject* PyUpb_FieldDescriptor_GetCppType(PyObject* _self,
                                                   void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   static const uint8_t cpp_types[] = {
       -1,
       [kUpb_CType_Int32] = CPPTYPE_INT32,
@@ -1073,92 +1253,105 @@ static PyObject* PyUpb_FieldDescriptor_GetCppType(PyUpb_DescriptorBase* self,
   return PyLong_FromLong(cpp_types[upb_FieldDef_CType(self->def)]);
 }
 
-static PyObject* PyUpb_FieldDescriptor_IsRequired(PyUpb_DescriptorBase* self,
+static PyObject* PyUpb_FieldDescriptor_IsRequired(PyObject* _self,
                                                   void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyBool_FromLong(upb_FieldDef_IsRequired(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_IsRepeated(PyUpb_DescriptorBase* self,
+static PyObject* PyUpb_FieldDescriptor_IsRepeated(PyObject* _self,
                                                   void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyBool_FromLong(upb_FieldDef_IsRepeated(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetIsExtension(
-    PyUpb_DescriptorBase* self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetIsExtension(PyObject* _self,
+                                                      void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyBool_FromLong(upb_FieldDef_IsExtension(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetIsPacked(PyUpb_DescriptorBase* self,
+static PyObject* PyUpb_FieldDescriptor_GetIsPacked(PyObject* _self,
                                                    void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyBool_FromLong(upb_FieldDef_IsPacked(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetNumber(PyUpb_DescriptorBase* self,
+static PyObject* PyUpb_FieldDescriptor_GetNumber(PyObject* _self,
                                                  void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyLong_FromLong(upb_FieldDef_Number(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetIndex(PyUpb_DescriptorBase* self,
+static PyObject* PyUpb_FieldDescriptor_GetIndex(PyObject* _self,
                                                 void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyLong_FromLong(upb_FieldDef_Index(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetMessageType(
-    PyUpb_DescriptorBase* self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetMessageType(PyObject* _self,
+                                                      void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   const upb_MessageDef* subdef = upb_FieldDef_MessageSubDef(self->def);
   if (!subdef) Py_RETURN_NONE;
-  return PyUpb_Descriptor_Get(subdef);
+  return PyUpb_Descriptor_Get(self->pool, subdef);
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetEnumType(PyUpb_DescriptorBase* self,
+static PyObject* PyUpb_FieldDescriptor_GetEnumType(PyObject* _self,
                                                    void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   const upb_EnumDef* enumdef = upb_FieldDef_EnumSubDef(self->def);
   if (!enumdef) Py_RETURN_NONE;
-  return PyUpb_EnumDescriptor_Get(enumdef);
+  return PyUpb_EnumDescriptor_Get(self->pool, enumdef);
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetContainingType(
-    PyUpb_DescriptorBase* self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetContainingType(PyObject* _self,
+                                                         void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   const upb_MessageDef* m = upb_FieldDef_ContainingType(self->def);
   if (!m) Py_RETURN_NONE;
-  return PyUpb_Descriptor_Get(m);
+  return PyUpb_Descriptor_Get(self->pool, m);
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetExtensionScope(
-    PyUpb_DescriptorBase* self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetExtensionScope(PyObject* _self,
+                                                         void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   const upb_MessageDef* m = upb_FieldDef_ExtensionScope(self->def);
   if (!m) Py_RETURN_NONE;
-  return PyUpb_Descriptor_Get(m);
+  return PyUpb_Descriptor_Get(self->pool, m);
 }
 
-static PyObject* PyUpb_FieldDescriptor_HasDefaultValue(
-    PyUpb_DescriptorBase* self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_HasDefaultValue(PyObject* _self,
+                                                       void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyBool_FromLong(upb_FieldDef_HasDefault(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetDefaultValue(
-    PyUpb_DescriptorBase* self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetDefaultValue(PyObject* _self,
+                                                       void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   const upb_FieldDef* f = self->def;
   if (upb_FieldDef_IsRepeated(f)) return PyList_New(0);
   if (upb_FieldDef_IsSubMessage(f)) Py_RETURN_NONE;
   return PyUpb_UpbToPy(upb_FieldDef_Default(self->def), self->def, NULL);
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetContainingOneof(
-    PyUpb_DescriptorBase* self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetContainingOneof(PyObject* _self,
+                                                          void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   const upb_OneofDef* oneof = upb_FieldDef_ContainingOneof(self->def);
   if (!oneof) Py_RETURN_NONE;
-  return PyUpb_OneofDescriptor_Get(oneof);
+  return PyUpb_OneofDescriptor_Get(self->pool, oneof);
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetHasOptions(
-    PyUpb_DescriptorBase* _self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetHasOptions(PyObject* _self,
+                                                     void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyBool_FromLong(upb_FieldDef_HasOptions(self->def));
 }
 
-static PyObject* PyUpb_FieldDescriptor_GetHasPresence(
-    PyUpb_DescriptorBase* _self, void* closure) {
+static PyObject* PyUpb_FieldDescriptor_GetHasPresence(PyObject* _self,
+                                                      void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyBool_FromLong(upb_FieldDef_HasPresence(self->def));
 }
@@ -1167,7 +1360,7 @@ static PyObject* PyUpb_FieldDescriptor_GetOptions(PyObject* _self,
                                                   PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetOptions(
-      &self->options, UPB_UPCAST(upb_FieldDef_Options(self->def)),
+      self, UPB_UPCAST(upb_FieldDef_Options(self->def)),
       &google__protobuf__FieldOptions_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".FieldOptions");
 }
@@ -1176,43 +1369,40 @@ static PyObject* PyUpb_FieldDescriptor_GetFeatures(PyObject* _self,
                                                    PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetFeatures(
-      &self->features, UPB_UPCAST(upb_FieldDef_ResolvedFeatures(self->def)));
+      self, UPB_UPCAST(upb_FieldDef_ResolvedFeatures(self->def)));
 }
 
 static PyGetSetDef PyUpb_FieldDescriptor_Getters[] = {
-    {"full_name", (getter)PyUpb_FieldDescriptor_GetFullName, NULL, "Full name"},
-    {"name", (getter)PyUpb_FieldDescriptor_GetName, NULL, "Unqualified name"},
-    {"camelcase_name", (getter)PyUpb_FieldDescriptor_GetCamelCaseName, NULL,
+    {"full_name", PyUpb_FieldDescriptor_GetFullName, NULL, "Full name"},
+    {"name", PyUpb_FieldDescriptor_GetName, NULL, "Unqualified name"},
+    {"camelcase_name", PyUpb_FieldDescriptor_GetCamelCaseName, NULL,
      "CamelCase name"},
-    {"json_name", (getter)PyUpb_FieldDescriptor_GetJsonName, NULL, "Json name"},
-    {"file", (getter)PyUpb_FieldDescriptor_GetFile, NULL, "File Descriptor"},
-    {"type", (getter)PyUpb_FieldDescriptor_GetType, NULL, "Type"},
-    {"cpp_type", (getter)PyUpb_FieldDescriptor_GetCppType, NULL, "C++ Type"},
-    {"is_required", (getter)PyUpb_FieldDescriptor_IsRequired, NULL,
-     "Is Required"},
-    {"is_repeated", (getter)PyUpb_FieldDescriptor_IsRepeated, NULL,
-     "Is Repeated"},
-    {"number", (getter)PyUpb_FieldDescriptor_GetNumber, NULL, "Number"},
-    {"index", (getter)PyUpb_FieldDescriptor_GetIndex, NULL, "Index"},
-    {"default_value", (getter)PyUpb_FieldDescriptor_GetDefaultValue, NULL,
+    {"json_name", PyUpb_FieldDescriptor_GetJsonName, NULL, "Json name"},
+    {"file", PyUpb_FieldDescriptor_GetFile, NULL, "File Descriptor"},
+    {"type", PyUpb_FieldDescriptor_GetType, NULL, "Type"},
+    {"cpp_type", PyUpb_FieldDescriptor_GetCppType, NULL, "C++ Type"},
+    {"is_required", PyUpb_FieldDescriptor_IsRequired, NULL, "Is Required"},
+    {"is_repeated", PyUpb_FieldDescriptor_IsRepeated, NULL, "Is Repeated"},
+    {"number", PyUpb_FieldDescriptor_GetNumber, NULL, "Number"},
+    {"index", PyUpb_FieldDescriptor_GetIndex, NULL, "Index"},
+    {"default_value", PyUpb_FieldDescriptor_GetDefaultValue, NULL,
      "Default Value"},
-    {"has_default_value", (getter)PyUpb_FieldDescriptor_HasDefaultValue},
-    {"is_extension", (getter)PyUpb_FieldDescriptor_GetIsExtension, NULL, "ID"},
-    {"is_packed", (getter)PyUpb_FieldDescriptor_GetIsPacked, NULL, "Is Packed"},
+    {"has_default_value", PyUpb_FieldDescriptor_HasDefaultValue},
+    {"is_extension", PyUpb_FieldDescriptor_GetIsExtension, NULL, "ID"},
+    {"is_packed", PyUpb_FieldDescriptor_GetIsPacked, NULL, "Is Packed"},
     // TODO
     //{ "id", (getter)GetID, NULL, "ID"},
-    {"message_type", (getter)PyUpb_FieldDescriptor_GetMessageType, NULL,
+    {"message_type", PyUpb_FieldDescriptor_GetMessageType, NULL,
      "Message type"},
-    {"enum_type", (getter)PyUpb_FieldDescriptor_GetEnumType, NULL, "Enum type"},
-    {"containing_type", (getter)PyUpb_FieldDescriptor_GetContainingType, NULL,
+    {"enum_type", PyUpb_FieldDescriptor_GetEnumType, NULL, "Enum type"},
+    {"containing_type", PyUpb_FieldDescriptor_GetContainingType, NULL,
      "Containing type"},
-    {"extension_scope", (getter)PyUpb_FieldDescriptor_GetExtensionScope, NULL,
+    {"extension_scope", PyUpb_FieldDescriptor_GetExtensionScope, NULL,
      "Extension scope"},
-    {"containing_oneof", (getter)PyUpb_FieldDescriptor_GetContainingOneof, NULL,
+    {"containing_oneof", PyUpb_FieldDescriptor_GetContainingOneof, NULL,
      "Containing oneof"},
-    {"has_options", (getter)PyUpb_FieldDescriptor_GetHasOptions, NULL,
-     "Has Options"},
-    {"has_presence", (getter)PyUpb_FieldDescriptor_GetHasPresence, NULL,
+    {"has_options", PyUpb_FieldDescriptor_GetHasOptions, NULL, "Has Options"},
+    {"has_presence", PyUpb_FieldDescriptor_GetHasPresence, NULL,
      "Has Presence"},
     // TODO
     //{ "_options",
@@ -1243,7 +1433,7 @@ static PyType_Spec PyUpb_FieldDescriptor_Spec = {
     PYUPB_MODULE_NAME ".FieldDescriptor",
     sizeof(PyUpb_DescriptorBase),
     0,  // tp_itemsize
-    Py_TPFLAGS_DEFAULT,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
     PyUpb_FieldDescriptor_Slots,
 };
 
@@ -1251,16 +1441,15 @@ static PyType_Spec PyUpb_FieldDescriptor_Spec = {
 // FileDescriptor
 // -----------------------------------------------------------------------------
 
-PyObject* PyUpb_FileDescriptor_Get(const upb_FileDef* file) {
-  return PyUpb_DescriptorBase_Get(kPyUpb_FileDescriptor, file, file);
+PyObject* PyUpb_FileDescriptor_Get(PyObject* pool, const upb_FileDef* file) {
+  return PyUpb_DescriptorBase_Get(kPyUpb_FileDescriptor, file, pool);
 }
 
 // These are not provided on upb_FileDef because they use the underlying
 // symtab's hash table. This works for Python because everything happens under
 // the GIL, but in general the caller has to guarantee that the symtab is not
 // being mutated concurrently.
-typedef const void* PyUpb_FileDescriptor_LookupFunc(const upb_DefPool*,
-                                                    const char*);
+typedef const void* PyUpb_FileDescriptor_LookupFunc(const void*, const char*);
 
 static const void* PyUpb_FileDescriptor_NestedLookup(
     const upb_FileDef* filedef, const char* name,
@@ -1277,40 +1466,44 @@ static const void* PyUpb_FileDescriptor_NestedLookup(
   }
 }
 
-static const void* PyUpb_FileDescriptor_LookupMessage(
-    const upb_FileDef* filedef, const char* name) {
+static const void* PyUpb_FileDescriptor_LookupMessage(const void* _filedef,
+                                                      const char* name) {
+  const upb_FileDef* filedef = _filedef;
   const upb_MessageDef* m = PyUpb_FileDescriptor_NestedLookup(
-      filedef, name, (void*)&upb_DefPool_FindMessageByName);
+      filedef, name, &PyUpb_Wrap_upb_DefPool_FindMessageByName);
   if (!m) return NULL;
   return upb_MessageDef_File(m) == filedef ? m : NULL;
 }
 
-static const void* PyUpb_FileDescriptor_LookupEnum(const upb_FileDef* filedef,
+static const void* PyUpb_FileDescriptor_LookupEnum(const void* _filedef,
                                                    const char* name) {
+  const upb_FileDef* filedef = _filedef;
   const upb_EnumDef* e = PyUpb_FileDescriptor_NestedLookup(
-      filedef, name, (void*)&upb_DefPool_FindEnumByName);
+      filedef, name, &PyUpb_Wrap_upb_DefPool_FindEnumByName);
   if (!e) return NULL;
   return upb_EnumDef_File(e) == filedef ? e : NULL;
 }
 
-static const void* PyUpb_FileDescriptor_LookupExtension(
-    const upb_FileDef* filedef, const char* name) {
+static const void* PyUpb_FileDescriptor_LookupExtension(const void* _filedef,
+                                                        const char* name) {
+  const upb_FileDef* filedef = _filedef;
   const upb_FieldDef* f = PyUpb_FileDescriptor_NestedLookup(
-      filedef, name, (void*)&upb_DefPool_FindExtensionByName);
+      filedef, name, &PyUpb_Wrap_upb_DefPool_FindExtensionByName);
   if (!f) return NULL;
   return upb_FieldDef_File(f) == filedef ? f : NULL;
 }
 
-static const void* PyUpb_FileDescriptor_LookupService(
-    const upb_FileDef* filedef, const char* name) {
+static const void* PyUpb_FileDescriptor_LookupService(const void* _filedef,
+                                                      const char* name) {
+  const upb_FileDef* filedef = _filedef;
   const upb_ServiceDef* s = PyUpb_FileDescriptor_NestedLookup(
-      filedef, name, (void*)&upb_DefPool_FindServiceByName);
+      filedef, name, &PyUpb_Wrap_upb_DefPool_FindServiceByName);
   if (!s) return NULL;
   return upb_ServiceDef_File(s) == filedef ? s : NULL;
 }
 
-static PyObject* PyUpb_FileDescriptor_GetName(PyUpb_DescriptorBase* self,
-                                              void* closure) {
+static PyObject* PyUpb_FileDescriptor_GetName(PyObject* _self, void* closure) {
+  PyUpb_DescriptorBase* self = (void*)_self;
   return PyUnicode_FromString(upb_FileDef_Name(self->def));
 }
 
@@ -1329,7 +1522,7 @@ static PyObject* PyUpb_FileDescriptor_GetPackage(PyObject* _self,
 static PyObject* PyUpb_FileDescriptor_GetSerializedPb(PyObject* self,
                                                       void* closure) {
   return PyUpb_DescriptorBase_GetSerializedProto(
-      self, (PyUpb_ToProto_Func*)&upb_FileDef_ToProto,
+      self, &PyUpb_Wrap_upb_FileDef_ToProto,
       &google__protobuf__FileDescriptorProto_msg_init);
 }
 
@@ -1337,12 +1530,12 @@ static PyObject* PyUpb_FileDescriptor_GetMessageTypesByName(PyObject* _self,
                                                             void* closure) {
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_FileDef_TopLevelMessageCount,
-          (void*)&upb_FileDef_TopLevelMessage,
-          (void*)&PyUpb_Descriptor_Get,
+          &PyUpb_Wrap_upb_FileDef_TopLevelMessageCount,
+          &PyUpb_Wrap_upb_FileDef_TopLevelMessage,
+          &PyUpb_Wrap_PyUpb_Descriptor_Get,
       },
-      (void*)&PyUpb_FileDescriptor_LookupMessage,
-      (void*)&upb_MessageDef_Name,
+      &PyUpb_FileDescriptor_LookupMessage,
+      &PyUpb_Wrap_upb_MessageDef_Name,
   };
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
@@ -1352,12 +1545,12 @@ static PyObject* PyUpb_FileDescriptor_GetEnumTypesByName(PyObject* _self,
                                                          void* closure) {
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_FileDef_TopLevelEnumCount,
-          (void*)&upb_FileDef_TopLevelEnum,
-          (void*)&PyUpb_EnumDescriptor_Get,
+          &PyUpb_Wrap_upb_FileDef_TopLevelEnumCount,
+          &PyUpb_Wrap_upb_FileDef_TopLevelEnum,
+          &PyUpb_Wrap_PyUpb_EnumDescriptor_Get,
       },
-      (void*)&PyUpb_FileDescriptor_LookupEnum,
-      (void*)&upb_EnumDef_Name,
+      &PyUpb_FileDescriptor_LookupEnum,
+      &PyUpb_Wrap_upb_EnumDef_Name,
   };
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
@@ -1367,12 +1560,12 @@ static PyObject* PyUpb_FileDescriptor_GetExtensionsByName(PyObject* _self,
                                                           void* closure) {
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_FileDef_TopLevelExtensionCount,
-          (void*)&upb_FileDef_TopLevelExtension,
-          (void*)&PyUpb_FieldDescriptor_Get,
+          &PyUpb_Wrap_upb_FileDef_TopLevelExtensionCount,
+          &PyUpb_Wrap_upb_FileDef_TopLevelExtension,
+          &PyUpb_Wrap_PyUpb_FieldDescriptor_Get,
       },
-      (void*)&PyUpb_FileDescriptor_LookupExtension,
-      (void*)&upb_FieldDef_Name,
+      &PyUpb_FileDescriptor_LookupExtension,
+      &PyUpb_Wrap_upb_FieldDef_Name,
   };
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
@@ -1382,12 +1575,12 @@ static PyObject* PyUpb_FileDescriptor_GetServicesByName(PyObject* _self,
                                                         void* closure) {
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_FileDef_ServiceCount,
-          (void*)&upb_FileDef_Service,
-          (void*)&PyUpb_ServiceDescriptor_Get,
+          &PyUpb_Wrap_upb_FileDef_ServiceCount,
+          &PyUpb_Wrap_upb_FileDef_Service,
+          &PyUpb_Wrap_PyUpb_ServiceDescriptor_Get,
       },
-      (void*)&PyUpb_FileDescriptor_LookupService,
-      (void*)&upb_ServiceDef_Name,
+      &PyUpb_FileDescriptor_LookupService,
+      &PyUpb_Wrap_upb_ServiceDef_Name,
   };
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
@@ -1397,9 +1590,9 @@ static PyObject* PyUpb_FileDescriptor_GetDependencies(PyObject* _self,
                                                       void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_FileDef_DependencyCount,
-      (void*)&upb_FileDef_Dependency,
-      (void*)&PyUpb_FileDescriptor_Get,
+      &PyUpb_Wrap_upb_FileDef_DependencyCount,
+      &PyUpb_Wrap_upb_FileDef_Dependency,
+      &PyUpb_Wrap_PyUpb_FileDescriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -1408,9 +1601,9 @@ static PyObject* PyUpb_FileDescriptor_GetPublicDependencies(PyObject* _self,
                                                             void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_FileDef_PublicDependencyCount,
-      (void*)&upb_FileDef_PublicDependency,
-      (void*)&PyUpb_FileDescriptor_Get,
+      &PyUpb_Wrap_upb_FileDef_PublicDependencyCount,
+      &PyUpb_Wrap_upb_FileDef_PublicDependency,
+      &PyUpb_Wrap_PyUpb_FileDescriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -1425,7 +1618,7 @@ static PyObject* PyUpb_FileDescriptor_GetOptions(PyObject* _self,
                                                  PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetOptions(
-      &self->options, UPB_UPCAST(upb_FileDef_Options(self->def)),
+      self, UPB_UPCAST(upb_FileDef_Options(self->def)),
       &google__protobuf__FileOptions_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".FileOptions");
 }
@@ -1434,20 +1627,20 @@ static PyObject* PyUpb_FileDescriptor_GetFeatures(PyObject* _self,
                                                   PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetFeatures(
-      &self->features, UPB_UPCAST(upb_FileDef_ResolvedFeatures(self->def)));
+      self, UPB_UPCAST(upb_FileDef_ResolvedFeatures(self->def)));
 }
 
 static PyObject* PyUpb_FileDescriptor_CopyToProto(PyObject* _self,
                                                   PyObject* py_proto) {
   return PyUpb_DescriptorBase_CopyToProto(
-      _self, (PyUpb_ToProto_Func*)&upb_FileDef_ToProto,
+      _self, &PyUpb_Wrap_upb_FileDef_ToProto,
       &google__protobuf__FileDescriptorProto_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".FileDescriptorProto", py_proto);
 }
 
 static PyGetSetDef PyUpb_FileDescriptor_Getters[] = {
     {"pool", PyUpb_FileDescriptor_GetPool, NULL, "pool"},
-    {"name", (getter)PyUpb_FileDescriptor_GetName, NULL, "name"},
+    {"name", PyUpb_FileDescriptor_GetName, NULL, "name"},
     {"package", PyUpb_FileDescriptor_GetPackage, NULL, "package"},
     {"serialized_pb", PyUpb_FileDescriptor_GetSerializedPb},
     {"message_types_by_name", PyUpb_FileDescriptor_GetMessageTypesByName, NULL,
@@ -1479,10 +1672,10 @@ static PyType_Slot PyUpb_FileDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_FileDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".FileDescriptor",  // tp_name
-    sizeof(PyUpb_DescriptorBase),         // tp_basicsize
-    0,                                    // tp_itemsize
-    Py_TPFLAGS_DEFAULT,                   // tp_flags
+    PYUPB_MODULE_NAME ".FileDescriptor",      // tp_name
+    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
+    0,                                        // tp_itemsize
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
     PyUpb_FileDescriptor_Slots,
 };
 
@@ -1502,9 +1695,8 @@ const upb_MethodDef* PyUpb_MethodDescriptor_GetDef(PyObject* _self) {
   return self ? self->def : NULL;
 }
 
-PyObject* PyUpb_MethodDescriptor_Get(const upb_MethodDef* m) {
-  const upb_FileDef* file = upb_ServiceDef_File(upb_MethodDef_Service(m));
-  return PyUpb_DescriptorBase_Get(kPyUpb_MethodDescriptor, m, file);
+PyObject* PyUpb_MethodDescriptor_Get(PyObject* pool, const upb_MethodDef* m) {
+  return PyUpb_DescriptorBase_Get(kPyUpb_MethodDescriptor, m, pool);
 }
 
 static PyObject* PyUpb_MethodDescriptor_GetName(PyObject* self, void* closure) {
@@ -1524,22 +1716,25 @@ static PyObject* PyUpb_MethodDescriptor_GetIndex(PyObject* self,
   return PyLong_FromLong(upb_MethodDef_Index(oneof));
 }
 
-static PyObject* PyUpb_MethodDescriptor_GetContainingService(PyObject* self,
+static PyObject* PyUpb_MethodDescriptor_GetContainingService(PyObject* _self,
                                                              void* closure) {
-  const upb_MethodDef* m = PyUpb_MethodDescriptor_GetDef(self);
-  return PyUpb_ServiceDescriptor_Get(upb_MethodDef_Service(m));
+  PyUpb_DescriptorBase* self = (void*)_self;
+  const upb_MethodDef* m = PyUpb_MethodDescriptor_GetDef(_self);
+  return PyUpb_ServiceDescriptor_Get(self->pool, upb_MethodDef_Service(m));
 }
 
-static PyObject* PyUpb_MethodDescriptor_GetInputType(PyObject* self,
+static PyObject* PyUpb_MethodDescriptor_GetInputType(PyObject* _self,
                                                      void* closure) {
-  const upb_MethodDef* m = PyUpb_MethodDescriptor_GetDef(self);
-  return PyUpb_Descriptor_Get(upb_MethodDef_InputType(m));
+  PyUpb_DescriptorBase* self = (void*)_self;
+  const upb_MethodDef* m = PyUpb_MethodDescriptor_GetDef(_self);
+  return PyUpb_Descriptor_Get(self->pool, upb_MethodDef_InputType(m));
 }
 
-static PyObject* PyUpb_MethodDescriptor_GetOutputType(PyObject* self,
+static PyObject* PyUpb_MethodDescriptor_GetOutputType(PyObject* _self,
                                                       void* closure) {
-  const upb_MethodDef* m = PyUpb_MethodDescriptor_GetDef(self);
-  return PyUpb_Descriptor_Get(upb_MethodDef_OutputType(m));
+  PyUpb_DescriptorBase* self = (void*)_self;
+  const upb_MethodDef* m = PyUpb_MethodDescriptor_GetDef(_self);
+  return PyUpb_Descriptor_Get(self->pool, upb_MethodDef_OutputType(m));
 }
 
 static PyObject* PyUpb_MethodDescriptor_GetClientStreaming(PyObject* self,
@@ -1564,7 +1759,7 @@ static PyObject* PyUpb_MethodDescriptor_GetOptions(PyObject* _self,
                                                    PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetOptions(
-      &self->options, UPB_UPCAST(upb_MethodDef_Options(self->def)),
+      self, UPB_UPCAST(upb_MethodDef_Options(self->def)),
       &google__protobuf__MethodOptions_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".MethodOptions");
 }
@@ -1573,13 +1768,13 @@ static PyObject* PyUpb_MethodDescriptor_GetFeatures(PyObject* _self,
                                                     PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetFeatures(
-      &self->features, UPB_UPCAST(upb_MethodDef_ResolvedFeatures(self->def)));
+      self, UPB_UPCAST(upb_MethodDef_ResolvedFeatures(self->def)));
 }
 
 static PyObject* PyUpb_MethodDescriptor_CopyToProto(PyObject* _self,
                                                     PyObject* py_proto) {
   return PyUpb_DescriptorBase_CopyToProto(
-      _self, (PyUpb_ToProto_Func*)&upb_MethodDef_ToProto,
+      _self, &PyUpb_Wrap_upb_MethodDef_ToProto,
       &google__protobuf__MethodDescriptorProto_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".MethodDescriptorProto", py_proto);
 }
@@ -1615,10 +1810,10 @@ static PyType_Slot PyUpb_MethodDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_MethodDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".MethodDescriptor",  // tp_name
-    sizeof(PyUpb_DescriptorBase),           // tp_basicsize
-    0,                                      // tp_itemsize
-    Py_TPFLAGS_DEFAULT,                     // tp_flags
+    PYUPB_MODULE_NAME ".MethodDescriptor",    // tp_name
+    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
+    0,                                        // tp_itemsize
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
     PyUpb_MethodDescriptor_Slots,
 };
 
@@ -1632,10 +1827,8 @@ const upb_OneofDef* PyUpb_OneofDescriptor_GetDef(PyObject* _self) {
   return self ? self->def : NULL;
 }
 
-PyObject* PyUpb_OneofDescriptor_Get(const upb_OneofDef* oneof) {
-  const upb_FileDef* file =
-      upb_MessageDef_File(upb_OneofDef_ContainingType(oneof));
-  return PyUpb_DescriptorBase_Get(kPyUpb_OneofDescriptor, oneof, file);
+PyObject* PyUpb_OneofDescriptor_Get(PyObject* pool, const upb_OneofDef* oneof) {
+  return PyUpb_DescriptorBase_Get(kPyUpb_OneofDescriptor, oneof, pool);
 }
 
 static PyObject* PyUpb_OneofDescriptor_GetName(PyObject* self, void* closure) {
@@ -1656,10 +1849,11 @@ static PyObject* PyUpb_OneofDescriptor_GetIndex(PyObject* self, void* closure) {
   return PyLong_FromLong(upb_OneofDef_Index(oneof));
 }
 
-static PyObject* PyUpb_OneofDescriptor_GetContainingType(PyObject* self,
+static PyObject* PyUpb_OneofDescriptor_GetContainingType(PyObject* _self,
                                                          void* closure) {
-  const upb_OneofDef* oneof = PyUpb_OneofDescriptor_GetDef(self);
-  return PyUpb_Descriptor_Get(upb_OneofDef_ContainingType(oneof));
+  PyUpb_DescriptorBase* self = (void*)_self;
+  const upb_OneofDef* oneof = PyUpb_OneofDescriptor_GetDef(_self);
+  return PyUpb_Descriptor_Get(self->pool, upb_OneofDef_ContainingType(oneof));
 }
 
 static PyObject* PyUpb_OneofDescriptor_GetHasOptions(PyObject* _self,
@@ -1672,9 +1866,9 @@ static PyObject* PyUpb_OneofDescriptor_GetFields(PyObject* _self,
                                                  void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_OneofDef_FieldCount,
-      (void*)&upb_OneofDef_Field,
-      (void*)&PyUpb_FieldDescriptor_Get,
+      &PyUpb_Wrap_upb_OneofDef_FieldCount,
+      &PyUpb_Wrap_upb_OneofDef_Field,
+      &PyUpb_Wrap_PyUpb_FieldDescriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -1683,7 +1877,7 @@ static PyObject* PyUpb_OneofDescriptor_GetOptions(PyObject* _self,
                                                   PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetOptions(
-      &self->options, UPB_UPCAST(upb_OneofDef_Options(self->def)),
+      self, UPB_UPCAST(upb_OneofDef_Options(self->def)),
       &google__protobuf__OneofOptions_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".OneofOptions");
 }
@@ -1692,7 +1886,7 @@ static PyObject* PyUpb_OneofDescriptor_GetFeatures(PyObject* _self,
                                                    PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetFeatures(
-      &self->features, UPB_UPCAST(upb_OneofDef_ResolvedFeatures(self->def)));
+      self, UPB_UPCAST(upb_OneofDef_ResolvedFeatures(self->def)));
 }
 
 static PyGetSetDef PyUpb_OneofDescriptor_Getters[] = {
@@ -1717,10 +1911,10 @@ static PyType_Slot PyUpb_OneofDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_OneofDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".OneofDescriptor",  // tp_name
-    sizeof(PyUpb_DescriptorBase),          // tp_basicsize
-    0,                                     // tp_itemsize
-    Py_TPFLAGS_DEFAULT,                    // tp_flags
+    PYUPB_MODULE_NAME ".OneofDescriptor",     // tp_name
+    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
+    0,                                        // tp_itemsize
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
     PyUpb_OneofDescriptor_Slots,
 };
 
@@ -1734,9 +1928,8 @@ const upb_ServiceDef* PyUpb_ServiceDescriptor_GetDef(PyObject* _self) {
   return self ? self->def : NULL;
 }
 
-PyObject* PyUpb_ServiceDescriptor_Get(const upb_ServiceDef* s) {
-  const upb_FileDef* file = upb_ServiceDef_File(s);
-  return PyUpb_DescriptorBase_Get(kPyUpb_ServiceDescriptor, s, file);
+PyObject* PyUpb_ServiceDescriptor_Get(PyObject* pool, const upb_ServiceDef* s) {
+  return PyUpb_DescriptorBase_Get(kPyUpb_ServiceDescriptor, s, pool);
 }
 
 static PyObject* PyUpb_ServiceDescriptor_GetFullName(PyObject* self,
@@ -1751,10 +1944,11 @@ static PyObject* PyUpb_ServiceDescriptor_GetName(PyObject* self,
   return PyUnicode_FromString(upb_ServiceDef_Name(s));
 }
 
-static PyObject* PyUpb_ServiceDescriptor_GetFile(PyObject* self,
+static PyObject* PyUpb_ServiceDescriptor_GetFile(PyObject* _self,
                                                  void* closure) {
-  const upb_ServiceDef* s = PyUpb_ServiceDescriptor_GetDef(self);
-  return PyUpb_FileDescriptor_Get(upb_ServiceDef_File(s));
+  PyUpb_DescriptorBase* self = (void*)_self;
+  const upb_ServiceDef* s = PyUpb_ServiceDescriptor_GetDef(_self);
+  return PyUpb_FileDescriptor_Get(self->pool, upb_ServiceDef_File(s));
 }
 
 static PyObject* PyUpb_ServiceDescriptor_GetIndex(PyObject* self,
@@ -1767,9 +1961,9 @@ static PyObject* PyUpb_ServiceDescriptor_GetMethods(PyObject* _self,
                                                     void* closure) {
   PyUpb_DescriptorBase* self = (void*)_self;
   static PyUpb_GenericSequence_Funcs funcs = {
-      (void*)&upb_ServiceDef_MethodCount,
-      (void*)&upb_ServiceDef_Method,
-      (void*)&PyUpb_MethodDescriptor_Get,
+      &PyUpb_Wrap_upb_ServiceDef_MethodCount,
+      &PyUpb_Wrap_upb_ServiceDef_Method,
+      &PyUpb_Wrap_PyUpb_MethodDescriptor_Get,
   };
   return PyUpb_GenericSequence_New(&funcs, self->def, self->pool);
 }
@@ -1778,12 +1972,12 @@ static PyObject* PyUpb_ServiceDescriptor_GetMethodsByName(PyObject* _self,
                                                           void* closure) {
   static PyUpb_ByNameMap_Funcs funcs = {
       {
-          (void*)&upb_ServiceDef_MethodCount,
-          (void*)&upb_ServiceDef_Method,
-          (void*)&PyUpb_MethodDescriptor_Get,
+          &PyUpb_Wrap_upb_ServiceDef_MethodCount,
+          &PyUpb_Wrap_upb_ServiceDef_Method,
+          &PyUpb_Wrap_PyUpb_MethodDescriptor_Get,
       },
-      (void*)&upb_ServiceDef_FindMethodByName,
-      (void*)&upb_MethodDef_Name,
+      &PyUpb_Wrap_upb_ServiceDef_FindMethodByName,
+      &PyUpb_Wrap_upb_MethodDef_Name,
   };
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_ByNameMap_New(&funcs, self->def, self->pool);
@@ -1799,7 +1993,7 @@ static PyObject* PyUpb_ServiceDescriptor_GetOptions(PyObject* _self,
                                                     PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetOptions(
-      &self->options, UPB_UPCAST(upb_ServiceDef_Options(self->def)),
+      self, UPB_UPCAST(upb_ServiceDef_Options(self->def)),
       &google__protobuf__ServiceOptions_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".ServiceOptions");
 }
@@ -1808,13 +2002,13 @@ static PyObject* PyUpb_ServiceDescriptor_GetFeatures(PyObject* _self,
                                                      PyObject* args) {
   PyUpb_DescriptorBase* self = (void*)_self;
   return PyUpb_DescriptorBase_GetFeatures(
-      &self->features, UPB_UPCAST(upb_ServiceDef_ResolvedFeatures(self->def)));
+      self, UPB_UPCAST(upb_ServiceDef_ResolvedFeatures(self->def)));
 }
 
 static PyObject* PyUpb_ServiceDescriptor_CopyToProto(PyObject* _self,
                                                      PyObject* py_proto) {
   return PyUpb_DescriptorBase_CopyToProto(
-      _self, (PyUpb_ToProto_Func*)&upb_ServiceDef_ToProto,
+      _self, &PyUpb_Wrap_upb_ServiceDef_ToProto,
       &google__protobuf__ServiceDescriptorProto_msg_init,
       PYUPB_DESCRIPTOR_PROTO_PACKAGE ".ServiceDescriptorProto", py_proto);
 }
@@ -1829,7 +2023,7 @@ static PyObject* PyUpb_ServiceDescriptor_FindMethodByName(PyObject* _self,
   if (method == NULL) {
     return PyErr_Format(PyExc_KeyError, "Couldn't find method %.200s", name);
   }
-  return PyUpb_MethodDescriptor_Get(method);
+  return PyUpb_MethodDescriptor_Get(self->pool, method);
 }
 
 static PyGetSetDef PyUpb_ServiceDescriptor_Getters[] = {
@@ -1857,10 +2051,10 @@ static PyType_Slot PyUpb_ServiceDescriptor_Slots[] = {
     {0, NULL}};
 
 static PyType_Spec PyUpb_ServiceDescriptor_Spec = {
-    PYUPB_MODULE_NAME ".ServiceDescriptor",  // tp_name
-    sizeof(PyUpb_DescriptorBase),            // tp_basicsize
-    0,                                       // tp_itemsize
-    Py_TPFLAGS_DEFAULT,                      // tp_flags
+    PYUPB_MODULE_NAME ".ServiceDescriptor",   // tp_name
+    sizeof(PyUpb_DescriptorBase),             // tp_basicsize
+    0,                                        // tp_itemsize
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,  // tp_flags
     PyUpb_ServiceDescriptor_Slots,
 };
 

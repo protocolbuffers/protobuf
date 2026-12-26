@@ -9,24 +9,27 @@ package smoke;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.google.protobuf.ByteString;
+import legacy_gencode_test.importing_stale.ImportingStaleGencodeTestProto.MessageImportingStale;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.ForeignEnum;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.ForeignMessage;
+import legacy_gencode_test.proto3.Proto3GencodeTestProto.NestedTestMessage;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMessage;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMostTypesProto3;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMostTypesProto3.AliasedEnum;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMostTypesProto3.NestedEnum;
 import legacy_gencode_test.proto3.Proto3GencodeTestProto.TestMostTypesProto3.NestedMessage;
-
-import com.google.protobuf.ByteString;
-import com.google.protobuf.Descriptors.FieldDescriptor;
-import com.google.protobuf.TextFormat;
-import com.google.protobuf.util.JsonFormat;
-import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
-/** Unit test that touches a few behaviors on old versions of generated code. */
+/**
+ * Unit test that touches a few behaviors on old versions of generated code.
+ *
+ * <p>This test must only use APIs that are available on both full and lite generated code, since it
+ * is run against both. Tests that require full (e.g. reflection, JSON, text format) belong in
+ * StaleGencodeFullSmokeTest.
+ */
 @RunWith(JUnit4.class)
 public class StaleGencodeSmokeTest {
   @Test
@@ -35,7 +38,7 @@ public class StaleGencodeSmokeTest {
     b.setX("hello");
     assertThat(b.getX()).isEqualTo("hello");
     assertThat(b.getY().getZCount()).isEqualTo(0);
-    b.getYBuilder().addZ(4);
+    b.setY(NestedTestMessage.newBuilder().addZ(4));
     assertThat(b.getY().getZCount()).isEqualTo(1);
     assertThat(b.getY().getZList().get(0)).isEqualTo(4);
 
@@ -45,47 +48,12 @@ public class StaleGencodeSmokeTest {
   }
 
   @Test
-  public void testReflection() {
-    TestMessage.Builder b = TestMessage.newBuilder();
-    b.setX("hello");
-    TestMessage msg = b.build();
-
-    Map<FieldDescriptor, Object> fields = msg.getAllFields();
-    assertThat(fields.size()).isEqualTo(1);
-    assertThat(fields.values().contains("hello")).isTrue();
-  }
-
-  @Test
   public void testSerializeParse() throws Exception {
     TestMessage.Builder b = TestMessage.newBuilder();
     b.setX("hello");
     TestMessage msg = b.build();
     TestMessage roundTrip = TestMessage.parseFrom(msg.toByteArray());
     assertThat(roundTrip).isEqualTo(msg);
-  }
-
-  @Test
-  public void testSerializeParseJson() throws Exception {
-    TestMessage.Builder b = TestMessage.newBuilder();
-    b.setX("hello");
-    TestMessage msg = b.build();
-    String json = JsonFormat.printer().print(msg);
-
-    TestMessage.Builder roundTrip = TestMessage.newBuilder();
-    JsonFormat.parser().merge(json, roundTrip);
-    assertThat(roundTrip.build()).isEqualTo(msg);
-  }
-
-  @Test
-  public void testSerializeParseText() throws Exception {
-    TestMessage.Builder b = TestMessage.newBuilder();
-    b.setX("hello");
-    TestMessage msg = b.build();
-    String text = TextFormat.printer().printToString(msg);
-
-    TestMessage.Builder roundTrip = TestMessage.newBuilder();
-    TextFormat.getParser().merge(text, roundTrip);
-    assertThat(roundTrip.build()).isEqualTo(msg);
   }
 
   void check(TestMostTypesProto3.Builder b) throws Exception {
@@ -280,5 +248,22 @@ public class StaleGencodeSmokeTest {
       b.setOneofDouble(1118.0);
       check(b);
     }
+  }
+
+  @Test
+  public void testNewGencodeImportingStale() throws Exception {
+    MessageImportingStale msg =
+        MessageImportingStale.newBuilder()
+            .setStaleMessage(
+                TestMessage.newBuilder()
+                    .setX("hello")
+                    .setY(NestedTestMessage.newBuilder().addZ(42)))
+            .setStaleEnum(ForeignEnum.FOREIGN_BAR)
+            .build();
+    MessageImportingStale roundTrip = MessageImportingStale.parseFrom(msg.toByteArray());
+    assertThat(roundTrip).isEqualTo(msg);
+    assertThat(roundTrip.getStaleMessage().getX()).isEqualTo("hello");
+    assertThat(roundTrip.getStaleMessage().getY().getZList()).containsExactly(42);
+    assertThat(roundTrip.getStaleEnum()).isEqualTo(ForeignEnum.FOREIGN_BAR);
   }
 }

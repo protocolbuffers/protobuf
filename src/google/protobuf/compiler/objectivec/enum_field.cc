@@ -31,7 +31,6 @@ void SetEnumVariables(const FieldDescriptor* descriptor,
                       const GenerationOptions& generation_options,
                       SubstitutionMap& variables) {
   const std::string type = EnumName(descriptor->enum_type());
-  const std::string enum_desc_func = absl::StrCat(type, "_EnumDescriptor");
   variables.Set("enum_name", type);
   // When using fwd decls, for non repeated fields, if it was defined in a
   // different file, the property decls need to use "enum NAME" rather than just
@@ -42,11 +41,10 @@ void SetEnumVariables(const FieldDescriptor* descriptor,
       (descriptor->file() != descriptor->enum_type()->file())) {
     variables.Set("property_type", absl::StrCat("enum ", type, " "));
   }
-  variables.Set("enum_verifier", absl::StrCat(type, "_IsValidValue"));
-  variables.Set("enum_desc_func", enum_desc_func);
 
   variables.Set("dataTypeSpecific_name", "enumDescFunc");
-  variables.Set("dataTypeSpecific_value", enum_desc_func);
+  variables.Set("dataTypeSpecific_value",
+                absl::StrCat(type, "_EnumDescriptor"));
 
   const Descriptor* msg_descriptor = descriptor->containing_type();
   variables.Set("owning_message_class", ClassName(msg_descriptor));

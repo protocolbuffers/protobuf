@@ -12,6 +12,7 @@ import static com.google.protobuf.ArrayDecoders.decodeBytes;
 import static com.google.protobuf.ArrayDecoders.decodeBytesList;
 import static com.google.protobuf.ArrayDecoders.decodeDouble;
 import static com.google.protobuf.ArrayDecoders.decodeDoubleList;
+import static com.google.protobuf.ArrayDecoders.decodeEnumList;
 import static com.google.protobuf.ArrayDecoders.decodeExtensionOrUnknownField;
 import static com.google.protobuf.ArrayDecoders.decodeFixed32;
 import static com.google.protobuf.ArrayDecoders.decodeFixed32List;
@@ -20,10 +21,11 @@ import static com.google.protobuf.ArrayDecoders.decodeFixed64List;
 import static com.google.protobuf.ArrayDecoders.decodeFloat;
 import static com.google.protobuf.ArrayDecoders.decodeFloatList;
 import static com.google.protobuf.ArrayDecoders.decodeGroupList;
-import static com.google.protobuf.ArrayDecoders.decodeMessageField;
+import static com.google.protobuf.ArrayDecoders.decodeLengthPrefixVarint;
 import static com.google.protobuf.ArrayDecoders.decodeMessageList;
 import static com.google.protobuf.ArrayDecoders.decodePackedBoolList;
 import static com.google.protobuf.ArrayDecoders.decodePackedDoubleList;
+import static com.google.protobuf.ArrayDecoders.decodePackedEnumList;
 import static com.google.protobuf.ArrayDecoders.decodePackedFixed32List;
 import static com.google.protobuf.ArrayDecoders.decodePackedFixed64List;
 import static com.google.protobuf.ArrayDecoders.decodePackedFloatList;
@@ -63,9 +65,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Schema used for standard messages. */
+/**
+ * Table-driven support for Lite (Android / Mobile) messages.
+ *
+ * <p>Note: in a previous effort, this was experimentally evaluated as the future direction for
+ * standard "full" JavaProto (targeted for JVM use), but that path has since been rejected. This is
+ * exclusively used for "Lite" use going forward. It is included as part of the standard runtime
+ * only on the basis that the standard runtime is the complete superset of class to support both
+ * standard and lite gencode.
+ *
+ * <p>This class is for Lite runtime use only. For details on what this means regarding performance
+ * and security characteristics, see {@link ForLiteOnly}.
+ */
 @CheckReturnValue
 @SuppressWarnings({"unchecked", "rawtypes", "removal"})
+@ForLiteOnly
 final class MessageSchema<T> implements Schema<T> {
   private static final int INTS_PER_FIELD = 3;
   private static final int OFFSET_BITS = 20;
@@ -2660,20 +2674,16 @@ final class MessageSchema<T> implements Schema<T> {
                   listFieldSchema.<Integer>mutableListAt(message, offset(typeAndOffset)));
               break;
             case 30: // ENUM_LIST:
-              {
-                List<Integer> enumList =
-                    listFieldSchema.<Integer>mutableListAt(message, offset(typeAndOffset));
-                reader.readEnumList(enumList);
-                unknownFields =
-                    SchemaUtil.filterUnknownEnumList(
-                        message,
-                        number,
-                        enumList,
-                        getEnumFieldVerifier(pos),
-                        unknownFields,
-                        unknownFieldSchema);
-                break;
-              }
+              unknownFields =
+                  reader.readEnumList(
+                      (IntArrayList)
+                          listFieldSchema.<Integer>mutableListAt(message, offset(typeAndOffset)),
+                      message,
+                      number,
+                      getEnumFieldVerifier(pos),
+                      unknownFields,
+                      unknownFieldSchema);
+              break;
             case 31: // SFIXED32_LIST:
               reader.readSFixed32List(
                   listFieldSchema.<Integer>mutableListAt(message, offset(typeAndOffset)));
@@ -2727,20 +2737,16 @@ final class MessageSchema<T> implements Schema<T> {
                   listFieldSchema.<Integer>mutableListAt(message, offset(typeAndOffset)));
               break;
             case 44: // ENUM_LIST_PACKED:
-              {
-                List<Integer> enumList =
-                    listFieldSchema.<Integer>mutableListAt(message, offset(typeAndOffset));
-                reader.readEnumList(enumList);
-                unknownFields =
-                    SchemaUtil.filterUnknownEnumList(
-                        message,
-                        number,
-                        enumList,
-                        getEnumFieldVerifier(pos),
-                        unknownFields,
-                        unknownFieldSchema);
-                break;
-              }
+              unknownFields =
+                  reader.readEnumList(
+                      (IntArrayList)
+                          listFieldSchema.<Integer>mutableListAt(message, offset(typeAndOffset)),
+                      message,
+                      number,
+                      getEnumFieldVerifier(pos),
+                      unknownFields,
+                      unknownFieldSchema);
+              break;
             case 45: // SFIXED32_LIST_PACKED:
               reader.readSFixed32List(
                   listFieldSchema.<Integer>mutableListAt(message, offset(typeAndOffset)));
@@ -2928,15 +2934,9 @@ final class MessageSchema<T> implements Schema<T> {
     return unknownFields;
   }
 
-  /** Decodes a map entry key or value. Stores result in registers.object1. */
-  @SuppressWarnings("unchecked")
+  /** Decodes a map entry key or non-message value. Stores result in registers.object1. */
   private int decodeMapEntryValue(
-      byte[] data,
-      int position,
-      int limit,
-      WireFormat.FieldType fieldType,
-      Class<?> messageType,
-      Registers registers)
+      byte[] data, int position, WireFormat.FieldType fieldType, Registers registers)
       throws IOException {
     switch (fieldType) {
       case BOOL:
@@ -2975,16 +2975,6 @@ final class MessageSchema<T> implements Schema<T> {
         position = decodeVarint64(data, position, registers);
         registers.object1 = registers.long1;
         break;
-      case MESSAGE:
-        position =
-            decodeMessageField(
-                Protobuf.getInstance()
-                    .schemaFor((Class<? extends GeneratedMessageLite<?, ?>>) messageType),
-                data,
-                position,
-                limit,
-                registers);
-        break;
       case SINT32:
         position = decodeVarint32(data, position, registers);
         registers.object1 = CodedInputStream.decodeZigZag32(registers.int1);
@@ -3011,14 +3001,12 @@ final class MessageSchema<T> implements Schema<T> {
       Map<K, V> target,
       Registers registers)
       throws IOException {
-    position = decodeVarint32(data, position, registers);
+    position = decodeLengthPrefixVarint(data, position, limit, registers);
     final int length = registers.int1;
-    if (length < 0 || length > limit - position) {
-      throw InvalidProtocolBufferException.truncatedMessage();
-    }
     final int end = position + length;
     K key = metadata.defaultKey;
     V value = metadata.defaultValue;
+    Schema valueSchema = null;
     while (position < end) {
       int tag = data[position++];
       if (tag < 0) {
@@ -3030,23 +3018,24 @@ final class MessageSchema<T> implements Schema<T> {
       switch (fieldNumber) {
         case 1:
           if (wireType == metadata.keyType.getWireType()) {
-            position =
-                decodeMapEntryValue(data, position, limit, metadata.keyType, null, registers);
+            position = decodeMapEntryValue(data, position, metadata.keyType, registers);
             key = (K) registers.object1;
             continue;
           }
           break;
         case 2:
           if (wireType == metadata.valueType.getWireType()) {
-            position =
-                decodeMapEntryValue(
-                    data,
-                    position,
-                    limit,
-                    metadata.valueType,
-                    metadata.defaultValue.getClass(),
-                    registers);
-            value = (V) registers.object1;
+            if (metadata.valueType == WireFormat.FieldType.MESSAGE) {
+              // Merge repeated message values, like a singular message field.
+              if (valueSchema == null) {
+                valueSchema = Protobuf.getInstance().schemaFor((Class) value.getClass());
+                value = (V) valueSchema.newInstance();
+              }
+              position = mergeMessageField(value, valueSchema, data, position, limit, registers);
+            } else {
+              position = decodeMapEntryValue(data, position, metadata.valueType, registers);
+              value = (V) registers.object1;
+            }
             continue;
           }
           break;
@@ -3057,6 +3046,9 @@ final class MessageSchema<T> implements Schema<T> {
     }
     if (position != end) {
       throw InvalidProtocolBufferException.parseFailure();
+    }
+    if (valueSchema != null) {
+      valueSchema.makeImmutable(value);
     }
     target.put(key, value);
     return end;
@@ -3178,19 +3170,27 @@ final class MessageSchema<T> implements Schema<T> {
       case 30: // ENUM_LIST:
       case 44: // ENUM_LIST_PACKED:
         if (wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED) {
-          position = decodePackedVarint32List(data, position, list, registers);
+          position =
+              decodePackedEnumList(
+                  data,
+                  position,
+                  list,
+                  message,
+                  number,
+                  getEnumFieldVerifier(bufferPosition),
+                  registers);
         } else if (wireType == WireFormat.WIRETYPE_VARINT) {
-          position = decodeVarint32List(tag, data, position, limit, list, registers);
-        } else {
-          break;
+          position =
+              decodeEnumList(
+                  tag,
+                  data,
+                  position,
+                  limit,
+                  list,
+                  message,
+                  getEnumFieldVerifier(bufferPosition),
+                  registers);
         }
-        SchemaUtil.filterUnknownEnumList(
-            message,
-            number,
-            (ProtobufList<Integer>) list,
-            getEnumFieldVerifier(bufferPosition),
-            null,
-            (UnknownFieldSchema<UnknownFieldSetLite, UnknownFieldSetLite>) unknownFieldSchema);
         break;
       case 33: // SINT32_LIST:
       case 47: // SINT32_LIST_PACKED:
@@ -3326,7 +3326,7 @@ final class MessageSchema<T> implements Schema<T> {
         break;
       case 59: // ONEOF_STRING:
         if (wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED) {
-          position = decodeVarint32(data, position, registers);
+          position = decodeLengthPrefixVarint(data, position, data.length, registers);
           final int length = registers.int1;
           if (length == 0) {
             unsafe.putObject(message, fieldOffset, "");

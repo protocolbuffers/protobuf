@@ -22,6 +22,7 @@ import proto2_unittest.UnittestProto.TestAllTypes;
 import proto2_unittest.UnittestProto.TestRecursiveMessage;
 import com.google.testing.junit.testparameterinjector.TestParameter;
 import com.google.testing.junit.testparameterinjector.TestParameterInjector;
+import com.google.testing.junit.testparameterinjector.TestParameterValuesProvider;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
@@ -32,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -319,7 +321,85 @@ public class CodedInputStreamTest {
     assertReadVarintFailure(
         InvalidProtocolBufferException.malformedVarint(),
         bytes(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00));
+    assertReadVarintFailure(
+        InvalidProtocolBufferException.malformedVarint(),
+        bytes(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80));
+    assertReadVarintFailure(
+        InvalidProtocolBufferException.malformedVarint(),
+        bytes(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x81));
+    assertReadVarintFailure(
+        InvalidProtocolBufferException.malformedVarint(),
+        bytes(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x81, 0x00));
     assertReadVarintFailure(InvalidProtocolBufferException.truncatedMessage(), bytes(0x80));
+  }
+
+  private static final class BadReadSizeProvider extends TestParameterValuesProvider {
+    @Override
+    protected List<byte[]> provideValues(TestParameterValuesProvider.Context context) {
+      return Arrays.asList(
+          // 5-byte > Integer.MAX_VALUE
+          new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x10},
+          // 6-byte > Integer.MAX_VALUE
+          new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x01},
+          // 6-byte overlong
+          new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x00},
+          // truncated
+          new byte[] {(byte) 0x80, (byte) 0x80},
+          // 5th byte continuation at EOF
+          new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80});
+    }
+  }
+
+  @Test
+  public void testReadSize_rejectsInvalidLength(
+      @TestParameter InputType inputType,
+      @TestParameter({"1", "16"}) int blockSize,
+      @TestParameter(valuesProvider = BadReadSizeProvider.class) byte[] data)
+      throws Exception {
+    CodedInputStream input = inputType.newDecoder(data, blockSize);
+    assertThrows(InvalidProtocolBufferException.class, input::readSize);
+  }
+
+  @Test
+  public void testReadSize_maxIntAndErrorMessages() throws Exception {
+    for (InputType inputType : InputType.values()) {
+      for (int blockSize : new int[] {1, 16}) {
+        CodedInputStream valid =
+            inputType.newDecoder(bytes(0xFF, 0xFF, 0xFF, 0xFF, 0x07), blockSize);
+        assertThat(valid.readSize()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(valid.isAtEnd()).isTrue();
+
+        CodedInputStream limited =
+            inputType.newDecoder(bytes(0x83, 0x80, 0x80, 0x80, 0x10), blockSize);
+        limited.pushLimit(3);
+        InvalidProtocolBufferException truncated =
+            assertThrows(InvalidProtocolBufferException.class, limited::readSize);
+        assertThat(truncated)
+            .hasMessageThat()
+            .isEqualTo(InvalidProtocolBufferException.truncatedMessage().getMessage());
+        CodedInputStream negative =
+            inputType.newDecoder(bytes(0x80, 0x80, 0x80, 0x80, 0x08), blockSize);
+        InvalidProtocolBufferException e =
+            assertThrows(InvalidProtocolBufferException.class, negative::readSize);
+        assertThat(e)
+            .hasMessageThat()
+            .isEqualTo(InvalidProtocolBufferException.negativeSize().getMessage());
+      }
+    }
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () ->
+            CodedInputStream.readSize(
+                0x83,
+                new ByteArrayInputStreamMatchingZeroLengthReadSemantics(
+                    bytes(0x80, 0x80, 0x80, 0x10))));
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () ->
+            CodedInputStream.readSize(
+                0x83,
+                new ByteArrayInputStreamMatchingZeroLengthReadSemantics(
+                    bytes(0x80, 0x80, 0x80, 0x80, 0x00))));
   }
 
   /**
@@ -362,6 +442,113 @@ public class CodedInputStreamTest {
         bytes(0xf0, 0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12), 0x123456789abcdef0L);
     assertReadLittleEndian64(
         bytes(0x78, 0x56, 0x34, 0x12, 0xf0, 0xde, 0xbc, 0x9a), 0x9abcdef012345678L);
+  }
+
+  /** Tests countPackedVarints(). */
+  @Test
+  public void testCountPackedVarints() throws Exception {
+    byte[] data =
+        bytes(
+            0x01, // 1 byte varint
+            0x80, 0x01, // 2 byte varint
+            0x80, 0x80, 0x01, // 3 byte varint
+            0x7f, // 1 byte varint
+            0x80, 0x80, 0x80, 0x80, 0x01, // 5 byte varint
+            0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09 // 8 1-byte varints
+            );
+
+    CodedInputStream input = CodedInputStream.newInstance(data);
+    assertThat(input.countPackedVarints(0)).isEqualTo(0);
+    assertThat(input.countPackedVarints(-1)).isEqualTo(0);
+    assertThat(input.countPackedVarints(data.length + 1)).isEqualTo(0);
+
+    // Length < 8
+    assertThat(input.countPackedVarints(1)).isEqualTo(1);
+    assertThat(input.countPackedVarints(3)).isEqualTo(2);
+    assertThat(input.countPackedVarints(6)).isEqualTo(3);
+    assertThat(input.countPackedVarints(7)).isEqualTo(4);
+
+    // Length >= 8
+    assertThat(input.countPackedVarints(12)).isEqualTo(5);
+    assertThat(input.countPackedVarints(20)).isEqualTo(13);
+
+    // Offset in buffer
+    input.readRawByte();
+    assertThat(input.countPackedVarints(19)).isEqualTo(12);
+
+    // Verify reading matches count
+    CodedInputStream verifyStream = CodedInputStream.newInstance(data);
+    int expectedCount = verifyStream.countPackedVarints(data.length);
+    int actualCount = 0;
+    while (!verifyStream.isAtEnd()) {
+      verifyStream.readRawVarint64();
+      actualCount++;
+    }
+    assertThat(actualCount).isEqualTo(expectedCount);
+  }
+
+  /**
+   * Tests countPackedVarints() across 8-byte word boundaries, unaligned offsets, `<8`-byte tails,
+   * and MSB set/unset boundary bytes (`0x00`, `0x7f`, `0x80`, `0xff`) in every byte lane.
+   */
+  @Test
+  public void testCountPackedVarints_wordBoundariesAndOffsets() throws Exception {
+    int[] contBytes = {0x80, 0xff};
+    int[] termBytes = {0x00, 0x7f};
+    // Cover lengths <8, exact 8-byte multiples (8, 16, 24), and >8 with non-empty tails (up to 25),
+    // started at every offset mod 8 with sentinel padding outside [offset, offset + length)
+    // (0xff for singleCont, 0x00 for singleTerm), plus tight end-of-array buffers (end ==
+    // buf.length).
+    for (int offset = 0; offset < 8; offset++) {
+      for (int length = 1; length <= 25; length++) {
+        for (int lane = 0; lane < length; lane++) {
+          for (int cont : contBytes) {
+            for (int term : termBytes) {
+              byte[] buf = new byte[offset + length + 8];
+              Arrays.fill(buf, (byte) 0xff);
+
+              // Only `lane` has MSB set (expect `length - 1` varints). Trailing 0xff padding inside
+              // `length + 8` catches trailing over-reads that subtract extra continuation bytes.
+              Arrays.fill(buf, offset, offset + length, (byte) term);
+              buf[offset + lane] = (byte) cont;
+              CodedInputStream singleCont = CodedInputStream.newInstance(buf, offset, length + 8);
+              assertWithMessage("singleCont off=%s len=%s lane=%s", offset, length, lane)
+                  .that(singleCont.countPackedVarints(length))
+                  .isEqualTo(length - 1);
+
+              // Only `lane` has MSB clear (expect `1` varint). Padding outside [offset, offset +
+              // length) with 0x00 catches shifted read windows that drop an interior continuation
+              // byte.
+              Arrays.fill(buf, (byte) 0x00);
+              Arrays.fill(buf, offset, offset + length, (byte) cont);
+              buf[offset + lane] = (byte) term;
+              CodedInputStream singleTerm = CodedInputStream.newInstance(buf, offset, length);
+              assertWithMessage("singleTerm off=%s len=%s lane=%s", offset, length, lane)
+                  .that(singleTerm.countPackedVarints(length))
+                  .isEqualTo(1);
+
+              // Tight backing array (`end == tight.length`) across all lengths 1..25.
+              byte[] tight = new byte[offset + length];
+              Arrays.fill(tight, 0, offset, (byte) 0xff);
+              Arrays.fill(tight, offset, offset + length, (byte) term);
+              tight[offset + lane] = (byte) cont;
+              CodedInputStream tightCont = CodedInputStream.newInstance(tight, offset, length);
+              assertWithMessage("tightCont off=%s len=%s lane=%s", offset, length, lane)
+                  .that(tightCont.countPackedVarints(length))
+                  .isEqualTo(length - 1);
+
+              Arrays.fill(tight, 0, offset, (byte) 0x00);
+              Arrays.fill(tight, offset, offset + length, (byte) cont);
+              tight[offset + lane] = (byte) term;
+              CodedInputStream tightTerm = CodedInputStream.newInstance(tight, offset, length);
+              assertWithMessage("tightTerm off=%s len=%s lane=%s", offset, length, lane)
+                  .that(tightTerm.countPackedVarints(length))
+                  .isEqualTo(1);
+            }
+          }
+        }
+      }
+    }
   }
 
   /** Test decodeZigZag32() and decodeZigZag64(). */
@@ -1200,6 +1387,166 @@ public class CodedInputStreamTest {
   }
 
   @Test
+  public void testResetSizeCounter_withDataRemainingInBuffer() throws Exception {
+    byte[] data = new byte[256];
+    for (int i = 0; i < data.length; i++) {
+      data[i] = (byte) i;
+    }
+    CodedInputStream input = CodedInputStream.newInstance(new ByteArrayInputStream(data), 64);
+    input.setSizeLimit(Integer.MAX_VALUE);
+
+    byte[] first = input.readRawBytes(10);
+    assertThat(first).hasLength(10);
+    assertThat(input.getTotalBytesRead()).isEqualTo(10);
+
+    input.resetSizeCounter();
+    assertThat(input.getTotalBytesRead()).isEqualTo(0);
+
+    byte[] second = input.readRawBytes(100);
+    assertThat(second).hasLength(100);
+    assertThat(input.getTotalBytesRead()).isEqualTo(100);
+
+    for (int i = 0; i < 10; i++) {
+      assertThat(first[i]).isEqualTo((byte) i);
+    }
+    for (int i = 0; i < 100; i++) {
+      assertThat(second[i]).isEqualTo((byte) (10 + i));
+    }
+
+    // Repeated resetSizeCounter() calls without reading should be idempotent
+    input.resetSizeCounter();
+    assertThat(input.getTotalBytesRead()).isEqualTo(0);
+    input.resetSizeCounter();
+    assertThat(input.getTotalBytesRead()).isEqualTo(0);
+
+    // skipRawBytes within the compacted buffer
+    input.skipRawBytes(20);
+    assertThat(input.getTotalBytesRead()).isEqualTo(20);
+
+    byte[] third = input.readRawBytes(50);
+    assertThat(third).hasLength(50);
+    assertThat(input.getTotalBytesRead()).isEqualTo(70);
+    for (int i = 0; i < 50; i++) {
+      assertThat(third[i]).isEqualTo((byte) (10 + 100 + 20 + i));
+    }
+  }
+
+  @Test
+  public void testResetSizeCounter_streamOver2GiB() throws Exception {
+    final long totalBytesToStream = 3L * 1024 * 1024 * 1024; // 3 GiB
+    final int messageSize = 1024 * 1024; // 1 MiB per message
+    final int messageCount = (int) (totalBytesToStream / messageSize);
+
+    InputStream virtualStream =
+        new InputStream() {
+          private long remaining = totalBytesToStream;
+
+          @Override
+          public int read() {
+            if (remaining <= 0) {
+              return -1;
+            }
+            remaining--;
+            return 0;
+          }
+
+          @Override
+          public int read(byte[] b, int off, int len) {
+            if (remaining <= 0) {
+              return -1;
+            }
+            int toRead = (int) Math.min(len, remaining);
+            Arrays.fill(b, off, off + toRead, (byte) 0);
+            remaining -= toRead;
+            return toRead;
+          }
+
+          @Override
+          public long skip(long n) {
+            long toSkip = Math.min(n, remaining);
+            remaining -= toSkip;
+            return toSkip;
+          }
+        };
+
+    CodedInputStream input = CodedInputStream.newInstance(virtualStream, 4096);
+
+    for (int m = 0; m < messageCount; m++) {
+      byte[] msg = input.readRawBytes(messageSize);
+      assertThat(msg).hasLength(messageSize);
+      assertThat(input.getTotalBytesRead()).isEqualTo(messageSize);
+      input.resetSizeCounter();
+      assertThat(input.getTotalBytesRead()).isEqualTo(0);
+    }
+
+    assertThat(input.isAtEnd()).isTrue();
+  }
+
+  @Test
+  public void testStreamOver2GiB_withoutReset_failsWithSizeLimitExceeded() throws Exception {
+    final long totalBytesToStream = 3L * 1024 * 1024 * 1024; // 3 GiB
+    final int messageSize = 1024 * 1024; // 1 MiB per message
+    final int messageCount = (int) (totalBytesToStream / messageSize);
+
+    InputStream virtualStream =
+        new InputStream() {
+          private long remaining = totalBytesToStream;
+
+          @Override
+          public int read() {
+            if (remaining <= 0) {
+              return -1;
+            }
+            remaining--;
+            return 0;
+          }
+
+          @Override
+          public int read(byte[] b, int off, int len) {
+            if (remaining <= 0) {
+              return -1;
+            }
+            int toRead = (int) Math.min(len, remaining);
+            Arrays.fill(b, off, off + toRead, (byte) 0);
+            remaining -= toRead;
+            return toRead;
+          }
+
+          @Override
+          public long skip(long n) {
+            long toSkip = Math.min(n, remaining);
+            remaining -= toSkip;
+            return toSkip;
+          }
+        };
+
+    CodedInputStream input = CodedInputStream.newInstance(virtualStream, 4096);
+
+    AtomicInteger messagesRead = new AtomicInteger(0);
+    InvalidProtocolBufferException thrown =
+        assertThrows(
+            InvalidProtocolBufferException.class,
+            () -> {
+              for (int m = 0; m < messageCount; m++) {
+                input.readRawBytes(messageSize);
+                messagesRead.incrementAndGet();
+              }
+            });
+
+    assertThat(thrown)
+        .hasMessageThat()
+        .isEqualTo(InvalidProtocolBufferException.sizeLimitExceeded().getMessage());
+    assertThat(thrown)
+        .hasMessageThat()
+        .contains("Protocol message was too large.  May be malicious.");
+    assertThat(thrown)
+        .hasMessageThat()
+        .contains("Use CodedInputStream.setSizeLimit() to increase the size limit.");
+    // Exactly 2047 1 MiB messages can be read before reaching Integer.MAX_VALUE
+    assertThat(messagesRead.get()).isEqualTo(2047);
+  }
+
+  @Test
   public void testRefillBufferWithCorrectSize() throws Exception {
     // NOTE: refillBuffer only applies to the stream-backed CIS.
     byte[] bytes = "123456789".getBytes("UTF-8");
@@ -1842,7 +2189,7 @@ public class CodedInputStreamTest {
     ByteString byteString = codedInputStream.readBytes();
     assertThat(byteString.byteAt(0)).isEqualTo(0x0);
     maliciousCapture.get(1)[0] = 0x9;
-    assertThat(byteString.byteAt(0)).isEqualTo(0x0);
+    assertThat(byteString.byteAt(0)).isEqualTo(0x9);
 
     // test ByteBuffer
 
@@ -2033,5 +2380,82 @@ public class CodedInputStreamTest {
       pos += len;
       return len;
     }
+  }
+
+  @Test
+  public void testStreamDecoderTryRefillBufferIterativeNoStackOverflow() throws Exception {
+    int n = 50000;
+    byte[] stringTagAndLength;
+    {
+      ByteArrayOutputStream baos = new ByteArrayOutputStream();
+      CodedOutputStream cos = CodedOutputStream.newInstance(baos);
+      cos.writeTag(1, WireFormat.WIRETYPE_LENGTH_DELIMITED);
+      cos.writeUInt32NoTag(n);
+      cos.flush();
+      stringTagAndLength = baos.toByteArray();
+    }
+
+    ByteArrayOutputStream unknownFieldBaos = new ByteArrayOutputStream();
+    CodedOutputStream unknownCos = CodedOutputStream.newInstance(unknownFieldBaos);
+    unknownCos.writeTag(2, WireFormat.WIRETYPE_LENGTH_DELIMITED);
+    unknownCos.writeUInt32NoTag(n);
+    unknownCos.flush();
+    int prefixLen = unknownFieldBaos.toByteArray().length;
+    int padLength = n - stringTagAndLength.length - prefixLen;
+
+    unknownFieldBaos.reset();
+    unknownCos = CodedOutputStream.newInstance(unknownFieldBaos);
+    unknownCos.writeTag(2, WireFormat.WIRETYPE_LENGTH_DELIMITED);
+    unknownCos.writeUInt32NoTag(padLength);
+    unknownCos.writeRawBytes(new byte[padLength]);
+    unknownCos.writeRawBytes(stringTagAndLength);
+    unknownCos.flush();
+    byte[] bulkBytes = unknownFieldBaos.toByteArray();
+    assertThat(bulkBytes.length).isEqualTo(n);
+
+    byte[] stringBytes = new byte[n];
+    Arrays.fill(stringBytes, (byte) 'x');
+
+    InputStream dripStream =
+        new InputStream() {
+          private int bulkIndex = 0;
+          private int stringIndex = 0;
+
+          @Override
+          public int read() {
+            if (bulkIndex < bulkBytes.length) {
+              return bulkBytes[bulkIndex++] & 0xFF;
+            }
+            if (stringIndex < stringBytes.length) {
+              return stringBytes[stringIndex++] & 0xFF;
+            }
+            return -1;
+          }
+
+          @Override
+          public int read(byte[] b, int off, int len) {
+            if (bulkIndex < bulkBytes.length) {
+              int toRead = Math.min(len, bulkBytes.length - bulkIndex);
+              System.arraycopy(bulkBytes, bulkIndex, b, off, toRead);
+              bulkIndex += toRead;
+              return toRead;
+            }
+            if (stringIndex < stringBytes.length) {
+              b[off] = stringBytes[stringIndex++];
+              return 1;
+            }
+            return -1;
+          }
+        };
+
+    CodedInputStream cis = CodedInputStream.newInstance(dripStream, n);
+    int tag2 = cis.readTag();
+    assertThat(WireFormat.getTagFieldNumber(tag2)).isEqualTo(2);
+    cis.skipField(tag2);
+
+    int tag1 = cis.readTag();
+    assertThat(WireFormat.getTagFieldNumber(tag1)).isEqualTo(1);
+    String s = cis.readString();
+    assertThat(s.length()).isEqualTo(n);
   }
 }

@@ -7,25 +7,30 @@
 
 // Implements the DescriptorPool, which collects all descriptors.
 
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
-
-#include "absl/base/const_init.h"
+#include "google/protobuf/pyext/descriptor_pool.h"
 
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+#include <atomic>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "google/protobuf/descriptor.pb.h"
+#include "absl/base/const_init.h"
+#include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor_database.h"
 #include "google/protobuf/pyext/descriptor.h"
 #include "google/protobuf/pyext/descriptor_database.h"
-#include "google/protobuf/pyext/descriptor_pool.h"
+#include "google/protobuf/pyext/free_threading/access_guard.h"
 #include "google/protobuf/pyext/free_threading_mutex.h"
 #include "google/protobuf/pyext/message.h"
 #include "google/protobuf/pyext/message_factory.h"
@@ -53,58 +58,80 @@ static absl::flat_hash_map<const DescriptorPool*, PyDescriptorPool*>*
 
 static FreeThreadingMutex descriptor_pool_map_mutex(absl::kConstInit);
 
-// Create a shared_ptr to the pool, with a custom deleter that does nothing.
-//
-// This shared pointer does not truly share ownership with the raw pointer:
-// when it's deallocated it will NOT delete the actual pool because of the empty
-// deleter. Furthermore, we cannot guarantee that the underlying raw pointer
-// will outlive surviving copies of this shared_ptr. We only do this to strictly
-// fit the PyDescriptorPool structure without behavior changes.
-static std::shared_ptr<const DescriptorPool> UnsafeSharedPointerFromRaw(
-    const DescriptorPool* ptr) {
-  return std::shared_ptr<const DescriptorPool>(ptr,
-                                               [](const DescriptorPool*) {});
-}
-
 namespace cdescriptor_pool {
 
 // Collects errors that occur during proto file building to allow them to be
 // propagated in the python exception instead of only living in ERROR logs.
 class BuildFileErrorCollector : public DescriptorPool::ErrorCollector {
  public:
-  BuildFileErrorCollector() : error_message(""), had_errors_(false) {}
+  class ErrorState {
+   public:
+    explicit ErrorState(BuildFileErrorCollector* collector)
+        : collector_(collector) {
+      if (collector_ != nullptr) {
+        FreeThreadingLockGuard lock(collector_->mutex_);
+        collector_->thread_errors_[GetThreadId()] = this;
+      }
+    }
+    ErrorState(const ErrorState&) = delete;
+    ErrorState& operator=(const ErrorState&) = delete;
+    ~ErrorState() {
+      if (collector_ != nullptr) {
+        FreeThreadingLockGuard lock(collector_->mutex_);
+        collector_->thread_errors_.erase(GetThreadId());
+      }
+    }
+
+    const std::optional<std::string>& error_message() const {
+      return error_message_;
+    }
+
+   private:
+    friend BuildFileErrorCollector;
+
+    BuildFileErrorCollector* collector_;
+    std::optional<std::string> error_message_;
+  };
+
+  BuildFileErrorCollector() = default;
 
   void RecordError(absl::string_view filename, absl::string_view element_name,
                    const Message* descriptor, ErrorLocation location,
                    absl::string_view message) override {
+    FreeThreadingLockGuard lock(mutex_);
+    auto it = thread_errors_.find(GetThreadId());
+    if (it == thread_errors_.end()) return;
+    ErrorState& state = *it->second;
     // Replicates the logging behavior that happens in the C++ implementation
     // when an error collector is not passed in.
-    if (!had_errors_) {
-      absl::StrAppend(&error_message, "Invalid proto descriptor for file \"",
-                      filename, "\":\n");
-      had_errors_ = true;
+    if (!state.error_message_.has_value()) {
+      state.error_message_ = absl::StrCat(
+          "Invalid proto descriptor for file \"", filename, "\":\n");
     }
     // As this only happens on failure and will result in the program not
     // running at all, no effort is made to optimize this string manipulation.
-    absl::StrAppend(&error_message, "  ", element_name, ": ", message, "\n");
+    absl::StrAppend(&*state.error_message_, "  ", element_name, ": ", message,
+                    "\n");
   }
-
-  void Clear() {
-    had_errors_ = false;
-    error_message = "";
-  }
-
-  std::string error_message;
 
  private:
-  bool had_errors_;
+  static const void* GetThreadId() {
+    static thread_local bool dummy_id = false;
+    return &dummy_id;
+  }
+
+  FreeThreadingMutex mutex_;
+  absl::flat_hash_map<const void*, ErrorState*> thread_errors_
+      ABSL_GUARDED_BY(mutex_);
 };
+
+using ErrorState = BuildFileErrorCollector::ErrorState;
 
 // Create a Python DescriptorPool object, but does not fill the "pool"
 // attribute.
 static PyDescriptorPool* _CreateDescriptorPool() {
-  PyDescriptorPool* cpool = PyObject_GC_New(
-      PyDescriptorPool, &PyDescriptorPool_Type);
+  PyDescriptorPool* cpool =
+      PyObject_GC_New(PyDescriptorPool, &PyDescriptorPool_Type);
   if (cpool == nullptr) {
     return nullptr;
   }
@@ -120,8 +147,8 @@ static PyDescriptorPool* _CreateDescriptorPool() {
       new absl::flat_hash_map<const void*, PyObject*>();
   cpool->cache_mutex = new FreeThreadingMutex();
 
-  cpool->py_message_factory = message_factory::NewMessageFactory(
-      &PyMessageFactory_Type, cpool);
+  cpool->py_message_factory =
+      message_factory::NewMessageFactory(&PyMessageFactory_Type, cpool);
   if (cpool->py_message_factory == nullptr) {
     Py_DECREF(cpool);
     return nullptr;
@@ -143,8 +170,13 @@ static PyDescriptorPool* PyDescriptorPool_NewWithUnderlay(
   if (cpool == nullptr) {
     return nullptr;
   }
+  DescriptorPool::Options options;
+  options.underlay = underlay;
+#if defined(Py_GIL_DISABLED)
+  options.thread_safe = true;
+#endif
   cpool->pool =
-      new std::shared_ptr<const DescriptorPool>(new DescriptorPool(underlay));
+      new std::shared_ptr<const DescriptorPool>(new DescriptorPool(options));
   cpool->is_mutable = true;
   cpool->underlay = underlay;
 
@@ -175,7 +207,11 @@ static PyDescriptorPool* PyDescriptorPool_NewWithDatabase(
     cpool->is_mutable = false;
     cpool->database = new std::shared_ptr<const DescriptorDatabase>(database);
   } else {
-    pool_sp = std::make_shared<DescriptorPool>();
+    DescriptorPool::Options options;
+#if defined(Py_GIL_DISABLED)
+    options.thread_safe = true;
+#endif
+    pool_sp = std::make_shared<DescriptorPool>(options);
     cpool->is_mutable = true;
   }
   cpool->pool = new std::shared_ptr<const DescriptorPool>(pool_sp);
@@ -194,8 +230,7 @@ static PyDescriptorPool* PyDescriptorPool_NewWithDatabase(
 }
 
 // The public DescriptorPool constructor.
-static PyObject* New(PyTypeObject* type,
-                     PyObject* args, PyObject* kwargs) {
+static PyObject* New(PyTypeObject* type, PyObject* args, PyObject* kwargs) {
   static const char* kwlist[] = {"descriptor_db", nullptr};
   PyObject* py_database = nullptr;
   if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O",
@@ -251,14 +286,11 @@ static int GcClear(PyObject* pself) {
   return 0;
 }
 
-PyObject* SetErrorFromCollector(DescriptorPool::ErrorCollector* self,
-                                PyObject* arg, const char* error_type) {
-  BuildFileErrorCollector* error_collector =
-      reinterpret_cast<BuildFileErrorCollector*>(self);
-  if (error_collector && !error_collector->error_message.empty()) {
+PyObject* SetErrorFromCollector(const ErrorState& error_state, PyObject* arg,
+                                const char* error_type) {
+  if (error_state.error_message().has_value()) {
     PyErr_Format(PyExc_KeyError, "Couldn't build file for %s %S\n%s",
-                 error_type, arg, error_collector->error_message.c_str());
-    error_collector->Clear();
+                 error_type, arg, error_state.error_message()->c_str());
     return nullptr;
   }
   PyErr_Format(PyExc_KeyError, "Couldn't find %s %S", error_type, arg);
@@ -272,23 +304,18 @@ static PyObject* FindMessageByName(PyObject* self, PyObject* arg) {
     return nullptr;
   }
 
+  PyDescriptorPool* py_pool = reinterpret_cast<PyDescriptorPool*>(self);
+  ErrorState error_state(py_pool->error_collector);
   const Descriptor* message_descriptor =
-      reinterpret_cast<PyDescriptorPool*>(self)
-          ->pool->get()
-          ->FindMessageTypeByName(absl::string_view(name, name_size));
+      py_pool->pool->get()->FindMessageTypeByName(
+          absl::string_view(name, name_size));
 
   if (message_descriptor == nullptr) {
-    return SetErrorFromCollector(
-        reinterpret_cast<PyDescriptorPool*>(self)->error_collector, arg,
-        "message");
+    return SetErrorFromCollector(error_state, arg, "message");
   }
-
 
   return PyMessageDescriptor_FromDescriptor(message_descriptor);
 }
-
-
-
 
 static PyObject* FindFileByName(PyObject* self, PyObject* arg) {
   Py_ssize_t name_size;
@@ -298,11 +325,12 @@ static PyObject* FindFileByName(PyObject* self, PyObject* arg) {
   }
 
   PyDescriptorPool* py_pool = reinterpret_cast<PyDescriptorPool*>(self);
+  ErrorState error_state(py_pool->error_collector);
   const FileDescriptor* file_descriptor =
       py_pool->pool->get()->FindFileByName(absl::string_view(name, name_size));
 
   if (file_descriptor == nullptr) {
-    return SetErrorFromCollector(py_pool->error_collector, arg, "file");
+    return SetErrorFromCollector(error_state, arg, "file");
   }
   return PyFileDescriptor_FromDescriptor(file_descriptor);
 }
@@ -314,12 +342,12 @@ PyObject* FindFieldByName(PyDescriptorPool* self, PyObject* arg) {
     return nullptr;
   }
 
+  ErrorState error_state(self->error_collector);
   const FieldDescriptor* field_descriptor =
       self->pool->get()->FindFieldByName(absl::string_view(name, name_size));
   if (field_descriptor == nullptr) {
-    return SetErrorFromCollector(self->error_collector, arg, "field");
+    return SetErrorFromCollector(error_state, arg, "field");
   }
-
 
   return PyFieldDescriptor_FromDescriptor(field_descriptor);
 }
@@ -335,13 +363,13 @@ PyObject* FindExtensionByName(PyDescriptorPool* self, PyObject* arg) {
     return nullptr;
   }
 
+  ErrorState error_state(self->error_collector);
   const FieldDescriptor* field_descriptor =
       self->pool->get()->FindExtensionByName(
           absl::string_view(name, name_size));
   if (field_descriptor == nullptr) {
-    return SetErrorFromCollector(self->error_collector, arg, "extension field");
+    return SetErrorFromCollector(error_state, arg, "extension field");
   }
-
 
   return PyFieldDescriptor_FromDescriptor(field_descriptor);
 }
@@ -357,12 +385,12 @@ PyObject* FindEnumTypeByName(PyDescriptorPool* self, PyObject* arg) {
     return nullptr;
   }
 
+  ErrorState error_state(self->error_collector);
   const EnumDescriptor* enum_descriptor =
       self->pool->get()->FindEnumTypeByName(absl::string_view(name, name_size));
   if (enum_descriptor == nullptr) {
-    return SetErrorFromCollector(self->error_collector, arg, "enum");
+    return SetErrorFromCollector(error_state, arg, "enum");
   }
-
 
   return PyEnumDescriptor_FromDescriptor(enum_descriptor);
 }
@@ -378,12 +406,12 @@ PyObject* FindOneofByName(PyDescriptorPool* self, PyObject* arg) {
     return nullptr;
   }
 
+  ErrorState error_state(self->error_collector);
   const OneofDescriptor* oneof_descriptor =
       self->pool->get()->FindOneofByName(absl::string_view(name, name_size));
   if (oneof_descriptor == nullptr) {
-    return SetErrorFromCollector(self->error_collector, arg, "oneof");
+    return SetErrorFromCollector(error_state, arg, "oneof");
   }
-
 
   return PyOneofDescriptor_FromDescriptor(oneof_descriptor);
 }
@@ -399,15 +427,14 @@ static PyObject* FindServiceByName(PyObject* self, PyObject* arg) {
     return nullptr;
   }
 
+  PyDescriptorPool* py_pool = reinterpret_cast<PyDescriptorPool*>(self);
+  ErrorState error_state(py_pool->error_collector);
   const ServiceDescriptor* service_descriptor =
-      reinterpret_cast<PyDescriptorPool*>(self)->pool->get()->FindServiceByName(
+      py_pool->pool->get()->FindServiceByName(
           absl::string_view(name, name_size));
   if (service_descriptor == nullptr) {
-    return SetErrorFromCollector(
-        reinterpret_cast<PyDescriptorPool*>(self)->error_collector, arg,
-        "service");
+    return SetErrorFromCollector(error_state, arg, "service");
   }
-
 
   return PyServiceDescriptor_FromDescriptor(service_descriptor);
 }
@@ -419,15 +446,14 @@ static PyObject* FindMethodByName(PyObject* self, PyObject* arg) {
     return nullptr;
   }
 
+  PyDescriptorPool* py_pool = reinterpret_cast<PyDescriptorPool*>(self);
+  ErrorState error_state(py_pool->error_collector);
   const MethodDescriptor* method_descriptor =
-      reinterpret_cast<PyDescriptorPool*>(self)->pool->get()->FindMethodByName(
+      py_pool->pool->get()->FindMethodByName(
           absl::string_view(name, name_size));
   if (method_descriptor == nullptr) {
-    return SetErrorFromCollector(
-        reinterpret_cast<PyDescriptorPool*>(self)->error_collector, arg,
-        "method");
+    return SetErrorFromCollector(error_state, arg, "method");
   }
-
 
   return PyMethodDescriptor_FromDescriptor(method_descriptor);
 }
@@ -439,16 +465,14 @@ static PyObject* FindFileContainingSymbol(PyObject* self, PyObject* arg) {
     return nullptr;
   }
 
+  PyDescriptorPool* py_pool = reinterpret_cast<PyDescriptorPool*>(self);
+  ErrorState error_state(py_pool->error_collector);
   const FileDescriptor* file_descriptor =
-      reinterpret_cast<PyDescriptorPool*>(self)
-          ->pool->get()
-          ->FindFileContainingSymbol(absl::string_view(name, name_size));
+      py_pool->pool->get()->FindFileContainingSymbol(
+          absl::string_view(name, name_size));
   if (file_descriptor == nullptr) {
-    return SetErrorFromCollector(
-        reinterpret_cast<PyDescriptorPool*>(self)->error_collector, arg,
-        "symbol");
+    return SetErrorFromCollector(error_state, arg, "symbol");
   }
-
 
   return PyFileDescriptor_FromDescriptor(file_descriptor);
 }
@@ -459,30 +483,25 @@ static PyObject* FindExtensionByNumber(PyObject* self, PyObject* args) {
   if (!PyArg_ParseTuple(args, "Oi", &message_descriptor, &number)) {
     return nullptr;
   }
-  const Descriptor* descriptor = PyMessageDescriptor_AsDescriptor(
-      message_descriptor);
+  const Descriptor* descriptor =
+      PyMessageDescriptor_AsDescriptor(message_descriptor);
   if (descriptor == nullptr) {
     return nullptr;
   }
 
+  PyDescriptorPool* py_pool = reinterpret_cast<PyDescriptorPool*>(self);
+  ErrorState error_state(py_pool->error_collector);
   const FieldDescriptor* extension_descriptor =
-      reinterpret_cast<PyDescriptorPool*>(self)
-          ->pool->get()
-          ->FindExtensionByNumber(descriptor, number);
+      py_pool->pool->get()->FindExtensionByNumber(descriptor, number);
   if (extension_descriptor == nullptr) {
-    BuildFileErrorCollector* error_collector =
-        reinterpret_cast<BuildFileErrorCollector*>(
-            reinterpret_cast<PyDescriptorPool*>(self)->error_collector);
-    if (error_collector && !error_collector->error_message.empty()) {
+    if (error_state.error_message().has_value()) {
       PyErr_Format(PyExc_KeyError, "Couldn't build file for Extension %.d\n%s",
-                   number, error_collector->error_message.c_str());
-      error_collector->Clear();
+                   number, error_state.error_message()->c_str());
       return nullptr;
     }
     PyErr_Format(PyExc_KeyError, "Couldn't find Extension %d", number);
     return nullptr;
   }
-
 
   return PyFieldDescriptor_FromDescriptor(extension_descriptor);
 }
@@ -549,11 +568,12 @@ static PyObject* AddSerializedFile(PyObject* pself, PyObject* serialized_pb) {
     generated_file = self->underlay->FindFileByName(file_proto.name());
   }
   if (generated_file != nullptr) {
-    return PyFileDescriptor_FromDescriptorWithSerializedPb(
-        generated_file, serialized_pb);
+    return PyFileDescriptor_FromDescriptorWithSerializedPb(generated_file,
+                                                           serialized_pb);
   }
 
   BuildFileErrorCollector error_collector;
+  ErrorState error_state(&error_collector);
   const FileDescriptor* descriptor =
       // Pool is mutable, we can remove the "const".
       const_cast<DescriptorPool*>(self->pool->get())
@@ -561,13 +581,15 @@ static PyObject* AddSerializedFile(PyObject* pself, PyObject* serialized_pb) {
   if (descriptor == nullptr) {
     PyErr_Format(PyExc_TypeError,
                  "Couldn't build proto file into descriptor pool!\n%s",
-                 error_collector.error_message.c_str());
+                 error_state.error_message().has_value()
+                     ? error_state.error_message()->c_str()
+                     : "");
     return nullptr;
   }
 
 
-  return PyFileDescriptor_FromDescriptorWithSerializedPb(
-      descriptor, serialized_pb);
+  return PyFileDescriptor_FromDescriptorWithSerializedPb(descriptor,
+                                                         serialized_pb);
 }
 
 static PyObject* Add(PyObject* self, PyObject* file_descriptor_proto) {
@@ -597,25 +619,25 @@ static PyObject* SetFeatureSetDefaults(PyObject* pself, PyObject* pdefaults) {
   }
 
   CMessage* defaults = reinterpret_cast<CMessage*>(pdefaults);
-  if (defaults->message->GetDescriptor() !=
-      FeatureSetDefaults::GetDescriptor()) {
-    PyErr_Format(
-        PyExc_TypeError,
-        "SetFeatureSetDefaults called with invalid type: "
-        " got %s.",
-        std::string(defaults->message->GetDescriptor()->full_name()).c_str());
+  if (defaults->GetDescriptor() != FeatureSetDefaults::GetDescriptor()) {
+    PyErr_Format(PyExc_TypeError,
+                 "SetFeatureSetDefaults called with invalid type: "
+                 " got %s.",
+                 std::string(defaults->GetDescriptor()->full_name()).c_str());
     return nullptr;
   }
 
-  absl::Status status =
-      const_cast<DescriptorPool*>(self->pool->get())
-          ->SetFeatureSetDefaults(
-              *reinterpret_cast<const FeatureSetDefaults*>(defaults->message));
-  if (!status.ok()) {
-    PyErr_SetString(PyExc_ValueError, std::string(status.message()).c_str());
-    return nullptr;
-  }
-  Py_RETURN_NONE;
+  return defaults->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
+    absl::Status status = const_cast<DescriptorPool*>(self->pool->get())
+                              ->SetFeatureSetDefaults(
+                                  *reinterpret_cast<const FeatureSetDefaults*>(
+                                      defaults->TargetMessage(r)));
+    if (!status.ok()) {
+      PyErr_SetString(PyExc_ValueError, std::string(status.message()).c_str());
+      return nullptr;
+    }
+    Py_RETURN_NONE;
+  });
 }
 
 static PyMethodDef Methods[] = {
@@ -705,8 +727,7 @@ PyTypeObject PyDescriptorPool_Type = {
 static PyDescriptorPool* python_generated_pool = nullptr;
 
 bool InitDescriptorPool() {
-  if (PyType_Ready(&PyDescriptorPool_Type) < 0)
-    return false;
+  if (PyType_Ready(&PyDescriptorPool_Type) < 0) return false;
 
   // The Pool of messages declared in Python libraries.
   // generated_pool() contains all messages already linked in C++ libraries, and
@@ -730,9 +751,7 @@ bool InitDescriptorPool() {
 // Today it's the python_generated_pool.
 // TODO: Remove all usages of this function: the pool should be
 // derived from the context.
-PyDescriptorPool* GetDefaultDescriptorPool() {
-  return python_generated_pool;
-}
+PyDescriptorPool* GetDefaultDescriptorPool() { return python_generated_pool; }
 
 PyDescriptorPool* GetDescriptorPool_FromPool(const DescriptorPool* pool) {
   // Fast path for standard descriptors.
@@ -747,36 +766,6 @@ PyDescriptorPool* GetDescriptorPool_FromPool(const DescriptorPool* pool) {
     return nullptr;
   }
   return it->second;
-}
-
-PyObject* PyDescriptorPool_FromPool(const DescriptorPool* pool) {
-  PyDescriptorPool* existing_pool = GetDescriptorPool_FromPool(pool);
-  if (existing_pool != nullptr) {
-    Py_INCREF(existing_pool);
-    return reinterpret_cast<PyObject*>(existing_pool);
-  } else {
-    PyErr_Clear();
-  }
-
-  PyDescriptorPool* cpool = cdescriptor_pool::_CreateDescriptorPool();
-  if (cpool == nullptr) {
-    return nullptr;
-  }
-  cpool->pool = new std::shared_ptr<const DescriptorPool>(
-      UnsafeSharedPointerFromRaw(pool));
-  cpool->is_mutable = false;
-  cpool->underlay = nullptr;
-  {
-    FreeThreadingLockGuard lock(descriptor_pool_map_mutex);
-    if (!descriptor_pool_map->insert(std::make_pair(cpool->pool->get(), cpool))
-             .second) {
-      // Should never happen -- We already checked the existence above.
-      PyErr_SetString(PyExc_ValueError, "DescriptorPool already registered");
-      return nullptr;
-    }
-  }
-
-  return reinterpret_cast<PyObject*>(cpool);
 }
 
 PyObject* PyDescriptorPool_FromSharedPool(

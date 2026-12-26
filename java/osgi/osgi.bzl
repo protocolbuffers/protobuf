@@ -1,3 +1,10 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 """ Custom rule to generate OSGi Manifest """
 
 load("@rules_java//java:defs.bzl", "JavaInfo", "java_library")
@@ -155,6 +162,7 @@ def _run_osgi_wrapper(ctx, input_jar, classpath_jars, output_jar):
     args.add_joined("--import_package", ctx.attr.import_package, join_with = ",")
 
     ctx.actions.run(
+        mnemonic = "RunOsgiWrapper",
         inputs = [input_jar] + classpath_jars,
         executable = ctx.executable._osgi_wrapper_exe,
         arguments = [args],

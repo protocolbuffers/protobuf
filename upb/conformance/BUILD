@@ -1,11 +1,13 @@
-# Copyright (c) 2009-2021, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
 # https://developers.google.com/open-source/licenses/bsd
 
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//upb/bazel:copts.bzl", "UPB_DEFAULT_COPTS", "UPB_DEFAULT_FEATURES")
 load(
@@ -51,6 +53,57 @@ upb_proto_reflection_library(
     deps = ["//src/google/protobuf:test_messages_proto3_proto"],
 )
 
+# The request handling of the upb testee, shared by the two conformance_upb
+# binaries below (the stdin/stdout protocol around it) and usable in-process.
+cc_library(
+    name = "conformance_upb_harness",
+    testonly = 1,
+    srcs = ["conformance_upb_harness.c"],
+    hdrs = ["conformance_upb_harness.h"],
+    copts = UPB_DEFAULT_COPTS,
+    features = UPB_DEFAULT_FEATURES,
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":conformance_upb_proto",
+        ":conformance_upb_proto_reflection",
+        ":test_messages_proto2_upbdefs",
+        ":test_messages_proto3_upbdefs",
+        "//conformance/test_protos:test_messages_edition2026_upbdefs",
+        "//editions:test_messages_proto2_editions_upbdefs",
+        "//editions:test_messages_proto3_editions_upbdefs",
+        "//upb/base",
+        "//upb/json",
+        "//upb/mem",
+        "//upb/message",
+        "//upb/port",
+        "//upb/reflection",
+        "//upb/reflection:internal",
+        "//upb/text",
+        "//upb/wire",
+    ],
+)
+
+cc_test(
+    name = "conformance_upb_harness_test",
+    srcs = ["conformance_upb_harness_test.cc"],
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":conformance_upb_harness",
+        ":conformance_upb_proto",
+        "//conformance:binary_wireformat",
+        "//upb/base",
+        "//upb/mem",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_binary(
     name = "conformance_upb",
     testonly = 1,
@@ -63,25 +116,16 @@ cc_binary(
         "//conditions:default": [],
     }),
     deps = [
-        ":conformance_upb_proto",
-        ":conformance_upb_proto_reflection",
-        ":test_messages_proto2_upbdefs",
-        ":test_messages_proto3_upbdefs",
-        "//editions:test_messages_proto2_editions_upbdefs",
-        "//editions:test_messages_proto3_editions_upbdefs",
+        ":conformance_upb_harness",
         "//upb/base",
-        "//upb/json",
-        "//upb/port",
-        "//upb/reflection",
-        "//upb/text",
-        "//upb/wire",
+        "//upb/mem",
     ],
 )
 
 make_shell_script(
     name = "gen_test_conformance_upb",
     out = "test_conformance_upb.sh",
-    contents = "$1 --maximum_edition 2023 --enforce_recommended --failure_list $2 $3",
+    contents = "$1 --maximum_edition 2026 --enforce_recommended --failure_list $2 $3",
 )
 
 sh_test(
@@ -104,6 +148,8 @@ sh_test(
     deps = ["@bazel_tools//tools/bash/runfiles"],
 )
 
+# The same testee, with its mini tables rebuilt at runtime from the
+# descriptors instead of the generated ones.
 cc_binary(
     name = "conformance_upb_dynamic_minitable",
     testonly = 1,
@@ -118,25 +164,16 @@ cc_binary(
         "//conditions:default": [],
     }),
     deps = [
-        ":conformance_upb_proto",
-        ":conformance_upb_proto_reflection",
-        ":test_messages_proto2_upbdefs",
-        ":test_messages_proto3_upbdefs",
-        "//editions:test_messages_proto2_editions_upbdefs",
-        "//editions:test_messages_proto3_editions_upbdefs",
+        ":conformance_upb_harness",
         "//upb/base",
-        "//upb/json",
-        "//upb/port",
-        "//upb/reflection",
-        "//upb/text",
-        "//upb/wire",
+        "//upb/mem",
     ],
 )
 
 make_shell_script(
     name = "gen_test_conformance_upb_dynamic_minitable",
     out = "test_conformance_upb_dynamic_minitable.sh",
-    contents = "$1 --maximum_edition 2023 --enforce_recommended --failure_list $2 $3",
+    contents = "$1 --maximum_edition 2026 --enforce_recommended --failure_list $2 $3",
 )
 
 sh_test(

@@ -1,16 +1,23 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 #include "google/protobuf/compiler/cpp/message_layout_helper.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/compiler/cpp/helpers.h"
 #include "google/protobuf/compiler/cpp/options.h"
 #include "google/protobuf/compiler/cpp/parse_function_generator.h"
@@ -107,7 +114,7 @@ MessageLayoutHelper::BuildFastParseTable(const Options& options) const {
   }
   auto field_options = ParseFunctionGenerator::BuildFieldOptions(
       descriptor_, ordered_fields,
-      /*get_has_bit_index=*/[](const auto*) { return absl::nullopt; }, options);
+      /*get_has_bit_index=*/[](const auto*) { return std::nullopt; }, options);
   auto table_info = ParseFunctionGenerator::BuildTcTableInfoFromDescriptor(
       descriptor_, options, field_options);
   return table_info.fast_path_fields;

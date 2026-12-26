@@ -118,9 +118,9 @@ MiniTable#0 {
       .field_number = 3
     }
     FastTableEntry {
-      .field_data = 0000000000000000,
+      .field_data = 0050944000120022,
       .field_parser = [ptr]
-      .field_number = 0
+      .field_number = 4
     }
     FastTableEntry {
       .field_data = 0010000000000028,
@@ -185,7 +185,7 @@ MiniTable#1 {
   .required_count = 0
   .table_mask = ff
   .dense_below = 2
-  .ext = 00 (NonExtendable)
+  .ext = 04 (NonExtendable | MapEntry)
   .fields[2] = {
     MiniTableField {
       .number = 1

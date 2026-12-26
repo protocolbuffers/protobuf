@@ -1,0 +1,31 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+edition = "2024";
+
+package proto2_unittest;
+
+// Dedicated proto file used exclusively by
+// MessageTest.ConcurrentGetMetadataAndEnumDescriptor so descriptors start
+// unassigned without interference from other tests.
+enum ConcurrentGetMetadataTopLevelEnum {
+  CONCURRENT_GET_METADATA_TOP_LEVEL_ENUM_UNSPECIFIED = 0;
+  CONCURRENT_GET_METADATA_TOP_LEVEL_ENUM_VALUE = 1;
+}
+
+message ConcurrentGetMetadataFirstMessage {
+  int32 value = 1;
+}
+
+message ConcurrentGetMetadataSecondMessage {
+  enum NestedEnum {
+    NESTED_ENUM_UNSPECIFIED = 0;
+    NESTED_ENUM_VALUE = 1;
+  }
+  NestedEnum nested_enum = 1;
+  ConcurrentGetMetadataTopLevelEnum top_level_enum = 2;
+}

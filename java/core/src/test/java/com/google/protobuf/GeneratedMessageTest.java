@@ -21,10 +21,12 @@ import proto2_unittest.NestedExtension.MyNestedExtension;
 import proto2_unittest.NonNestedExtension;
 import proto2_unittest.NonNestedExtension.MessageToBeExtended;
 import proto2_unittest.NonNestedExtension.MyNonNestedExtension;
+import proto2_unittest.NonNestedExtensionLite;
+import proto2_unittest.NonNestedExtensionLite.MessageLiteToBeExtended;
+import proto2_unittest.NonNestedExtensionLite.MyNonNestedExtensionLite;
 import proto2_unittest.OuterClassNameTest2OuterClass;
 import proto2_unittest.OuterClassNameTest3OuterClass;
 import proto2_unittest.OuterClassNameTestOuterClass;
-import proto2_unittest.ServiceWithNoOuter;
 import proto2_unittest.UnittestOptimizeFor.TestOptimizedForSize;
 import proto2_unittest.UnittestOptimizeFor.TestOptionalOptimizedForSize;
 import proto2_unittest.UnittestOptimizeFor.TestRequiredOptimizedForSize;
@@ -920,9 +922,6 @@ public class GeneratedMessageTest {
         MessageWithNoOuter.getDescriptor().findFieldByName("foreign_enum");
     assertThat(message.getField(field)).isEqualTo(EnumWithNoOuter.BAR.getValueDescriptor());
 
-    assertThat(ServiceWithNoOuter.getDescriptor().getFile())
-        .isEqualTo(MultipleFilesTestProto.getDescriptor());
-
     assertThat(
             TestAllExtensions.getDefaultInstance()
                 .hasExtension(MultipleFilesTestProto.extensionWithOuter))
@@ -962,6 +961,98 @@ public class GeneratedMessageTest {
         TestRequiredOptimizedForSize.newBuilder().setX(10).buildPartial());
     assertThat(builder.isInitialized()).isTrue();
     assertThat(builder.buildPartial().isInitialized()).isTrue();
+  }
+
+  private static final ByteString INVALID_UTF8 =
+      ByteString.copyFrom(new byte[] {'a', (byte) 0xff, 'b'});
+
+  /**
+   * Returns a singular string extension of {@link TestOptimizedForSize}, a {@code CODE_SIZE}
+   * message, declared in a new proto2 file with the given {@code java_string_check_utf8} option.
+   */
+  private static FieldDescriptor newStringExtensionOfOptimizedForSize(boolean checkUtf8)
+      throws Exception {
+    Descriptors.FileDescriptor extendeeFile = TestOptimizedForSize.getDescriptor().getFile();
+    Descriptors.FileDescriptor extFile =
+        Descriptors.FileDescriptor.buildFrom(
+            DescriptorProtos.FileDescriptorProto.newBuilder()
+                .setName("code_size_string_ext.proto")
+                .setPackage("proto2_unittest")
+                .setSyntax("proto2")
+                .setOptions(
+                    DescriptorProtos.FileOptions.newBuilder().setJavaStringCheckUtf8(checkUtf8))
+                .addDependency(extendeeFile.getName())
+                .addExtension(
+                    DescriptorProtos.FieldDescriptorProto.newBuilder()
+                        .setName("string_ext")
+                        .setNumber(1236)
+                        .setLabel(DescriptorProtos.FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                        .setType(DescriptorProtos.FieldDescriptorProto.Type.TYPE_STRING)
+                        .setExtendee(".proto2_unittest.TestOptimizedForSize"))
+                .build(),
+            new Descriptors.FileDescriptor[] {extendeeFile});
+    return extFile.findExtensionByName("string_ext");
+  }
+
+  private static ByteString encodeLengthDelimitedField(int fieldNumber, ByteString value)
+      throws Exception {
+    ByteString.Output raw = ByteString.newOutput();
+    CodedOutputStream out = CodedOutputStream.newInstance(raw);
+    out.writeBytes(fieldNumber, value);
+    out.flush();
+    return raw.toByteString();
+  }
+
+  @Test
+  public void testParseStringExtensionInOptimizedForSize() throws Exception {
+    FieldDescriptor stringExt = newStringExtensionOfOptimizedForSize(/* checkUtf8= */ false);
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+    registry.add(stringExt);
+
+    TestOptimizedForSize parsed =
+        TestOptimizedForSize.parseFrom(
+            encodeLengthDelimitedField(stringExt.getNumber(), ByteString.copyFromUtf8("hello")),
+            registry);
+
+    assertThat(parsed.getField(stringExt)).isEqualTo("hello");
+  }
+
+  @Test
+  public void testParseStringExtensionInOptimizedForSize_invalidUtf8IsReplaced() throws Exception {
+    FieldDescriptor stringExt = newStringExtensionOfOptimizedForSize(/* checkUtf8= */ false);
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+    registry.add(stringExt);
+
+    TestOptimizedForSize parsed =
+        TestOptimizedForSize.parseFrom(
+            encodeLengthDelimitedField(stringExt.getNumber(), INVALID_UTF8), registry);
+
+    assertThat(parsed.getField(stringExt)).isEqualTo("a\uFFFDb");
+  }
+
+  @Test
+  public void testParseStringExtensionInOptimizedForSize_checkedInvalidUtf8Throws()
+      throws Exception {
+    FieldDescriptor stringExt = newStringExtensionOfOptimizedForSize(/* checkUtf8= */ true);
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+    registry.add(stringExt);
+    ByteString bytes = encodeLengthDelimitedField(stringExt.getNumber(), INVALID_UTF8);
+
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () -> TestOptimizedForSize.parseFrom(bytes, registry));
+  }
+
+  @Test
+  public void testParseStringFieldInOptimizedForSize_invalidUtf8BytesAreKept() throws Exception {
+    TestOptimizedForSize parsed =
+        TestOptimizedForSize.parseFrom(
+            encodeLengthDelimitedField(
+                TestOptimizedForSize.STRING_FIELD_FIELD_NUMBER, INVALID_UTF8),
+            ExtensionRegistry.getEmptyRegistry());
+
+    assertThat(parsed.getStringFieldBytes()).isEqualTo(INVALID_UTF8);
+    assertThat(parsed.getStringField()).isEqualTo("a\uFFFDb");
   }
 
   @Test
@@ -1038,6 +1129,47 @@ public class GeneratedMessageTest {
     ObjectInputStream in = new ObjectInputStream(bais);
     TestAllTypes actual = (TestAllTypes) in.readObject();
     assertThat(actual).isEqualTo(expected);
+  }
+
+  @Test
+  public void testSerializationWithExtension() throws Exception {
+    MessageLiteToBeExtended messageWithExtension =
+        MessageLiteToBeExtended.newBuilder()
+            .setExtension(
+                NonNestedExtensionLite.nonNestedExtensionLite,
+                MyNonNestedExtensionLite.getDefaultInstance())
+            .build();
+
+    byte[] serializedMessage = serializeMessage(messageWithExtension);
+    MessageLiteToBeExtended deserializedMessage =
+        deserializeMessage(MessageLiteToBeExtended.class, serializedMessage);
+
+    ExtensionRegistryLite registry = ExtensionRegistryLite.newInstance();
+    NonNestedExtensionLite.registerAllExtensions(registry);
+    assertThat(MessageLiteToBeExtended.parseFrom(deserializedMessage.toByteString(), registry))
+        .isEqualTo(messageWithExtension);
+  }
+
+  private static <T extends MessageLite> T deserializeMessage(
+      Class<T> clazz, byte[] serializedMessage) {
+    try (ByteArrayInputStream inByteArrayStream = new ByteArrayInputStream(serializedMessage);
+        ObjectInputStream inStream = new ObjectInputStream(inByteArrayStream)) {
+      return clazz.cast(inStream.readObject());
+    } catch (IOException | ClassNotFoundException e) {
+      throw new RuntimeException(e);
+    }
+  }
+
+  private static byte[] serializeMessage(MessageLite message) {
+    byte[] serializedMessage;
+    try (ByteArrayOutputStream outByteArrayStream = new ByteArrayOutputStream();
+        ObjectOutputStream outStream = new ObjectOutputStream(outByteArrayStream)) {
+      outStream.writeObject(message);
+      serializedMessage = outByteArrayStream.toByteArray();
+    } catch (IOException e) {
+      throw new RuntimeException(e);
+    }
+    return serializedMessage;
   }
 
   @Test
@@ -2073,35 +2205,62 @@ public class GeneratedMessageTest {
     // And not again (only once per type).
     msg2.makeExtensionsImmutable();
     assertThat(logHandler.getStoredLogRecords()).hasSize(2);
+
+    // An ExtendableMessage also logs once for its type.
+    GeneratedMessage.ExtendableMessage<?> extendableMsg =
+        TestAllExtensions.newBuilder().build();
+    extendableMsg.makeExtensionsImmutable();
+    assertThat(logHandler.getStoredLogRecords()).hasSize(3);
+    extendableMsg.makeExtensionsImmutable();
+    assertThat(logHandler.getStoredLogRecords()).hasSize(3);
   }
 
   @Test
   public void extendableMessage_makeExtensionsImmutableShouldThrowWhenOptedIn() {
     System.setProperty("com.google.protobuf.error_on_unsafe_pre22_gencode", "true");
-    GeneratedMessage.loggedPre22TypeNames.clear();
+    try {
+      GeneratedMessage.loggedPre22TypeNames.clear();
 
-    class TestMessage3 extends TestMessageBaseForPre22WarningsTests {}
-    TestMessage3 msg = new TestMessage3();
-    assertThrows(UnsupportedOperationException.class, msg::makeExtensionsImmutable);
+      class TestMessage3 extends TestMessageBaseForPre22WarningsTests {}
+      TestMessage3 msg = new TestMessage3();
+      UnsupportedOperationException e =
+          assertThrows(UnsupportedOperationException.class, msg::makeExtensionsImmutable);
+      assertThat(e).hasMessageThat().contains(GeneratedMessage.PRE22_GENCODE_VULNERABILITY_MESSAGE);
 
-    // When opting into throwing, it should throw every time, not just the first time.
-    assertThrows(UnsupportedOperationException.class, msg::makeExtensionsImmutable);
-    assertThrows(UnsupportedOperationException.class, msg::makeExtensionsImmutable);
+      // When opting into throwing, it should throw every time, not just the first time.
+      assertThrows(UnsupportedOperationException.class, msg::makeExtensionsImmutable);
+      assertThrows(UnsupportedOperationException.class, msg::makeExtensionsImmutable);
 
-    System.clearProperty("com.google.protobuf.error_on_unsafe_pre22_gencode");
+      GeneratedMessage.ExtendableMessage<?> extendableMsg =
+          TestAllExtensions.newBuilder().build();
+      UnsupportedOperationException extendableException =
+          assertThrows(UnsupportedOperationException.class, extendableMsg::makeExtensionsImmutable);
+      assertThat(extendableException)
+          .hasMessageThat()
+          .contains(GeneratedMessage.PRE22_GENCODE_VULNERABILITY_MESSAGE);
+    } finally {
+      System.clearProperty("com.google.protobuf.error_on_unsafe_pre22_gencode");
+    }
   }
 
   @Test
   public void extendableMessage_makeExtensionsImmutableShouldBeSilentWhenOptedIn() {
     System.setProperty("com.google.protobuf.use_unsafe_pre22_gencode", "true");
-    TestUtil.TestLogHandler logHandler = setupLogger();
-    GeneratedMessage.loggedPre22TypeNames.clear();
+    try {
+      TestUtil.TestLogHandler logHandler = setupLogger();
+      GeneratedMessage.loggedPre22TypeNames.clear();
 
-    class TestMessage4 extends TestMessageBaseForPre22WarningsTests {}
-    TestMessage4 msg = new TestMessage4();
-    msg.makeExtensionsImmutable();
-    assertThat(logHandler.getStoredLogRecords()).isEmpty();
+      class TestMessage4 extends TestMessageBaseForPre22WarningsTests {}
+      TestMessage4 msg = new TestMessage4();
+      msg.makeExtensionsImmutable();
 
-    System.clearProperty("com.google.protobuf.use_unsafe_pre22_gencode");
+      GeneratedMessage.ExtendableMessage<?> extendableMsg =
+          TestAllExtensions.newBuilder().build();
+      extendableMsg.makeExtensionsImmutable();
+
+      assertThat(logHandler.getStoredLogRecords()).isEmpty();
+    } finally {
+      System.clearProperty("com.google.protobuf.use_unsafe_pre22_gencode");
+    }
   }
 }

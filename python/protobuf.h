@@ -17,10 +17,13 @@
 #include <stdint.h>
 
 #include "python/descriptor.h"
-#include "python/python_api.h"
-#include "upb/hash/int_table.h"
+#include "python/free_threading/weak_map.h"
 #include "upb/mem/arena.h"
+#include "upb/port/atomic.h"
 #include "upb/reflection/def.h"
+
+// Must be last.
+#include "upb/port/def.inc"
 
 #define PYUPB_PROTOBUF_PUBLIC_PACKAGE "google.protobuf"
 #define PYUPB_PROTOBUF_INTERNAL_PACKAGE "google.protobuf.internal"
@@ -29,9 +32,6 @@
 
 #define PYUPB_DESCRIPTOR_MODULE "google.protobuf.descriptor_pb2"
 #define PYUPB_RETURN_OOM return PyErr_SetNone(PyExc_MemoryError), NULL
-
-struct PyUpb_WeakMap;
-typedef struct PyUpb_WeakMap PyUpb_WeakMap;
 
 // -----------------------------------------------------------------------------
 // ModuleState
@@ -53,10 +53,9 @@ typedef struct {
 
   // From descriptor_pool.c
   PyObject* default_pool;
-
-  // From descriptor_pool.c
   PyTypeObject* descriptor_pool_type;
   upb_DefPool* c_descriptor_symtab;
+  PyUpb_WeakMap* obj_cache;
 
   // From extension_dict.c
   PyTypeObject* extension_dict_type;
@@ -79,10 +78,9 @@ typedef struct {
   PyObject* listfields_item_key;
 
   // From protobuf.c
-  bool allow_oversize_protos;
+  UPB_ATOMIC(int32_t) allow_oversize_protos;
   PyObject* wkt_bases;
   PyTypeObject* arena_type;
-  PyUpb_WeakMap* obj_cache;
 
   // From repeated.c
   PyTypeObject* repeated_composite_container_type;
@@ -93,86 +91,32 @@ typedef struct {
   PyObject* unknown_field_type;
 } PyUpb_ModuleState;
 
-// Returns the global state object from the current interpreter. The current
-// interpreter is looked up from thread-local state.
-PyUpb_ModuleState* PyUpb_ModuleState_Get(void);
+// Returns the module state for `module` (which must be this extension module).
 PyUpb_ModuleState* PyUpb_ModuleState_GetFromModule(PyObject* module);
-
-// Returns NULL if module state is not yet available (during startup).
-// Any use of the module state during startup needs to be passed explicitly.
-PyUpb_ModuleState* PyUpb_ModuleState_MaybeGet(void);
 
 // Returns:
 //   from google.protobuf.internal.well_known_types import WKTBASES
 //
 // This has to be imported lazily rather than at module load time, because
 // otherwise it would cause a circular import.
-PyObject* PyUpb_GetWktBases(PyUpb_ModuleState* state);
-
-// -----------------------------------------------------------------------------
-// WeakMap
-// -----------------------------------------------------------------------------
-
-// A WeakMap maps C pointers to the corresponding Python wrapper object. We
-// want a consistent Python wrapper object for each C object, both to save
-// memory and to provide object stability (ie. x is x).
-//
-// Each wrapped object should add itself to the map when it is constructed and
-// remove itself from the map when it is destroyed. The map is weak so it does
-// not take references to the cached objects.
-
-PyUpb_WeakMap* PyUpb_WeakMap_New(void);
-void PyUpb_WeakMap_Free(PyUpb_WeakMap* map);
-
-// Adds the given object to the map, indexed by the given key.
-void PyUpb_WeakMap_Add(PyUpb_WeakMap* map, const void* key, PyObject* py_obj);
-
-// Removes the given key from the cache. It must exist in the cache currently.
-void PyUpb_WeakMap_Delete(PyUpb_WeakMap* map, const void* key);
-void PyUpb_WeakMap_TryDelete(PyUpb_WeakMap* map, const void* key);
-
-// Returns a new reference to an object if it exists, otherwise returns NULL.
-PyObject* PyUpb_WeakMap_Get(PyUpb_WeakMap* map, const void* key);
-
-#define PYUPB_WEAKMAP_BEGIN UPB_INTTABLE_BEGIN
-
-// Iteration over the weak map, eg.
-//
-// intptr_t it = PYUPB_WEAKMAP_BEGIN;
-// while (PyUpb_WeakMap_Next(map, &key, &obj, &it)) {
-//   // ...
-// }
-//
-// Note that the callee does not own a ref on the returned `obj`.
-//
-// WARNING: The iterator will hold a lock on the weak map until the iteration
-// is complete. The caller must complete the iteration, otherwise the lock will
-// never be released. The only function that can be called on the weak map
-// during iteration is PyUpb_WeakMap_DeleteIter(), which will delete the
-// current item but not change the iterator.
-bool PyUpb_WeakMap_Next(PyUpb_WeakMap* map, const void** key, PyObject** obj,
-                        intptr_t* iter);
-void PyUpb_WeakMap_DeleteIter(PyUpb_WeakMap* map, intptr_t* iter);
-
-// -----------------------------------------------------------------------------
-// ObjCache
-// -----------------------------------------------------------------------------
-
-// The object cache is a global WeakMap for mapping upb objects to the
-// corresponding wrapper.
-void PyUpb_ObjCache_Add(const void* key, PyObject* py_obj);
-void PyUpb_KnownObjCache_Add(PyUpb_WeakMap* cache, const void* key,
-                             PyObject* py_obj);
-void PyUpb_ObjCache_Delete(const void* key);
-PyObject* PyUpb_ObjCache_Get(const void* key);  // returns NULL if not present.
-PyUpb_WeakMap* PyUpb_ObjCache_Instance(void);
+PyObject* PyUpb_GetWktBases(PyObject* module);
 
 // -----------------------------------------------------------------------------
 // Arena
 // -----------------------------------------------------------------------------
 
-PyObject* PyUpb_Arena_New(void);
+PyObject* PyUpb_Arena_New(PyObject* pool);
+PyObject* PyUpb_Arena_GetPool(PyObject* arena);
+// Returns the module state for the arena's pool (cheap, always valid).
+PyUpb_ModuleState* PyUpb_Arena_GetModuleState(PyObject* arena);
 upb_Arena* PyUpb_Arena_Get(PyObject* arena);
+
+bool PyUpb_Arena_CacheAdd(PyObject* arena, const void* key, PyObject** py_obj);
+bool PyUpb_Arena_CacheUniqueAdd(PyObject* arena, const void* key,
+                                PyObject* py_obj);
+PyObject* PyUpb_Arena_CacheGet(PyObject* arena, const void* key);
+bool PyUpb_Arena_CacheEraseIfEqual(PyObject* arena, const void* key,
+                                   PyObject* obj);
 
 // -----------------------------------------------------------------------------
 // Utilities
@@ -196,7 +140,8 @@ PyTypeObject* PyUpb_AddClassWithRegister(PyObject* m, PyType_Spec* spec,
 
 // A function that implements the tp_new slot for types that we do not allow
 // users to create directly. This will immediately fail with an error message.
-PyObject* PyUpb_Forbidden_New(PyObject* cls, PyObject* args, PyObject* kwds);
+PyObject* PyUpb_Forbidden_New(PyTypeObject* cls, PyObject* args,
+                              PyObject* kwds);
 
 // Our standard dealloc func. It follows the guidance defined in:
 //   https://docs.python.org/3/c-api/typeobj.html#c.PyTypeObject.tp_dealloc
@@ -205,7 +150,11 @@ static inline void PyUpb_Dealloc(void* self) {
   PyTypeObject* tp = Py_TYPE(self);
   assert(PyType_GetFlags(tp) & Py_TPFLAGS_HEAPTYPE);
   freefunc tp_free = (freefunc)PyType_GetSlot(tp, Py_tp_free);
-  tp_free(self);
+  if (tp_free) {
+    tp_free(self);
+  } else {
+    PyObject_Free(self);
+  }
   Py_DECREF(tp);
 }
 
@@ -215,6 +164,16 @@ static inline void PyUpb_Dealloc(void* self) {
 static inline PyObject* PyUpb_NewRef(PyObject* obj) {
   Py_INCREF(obj);
   return obj;
+}
+
+// Ensures google.protobuf.descriptor_pb2 is imported. Returns false and sets a
+// Python exception on failure.
+static inline bool PyUpb_ImportDescriptorModule(void) {
+  PyObject* mod =
+      PyImport_ImportModuleLevel(PYUPB_DESCRIPTOR_MODULE, NULL, NULL, NULL, 0);
+  if (!mod) return false;
+  Py_DECREF(mod);
+  return true;
 }
 
 const char* PyUpb_GetStrData(PyObject* obj);
@@ -228,11 +187,15 @@ const char* PyUpb_VerifyStrData(PyObject* obj);
 bool PyUpb_IndexToRange(PyObject* index, Py_ssize_t size, Py_ssize_t* i,
                         Py_ssize_t* count, Py_ssize_t* step);
 
-// Sets a Python FrozenInstanceError with the default error message
-// ("Message is immutable.") and returns NULL.
-PyObject* PyUpb_SetFrozenError(void);
 // Sets a Python FrozenInstanceError with the given custom message and returns
 // NULL.
-PyObject* PyUpb_SetFrozenErrorWithMsg(const char* msg);
+PyObject* PyUpb_SetFrozenErrorWithMsg(PyUpb_ModuleState* state,
+                                      const char* msg);
+// If `is_frozen` is true, sets a Python FrozenInstanceError with the given
+// message and returns false. Otherwise, returns true.
+bool PyUpb_CheckFrozen(PyUpb_ModuleState* state, bool is_frozen,
+                       const char* error_msg);
+
+#include "upb/port/undef.inc"
 
 #endif  // PYUPB_PROTOBUF_H__

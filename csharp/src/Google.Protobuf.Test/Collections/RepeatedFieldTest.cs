@@ -12,6 +12,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using Google.Protobuf.TestProtos;
 using Google.Protobuf.WellKnownTypes;
@@ -434,6 +435,69 @@ namespace Google.Protobuf.Collections
             Assert.AreEqual(1000000, input.ReadInt32());
             Assert.IsTrue(input.IsAtEnd);
             Assert.AreEqual(1 + CodedOutputStream.ComputeLengthSize(length) + length, stream.Length);
+        }
+
+        [Test]
+        public void WriteTo_PackedFixedSize_FailedWriteDoesNotPinArray()
+        {
+            const int elementCount = 1000;
+            const int truncatedBufferSize = 16;
+            uint tag = WireFormat.MakeTag(10, WireFormat.WireType.LengthDelimited);
+
+            AssertBackingArrayCollected(() =>
+            {
+                var field = new RepeatedField<double>();
+                field.Add(new double[elementCount]);
+                var output = new CodedOutputStream(new byte[truncatedBufferSize]);
+                Assert.Throws<CodedOutputStream.OutOfSpaceException>(
+                    () => field.WriteTo(output, FieldCodec.ForDouble(tag)));
+                return GetBackingArrayWeakRef(field);
+            });
+        }
+
+        [Test]
+        public void AddEntriesFrom_PackedFixedSize_TruncatedSliceDoesNotPinArray()
+        {
+            const int elementCount = 1000;
+            const int truncatedSliceLength = 16;
+            const int payloadSize = elementCount * sizeof(double);
+            uint tag = WireFormat.MakeTag(10, WireFormat.WireType.LengthDelimited);
+
+            var buffer = new byte[payloadSize + truncatedSliceLength];
+            var headerOutput = new CodedOutputStream(buffer);
+            headerOutput.WriteTag(tag);
+            headerOutput.WriteLength(payloadSize);
+
+            AssertBackingArrayCollected(() =>
+            {
+                var field = new RepeatedField<double>();
+                var input = new CodedInputStream(buffer, 0, truncatedSliceLength);
+                input.AssertNextTag(tag);
+                Assert.Throws<InvalidProtocolBufferException>(
+                    () => field.AddEntriesFrom(input, FieldCodec.ForDouble(tag)));
+                return GetBackingArrayWeakRef(field);
+            });
+        }
+
+        private static void AssertBackingArrayCollected(Func<WeakReference> action)
+        {
+            // Under runtimes with conservative stack scanning (such as Mono SGen), a single
+            // call's array pointer can be retained in a register or dead stack slot across
+            // GC.Collect(). Calling action() repeatedly reuses the same stack frame so later
+            // iterations overwrite earlier array pointers (16 exceeds the few slots/registers
+            // used by the call), whereas an unfreed GCHandle pins every iteration's array.
+            var references = Enumerable.Range(0, 16).Select(_ => action()).ToArray();
+            GC.Collect();
+            Assert.IsTrue(references.Any(r => !r.IsAlive));
+        }
+
+        private static WeakReference GetBackingArrayWeakRef(RepeatedField<double> field)
+        {
+            var array = (double[])typeof(RepeatedField<double>)
+                .GetField("array", BindingFlags.NonPublic | BindingFlags.Instance)
+                .GetValue(field);
+            Assert.IsNotEmpty(array);
+            return new WeakReference(array);
         }
 
         [Test]

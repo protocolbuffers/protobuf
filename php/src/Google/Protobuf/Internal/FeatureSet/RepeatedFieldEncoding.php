@@ -8,19 +8,30 @@ namespace Google\Protobuf\Internal\FeatureSet;
 use UnexpectedValueException;
 
 /**
+ * Possible wire encodings for repeated primitive fields.
+ * See https://protobuf.dev/editions/features/#repeated_field_encoding
+ *
  * Protobuf type <code>google.protobuf.FeatureSet.RepeatedFieldEncoding</code>
  */
 class RepeatedFieldEncoding
 {
     /**
+     * Unknown or unspecified encoding; do not use explicitly.
+     *
      * Generated from protobuf enum <code>REPEATED_FIELD_ENCODING_UNKNOWN = 0;</code>
      */
     const REPEATED_FIELD_ENCODING_UNKNOWN = 0;
     /**
+     * Encodes repeated primitive fields as a single length-delimited record
+     * containing concatenated elements (matching default proto3 behavior).
+     *
      * Generated from protobuf enum <code>PACKED = 1;</code>
      */
     const PACKED = 1;
     /**
+     * Encodes each element of a repeated field individually with its own field
+     * number tag (matching default proto2 behavior).
+     *
      * Generated from protobuf enum <code>EXPANDED = 2;</code>
      */
     const EXPANDED = 2;

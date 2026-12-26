@@ -56,7 +56,7 @@ class PROTOC_EXPORT PyiGenerator : public google::protobuf::compiler::CodeGenera
                 std::string* error) const override;
 
   Edition GetMinimumEdition() const override { return Edition::EDITION_PROTO2; }
-  Edition GetMaximumEdition() const override { return Edition::EDITION_2024; }
+  Edition GetMaximumEdition() const override { return Edition::EDITION_2026; }
   std::vector<const FieldDescriptor*> GetFeatureExtensions() const override {
     return {};
   }
@@ -73,7 +73,8 @@ class PROTOC_EXPORT PyiGenerator : public google::protobuf::compiler::CodeGenera
   void PrintEnumValues(const EnumDescriptor& enum_descriptor,
                        bool is_classvar = false) const;
   template <typename DescriptorT>
-  void PrintExtensions(const DescriptorT& descriptor) const;
+  void PrintExtensions(const DescriptorT& descriptor,
+                       bool is_classvar = false) const;
   void PrintMessages() const;
   void PrintMessage(const Descriptor& message_descriptor, bool is_nested) const;
   void PrintServices() const;
@@ -93,6 +94,8 @@ class PROTOC_EXPORT PyiGenerator : public google::protobuf::compiler::CodeGenera
   mutable const FileDescriptor* file_;  // Set in Generate().  Under mutex_.
   mutable io::Printer* printer_;        // Set in Generate().  Under mutex_.
   mutable bool strip_nonfunctional_codegen_ = false;  // Set in Generate().
+  // Only read when opensource_runtime_, so it has no effect in google3.
+  mutable bool allow_legacy_generic_services_ = false;  // Set in Generate().
   // import_map will be a mapping from filename to module alias, e.g.
   // "google3/foo/bar.py" -> "_bar"
   mutable absl::flat_hash_map<std::string, std::string> import_map_;

@@ -23,19 +23,20 @@ PyObject* PyUpb_RepeatedContainer_NewStub(PyObject* parent,
                                           const upb_FieldDef* f,
                                           PyObject* arena);
 
-// Returns a repeated field object wrapping `arr`, of field type `f`, which
-// must be on `arena`.  If an existing wrapper object exists, it will be
-// returned, otherwise a new object will be created.  The caller always owns a
-// ref on the returned value.
-PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(upb_Array* arr,
+// Returns a repeated field object wrapping `arr`, of field type `f` on parent
+// message `parent` (used to look up the element class when `f` is a submessage
+// field), which must be on `arena`.  If an existing wrapper object exists, it
+// will be returned, otherwise a new object will be created.  The caller always
+// owns a ref on the returned value.
+PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(PyObject* parent,
+                                                     upb_Array* arr,
                                                      const upb_FieldDef* f,
                                                      PyObject* arena);
 
 // Reifies a repeated field stub to point to the concrete data in `arr`.
 // If `arr` is NULL, an appropriate empty array will be constructed.
 upb_Array* PyUpb_RepeatedContainer_Reify(PyObject* self, upb_Array* arr,
-                                         PyUpb_WeakMap* subobj_map,
-                                         intptr_t iter);
+                                         PyUpb_WeakMapIter* iter);
 
 // Reifies this repeated object if it is not already reified, and ensures it is
 // mutable. If the parent message (for stubs) or the repeated array itself (for

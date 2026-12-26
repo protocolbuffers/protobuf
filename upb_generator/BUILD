@@ -1,5 +1,5 @@
-# Copyright (c) 2009-2021, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -26,7 +26,6 @@ bootstrap_upb_proto_library(
         "//:descriptor_proto_srcs",
         "//src/google/protobuf/compiler:plugin_proto_src",
     ],
-    strip_prefix = "third_party/protobuf/github/bootstrap/src",
     deps = ["//upb/reflection:descriptor_upb_proto"],
 )
 
@@ -39,7 +38,7 @@ bootstrap_cc_library(
         "common.h",
     ],
     bootstrap_deps = [
-        "//upb/reflection:reflection",
+        "//upb/reflection:reflection_cc",
     ],
     copts = UPB_DEFAULT_CPPOPTS,
     features = UPB_DEFAULT_FEATURES,
@@ -64,6 +63,7 @@ bootstrap_cc_library(
     bootstrap_deps = [
         ":common",
         "//upb/reflection:reflection",
+        "//upb/reflection:reflection_cc",
         "//upb/reflection:descriptor_upb_proto",
     ],
     copts = UPB_DEFAULT_CPPOPTS,
@@ -90,7 +90,7 @@ bootstrap_cc_library(
     bootstrap_deps = [
         ":plugin_upb_proto",
         "//upb/reflection:descriptor_upb_proto",
-        "//upb/reflection:reflection",
+        "//upb/reflection:reflection_cc",
         "//upb_generator:file_layout",
     ],
     copts = UPB_DEFAULT_CPPOPTS,

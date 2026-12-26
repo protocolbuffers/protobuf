@@ -5,9 +5,10 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
-#include "failure_list_trie_node.h"
+#include "conformance/failure_list_trie_node.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "absl/status/status.h"
@@ -16,10 +17,10 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 
 namespace google {
 namespace protobuf {
+namespace conformance {
 
 absl::Status FailureListTrieNode::Insert(absl::string_view test_name) {
   auto result = WalkDownMatch(test_name);
@@ -72,8 +73,8 @@ void FailureListTrieNode::InsertImpl(absl::string_view test_name) {
   children_.back()->InsertImpl(test_name_rest);
 }
 
-absl::optional<std::string> FailureListTrieNode::WalkDownMatch(
-    absl::string_view test_name) {
+std::optional<std::string> FailureListTrieNode::WalkDownMatch(
+    absl::string_view test_name) const {
   absl::string_view section = test_name.substr(0, test_name.find('.'));
   // test_name cannot be overwritten
   absl::string_view to_match;
@@ -81,7 +82,7 @@ absl::optional<std::string> FailureListTrieNode::WalkDownMatch(
     to_match = test_name.substr(section.length() + 1);
   }
 
-  for (auto& child : children_) {
+  for (const auto& child : children_) {
     if (child->data_ == section || child->data_ == "*" || section == "*") {
       absl::string_view appended = child->data_;
       // Extracted last section -> no more '.' -> test_name will be
@@ -99,7 +100,8 @@ absl::optional<std::string> FailureListTrieNode::WalkDownMatch(
     }
   }
   // No match
-  return absl::nullopt;
+  return std::nullopt;
 }
+}  // namespace conformance
 }  // namespace protobuf
 }  // namespace google

@@ -1,5 +1,5 @@
-# Copyright (c) 2009-2021, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -8,7 +8,6 @@
 load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_python//python:defs.bzl", "py_binary")
 load("//upb/bazel:copts.bzl", "UPB_DEFAULT_COPTS", "UPB_DEFAULT_FEATURES")
 load("//upb/bazel/private:upb_proto_library_internal/copts.bzl", "upb_proto_library_copts")
 load("//upb/bazel/private/oss:amalgamation.bzl", "upb_amalgamation")  # buildifier: disable=bzl-visibility
@@ -32,8 +31,10 @@ UPB_CONFIG_VISIBILITY = [
     "//hpb_generator:__subpackages__",
     "//lua:__pkg__",
     "//python:__pkg__",
+    "//src/google/protobuf/compiler:__subpackages__",
     "//upb:__subpackages__",
     "//upb_generator:__subpackages__",
+    "//src/google/protobuf/compiler:__subpackages__",
 ]
 
 config_setting(
@@ -159,13 +160,17 @@ upb_amalgamation(
         ":generated_code_support",
         "//src/google/protobuf:descriptor_upb_c_proto",
         "//src/google/protobuf:descriptor_upb_minitable_proto",
+        "//src/google/protobuf:json_enumvalue_options_upb_c_proto",
+        "//src/google/protobuf:json_enumvalue_options_upb_minitable_proto",
         "//upb/base",
         "//upb/base:internal",
         "//upb/hash:hash",
+        "//upb/json",
         "//upb/lex:lex",
         "//upb/mem",
         "//upb/mem:internal",
         "//upb/message",
+        "//upb/message:message_unknowns",
         "//upb/message:compare",
         "//upb/message:copy",
         "//upb/message:internal",
@@ -178,10 +183,14 @@ upb_amalgamation(
         "//upb/port",
         "//upb/reflection",
         "//upb/reflection:descriptor_upb_proto",
+        "//upb/reflection:json_enumvalue_options_upb_proto",
         "//upb/reflection:internal",
+        "//upb/reflection:def_pool_init",
+        "//upb/text",
         "//upb/text:debug",
         "//upb/text:internal",
         "//upb/wire",
+        "//upb/wire:encode_extension",
         "//upb/wire:back_alloc",
         "//upb/wire:byte_size",
         "//upb/wire:decoder",
@@ -215,6 +224,9 @@ upb_amalgamation(
         "//src/google/protobuf:descriptor_upb_c_proto",
         "//src/google/protobuf:descriptor_upb_minitable_proto",
         "//src/google/protobuf:descriptor_upb_reflection_proto",
+        "//src/google/protobuf:json_enumvalue_options_upb_c_proto",
+        "//src/google/protobuf:json_enumvalue_options_upb_minitable_proto",
+        "//src/google/protobuf:json_enumvalue_options_upb_reflection_proto",
         "//upb/base",
         "//upb/base:internal",
         "//upb/hash:hash",
@@ -223,6 +235,7 @@ upb_amalgamation(
         "//upb/mem",
         "//upb/mem:internal",
         "//upb/message",
+        "//upb/message:message_unknowns",
         "//upb/message:compare",
         "//upb/message:copy",
         "//upb/message:internal",
@@ -235,8 +248,10 @@ upb_amalgamation(
         "//upb/port",
         "//upb/reflection",
         "//upb/reflection:descriptor_upb_proto",
+        "//upb/reflection:json_enumvalue_options_upb_proto",
         "//upb/reflection:internal",
         "//upb/wire",
+        "//upb/wire:encode_extension",
         "//upb/wire:back_alloc",
         "//upb/wire:decoder",
         "//upb/wire:encoder",
@@ -269,6 +284,8 @@ upb_amalgamation(
         ":generated_code_support",
         "//src/google/protobuf:descriptor_upb_c_proto",
         "//src/google/protobuf:descriptor_upb_minitable_proto",
+        "//src/google/protobuf:json_enumvalue_options_upb_c_proto",
+        "//src/google/protobuf:json_enumvalue_options_upb_minitable_proto",
         "//upb/base",
         "//upb/base:internal",
         "//upb/hash:hash",
@@ -277,6 +294,7 @@ upb_amalgamation(
         "//upb/mem",
         "//upb/mem:internal",
         "//upb/message",
+        "//upb/message:message_unknowns",
         "//upb/message:compare",
         "//upb/message:copy",
         "//upb/message:internal",
@@ -289,9 +307,11 @@ upb_amalgamation(
         "//upb/port",
         "//upb/reflection",
         "//upb/reflection:descriptor_upb_proto",
+        "//upb/reflection:json_enumvalue_options_upb_proto",
         "//upb/reflection:internal",
         "//upb/util:def_to_proto",
         "//upb/wire",
+        "//upb/wire:encode_extension",
         "//upb/wire:back_alloc",
         "//upb/wire:decoder",
         "//upb/wire:encoder",
@@ -333,6 +353,7 @@ filegroup(
 
 filegroup(
     name = "test_protos",
+    testonly = 1,
     srcs = [
         "//src/google/protobuf:test_messages_proto2.proto",
         "//src/google/protobuf:test_messages_proto3.proto",

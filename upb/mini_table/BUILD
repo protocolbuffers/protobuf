@@ -1,5 +1,5 @@
-# Copyright (c) 2009-2023, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -130,6 +130,7 @@ cc_test(
     srcs = ["compat_test.cc"],
     deps = [
         ":compat",
+        ":mini_table",
         "//upb/test:test_messages_proto2_upb_minitable",
         "//upb/test:test_messages_proto3_upb_minitable",
         "//upb/test:test_upb_proto",

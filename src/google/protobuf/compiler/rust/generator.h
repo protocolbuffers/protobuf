@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 
+#include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/compiler/code_generator.h"
 
 // Must be included last.
@@ -37,7 +38,7 @@ class PROTOC_EXPORT RustGenerator final
     return FEATURE_PROTO3_OPTIONAL | FEATURE_SUPPORTS_EDITIONS;
   }
   Edition GetMinimumEdition() const override { return Edition::EDITION_PROTO2; }
-  Edition GetMaximumEdition() const override { return Edition::EDITION_2024; }
+  Edition GetMaximumEdition() const override { return Edition::EDITION_2026; }
 };
 
 }  // namespace rust

@@ -10,24 +10,9 @@
 
 #import "GPBDictionary.h"
 #import "GPBTestUtilities.h"
-#import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 
-// Disable clang-format for the macros.
-// clang-format off
-
-// Pull in the macros (using an external file because expanding all tests
-// in a single file makes a file that is failing to work with within Xcode.
-//%PDDM-IMPORT-DEFINES GPBDictionaryTests.pddm
-
-//%PDDM-EXPAND TEST_FOR_POD_KEY(UInt64, uint64_t, 31ULL, 32ULL, 33ULL, 34ULL)
+// @@protoc_objc_autogen: Tests/GPBDictionaryTests+UInt64.m:dictionary_tests
 // This block of code is generated, do not edit it directly.
-
-// To let the testing macros work, add some extra methods to simplify things.
-@interface GPBUInt64EnumDictionary (TestingTweak)
-- (instancetype)initWithEnums:(const int32_t [])values
-                      forKeys:(const uint64_t [])keys
-                        count:(NSUInteger)count;
-@end
 
 static BOOL TestingEnum_IsValidValue(int32_t value) {
   switch (value) {
@@ -41,18 +26,6 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   }
 }
 
-@implementation GPBUInt64EnumDictionary (TestingTweak)
-- (instancetype)initWithEnums:(const int32_t [])values
-                      forKeys:(const uint64_t [])keys
-                        count:(NSUInteger)count {
-  return [self initWithValidationFunction:TestingEnum_IsValidValue
-                                rawValues:values
-                                  forKeys:keys
-                                    count:count];
-}
-@end
-
-
 #pragma mark - UInt64 -> UInt32
 
 @interface GPBUInt64UInt32DictionaryTests : XCTestCase
@@ -65,7 +38,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 0U);
   XCTAssertFalse([dict getUInt32:NULL forKey:31ULL]);
-  [dict enumerateKeysAndUInt32sUsingBlock:^(__unused uint64_t aKey, __unused uint32_t aValue, __unused BOOL *stop) {
+  [dict enumerateKeysAndUInt32sUsingBlock:^(__unused uint64_t aKey, __unused uint32_t aValue,
+                                            __unused BOOL *stop) {
     XCTFail(@"Shouldn't get here!");
   }];
   [dict release];
@@ -90,8 +64,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const uint32_t kValues[] = { 100U, 101U, 102U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const uint32_t kValues[] = {100U, 101U, 102U};
   GPBUInt64UInt32Dictionary *dict =
       [[GPBUInt64UInt32Dictionary alloc] initWithUInt32s:kValues
                                                  forKeys:kKeys
@@ -135,7 +109,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndUInt32sUsingBlock:^(__unused uint64_t aKey, __unused uint32_t aValue, BOOL *stop) {
+  [dict enumerateKeysAndUInt32sUsingBlock:^(__unused uint64_t aKey, __unused uint32_t aValue,
+                                            BOOL *stop) {
     if (idx == 1) *stop = YES;
     XCTAssertNotEqual(idx, 2U);
     ++idx;
@@ -144,11 +119,11 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testEquality {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const uint32_t kValues1[] = { 100U, 101U, 102U };
-  const uint32_t kValues2[] = { 100U, 103U, 102U };
-  const uint32_t kValues3[] = { 100U, 101U, 102U, 103U };
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const uint32_t kValues1[] = {100U, 101U, 102U};
+  const uint32_t kValues2[] = {100U, 103U, 102U};
+  const uint32_t kValues3[] = {100U, 101U, 102U, 103U};
   GPBUInt64UInt32Dictionary *dict1 =
       [[GPBUInt64UInt32Dictionary alloc] initWithUInt32s:kValues1
                                                  forKeys:kKeys1
@@ -198,8 +173,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopy {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint32_t kValues[] = { 100U, 101U, 102U, 103U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint32_t kValues[] = {100U, 101U, 102U, 103U};
   GPBUInt64UInt32Dictionary *dict =
       [[GPBUInt64UInt32Dictionary alloc] initWithUInt32s:kValues
                                                  forKeys:kKeys
@@ -219,16 +194,15 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint32_t kValues[] = { 100U, 101U, 102U, 103U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint32_t kValues[] = {100U, 101U, 102U, 103U};
   GPBUInt64UInt32Dictionary *dict =
       [[GPBUInt64UInt32Dictionary alloc] initWithUInt32s:kValues
                                                  forKeys:kKeys
                                                    count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64UInt32Dictionary *dict2 =
-      [[GPBUInt64UInt32Dictionary alloc] initWithDictionary:dict];
+  GPBUInt64UInt32Dictionary *dict2 = [[GPBUInt64UInt32Dictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
   // Should be new pointer, but equal objects.
@@ -246,8 +220,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   [dict setUInt32:100U forKey:31ULL];
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 32ULL, 33ULL, 34ULL };
-  const uint32_t kValues[] = { 101U, 102U, 103U };
+  const uint64_t kKeys[] = {32ULL, 33ULL, 34ULL};
+  const uint32_t kValues[] = {101U, 102U, 103U};
   GPBUInt64UInt32Dictionary *dict2 =
       [[GPBUInt64UInt32Dictionary alloc] initWithUInt32s:kValues
                                                  forKeys:kKeys
@@ -274,8 +248,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint32_t kValues[] = { 100U, 101U, 102U, 103U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint32_t kValues[] = {100U, 101U, 102U, 103U};
   GPBUInt64UInt32Dictionary *dict =
       [[GPBUInt64UInt32Dictionary alloc] initWithUInt32s:kValues
                                                  forKeys:kKeys
@@ -332,8 +306,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutation {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint32_t kValues[] = { 100U, 101U, 102U, 103U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint32_t kValues[] = {100U, 101U, 102U, 103U};
   GPBUInt64UInt32Dictionary *dict =
       [[GPBUInt64UInt32Dictionary alloc] initWithUInt32s:kValues
                                                  forKeys:kKeys
@@ -384,8 +358,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertTrue([dict getUInt32:&value forKey:34ULL]);
   XCTAssertEqual(value, 101U);
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const uint32_t kValues2[] = { 102U, 100U };
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const uint32_t kValues2[] = {102U, 100U};
   GPBUInt64UInt32Dictionary *dict2 =
       [[GPBUInt64UInt32Dictionary alloc] initWithUInt32s:kValues2
                                                  forKeys:kKeys2
@@ -424,7 +398,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 0U);
   XCTAssertFalse([dict getInt32:NULL forKey:31ULL]);
-  [dict enumerateKeysAndInt32sUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue, __unused BOOL *stop) {
+  [dict enumerateKeysAndInt32sUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue,
+                                           __unused BOOL *stop) {
     XCTFail(@"Shouldn't get here!");
   }];
   [dict release];
@@ -449,8 +424,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const int32_t kValues[] = { 200, 201, 202 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const int32_t kValues[] = {200, 201, 202};
   GPBUInt64Int32Dictionary *dict =
       [[GPBUInt64Int32Dictionary alloc] initWithInt32s:kValues
                                                forKeys:kKeys
@@ -494,7 +469,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndInt32sUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue, BOOL *stop) {
+  [dict enumerateKeysAndInt32sUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue,
+                                           BOOL *stop) {
     if (idx == 1) *stop = YES;
     XCTAssertNotEqual(idx, 2U);
     ++idx;
@@ -503,11 +479,11 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testEquality {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const int32_t kValues1[] = { 200, 201, 202 };
-  const int32_t kValues2[] = { 200, 203, 202 };
-  const int32_t kValues3[] = { 200, 201, 202, 203 };
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const int32_t kValues1[] = {200, 201, 202};
+  const int32_t kValues2[] = {200, 203, 202};
+  const int32_t kValues3[] = {200, 201, 202, 203};
   GPBUInt64Int32Dictionary *dict1 =
       [[GPBUInt64Int32Dictionary alloc] initWithInt32s:kValues1
                                                forKeys:kKeys1
@@ -557,8 +533,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopy {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 200, 201, 202, 203 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {200, 201, 202, 203};
   GPBUInt64Int32Dictionary *dict =
       [[GPBUInt64Int32Dictionary alloc] initWithInt32s:kValues
                                                forKeys:kKeys
@@ -578,16 +554,15 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 200, 201, 202, 203 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {200, 201, 202, 203};
   GPBUInt64Int32Dictionary *dict =
       [[GPBUInt64Int32Dictionary alloc] initWithInt32s:kValues
                                                forKeys:kKeys
                                                  count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64Int32Dictionary *dict2 =
-      [[GPBUInt64Int32Dictionary alloc] initWithDictionary:dict];
+  GPBUInt64Int32Dictionary *dict2 = [[GPBUInt64Int32Dictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
   // Should be new pointer, but equal objects.
@@ -605,8 +580,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   [dict setInt32:200 forKey:31ULL];
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 201, 202, 203 };
+  const uint64_t kKeys[] = {32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {201, 202, 203};
   GPBUInt64Int32Dictionary *dict2 =
       [[GPBUInt64Int32Dictionary alloc] initWithInt32s:kValues
                                                forKeys:kKeys
@@ -633,8 +608,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 200, 201, 202, 203 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {200, 201, 202, 203};
   GPBUInt64Int32Dictionary *dict =
       [[GPBUInt64Int32Dictionary alloc] initWithInt32s:kValues
                                                forKeys:kKeys
@@ -691,8 +666,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutation {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 200, 201, 202, 203 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {200, 201, 202, 203};
   GPBUInt64Int32Dictionary *dict =
       [[GPBUInt64Int32Dictionary alloc] initWithInt32s:kValues
                                                forKeys:kKeys
@@ -743,8 +718,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertTrue([dict getInt32:&value forKey:34ULL]);
   XCTAssertEqual(value, 201);
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const int32_t kValues2[] = { 202, 200 };
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const int32_t kValues2[] = {202, 200};
   GPBUInt64Int32Dictionary *dict2 =
       [[GPBUInt64Int32Dictionary alloc] initWithInt32s:kValues2
                                                forKeys:kKeys2
@@ -783,7 +758,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 0U);
   XCTAssertFalse([dict getUInt64:NULL forKey:31ULL]);
-  [dict enumerateKeysAndUInt64sUsingBlock:^(__unused uint64_t aKey, __unused uint64_t aValue, __unused BOOL *stop) {
+  [dict enumerateKeysAndUInt64sUsingBlock:^(__unused uint64_t aKey, __unused uint64_t aValue,
+                                            __unused BOOL *stop) {
     XCTFail(@"Shouldn't get here!");
   }];
   [dict release];
@@ -808,8 +784,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const uint64_t kValues[] = { 300U, 301U, 302U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const uint64_t kValues[] = {300U, 301U, 302U};
   GPBUInt64UInt64Dictionary *dict =
       [[GPBUInt64UInt64Dictionary alloc] initWithUInt64s:kValues
                                                  forKeys:kKeys
@@ -853,7 +829,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndUInt64sUsingBlock:^(__unused uint64_t aKey, __unused uint64_t aValue, BOOL *stop) {
+  [dict enumerateKeysAndUInt64sUsingBlock:^(__unused uint64_t aKey, __unused uint64_t aValue,
+                                            BOOL *stop) {
     if (idx == 1) *stop = YES;
     XCTAssertNotEqual(idx, 2U);
     ++idx;
@@ -862,11 +839,11 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testEquality {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const uint64_t kValues1[] = { 300U, 301U, 302U };
-  const uint64_t kValues2[] = { 300U, 303U, 302U };
-  const uint64_t kValues3[] = { 300U, 301U, 302U, 303U };
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const uint64_t kValues1[] = {300U, 301U, 302U};
+  const uint64_t kValues2[] = {300U, 303U, 302U};
+  const uint64_t kValues3[] = {300U, 301U, 302U, 303U};
   GPBUInt64UInt64Dictionary *dict1 =
       [[GPBUInt64UInt64Dictionary alloc] initWithUInt64s:kValues1
                                                  forKeys:kKeys1
@@ -916,8 +893,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopy {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kValues[] = { 300U, 301U, 302U, 303U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kValues[] = {300U, 301U, 302U, 303U};
   GPBUInt64UInt64Dictionary *dict =
       [[GPBUInt64UInt64Dictionary alloc] initWithUInt64s:kValues
                                                  forKeys:kKeys
@@ -937,16 +914,15 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kValues[] = { 300U, 301U, 302U, 303U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kValues[] = {300U, 301U, 302U, 303U};
   GPBUInt64UInt64Dictionary *dict =
       [[GPBUInt64UInt64Dictionary alloc] initWithUInt64s:kValues
                                                  forKeys:kKeys
                                                    count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64UInt64Dictionary *dict2 =
-      [[GPBUInt64UInt64Dictionary alloc] initWithDictionary:dict];
+  GPBUInt64UInt64Dictionary *dict2 = [[GPBUInt64UInt64Dictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
   // Should be new pointer, but equal objects.
@@ -964,8 +940,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   [dict setUInt64:300U forKey:31ULL];
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 32ULL, 33ULL, 34ULL };
-  const uint64_t kValues[] = { 301U, 302U, 303U };
+  const uint64_t kKeys[] = {32ULL, 33ULL, 34ULL};
+  const uint64_t kValues[] = {301U, 302U, 303U};
   GPBUInt64UInt64Dictionary *dict2 =
       [[GPBUInt64UInt64Dictionary alloc] initWithUInt64s:kValues
                                                  forKeys:kKeys
@@ -992,8 +968,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kValues[] = { 300U, 301U, 302U, 303U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kValues[] = {300U, 301U, 302U, 303U};
   GPBUInt64UInt64Dictionary *dict =
       [[GPBUInt64UInt64Dictionary alloc] initWithUInt64s:kValues
                                                  forKeys:kKeys
@@ -1050,8 +1026,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutation {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kValues[] = { 300U, 301U, 302U, 303U };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kValues[] = {300U, 301U, 302U, 303U};
   GPBUInt64UInt64Dictionary *dict =
       [[GPBUInt64UInt64Dictionary alloc] initWithUInt64s:kValues
                                                  forKeys:kKeys
@@ -1102,8 +1078,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertTrue([dict getUInt64:&value forKey:34ULL]);
   XCTAssertEqual(value, 301U);
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const uint64_t kValues2[] = { 302U, 300U };
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const uint64_t kValues2[] = {302U, 300U};
   GPBUInt64UInt64Dictionary *dict2 =
       [[GPBUInt64UInt64Dictionary alloc] initWithUInt64s:kValues2
                                                  forKeys:kKeys2
@@ -1142,7 +1118,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 0U);
   XCTAssertFalse([dict getInt64:NULL forKey:31ULL]);
-  [dict enumerateKeysAndInt64sUsingBlock:^(__unused uint64_t aKey, __unused int64_t aValue, __unused BOOL *stop) {
+  [dict enumerateKeysAndInt64sUsingBlock:^(__unused uint64_t aKey, __unused int64_t aValue,
+                                           __unused BOOL *stop) {
     XCTFail(@"Shouldn't get here!");
   }];
   [dict release];
@@ -1167,8 +1144,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const int64_t kValues[] = { 400, 401, 402 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const int64_t kValues[] = {400, 401, 402};
   GPBUInt64Int64Dictionary *dict =
       [[GPBUInt64Int64Dictionary alloc] initWithInt64s:kValues
                                                forKeys:kKeys
@@ -1212,7 +1189,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndInt64sUsingBlock:^(__unused uint64_t aKey, __unused int64_t aValue, BOOL *stop) {
+  [dict enumerateKeysAndInt64sUsingBlock:^(__unused uint64_t aKey, __unused int64_t aValue,
+                                           BOOL *stop) {
     if (idx == 1) *stop = YES;
     XCTAssertNotEqual(idx, 2U);
     ++idx;
@@ -1221,11 +1199,11 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testEquality {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const int64_t kValues1[] = { 400, 401, 402 };
-  const int64_t kValues2[] = { 400, 403, 402 };
-  const int64_t kValues3[] = { 400, 401, 402, 403 };
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const int64_t kValues1[] = {400, 401, 402};
+  const int64_t kValues2[] = {400, 403, 402};
+  const int64_t kValues3[] = {400, 401, 402, 403};
   GPBUInt64Int64Dictionary *dict1 =
       [[GPBUInt64Int64Dictionary alloc] initWithInt64s:kValues1
                                                forKeys:kKeys1
@@ -1275,8 +1253,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopy {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int64_t kValues[] = { 400, 401, 402, 403 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int64_t kValues[] = {400, 401, 402, 403};
   GPBUInt64Int64Dictionary *dict =
       [[GPBUInt64Int64Dictionary alloc] initWithInt64s:kValues
                                                forKeys:kKeys
@@ -1296,16 +1274,15 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int64_t kValues[] = { 400, 401, 402, 403 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int64_t kValues[] = {400, 401, 402, 403};
   GPBUInt64Int64Dictionary *dict =
       [[GPBUInt64Int64Dictionary alloc] initWithInt64s:kValues
                                                forKeys:kKeys
                                                  count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64Int64Dictionary *dict2 =
-      [[GPBUInt64Int64Dictionary alloc] initWithDictionary:dict];
+  GPBUInt64Int64Dictionary *dict2 = [[GPBUInt64Int64Dictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
   // Should be new pointer, but equal objects.
@@ -1323,8 +1300,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   [dict setInt64:400 forKey:31ULL];
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 32ULL, 33ULL, 34ULL };
-  const int64_t kValues[] = { 401, 402, 403 };
+  const uint64_t kKeys[] = {32ULL, 33ULL, 34ULL};
+  const int64_t kValues[] = {401, 402, 403};
   GPBUInt64Int64Dictionary *dict2 =
       [[GPBUInt64Int64Dictionary alloc] initWithInt64s:kValues
                                                forKeys:kKeys
@@ -1351,8 +1328,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int64_t kValues[] = { 400, 401, 402, 403 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int64_t kValues[] = {400, 401, 402, 403};
   GPBUInt64Int64Dictionary *dict =
       [[GPBUInt64Int64Dictionary alloc] initWithInt64s:kValues
                                                forKeys:kKeys
@@ -1409,8 +1386,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutation {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int64_t kValues[] = { 400, 401, 402, 403 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int64_t kValues[] = {400, 401, 402, 403};
   GPBUInt64Int64Dictionary *dict =
       [[GPBUInt64Int64Dictionary alloc] initWithInt64s:kValues
                                                forKeys:kKeys
@@ -1461,8 +1438,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertTrue([dict getInt64:&value forKey:34ULL]);
   XCTAssertEqual(value, 401);
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const int64_t kValues2[] = { 402, 400 };
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const int64_t kValues2[] = {402, 400};
   GPBUInt64Int64Dictionary *dict2 =
       [[GPBUInt64Int64Dictionary alloc] initWithInt64s:kValues2
                                                forKeys:kKeys2
@@ -1501,7 +1478,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 0U);
   XCTAssertFalse([dict getBool:NULL forKey:31ULL]);
-  [dict enumerateKeysAndBoolsUsingBlock:^(__unused uint64_t aKey, __unused BOOL aValue, __unused BOOL *stop) {
+  [dict enumerateKeysAndBoolsUsingBlock:^(__unused uint64_t aKey, __unused BOOL aValue,
+                                          __unused BOOL *stop) {
     XCTFail(@"Shouldn't get here!");
   }];
   [dict release];
@@ -1526,8 +1504,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const BOOL kValues[] = { YES, YES, NO };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const BOOL kValues[] = {YES, YES, NO};
   GPBUInt64BoolDictionary *dict =
       [[GPBUInt64BoolDictionary alloc] initWithBools:kValues
                                              forKeys:kKeys
@@ -1571,20 +1549,21 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndBoolsUsingBlock:^(__unused uint64_t aKey, __unused BOOL aValue, BOOL *stop) {
-    if (idx == 1) *stop = YES;
-    XCTAssertNotEqual(idx, 2U);
-    ++idx;
-  }];
+  [dict
+      enumerateKeysAndBoolsUsingBlock:^(__unused uint64_t aKey, __unused BOOL aValue, BOOL *stop) {
+        if (idx == 1) *stop = YES;
+        XCTAssertNotEqual(idx, 2U);
+        ++idx;
+      }];
   [dict release];
 }
 
 - (void)testEquality {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const BOOL kValues1[] = { YES, YES, NO };
-  const BOOL kValues2[] = { YES, NO, NO };
-  const BOOL kValues3[] = { YES, YES, NO, NO };
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const BOOL kValues1[] = {YES, YES, NO};
+  const BOOL kValues2[] = {YES, NO, NO};
+  const BOOL kValues3[] = {YES, YES, NO, NO};
   GPBUInt64BoolDictionary *dict1 =
       [[GPBUInt64BoolDictionary alloc] initWithBools:kValues1
                                              forKeys:kKeys1
@@ -1634,8 +1613,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopy {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const BOOL kValues[] = { YES, YES, NO, NO };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const BOOL kValues[] = {YES, YES, NO, NO};
   GPBUInt64BoolDictionary *dict =
       [[GPBUInt64BoolDictionary alloc] initWithBools:kValues
                                              forKeys:kKeys
@@ -1655,16 +1634,15 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const BOOL kValues[] = { YES, YES, NO, NO };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const BOOL kValues[] = {YES, YES, NO, NO};
   GPBUInt64BoolDictionary *dict =
       [[GPBUInt64BoolDictionary alloc] initWithBools:kValues
                                              forKeys:kKeys
                                                count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64BoolDictionary *dict2 =
-      [[GPBUInt64BoolDictionary alloc] initWithDictionary:dict];
+  GPBUInt64BoolDictionary *dict2 = [[GPBUInt64BoolDictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
   // Should be new pointer, but equal objects.
@@ -1682,8 +1660,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   [dict setBool:YES forKey:31ULL];
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 32ULL, 33ULL, 34ULL };
-  const BOOL kValues[] = { YES, NO, NO };
+  const uint64_t kKeys[] = {32ULL, 33ULL, 34ULL};
+  const BOOL kValues[] = {YES, NO, NO};
   GPBUInt64BoolDictionary *dict2 =
       [[GPBUInt64BoolDictionary alloc] initWithBools:kValues
                                              forKeys:kKeys
@@ -1710,8 +1688,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const BOOL kValues[] = { YES, YES, NO, NO };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const BOOL kValues[] = {YES, YES, NO, NO};
   GPBUInt64BoolDictionary *dict =
       [[GPBUInt64BoolDictionary alloc] initWithBools:kValues
                                              forKeys:kKeys
@@ -1768,8 +1746,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutation {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const BOOL kValues[] = { YES, YES, NO, NO };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const BOOL kValues[] = {YES, YES, NO, NO};
   GPBUInt64BoolDictionary *dict =
       [[GPBUInt64BoolDictionary alloc] initWithBools:kValues
                                              forKeys:kKeys
@@ -1820,8 +1798,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertTrue([dict getBool:&value forKey:34ULL]);
   XCTAssertEqual(value, YES);
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const BOOL kValues2[] = { NO, YES };
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const BOOL kValues2[] = {NO, YES};
   GPBUInt64BoolDictionary *dict2 =
       [[GPBUInt64BoolDictionary alloc] initWithBools:kValues2
                                              forKeys:kKeys2
@@ -1860,7 +1838,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 0U);
   XCTAssertFalse([dict getFloat:NULL forKey:31ULL]);
-  [dict enumerateKeysAndFloatsUsingBlock:^(__unused uint64_t aKey, __unused float aValue, __unused BOOL *stop) {
+  [dict enumerateKeysAndFloatsUsingBlock:^(__unused uint64_t aKey, __unused float aValue,
+                                           __unused BOOL *stop) {
     XCTFail(@"Shouldn't get here!");
   }];
   [dict release];
@@ -1885,8 +1864,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const float kValues[] = { 500.f, 501.f, 502.f };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const float kValues[] = {500.f, 501.f, 502.f};
   GPBUInt64FloatDictionary *dict =
       [[GPBUInt64FloatDictionary alloc] initWithFloats:kValues
                                                forKeys:kKeys
@@ -1930,7 +1909,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndFloatsUsingBlock:^(__unused uint64_t aKey, __unused float aValue, BOOL *stop) {
+  [dict enumerateKeysAndFloatsUsingBlock:^(__unused uint64_t aKey, __unused float aValue,
+                                           BOOL *stop) {
     if (idx == 1) *stop = YES;
     XCTAssertNotEqual(idx, 2U);
     ++idx;
@@ -1939,11 +1919,11 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testEquality {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const float kValues1[] = { 500.f, 501.f, 502.f };
-  const float kValues2[] = { 500.f, 503.f, 502.f };
-  const float kValues3[] = { 500.f, 501.f, 502.f, 503.f };
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const float kValues1[] = {500.f, 501.f, 502.f};
+  const float kValues2[] = {500.f, 503.f, 502.f};
+  const float kValues3[] = {500.f, 501.f, 502.f, 503.f};
   GPBUInt64FloatDictionary *dict1 =
       [[GPBUInt64FloatDictionary alloc] initWithFloats:kValues1
                                                forKeys:kKeys1
@@ -1993,8 +1973,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopy {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const float kValues[] = { 500.f, 501.f, 502.f, 503.f };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const float kValues[] = {500.f, 501.f, 502.f, 503.f};
   GPBUInt64FloatDictionary *dict =
       [[GPBUInt64FloatDictionary alloc] initWithFloats:kValues
                                                forKeys:kKeys
@@ -2014,16 +1994,15 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const float kValues[] = { 500.f, 501.f, 502.f, 503.f };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const float kValues[] = {500.f, 501.f, 502.f, 503.f};
   GPBUInt64FloatDictionary *dict =
       [[GPBUInt64FloatDictionary alloc] initWithFloats:kValues
                                                forKeys:kKeys
                                                  count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64FloatDictionary *dict2 =
-      [[GPBUInt64FloatDictionary alloc] initWithDictionary:dict];
+  GPBUInt64FloatDictionary *dict2 = [[GPBUInt64FloatDictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
   // Should be new pointer, but equal objects.
@@ -2041,8 +2020,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   [dict setFloat:500.f forKey:31ULL];
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 32ULL, 33ULL, 34ULL };
-  const float kValues[] = { 501.f, 502.f, 503.f };
+  const uint64_t kKeys[] = {32ULL, 33ULL, 34ULL};
+  const float kValues[] = {501.f, 502.f, 503.f};
   GPBUInt64FloatDictionary *dict2 =
       [[GPBUInt64FloatDictionary alloc] initWithFloats:kValues
                                                forKeys:kKeys
@@ -2069,8 +2048,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const float kValues[] = { 500.f, 501.f, 502.f, 503.f };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const float kValues[] = {500.f, 501.f, 502.f, 503.f};
   GPBUInt64FloatDictionary *dict =
       [[GPBUInt64FloatDictionary alloc] initWithFloats:kValues
                                                forKeys:kKeys
@@ -2127,8 +2106,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutation {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const float kValues[] = { 500.f, 501.f, 502.f, 503.f };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const float kValues[] = {500.f, 501.f, 502.f, 503.f};
   GPBUInt64FloatDictionary *dict =
       [[GPBUInt64FloatDictionary alloc] initWithFloats:kValues
                                                forKeys:kKeys
@@ -2179,8 +2158,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertTrue([dict getFloat:&value forKey:34ULL]);
   XCTAssertEqual(value, 501.f);
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const float kValues2[] = { 502.f, 500.f };
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const float kValues2[] = {502.f, 500.f};
   GPBUInt64FloatDictionary *dict2 =
       [[GPBUInt64FloatDictionary alloc] initWithFloats:kValues2
                                                forKeys:kKeys2
@@ -2219,7 +2198,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 0U);
   XCTAssertFalse([dict getDouble:NULL forKey:31ULL]);
-  [dict enumerateKeysAndDoublesUsingBlock:^(__unused uint64_t aKey, __unused double aValue, __unused BOOL *stop) {
+  [dict enumerateKeysAndDoublesUsingBlock:^(__unused uint64_t aKey, __unused double aValue,
+                                            __unused BOOL *stop) {
     XCTFail(@"Shouldn't get here!");
   }];
   [dict release];
@@ -2244,8 +2224,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const double kValues[] = { 600., 601., 602. };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const double kValues[] = {600., 601., 602.};
   GPBUInt64DoubleDictionary *dict =
       [[GPBUInt64DoubleDictionary alloc] initWithDoubles:kValues
                                                  forKeys:kKeys
@@ -2289,7 +2269,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndDoublesUsingBlock:^(__unused uint64_t aKey, __unused double aValue, BOOL *stop) {
+  [dict enumerateKeysAndDoublesUsingBlock:^(__unused uint64_t aKey, __unused double aValue,
+                                            BOOL *stop) {
     if (idx == 1) *stop = YES;
     XCTAssertNotEqual(idx, 2U);
     ++idx;
@@ -2298,11 +2279,11 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testEquality {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const double kValues1[] = { 600., 601., 602. };
-  const double kValues2[] = { 600., 603., 602. };
-  const double kValues3[] = { 600., 601., 602., 603. };
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const double kValues1[] = {600., 601., 602.};
+  const double kValues2[] = {600., 603., 602.};
+  const double kValues3[] = {600., 601., 602., 603.};
   GPBUInt64DoubleDictionary *dict1 =
       [[GPBUInt64DoubleDictionary alloc] initWithDoubles:kValues1
                                                  forKeys:kKeys1
@@ -2352,8 +2333,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopy {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const double kValues[] = { 600., 601., 602., 603. };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const double kValues[] = {600., 601., 602., 603.};
   GPBUInt64DoubleDictionary *dict =
       [[GPBUInt64DoubleDictionary alloc] initWithDoubles:kValues
                                                  forKeys:kKeys
@@ -2373,16 +2354,15 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const double kValues[] = { 600., 601., 602., 603. };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const double kValues[] = {600., 601., 602., 603.};
   GPBUInt64DoubleDictionary *dict =
       [[GPBUInt64DoubleDictionary alloc] initWithDoubles:kValues
                                                  forKeys:kKeys
                                                    count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64DoubleDictionary *dict2 =
-      [[GPBUInt64DoubleDictionary alloc] initWithDictionary:dict];
+  GPBUInt64DoubleDictionary *dict2 = [[GPBUInt64DoubleDictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
   // Should be new pointer, but equal objects.
@@ -2400,8 +2380,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   [dict setDouble:600. forKey:31ULL];
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 32ULL, 33ULL, 34ULL };
-  const double kValues[] = { 601., 602., 603. };
+  const uint64_t kKeys[] = {32ULL, 33ULL, 34ULL};
+  const double kValues[] = {601., 602., 603.};
   GPBUInt64DoubleDictionary *dict2 =
       [[GPBUInt64DoubleDictionary alloc] initWithDoubles:kValues
                                                  forKeys:kKeys
@@ -2428,8 +2408,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const double kValues[] = { 600., 601., 602., 603. };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const double kValues[] = {600., 601., 602., 603.};
   GPBUInt64DoubleDictionary *dict =
       [[GPBUInt64DoubleDictionary alloc] initWithDoubles:kValues
                                                  forKeys:kKeys
@@ -2486,8 +2466,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutation {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const double kValues[] = { 600., 601., 602., 603. };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const double kValues[] = {600., 601., 602., 603.};
   GPBUInt64DoubleDictionary *dict =
       [[GPBUInt64DoubleDictionary alloc] initWithDoubles:kValues
                                                  forKeys:kKeys
@@ -2538,8 +2518,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertTrue([dict getDouble:&value forKey:34ULL]);
   XCTAssertEqual(value, 601.);
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const double kValues2[] = { 602., 600. };
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const double kValues2[] = {602., 600.};
   GPBUInt64DoubleDictionary *dict2 =
       [[GPBUInt64DoubleDictionary alloc] initWithDoubles:kValues2
                                                  forKeys:kKeys2
@@ -2578,7 +2558,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 0U);
   XCTAssertFalse([dict getEnum:NULL forKey:31ULL]);
-  [dict enumerateKeysAndEnumsUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue, __unused BOOL *stop) {
+  [dict enumerateKeysAndEnumsUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue,
+                                          __unused BOOL *stop) {
     XCTFail(@"Shouldn't get here!");
   }];
   [dict release];
@@ -2603,12 +2584,13 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const int32_t kValues[] = { 700, 701, 702 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const int32_t kValues[] = {700, 701, 702};
   GPBUInt64EnumDictionary *dict =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 3U);
   int32_t value;
@@ -2648,7 +2630,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndEnumsUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue, BOOL *stop) {
+  [dict enumerateKeysAndEnumsUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue,
+                                          BOOL *stop) {
     if (idx == 1) *stop = YES;
     XCTAssertNotEqual(idx, 2U);
     ++idx;
@@ -2657,35 +2640,40 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testEquality {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const int32_t kValues1[] = { 700, 701, 702 };
-  const int32_t kValues2[] = { 700, 703, 702 };
-  const int32_t kValues3[] = { 700, 701, 702, 703 };
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const int32_t kValues1[] = {700, 701, 702};
+  const int32_t kValues2[] = {700, 703, 702};
+  const int32_t kValues3[] = {700, 701, 702, 703};
   GPBUInt64EnumDictionary *dict1 =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues1
-                                             forKeys:kKeys1
-                                               count:GPBARRAYSIZE(kValues1)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues1
+                                                          forKeys:kKeys1
+                                                            count:GPBARRAYSIZE(kValues1)];
   XCTAssertNotNil(dict1);
   GPBUInt64EnumDictionary *dict1prime =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues1
-                                             forKeys:kKeys1
-                                               count:GPBARRAYSIZE(kValues1)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues1
+                                                          forKeys:kKeys1
+                                                            count:GPBARRAYSIZE(kValues1)];
   XCTAssertNotNil(dict1prime);
   GPBUInt64EnumDictionary *dict2 =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues2
-                                             forKeys:kKeys1
-                                               count:GPBARRAYSIZE(kValues2)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues2
+                                                          forKeys:kKeys1
+                                                            count:GPBARRAYSIZE(kValues2)];
   XCTAssertNotNil(dict2);
   GPBUInt64EnumDictionary *dict3 =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues1
-                                             forKeys:kKeys2
-                                               count:GPBARRAYSIZE(kValues1)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues1
+                                                          forKeys:kKeys2
+                                                            count:GPBARRAYSIZE(kValues1)];
   XCTAssertNotNil(dict3);
   GPBUInt64EnumDictionary *dict4 =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues3
-                                             forKeys:kKeys1
-                                               count:GPBARRAYSIZE(kValues3)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues3
+                                                          forKeys:kKeys1
+                                                            count:GPBARRAYSIZE(kValues3)];
   XCTAssertNotNil(dict4);
 
   // 1/1Prime should be different objects, but equal.
@@ -2711,12 +2699,13 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopy {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 701, 702, 703 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 701, 702, 703};
   GPBUInt64EnumDictionary *dict =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
   GPBUInt64EnumDictionary *dict2 = [dict copy];
@@ -2732,16 +2721,16 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 701, 702, 703 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 701, 702, 703};
   GPBUInt64EnumDictionary *dict =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64EnumDictionary *dict2 =
-      [[GPBUInt64EnumDictionary alloc] initWithDictionary:dict];
+  GPBUInt64EnumDictionary *dict2 = [[GPBUInt64EnumDictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
   // Should be new pointer, but equal objects.
@@ -2759,12 +2748,13 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   [dict setEnum:700 forKey:31ULL];
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 701, 702, 703 };
+  const uint64_t kKeys[] = {32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {701, 702, 703};
   GPBUInt64EnumDictionary *dict2 =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict2);
   [dict addRawEntriesFromDictionary:dict2];
   XCTAssertEqual(dict.count, 4U);
@@ -2787,12 +2777,13 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 701, 702, 703 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 701, 702, 703};
   GPBUInt64EnumDictionary *dict =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 4U);
 
@@ -2845,12 +2836,13 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutation {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 701, 702, 703 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 701, 702, 703};
   GPBUInt64EnumDictionary *dict =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues
-                                             forKeys:kKeys
-                                               count:GPBARRAYSIZE(kValues)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 4U);
   int32_t value;
@@ -2897,12 +2889,13 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertTrue([dict getEnum:&value forKey:34ULL]);
   XCTAssertEqual(value, 701);
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const int32_t kValues2[] = { 702, 700 };
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const int32_t kValues2[] = {702, 700};
   GPBUInt64EnumDictionary *dict2 =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues2
-                                             forKeys:kKeys2
-                                               count:GPBARRAYSIZE(kValues2)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues2
+                                                          forKeys:kKeys2
+                                                            count:GPBARRAYSIZE(kValues2)];
   XCTAssertNotNil(dict2);
   [dict addRawEntriesFromDictionary:dict2];
   XCTAssertEqual(dict.count, 4U);
@@ -2933,8 +2926,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 @implementation GPBUInt64EnumDictionaryUnknownEnumTests
 
 - (void)testRawBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const int32_t kValues[] = { 700, 801, 702 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const int32_t kValues[] = {700, 801, 702};
   GPBUInt64EnumDictionary *dict =
       [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
                                                         rawValues:kValues
@@ -3005,7 +2998,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndRawValuesUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue, BOOL *stop) {
+  [dict enumerateKeysAndRawValuesUsingBlock:^(__unused uint64_t aKey, __unused int32_t aValue,
+                                              BOOL *stop) {
     if (idx == 1) *stop = YES;
     XCTAssertNotEqual(idx, 2U);
     ++idx;
@@ -3014,11 +3008,11 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testEqualityWithUnknowns {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const int32_t kValues1[] = { 700, 801, 702 };  // Unknown
-  const int32_t kValues2[] = { 700, 803, 702 };  // Unknown
-  const int32_t kValues3[] = { 700, 801, 702, 803 };  // Unknowns
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const int32_t kValues1[] = {700, 801, 702};       // Unknown
+  const int32_t kValues2[] = {700, 803, 702};       // Unknown
+  const int32_t kValues3[] = {700, 801, 702, 803};  // Unknowns
   GPBUInt64EnumDictionary *dict1 =
       [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
                                                         rawValues:kValues1
@@ -3073,8 +3067,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopyWithUnknowns {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 801, 702, 803 };  // Unknown
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 801, 702, 803};  // Unknown
   GPBUInt64EnumDictionary *dict =
       [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
                                                         rawValues:kValues
@@ -3095,8 +3089,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 801, 702, 803 };  // Unknowns
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 801, 702, 803};  // Unknowns
   GPBUInt64EnumDictionary *dict =
       [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
                                                         rawValues:kValues
@@ -3104,8 +3098,7 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
                                                             count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64EnumDictionary *dict2 =
-      [[GPBUInt64EnumDictionary alloc] initWithDictionary:dict];
+  GPBUInt64EnumDictionary *dict2 = [[GPBUInt64EnumDictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
   // Should be new pointer, but equal objects.
@@ -3128,12 +3121,13 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   [dict setRawValue:801 forKey:32ULL];  // Unknown
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 31ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 702, 803 };  // Unknown
+  const uint64_t kKeys[] = {31ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 702, 803};  // Unknown
   GPBUInt64EnumDictionary *dict2 =
-      [[GPBUInt64EnumDictionary alloc] initWithEnums:kValues
-                                               forKeys:kKeys
-                                                 count:GPBARRAYSIZE(kValues)];
+      [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
+                                                        rawValues:kValues
+                                                          forKeys:kKeys
+                                                            count:GPBARRAYSIZE(kValues)];
   XCTAssertNotNil(dict2);
   [dict addRawEntriesFromDictionary:dict2];
   XCTAssertEqual(dict.count, 4U);
@@ -3162,8 +3156,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testUnknownRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 801, 702, 803 };  // Unknowns
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 801, 702, 803};  // Unknowns
   GPBUInt64EnumDictionary *dict =
       [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
                                                         rawValues:kValues
@@ -3221,8 +3215,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutationUnknowns {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 801, 702, 803 };  // Unknowns
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 801, 702, 803};  // Unknowns
   GPBUInt64EnumDictionary *dict =
       [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
                                                         rawValues:kValues
@@ -3290,8 +3284,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertTrue([dict getEnum:&value forKey:34ULL]);
   XCTAssertEqual(value, 700);
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const int32_t kValues2[] = { 702, 801 };  // Unknown
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const int32_t kValues2[] = {702, 801};  // Unknown
   GPBUInt64EnumDictionary *dict2 =
       [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
                                                         rawValues:kValues2
@@ -3318,8 +3312,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopyUnknowns {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const int32_t kValues[] = { 700, 801, 702, 803 };
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const int32_t kValues[] = {700, 801, 702, 803};
   GPBUInt64EnumDictionary *dict =
       [[GPBUInt64EnumDictionary alloc] initWithValidationFunction:TestingEnum_IsValidValue
                                                         rawValues:kValues
@@ -3350,24 +3344,25 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 @implementation GPBUInt64ObjectDictionaryTests
 
 - (void)testEmpty {
-  GPBUInt64ObjectDictionary<NSString*> *dict = [[GPBUInt64ObjectDictionary alloc] init];
+  GPBUInt64ObjectDictionary<NSString *> *dict = [[GPBUInt64ObjectDictionary alloc] init];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 0U);
   XCTAssertNil([dict objectForKey:31ULL]);
-  [dict enumerateKeysAndObjectsUsingBlock:^(__unused uint64_t aKey, __unused NSString* aObject, __unused BOOL *stop) {
+  [dict enumerateKeysAndObjectsUsingBlock:^(__unused uint64_t aKey, __unused NSString *aObject,
+                                            __unused BOOL *stop) {
     XCTFail(@"Shouldn't get here!");
   }];
   [dict release];
 }
 
 - (void)testOne {
-  GPBUInt64ObjectDictionary<NSString*> *dict = [[GPBUInt64ObjectDictionary alloc] init];
+  GPBUInt64ObjectDictionary<NSString *> *dict = [[GPBUInt64ObjectDictionary alloc] init];
   [dict setObject:@"abc" forKey:31ULL];
   XCTAssertNotNil(dict);
   XCTAssertEqual(dict.count, 1U);
   XCTAssertEqualObjects([dict objectForKey:31ULL], @"abc");
   XCTAssertNil([dict objectForKey:32ULL]);
-  [dict enumerateKeysAndObjectsUsingBlock:^(uint64_t aKey, NSString* aObject, BOOL *stop) {
+  [dict enumerateKeysAndObjectsUsingBlock:^(uint64_t aKey, NSString *aObject, BOOL *stop) {
     XCTAssertEqual(aKey, 31ULL);
     XCTAssertEqualObjects(aObject, @"abc");
     XCTAssertNotEqual(stop, NULL);
@@ -3376,9 +3371,9 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testBasics {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL };
-  const NSString* kObjects[] = { @"abc", @"def", @"ghi" };
-  GPBUInt64ObjectDictionary<NSString*> *dict =
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL};
+  const NSString *kObjects[] = {@"abc", @"def", @"ghi"};
+  GPBUInt64ObjectDictionary<NSString *> *dict =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects
                                                  forKeys:kKeys
                                                    count:GPBARRAYSIZE(kObjects)];
@@ -3391,8 +3386,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   __block NSUInteger idx = 0;
   uint64_t *seenKeys = malloc(3 * sizeof(uint64_t));
-  NSString* *seenObjects = malloc(3 * sizeof(NSString*));
-  [dict enumerateKeysAndObjectsUsingBlock:^(uint64_t aKey, NSString* aObject, BOOL *stop) {
+  NSString **seenObjects = malloc(3 * sizeof(NSString *));
+  [dict enumerateKeysAndObjectsUsingBlock:^(uint64_t aKey, NSString *aObject, BOOL *stop) {
     XCTAssertLessThan(idx, 3U);
     seenKeys[idx] = aKey;
     seenObjects[idx] = aObject;
@@ -3414,7 +3409,8 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 
   // Stopping the enumeration.
   idx = 0;
-  [dict enumerateKeysAndObjectsUsingBlock:^(__unused uint64_t aKey, __unused NSString* aObject, BOOL *stop) {
+  [dict enumerateKeysAndObjectsUsingBlock:^(__unused uint64_t aKey, __unused NSString *aObject,
+                                            BOOL *stop) {
     if (idx == 1) *stop = YES;
     XCTAssertNotEqual(idx, 2U);
     ++idx;
@@ -3423,32 +3419,32 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testEquality {
-  const uint64_t kKeys1[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const uint64_t kKeys2[] = { 32ULL, 31ULL, 34ULL };
-  const NSString* kObjects1[] = { @"abc", @"def", @"ghi" };
-  const NSString* kObjects2[] = { @"abc", @"jkl", @"ghi" };
-  const NSString* kObjects3[] = { @"abc", @"def", @"ghi", @"jkl" };
-  GPBUInt64ObjectDictionary<NSString*> *dict1 =
+  const uint64_t kKeys1[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const uint64_t kKeys2[] = {32ULL, 31ULL, 34ULL};
+  const NSString *kObjects1[] = {@"abc", @"def", @"ghi"};
+  const NSString *kObjects2[] = {@"abc", @"jkl", @"ghi"};
+  const NSString *kObjects3[] = {@"abc", @"def", @"ghi", @"jkl"};
+  GPBUInt64ObjectDictionary<NSString *> *dict1 =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects1
                                                  forKeys:kKeys1
                                                    count:GPBARRAYSIZE(kObjects1)];
   XCTAssertNotNil(dict1);
-  GPBUInt64ObjectDictionary<NSString*> *dict1prime =
+  GPBUInt64ObjectDictionary<NSString *> *dict1prime =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects1
                                                  forKeys:kKeys1
                                                    count:GPBARRAYSIZE(kObjects1)];
   XCTAssertNotNil(dict1prime);
-  GPBUInt64ObjectDictionary<NSString*> *dict2 =
+  GPBUInt64ObjectDictionary<NSString *> *dict2 =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects2
                                                  forKeys:kKeys1
                                                    count:GPBARRAYSIZE(kObjects2)];
   XCTAssertNotNil(dict2);
-  GPBUInt64ObjectDictionary<NSString*> *dict3 =
+  GPBUInt64ObjectDictionary<NSString *> *dict3 =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects1
                                                  forKeys:kKeys2
                                                    count:GPBARRAYSIZE(kObjects1)];
   XCTAssertNotNil(dict3);
-  GPBUInt64ObjectDictionary<NSString*> *dict4 =
+  GPBUInt64ObjectDictionary<NSString *> *dict4 =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects3
                                                  forKeys:kKeys1
                                                    count:GPBARRAYSIZE(kObjects3)];
@@ -3477,15 +3473,15 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testCopy {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const NSString* kObjects[] = { @"abc", @"def", @"ghi", @"jkl" };
-  GPBUInt64ObjectDictionary<NSString*> *dict =
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const NSString *kObjects[] = {@"abc", @"def", @"ghi", @"jkl"};
+  GPBUInt64ObjectDictionary<NSString *> *dict =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects
                                                  forKeys:kKeys
                                                    count:GPBARRAYSIZE(kObjects)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64ObjectDictionary<NSString*> *dict2 = [dict copy];
+  GPBUInt64ObjectDictionary<NSString *> *dict2 = [dict copy];
   XCTAssertNotNil(dict2);
 
   // Should be new object but equal.
@@ -3498,15 +3494,15 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testDictionaryFromDictionary {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const NSString* kObjects[] = { @"abc", @"def", @"ghi", @"jkl" };
-  GPBUInt64ObjectDictionary<NSString*> *dict =
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const NSString *kObjects[] = {@"abc", @"def", @"ghi", @"jkl"};
+  GPBUInt64ObjectDictionary<NSString *> *dict =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects
                                                  forKeys:kKeys
                                                    count:GPBARRAYSIZE(kObjects)];
   XCTAssertNotNil(dict);
 
-  GPBUInt64ObjectDictionary<NSString*> *dict2 =
+  GPBUInt64ObjectDictionary<NSString *> *dict2 =
       [[GPBUInt64ObjectDictionary alloc] initWithDictionary:dict];
   XCTAssertNotNil(dict2);
 
@@ -3518,16 +3514,16 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testAdds {
-  GPBUInt64ObjectDictionary<NSString*> *dict = [[GPBUInt64ObjectDictionary alloc] init];
+  GPBUInt64ObjectDictionary<NSString *> *dict = [[GPBUInt64ObjectDictionary alloc] init];
   XCTAssertNotNil(dict);
 
   XCTAssertEqual(dict.count, 0U);
   [dict setObject:@"abc" forKey:31ULL];
   XCTAssertEqual(dict.count, 1U);
 
-  const uint64_t kKeys[] = { 32ULL, 33ULL, 34ULL };
-  const NSString* kObjects[] = { @"def", @"ghi", @"jkl" };
-  GPBUInt64ObjectDictionary<NSString*> *dict2 =
+  const uint64_t kKeys[] = {32ULL, 33ULL, 34ULL};
+  const NSString *kObjects[] = {@"def", @"ghi", @"jkl"};
+  GPBUInt64ObjectDictionary<NSString *> *dict2 =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects
                                                  forKeys:kKeys
                                                    count:GPBARRAYSIZE(kObjects)];
@@ -3544,9 +3540,9 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testRemove {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const NSString* kObjects[] = { @"abc", @"def", @"ghi", @"jkl" };
-  GPBUInt64ObjectDictionary<NSString*> *dict =
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const NSString *kObjects[] = {@"abc", @"def", @"ghi", @"jkl"};
+  GPBUInt64ObjectDictionary<NSString *> *dict =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects
                                                  forKeys:kKeys
                                                    count:GPBARRAYSIZE(kObjects)];
@@ -3585,9 +3581,9 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 - (void)testInplaceMutation {
-  const uint64_t kKeys[] = { 31ULL, 32ULL, 33ULL, 34ULL };
-  const NSString* kObjects[] = { @"abc", @"def", @"ghi", @"jkl" };
-  GPBUInt64ObjectDictionary<NSString*> *dict =
+  const uint64_t kKeys[] = {31ULL, 32ULL, 33ULL, 34ULL};
+  const NSString *kObjects[] = {@"abc", @"def", @"ghi", @"jkl"};
+  GPBUInt64ObjectDictionary<NSString *> *dict =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects
                                                  forKeys:kKeys
                                                    count:GPBARRAYSIZE(kObjects)];
@@ -3612,9 +3608,9 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
   XCTAssertEqualObjects([dict objectForKey:33ULL], @"ghi");
   XCTAssertEqualObjects([dict objectForKey:34ULL], @"def");
 
-  const uint64_t kKeys2[] = { 32ULL, 33ULL };
-  const NSString* kObjects2[] = { @"ghi", @"abc" };
-  GPBUInt64ObjectDictionary<NSString*> *dict2 =
+  const uint64_t kKeys2[] = {32ULL, 33ULL};
+  const NSString *kObjects2[] = {@"ghi", @"abc"};
+  GPBUInt64ObjectDictionary<NSString *> *dict2 =
       [[GPBUInt64ObjectDictionary alloc] initWithObjects:kObjects2
                                                  forKeys:kKeys2
                                                    count:GPBARRAYSIZE(kObjects2)];
@@ -3631,5 +3627,4 @@ static BOOL TestingEnum_IsValidValue(int32_t value) {
 }
 
 @end
-
-//%PDDM-EXPAND-END TEST_FOR_POD_KEY(UInt64, uint64_t, 31ULL, 32ULL, 33ULL, 34ULL)
+// @@protoc_objc_autogen_end

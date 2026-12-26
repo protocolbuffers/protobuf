@@ -16,6 +16,7 @@ import static com.google.protobuf.WireFormat.WIRETYPE_LENGTH_DELIMITED;
 import static com.google.protobuf.WireFormat.WIRETYPE_START_GROUP;
 import static com.google.protobuf.WireFormat.WIRETYPE_VARINT;
 
+import com.google.protobuf.Internal.EnumVerifier;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,11 @@ final class CodedInputStreamReader {
   private CodedInputStreamReader(CodedInputStream input) {
     this.input = Internal.checkNotNull(input, "input");
     this.input.wrapper = this;
+  }
+
+  /** Returns the remaining recursion budget for this CodedInputStream. */
+  int getRemainingRecursionDepth() {
+    return input.getRemainingRecursionDepth();
   }
 
   public boolean shouldDiscardUnknownFields() {
@@ -138,7 +144,6 @@ final class CodedInputStreamReader {
         (Schema<T>) Protobuf.getInstance().schemaFor((Class) clazz), extensionRegistry);
   }
 
-  @SuppressWarnings("unchecked")
   public <T> T readMessageBySchemaWithCheck(
       Schema<T> schema, ExtensionRegistryLite extensionRegistry) throws IOException {
     requireWireType(WIRETYPE_LENGTH_DELIMITED);
@@ -169,17 +174,9 @@ final class CodedInputStreamReader {
 
   private <T> void mergeMessageFieldInternal(
       T target, Schema<T> schema, ExtensionRegistryLite extensionRegistry) throws IOException {
-    int size = input.readUInt32();
-    input.checkRecursionLimit();
-
-    // Push the new limit.
-    final int prevLimit = input.pushLimit(size);
-    ++input.messageDepth;
+    final int prevLimit = input.pushLimitBeforeMessage();
     schema.mergeFrom(target, this, extensionRegistry);
-    input.checkLastTagWas(0);
-    --input.messageDepth;
-    // Restore the previous limit.
-    input.popLimit(prevLimit);
+    input.popLimitAfterMessage(prevLimit);
   }
 
   // Should have the same semantics of CodedInputStream#readMessage()
@@ -264,12 +261,13 @@ final class CodedInputStreamReader {
       DoubleArrayList plist = (DoubleArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed64Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addDouble(input.readDouble());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED64:
           while (true) {
@@ -290,12 +288,13 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed64Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readDouble());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED64:
           while (true) {
@@ -321,12 +320,13 @@ final class CodedInputStreamReader {
       FloatArrayList plist = (FloatArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed32Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addFloat(input.readFloat());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED32:
           while (true) {
@@ -347,12 +347,13 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed32Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readFloat());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED32:
           while (true) {
@@ -378,11 +379,11 @@ final class CodedInputStreamReader {
       LongArrayList plist = (LongArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addLong(input.readUInt64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -404,11 +405,11 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readUInt64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -435,11 +436,11 @@ final class CodedInputStreamReader {
       LongArrayList plist = (LongArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addLong(input.readInt64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -461,11 +462,11 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readInt64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -492,11 +493,11 @@ final class CodedInputStreamReader {
       IntArrayList plist = (IntArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addInt(input.readInt32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -518,11 +519,11 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readInt32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -549,12 +550,13 @@ final class CodedInputStreamReader {
       LongArrayList plist = (LongArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed64Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addLong(input.readFixed64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED64:
           while (true) {
@@ -575,12 +577,13 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed64Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readFixed64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED64:
           while (true) {
@@ -606,12 +609,13 @@ final class CodedInputStreamReader {
       IntArrayList plist = (IntArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed32Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addInt(input.readFixed32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED32:
           while (true) {
@@ -632,12 +636,13 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed32Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readFixed32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED32:
           while (true) {
@@ -663,11 +668,11 @@ final class CodedInputStreamReader {
       BooleanArrayList plist = (BooleanArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addBoolean(input.readBool());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -689,11 +694,11 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readBool());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -842,11 +847,11 @@ final class CodedInputStreamReader {
       IntArrayList plist = (IntArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addInt(input.readUInt32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -868,11 +873,11 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readUInt32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -899,11 +904,11 @@ final class CodedInputStreamReader {
       IntArrayList plist = (IntArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addInt(input.readEnum());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -925,11 +930,11 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readEnum());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -951,17 +956,80 @@ final class CodedInputStreamReader {
     }
   }
 
+  /**
+   * Reads a repeated enum field like {@link #readEnumList(List)}, except that values rejected by
+   * {@code enumVerifier} are stored as unknown fields instead of being added to {@code target}. A
+   * null {@code enumVerifier} accepts all values.
+   *
+   * @return {@code unknownFields}, or the unknown fields of {@code containerMessage} if {@code
+   *     unknownFields} was null and a value was rejected
+   */
+  public <UT, UB> UB readEnumList(
+      IntArrayList target,
+      Object containerMessage,
+      int number,
+      EnumVerifier enumVerifier,
+      UB unknownFields,
+      UnknownFieldSchema<UT, UB> unknownFieldSchema)
+      throws IOException {
+    if (enumVerifier == null) {
+      readEnumList(target);
+      return unknownFields;
+    }
+    switch (WireFormat.getTagWireType(tag)) {
+      case WIRETYPE_LENGTH_DELIMITED:
+        final int bytes = input.readSize();
+        int endPos = input.getTotalBytesRead() + bytes;
+        while (input.getTotalBytesRead() < endPos) {
+          int enumValue = input.readEnum();
+          if (enumVerifier.isInRange(enumValue)) {
+            target.addInt(enumValue);
+          } else {
+            unknownFields =
+                SchemaUtil.storeUnknownEnum(
+                    containerMessage, number, enumValue, unknownFields, unknownFieldSchema);
+          }
+        }
+        requirePosition(endPos);
+        break;
+      case WIRETYPE_VARINT:
+        while (true) {
+          int enumValue = input.readEnum();
+          if (enumVerifier.isInRange(enumValue)) {
+            target.addInt(enumValue);
+          } else {
+            unknownFields =
+                SchemaUtil.storeUnknownEnum(
+                    containerMessage, number, enumValue, unknownFields, unknownFieldSchema);
+          }
+          if (input.isAtEnd()) {
+            return unknownFields;
+          }
+          int nextTag = input.readTag();
+          if (nextTag != tag) {
+            // We've reached the end of the repeated field. Save the next tag value.
+            this.nextTag = nextTag;
+            return unknownFields;
+          }
+        }
+      default:
+        throw InvalidProtocolBufferException.invalidWireType();
+    }
+    return unknownFields;
+  }
+
   public void readSFixed32List(List<Integer> target) throws IOException {
     if (target instanceof IntArrayList) {
       IntArrayList plist = (IntArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed32Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addInt(input.readSFixed32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED32:
           while (true) {
@@ -982,12 +1050,13 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed32Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readSFixed32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED32:
           while (true) {
@@ -1013,12 +1082,13 @@ final class CodedInputStreamReader {
       LongArrayList plist = (LongArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed64Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addLong(input.readSFixed64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED64:
           while (true) {
@@ -1039,12 +1109,13 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           verifyPackedFixed64Length(bytes);
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readSFixed64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
+          requirePosition(endPos);
           break;
         case WIRETYPE_FIXED64:
           while (true) {
@@ -1070,11 +1141,11 @@ final class CodedInputStreamReader {
       IntArrayList plist = (IntArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addInt(input.readSInt32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -1096,11 +1167,11 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readSInt32());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -1127,11 +1198,11 @@ final class CodedInputStreamReader {
       LongArrayList plist = (LongArrayList) target;
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             plist.addLong(input.readSInt64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -1153,11 +1224,11 @@ final class CodedInputStreamReader {
     } else {
       switch (WireFormat.getTagWireType(tag)) {
         case WIRETYPE_LENGTH_DELIMITED:
-          final int bytes = input.readUInt32();
+          final int bytes = input.readSize();
           int endPos = input.getTotalBytesRead() + bytes;
-          do {
+          while (input.getTotalBytesRead() < endPos) {
             target.add(input.readSInt64());
-          } while (input.getTotalBytesRead() < endPos);
+          }
           requirePosition(endPos);
           break;
         case WIRETYPE_VARINT:
@@ -1193,10 +1264,11 @@ final class CodedInputStreamReader {
       ExtensionRegistryLite extensionRegistry)
       throws IOException {
     requireWireType(WIRETYPE_LENGTH_DELIMITED);
-    int size = input.readUInt32();
+    int size = input.readSize();
     final int prevLimit = input.pushLimit(size);
     K key = metadata.defaultKey;
     V value = metadata.defaultValue;
+    Schema<V> valueSchema = null;
     try {
       while (true) {
         int number = getFieldNumber();
@@ -1206,13 +1278,19 @@ final class CodedInputStreamReader {
         try {
           switch (number) {
             case 1:
-              key = (K) readField(metadata.keyType, null, null);
+              key = (K) readField(metadata.keyType);
               break;
             case 2:
-              value =
-                  (V)
-                      readField(
-                          metadata.valueType, metadata.defaultValue.getClass(), extensionRegistry);
+              if (metadata.valueType == WireFormat.FieldType.MESSAGE) {
+                // Merge repeated message values, like a singular message field.
+                if (valueSchema == null) {
+                  valueSchema = Protobuf.getInstance().schemaFor((Class) value.getClass());
+                  value = valueSchema.newInstance();
+                }
+                mergeMessageField(value, valueSchema, extensionRegistry);
+              } else {
+                value = (V) readField(metadata.valueType);
+              }
               break;
             default:
               if (!skipField()) {
@@ -1227,16 +1305,20 @@ final class CodedInputStreamReader {
           }
         }
       }
+      if (valueSchema != null) {
+        valueSchema.makeImmutable(value);
+      }
       target.put(key, value);
+      if (input.getBytesUntilLimit() != 0) {
+        throw InvalidProtocolBufferException.truncatedMessage();
+      }
     } finally {
       // Restore the previous limit.
       input.popLimit(prevLimit);
     }
   }
 
-  private Object readField(
-      WireFormat.FieldType fieldType, Class<?> messageType, ExtensionRegistryLite extensionRegistry)
-      throws IOException {
+  private Object readField(WireFormat.FieldType fieldType) throws IOException {
     switch (fieldType) {
       case BOOL:
         return readBool();
@@ -1256,8 +1338,6 @@ final class CodedInputStreamReader {
         return readInt32();
       case INT64:
         return readInt64();
-      case MESSAGE:
-        return readMessage(messageType, extensionRegistry);
       case SFIXED32:
         return readSFixed32();
       case SFIXED64:

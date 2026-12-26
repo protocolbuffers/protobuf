@@ -32,17 +32,16 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/generated_message_tctable_impl.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/message_traits.h"
-#include "google/protobuf/metadata_lite.h"
 #include "google/protobuf/parse_context.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/type_id.h"
-#include "google/protobuf/unknown_field_set.h"
 
 
 // Must be included last.
@@ -54,13 +53,13 @@ namespace protobuf {
 MessageLite* MessageLite::CopyConstruct(Arena* arena, const MessageLite& from) {
   auto* data = from.GetClassData();
   auto* res = data->New(arena);
-  data->merge_to_from(*res, from);
+  data->MergeToFrom(*res, from);
   return res;
 }
 
 void MessageLite::DestroyInstance() {
 #if defined(PROTOBUF_CUSTOM_VTABLE)
-  class_data()->destroy_message(*this);
+  class_data_prefix()->destroy_message(*this);
 #else   // PROTOBUF_CUSTOM_VTABLE
   this->~MessageLite();
 #endif  // PROTOBUF_CUSTOM_VTABLE
@@ -69,7 +68,7 @@ void MessageLite::DestroyInstance() {
 void MessageLite::DeleteInstance() {
   // Cache the size and pointer because we can't access them after the
   // destruction.
-  const size_t size = GetClassData()->allocation_size();
+  const size_t size = GetClassDataPrefix()->allocation_size();
   void* const ptr = this;
   DestroyInstance();
   internal::SizedDelete(ptr, size);
@@ -86,18 +85,19 @@ void MessageLite::CheckTypeAndMergeFrom(const MessageLite& other) {
   ABSL_CHECK_EQ(data, other_data)
       << "Invalid call to CheckTypeAndMergeFrom between types " << GetTypeName()
       << " and " << other.GetTypeName();
-  data->merge_to_from(*this, other);
+  data->MergeToFrom(*this, other);
 }
 
 MessageLite* MessageLite::New(Arena* arena) const {
   auto* data = GetClassData();
-  void* mem = data->message_creator.AllocateMessage(arena);
+  auto res = data->message_creator.AllocateMessage(arena);
   // The `instance->New()` expression requires using the actual instance
   // instead of the prototype for the inner function call.
   // Certain custom instances have special per-instance state that needs to be
   // copied.
-  return data->message_creator.PlacementNew(this, data->default_instance(), mem,
-                                            arena);
+  return data->message_creator.PlacementNew(
+      this, data->default_instance(), res.ptr,
+      internal::ArenaBundle{arena, res.encoded_arena_alignment});
 }
 
 bool MessageLite::IsInitialized() const {
@@ -120,8 +120,7 @@ std::string MessageLite::InitializationErrorString() const {
 
   if (!data->is_lite) {
     // For !LITE messages, we use the descriptor method function.
-    return data->full().descriptor_methods()->initialization_error_string(
-        *this);
+    return data->descriptor_methods()->initialization_error_string(*this);
   }
 
   return "(cannot determine missing fields for lite message)";
@@ -131,7 +130,7 @@ std::string MessageLite::DebugString() const {
   auto* data = GetClassData();
   ABSL_DCHECK(data != nullptr);
   if (!data->is_lite) {
-    return data->full().descriptor_methods()->debug_string(*this);
+    return data->descriptor_methods()->debug_string(*this);
   }
 
   return absl::StrCat("MessageLite at 0x", absl::Hex(this));
@@ -173,7 +172,9 @@ std::string InitializationErrorMessage(absl::string_view action,
 }
 
 inline absl::string_view as_string_view(const void* data, int size) {
-  return absl::string_view(static_cast<const char*>(data), size);
+  ABSL_DCHECK_GE(size, 0);
+  return absl::string_view(static_cast<const char*>(data),
+                           static_cast<size_t>(size));
 }
 
 // Returns true if all required fields are present / have values.
@@ -201,6 +202,16 @@ void MessageLite::LogInitializationErrorMessage() const {
 }
 
 namespace internal {
+
+std::string ClassData::DebugName() const {
+  absl::string_view type_name = TypeIdFromClassData(this).name();
+  if (is_dynamic) {
+    return absl::StrCat(type_name, " (dynamic, class_data = 0x",
+                        absl::Hex(this), ")");
+  } else {
+    return std::string(type_name);
+  }
+}
 
 void FailDynamicCast(
     const MessageLite& from,
@@ -258,14 +269,12 @@ bool MergeFromImpl(BoundedZCIS input, MessageLite* msg,
                    MessageLite::ParseFlags parse_flags) {
   const char* ptr;
   internal::ParseContext ctx(io::CodedInputStream::GetDefaultRecursionLimit(),
-                             aliasing, &ptr, input.zcis, input.limit);
+                             aliasing, &ptr, input);
   ptr = internal::TcParser::ParseLoop(msg, ptr, &ctx, tc_table);
   if (ABSL_PREDICT_FALSE(!ptr)) return false;
+  if (ABSL_PREDICT_FALSE(!ctx.EndedAtLimit())) return false;
   ctx.BackUp(ptr);
-  if (ABSL_PREDICT_TRUE(ctx.EndedAtLimit())) {
-    return CheckFieldPresenceImpl(ctx, *msg, parse_flags);
-  }
-  return false;
+  return CheckFieldPresenceImpl(ctx, *msg, parse_flags);
 }
 
 template bool MergeFromImpl<false>(absl::string_view input, MessageLite* msg,
@@ -394,21 +403,25 @@ bool MessageLite::ParsePartialFromIstream(std::istream* input) {
 
 bool MessageLite::MergePartialFromBoundedZeroCopyStream(
     io::ZeroCopyInputStream* input, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kMergePartial>(internal::BoundedZCIS{input, size});
 }
 
 bool MessageLite::MergeFromBoundedZeroCopyStream(io::ZeroCopyInputStream* input,
                                                  int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kMerge>(internal::BoundedZCIS{input, size});
 }
 
 bool MessageLite::ParseFromBoundedZeroCopyStream(io::ZeroCopyInputStream* input,
                                                  int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParse>(internal::BoundedZCIS{input, size});
 }
 
 bool MessageLite::ParsePartialFromBoundedZeroCopyStream(
     io::ZeroCopyInputStream* input, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParsePartial>(internal::BoundedZCIS{input, size});
 }
 
@@ -423,10 +436,12 @@ bool MessageLite::ParsePartialFromString(absl::string_view data) {
 }
 
 bool MessageLite::ParseFromArray(const void* data, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParse>(as_string_view(data, size));
 }
 
 bool MessageLite::ParsePartialFromArray(const void* data, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParsePartial>(as_string_view(data, size));
 }
 
@@ -448,8 +463,11 @@ struct SourceWrapper<absl::Cord> {
     if (flat && flat->size() <= ParseContext::kMaxCordBytesToCopy) {
       return MergeFromImpl<alias>(*flat, msg, tc_table, parse_flags);
     } else {
+      ABSL_CHECK_LE(cord->size(), static_cast<size_t>(INT_MAX));
       io::CordInputStream input(cord);
-      return MergeFromImpl<alias>(&input, msg, tc_table, parse_flags);
+      return MergeFromImpl<alias>(
+          BoundedZCIS{&input, static_cast<int>(cord->size())}, msg, tc_table,
+          parse_flags);
     }
   }
 
@@ -528,16 +546,17 @@ bool MessageLite::SerializePartialToCodedStream(
     return false;
   }
 
-  int original_byte_count = output->ByteCount();
+  const int64_t original_byte_count = internal::ByteCount64(output);
   SerializeWithCachedSizes(output);
   if (output->HadError()) {
     return false;
   }
-  int final_byte_count = output->ByteCount();
+  const int64_t final_byte_count = internal::ByteCount64(output);
 
   if (final_byte_count - original_byte_count != static_cast<int64_t>(size)) {
-    ByteSizeConsistencyError(size, ByteSizeLong(),
-                             final_byte_count - original_byte_count, *this);
+    ByteSizeConsistencyError(
+        size, ByteSizeLong(),
+        static_cast<size_t>(final_byte_count - original_byte_count), *this);
   }
 
   return true;
@@ -608,8 +627,10 @@ bool MessageLite::AppendPartialToString(std::string* output) const {
     return false;
   }
 
+  PROTOBUF_IGNORE_DEPRECATION_START
   absl::strings_internal::STLStringResizeUninitializedAmortized(
       output, old_size + byte_size);
+  PROTOBUF_IGNORE_DEPRECATION_STOP
   uint8_t* start =
       reinterpret_cast<uint8_t*>(io::mutable_string_data(output) + old_size);
   SerializeToArrayImpl(*this, start, byte_size);
@@ -742,30 +763,6 @@ absl::Cord MessageLite::SerializePartialAsCord() const {
   return output;
 }
 
-namespace internal {
-
-// Non-inline variants of std::string specializations for
-// various InternalMetadata routines.
-template <>
-void InternalMetadata::DoClear<std::string>() {
-  mutable_unknown_fields<std::string>()->clear();
-}
-
-template <>
-void InternalMetadata::DoMergeFrom<std::string>(const std::string& other) {
-  mutable_unknown_fields<std::string>()->append(other);
-}
-
-template <>
-void InternalMetadata::DoSwap<std::string>(std::string* other) {
-  mutable_unknown_fields<std::string>()->swap(*other);
-}
-
-template UnknownFieldSet*
-InternalMetadata::mutable_unknown_fields_slow<UnknownFieldSet>();
-
-}  // namespace internal
-
 std::string ShortFormat(const MessageLite& message_lite) {
   return message_lite.DebugString();
 }
@@ -806,7 +803,7 @@ void OnShutdown(void (*func)()) {
 
 void OnShutdownRun(void (*f)(const void*), const void* arg) {
   auto shutdown_data = ShutdownData::get();
-  absl::MutexLock lock(&shutdown_data->mutex);
+  absl::MutexLock lock(shutdown_data->mutex);
   shutdown_data->functions.push_back(std::make_pair(f, arg));
 }
 

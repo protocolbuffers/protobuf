@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -206,14 +207,17 @@ static std::string RustModuleForContainingType(
     parent = parent->containing_type();
   }
 
-  // Reverse the vector to get submodules in outer-to-inner order).
+  // Reverse the vector to get submodules in outer-to-inner order.
   std::reverse(modules.begin(), modules.end());
 
-  // If there are any modules at all, push an empty string on the end so that
-  // we get the trailing ::
-  if (!modules.empty()) {
-    modules.push_back("");
-  }
+  // Every type is defined inside its file's mod. References becomes the
+  // canonical `super::<file_mod>::<type_mod>` path instead of relying on the
+  // crate-root re-export, which will be disabled soon.
+  modules.insert(modules.begin(), RustModuleName(file));
+
+  // Push an empty string on the end so that we get the trailing :: to connect
+  // to the type mod name.
+  modules.push_back("");
 
   std::string crate_relative = absl::StrJoin(modules, "::");
 
@@ -241,13 +245,46 @@ std::string RustModule(Context& ctx, const OneofDescriptor& oneof) {
                                      *oneof.file());
 }
 
-std::string RustInternalModuleName(const FileDescriptor& file) {
-  return RsSafeName(
-      absl::StrReplaceAll(StripProto(file.name()), {
-                                                       {"_", "__"},
-                                                       {"/", "_s"},
-                                                       {"-", "__"},
-                                                   }));
+std::string RustModule(Context& ctx, const FileDescriptor& file) {
+  return RustModuleForContainingType(ctx, nullptr, file);
+}
+
+std::string RustModuleForExtension(Context& ctx,
+                                   const FieldDescriptor& extension) {
+  return RustModuleForContainingType(ctx, extension.extension_scope(),
+                                     *extension.file());
+}
+
+std::string RustModuleName(const FileDescriptor& file) {
+  // Derive a readable and (mostly) unique Rust module name from the full
+  // proto file path, e.g. `foo/bar/baz.proto` becomes `foo_bar_baz_proto`.
+  absl::string_view name = file.name();
+  absl::string_view prefix = "pb_";
+
+  std::string result;
+  result.reserve(name.size() + prefix.size());
+
+  // Rust identifiers must start with a letter or underscore. If the path begins
+  // with anything else (e.g. a digit), prepend `pb_` so the result is valid.
+  if (name.empty() || !absl::ascii_isalpha(name[0])) {
+    result += prefix;
+  }
+
+  for (char c : name) {
+    // Common path/file separators (`/`, `-`, `.`, and `_`) all collapse to a
+    // single underscore for better readability.
+    if (c == '/' || c == '-' || c == '.' || c == '_') {
+      result += '_';
+    } else if (absl::ascii_isalnum(c)) {
+      result += c;
+    } else {
+      // Escape any other characters that aren't valid in Rust identifiers
+      // by substituting them with an underscore followed by their hex value
+      // and another underscore.
+      absl::StrAppendFormat(&result, "_%02x_", static_cast<unsigned char>(c));
+    }
+  }
+  return RsSafeName(result);
 }
 
 std::string FieldInfoComment(Context& ctx, const FieldDescriptor& field) {
@@ -273,6 +310,13 @@ static constexpr absl::string_view kAccessorSuffixes[] = {"_mut", "_opt"};
 std::string FieldNameWithCollisionAvoidance(const FieldDescriptor& field) {
   absl::string_view name = field.name();
   const Descriptor& msg = *field.containing_type();
+
+  // `as_mut` and `as_view` are inherent methods on every generated message, so
+  // a field named `as` (which generates `<field>_mut`) or `as_mut` / `as_view`
+  // would collide with those inherent methods.
+  if (name == "as" || name == "as_mut" || name == "as_view") {
+    return absl::StrCat(name, "_", field.number());
+  }
 
   for (absl::string_view prefix : kAccessorPrefixes) {
     if (absl::StartsWith(name, prefix)) {
@@ -365,13 +409,30 @@ std::string EnumRsName(const EnumDescriptor& desc) {
   return name;
 }
 
-std::string EnumValueRsName(const EnumValueDescriptor& value) {
-  MultiCasePrefixStripper stripper(value.type()->name());
-  return EnumValueRsName(stripper, value.name());
+std::string ExtensionRsName(const FieldDescriptor& extension) {
+  return absl::AsciiStrToUpper(extension.name());
 }
 
-std::string EnumValueRsName(const MultiCasePrefixStripper& stripper,
-                            absl::string_view value_name) {
+std::string EnumValueRsName(const EnumValueDescriptor& value) {
+  const EnumDescriptor& enum_desc = *value.type();
+  MultiCasePrefixStripper stripper(enum_desc.name());
+  std::string base_name = EnumValueRsBaseName(stripper, value.name());
+  for (int i = 0; i < value.index(); ++i) {
+    const EnumValueDescriptor* earlier = enum_desc.value(i);
+    if (EnumValueRsBaseName(stripper, earlier->name()) == base_name) {
+      // The first value with this base name gets `RsSafeName(base_name)` (which
+      // is the canonical name for same-number aliases reuse), while distinct
+      // numbers get disambiguated with their number suffix.
+      return earlier->number() == value.number()
+                 ? RsSafeName(base_name)
+                 : DisambiguateEnumValueRsName(base_name, value.number());
+    }
+  }
+  return RsSafeName(base_name);
+}
+
+std::string EnumValueRsBaseName(const MultiCasePrefixStripper& stripper,
+                                absl::string_view value_name) {
   // Enum values may have a prefix of the name of the enum stripped from the
   // value names in the gencode. This prefix is flexible:
   // - It can be the original enum name, the name as UpperCamel, or
@@ -386,7 +447,16 @@ std::string EnumValueRsName(const MultiCasePrefixStripper& stripper,
   if (absl::ascii_isdigit(name[0])) {
     name = absl::StrCat("_", name);
   }
-  return RsSafeName(name);
+  return name;
+}
+
+std::string DisambiguateEnumValueRsName(absl::string_view base_name,
+                                        int32_t number) {
+  if (number < 0) {
+    // v=-1 becomes v_Neg1.
+    return absl::StrCat(base_name, "_Neg", -static_cast<int64_t>(number));
+  }
+  return absl::StrCat(base_name, "_", number);
 }
 
 std::string OneofViewEnumRsName(const OneofDescriptor& oneof) {
@@ -496,6 +566,15 @@ std::string DescriptorInfoName(const FileDescriptor& file) {
       absl::StrReplaceAll(StripProto(file.name()), {{"/", "_"}, {"-", "_"}});
   absl::AsciiStrToUpper(&name);
   return absl::StrCat(name, "_DESCRIPTOR_INFO");
+}
+
+// Returns the name of the generated function that returns the given file's
+// `upb_DefPool_Init`. For example, `foo/bar/baz.proto` becomes
+// `foo_bar_baz_proto_def_init`.
+std::string DefInitName(const FileDescriptor& file) {
+  // Reuse the module name so that every file path that yields a valid module
+  // name also yields a valid function name.
+  return absl::StrCat(RustModuleName(file), "_def_init");
 }
 
 }  // namespace rust

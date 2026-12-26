@@ -7,12 +7,24 @@ use Foo\TestEnum;
 use Foo\TestMessage;
 use Foo\TestMessage\Sub;
 use Foo\TestPackedMessage;
+use Google\Protobuf\Any;
+use Google\Protobuf\BytesValue;
+use Google\Protobuf\Int32Value;
 use Google\Protobuf\Internal\CodedInputStream;
+use Google\Protobuf\Internal\DescriptorPool;
+use Google\Protobuf\Internal\FileDescriptor;
+use Google\Protobuf\Internal\FileDescriptorProto;
 use Google\Protobuf\Internal\FileDescriptorSet;
+use Google\Protobuf\Internal\GPBDecodeException;
 use Google\Protobuf\Internal\GPBLabel;
 use Google\Protobuf\Internal\GPBType;
 use Google\Protobuf\Internal\GPBWire;
 use Google\Protobuf\Internal\CodedOutputStream;
+use Google\Protobuf\Internal\Message;
+use Google\Protobuf\Internal\RawInputStream;
+use Google\Protobuf\ListValue;
+use Google\Protobuf\Struct;
+use Google\Protobuf\Value;
 
 /**
  * Please note, this test is only intended to be run without the protobuf C
@@ -371,6 +383,47 @@ class PhpImplementationTest extends TestBase
         $this->assertSame(GPBType::INT32, $field->getType());
     }
 
+    public function testPackageNameLimits()
+    {
+        $valid_packages = [
+            str_repeat('a', 511),
+            implode('.', array_fill(0, 65, 'a')),
+        ];
+        foreach ($valid_packages as $i => $pkg) {
+            $file_proto = new FileDescriptorProto();
+            $file_proto->setName("valid_{$i}.proto");
+            $file_proto->setPackage($pkg);
+            $file_desc = FileDescriptor::buildFromProto($file_proto);
+            $this->assertSame($pkg, $file_desc->getPackage());
+
+            $file_desc_set = new FileDescriptorSet();
+            $file_desc_set->setFile([$file_proto]);
+            $pool = new DescriptorPool();
+            $pool->internalAddGeneratedFile($file_desc_set->serializeToString());
+        }
+
+        $invalid_packages = [
+            [str_repeat('a', 512), 'maximum length of 511 bytes'],
+            [implode('.', array_fill(0, 66, 'a')), 'maximum of 64 periods'],
+        ];
+        foreach ($invalid_packages as $i => [$pkg, $expected_msg]) {
+            $file_proto = new FileDescriptorProto();
+            $file_proto->setName("invalid_{$i}.proto");
+            $file_proto->setPackage($pkg);
+            $file_desc_set = new FileDescriptorSet();
+            $file_desc_set->setFile([$file_proto]);
+            $pool = new DescriptorPool();
+            $threw = false;
+            try {
+                $pool->internalAddGeneratedFile($file_desc_set->serializeToString());
+            } catch (\Exception $e) {
+                $threw = true;
+                $this->assertStringContainsString($expected_msg, $e->getMessage());
+            }
+            $this->assertTrue($threw, "Expected exception for invalid package {$i}");
+        }
+    }
+
     public function testReadVarint64()
     {
         $var = 0;
@@ -553,6 +606,83 @@ class PhpImplementationTest extends TestBase
         $this->assertSame(hex2bin('2F00000000000000'), $output->getData());
     }
 
+    public function testWriteRaw()
+    {
+        $output = new CodedOutputStream(0);
+        $this->assertTrue($output->writeRaw('ignored', 0));
+        $this->assertSame('', $output->getData());
+
+        $output = new CodedOutputStream(10);
+        $this->assertTrue($output->writeRaw("a\x00b", 3));
+        $this->assertTrue($output->writeRaw('ignored', 0));
+        $this->assertTrue($output->writeRaw('cdef', 2));
+        $this->assertSame("a\x00bcd\x00\x00\x00\x00\x00", $output->getData());
+        $this->assertTrue($output->writeRaw('g', 3));
+
+        $triggered = false;
+        $triggeredErrno = null;
+        $triggeredErrstr = null;
+        set_error_handler(function ($errno, $errstr) use (&$triggered, &$triggeredErrno, &$triggeredErrstr) {
+            $triggered = true;
+            $triggeredErrno = $errno;
+            $triggeredErrstr = $errstr;
+            return true;
+        });
+        try {
+            $this->assertFalse($output->writeRaw('xyz', 3));
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertTrue($triggered);
+        $this->assertSame(E_USER_NOTICE, $triggeredErrno);
+        $this->assertSame("Output stream doesn't have enough buffer.", $triggeredErrstr);
+        $this->assertSame("a\x00bcdg\x00\x00\x00\x00", $output->getData());
+
+        $this->assertTrue($output->writeRaw('hi', 2));
+        $this->assertSame("a\x00bcdg\x00\x00hi", $output->getData());
+    }
+
+    public function testWriteRawManyChunks()
+    {
+        $output = new CodedOutputStream(20000);
+        for ($i = 0; $i < 10000; $i++) {
+            if (!$output->writeRaw('ab', 2)) {
+                $this->fail('writeRaw() failed at chunk ' . $i);
+            }
+        }
+        $expected = str_repeat('ab', 10000);
+        $this->assertSame($expected, $output->getData());
+        $this->assertSame($expected, $output->getData());
+    }
+
+    public function testNestedAnyMergeFromJsonString()
+    {
+        // Ensure Any and BytesValue descriptors are registered in the pool.
+        new Any();
+        new BytesValue();
+
+        $payload = str_repeat('x', 65536);
+        $depth = 10;
+        $json = '{"@type":"type.googleapis.com/google.protobuf.BytesValue","value":"' .
+            base64_encode($payload) . '"}';
+        for ($i = 0; $i < $depth; $i++) {
+            $json = '{"@type":"type.googleapis.com/google.protobuf.Any","value":' .
+                $json . '}';
+        }
+
+        $any = new Any();
+        $any->mergeFromJsonString($json);
+
+        $current = $any;
+        for ($i = 0; $i < $depth; $i++) {
+            $current = $current->unpack();
+            $this->assertInstanceOf(Any::class, $current);
+        }
+        $unpacked = $current->unpack();
+        $this->assertInstanceOf(BytesValue::class, $unpacked);
+        $this->assertSame($payload, $unpacked->getValue());
+    }
+
     public function testByteSize()
     {
         $m = new TestMessage();
@@ -634,5 +764,251 @@ class PhpImplementationTest extends TestBase
             ['repeated_int32'],
             ['map_int32_int32'],
         ];
+    }
+
+    private function assertJsonDepthBoundary(string $class, string $json, int $exactDepth): void
+    {
+        $ok = new $class();
+        $ok->parseFromJsonStream(new RawInputStream($json), false, $exactDepth);
+        $this->assertNotNull($ok);
+
+        try {
+            $fail = new $class();
+            $fail->parseFromJsonStream(new RawInputStream($json), false, $exactDepth - 1);
+            $this->fail("Expected GPBDecodeException for $class at limit " . ($exactDepth - 1));
+        } catch (GPBDecodeException $e) {
+            $this->assertSame('Error occurred during parsing: Max nesting exceeded', $e->getMessage());
+        }
+    }
+
+    public function testJsonDecodeRecursionLimit()
+    {
+        new Int32Value();
+
+        // Singular, repeated, and map message fields (including repeated leaf scalars).
+        $this->assertJsonDepthBoundary(
+            TestMessage::class,
+            '{"recursive":{"recursive":{"optionalInt32":7}}}',
+            3
+        );
+        $this->assertJsonDepthBoundary(
+            TestMessage::class,
+            '{"repeatedRecursive":[{"mapInt32Message":{"1":{"b":[42]}}}]}',
+            3
+        );
+
+        // Nested Any with WKT payload, Value payload (binary depth 4 > JSON depth 3),
+        // flattened message payload, and >100 raised payload.
+        $this->assertJsonDepthBoundary(
+            Any::class,
+            '{"@type":"type.googleapis.com/google.protobuf.Any","value":' .
+            '{"@type":"type.googleapis.com/google.protobuf.Int32Value","value":5}}',
+            2
+        );
+        $this->assertJsonDepthBoundary(
+            Any::class,
+            '{"@type":"type.googleapis.com/google.protobuf.Value","value":{"a":{"b":1}}}',
+            3
+        );
+        $this->assertJsonDepthBoundary(
+            Any::class,
+            '{"@type":"type.googleapis.com/foo.TestAny","any":' .
+            '{"@type":"type.googleapis.com/google.protobuf.Int32Value","value":5}}',
+            2
+        );
+        $deepJson = '{"optionalInt32":1}';
+        for ($i = 0; $i < 119; $i++) {
+            $deepJson = '{"recursive":' . $deepJson . '}';
+        }
+        $this->assertJsonDepthBoundary(
+            Any::class,
+            '{"@type":"type.googleapis.com/foo.TestMessage","recursive":' . $deepJson . '}',
+            121
+        );
+
+        // Struct, ListValue, and Value containers (including JSON_ERROR_DEPTH at limit=1).
+        $this->assertJsonDepthBoundary(Struct::class, '{"a":{"b":1}}', 2);
+        $this->assertJsonDepthBoundary(ListValue::class, '[[[1]]]', 3);
+        $this->assertJsonDepthBoundary(Value::class, '[[[[1]]]]', 4);
+        foreach ([ListValue::class => '[[[1]]]', Value::class => '[[[[1]]]]'] as $cls => $json) {
+            try {
+                (new $cls())->parseFromJsonStream(new RawInputStream($json), false, 1);
+                $this->fail("Expected GPBDecodeException for $cls when json_decode hits depth limit");
+            } catch (GPBDecodeException $e) {
+                $this->assertSame('Error occurred during parsing: Max nesting exceeded', $e->getMessage());
+            }
+        }
+
+        // Weak-typed numeric string coerces to int; non-positive limits fail consistently on both entry points.
+        (new Value())->parseFromJsonStream(new RawInputStream('1'), false, '1');
+        $mergeMethod = new \ReflectionMethod(Message::class, 'mergeFromJsonArray');
+        foreach ([0, -1] as $nonPositive) {
+            try {
+                (new Value())->parseFromJsonStream(new RawInputStream('1'), false, $nonPositive);
+                $this->fail('Expected GPBDecodeException for non-positive parseFromJsonStream limit');
+            } catch (GPBDecodeException $e) {
+                $this->assertSame('Error occurred during parsing: Max nesting exceeded', $e->getMessage());
+            }
+            try {
+                $mergeMethod->invoke(new Value(), 1, false, $nonPositive);
+                $this->fail('Expected GPBDecodeException for non-positive mergeFromJsonArray limit');
+            } catch (GPBDecodeException $e) {
+                $this->assertSame('Error occurred during parsing: Max nesting exceeded', $e->getMessage());
+            }
+        }
+
+        // Direct mergeFromJsonArray bounds cyclic PHP arrays without json_decode.
+        $cycle = [];
+        $cycle['recursive'] = &$cycle;
+        try {
+            $mergeMethod->invoke(new TestMessage(), $cycle, false, 5);
+            $this->fail('Expected GPBDecodeException for cyclic array');
+        } catch (GPBDecodeException $e) {
+            $this->assertSame('Error occurred during parsing: Max nesting exceeded', $e->getMessage());
+        }
+    }
+
+    /**
+     * @dataProvider provideDefaultJsonDecodeRecursionLimit
+     */
+    public function testDefaultJsonDecodeRecursionLimit(
+        string $class,
+        string|array $okInput,
+        string|array $tooDeepInput,
+        bool $useArray = false
+    ) {
+        new Int32Value();
+        $run = function (string|array $input) use ($class, $useArray) {
+            $msg = new $class();
+            if ($useArray) {
+                $mergeMethod = new \ReflectionMethod(Message::class, 'mergeFromJsonArray');
+                $mergeMethod->invoke($msg, $input, false);
+            } else {
+                $msg->mergeFromJsonString($input);
+            }
+        };
+
+        $run($okInput);
+        $threw = false;
+        try {
+            $run($tooDeepInput);
+        } catch (GPBDecodeException $e) {
+            $threw = true;
+            $this->assertSame('Error occurred during parsing: Max nesting exceeded', $e->getMessage());
+        }
+        $this->assertTrue($threw, 'Expected default JSON recursion limit failure');
+    }
+
+    public static function provideDefaultJsonDecodeRecursionLimit(): array
+    {
+        $wrap = function (int $count, string $leaf, string $prefix, string $suffix): string {
+            return str_repeat($prefix, $count) . $leaf . str_repeat($suffix, $count);
+        };
+        $makeNestedArray = function (int $wraps): array {
+            $arr = ['optionalInt32' => 1];
+            for ($i = 0; $i < $wraps; $i++) {
+                $arr = ['recursive' => $arr];
+            }
+            return $arr;
+        };
+
+        $anyLeaf = '{"@type":"type.googleapis.com/google.protobuf.Int32Value","value":5}';
+        $anyWrap = '{"@type":"type.googleapis.com/google.protobuf.Any","value":';
+        return [
+            'message' => [
+                TestMessage::class,
+                $wrap(99, '{"optionalInt32":1}', '{"recursive":', '}'),
+                $wrap(100, '{"optionalInt32":1}', '{"recursive":', '}'),
+            ],
+            'any' => [
+                Any::class,
+                $wrap(99, $anyLeaf, $anyWrap, '}'),
+                $wrap(100, $anyLeaf, $anyWrap, '}'),
+            ],
+            'struct' => [
+                Struct::class,
+                $wrap(99, '{"b":1}', '{"a":', '}'),
+                $wrap(100, '{"b":1}', '{"a":', '}'),
+            ],
+            'list_value' => [
+                ListValue::class,
+                $wrap(100, '1', '[', ']'),
+                $wrap(101, '1', '[', ']'),
+            ],
+            'value' => [
+                Value::class,
+                $wrap(99, '{"b":1}', '{"a":', '}'),
+                $wrap(100, '{"b":1}', '{"a":', '}'),
+            ],
+            'mergeFromJsonArray' => [
+                TestMessage::class,
+                $makeNestedArray(99),
+                $makeNestedArray(100),
+                true,
+            ],
+        ];
+    }
+
+    public function testSerializeToStringCycleAndMapRecursionLimit()
+    {
+        $cycle = new TestMessage();
+        $cycle->setRecursive($cycle);
+        foreach ([5, 0] as $limit) {
+            $threwCycle = false;
+            try {
+                $cycle->serializeToString($limit);
+            } catch (\Exception $e) {
+                $threwCycle = true;
+                $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
+            }
+            $this->assertTrue($threwCycle, 'Expected Exception for cyclic message serialization');
+        }
+
+        $root = new TestMessage();
+        $child = new TestMessage();
+        $grandchild = new TestMessage();
+        $grandchild->setOptionalInt32(9);
+        $child->getMapRecursive()[1] = $grandchild;
+        $root->getMapRecursive()[1] = $child;
+
+        // 0 and null use the default limit (100), matching the C extension.
+        $this->assertNotEmpty($grandchild->serializeToString(0));
+        $this->assertNotEmpty($root->serializeToString(0));
+        $this->assertNotEmpty($root->serializeToString(null));
+        $this->assertNotEmpty($root->serializeToString(2));
+        $this->assertNotEmpty($root->serializeToString('2'));
+        foreach ([$grandchild, $root] as $msg) {
+            $threwNegative = false;
+            try {
+                $msg->serializeToString(-1);
+            } catch (\Exception $e) {
+                $threwNegative = true;
+                $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
+            }
+            $this->assertTrue($threwNegative, 'Expected Exception for negative recursion limit');
+        }
+        $threwMap = false;
+        try {
+            $root->serializeToString(1);
+        } catch (\Exception $e) {
+            $threwMap = true;
+            $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
+        }
+        $this->assertTrue($threwMap, 'Expected Exception for map message exceeding recursion limit');
+
+        $repChild = new TestMessage();
+        $repChild->setRepeatedRecursive([$grandchild]);
+        $repRoot = new TestMessage();
+        $repRoot->setRepeatedRecursive([$repChild]);
+
+        $this->assertNotEmpty($repRoot->serializeToString(2));
+        $threwRepeated = false;
+        try {
+            $repRoot->serializeToString(1);
+        } catch (\Exception $e) {
+            $threwRepeated = true;
+            $this->assertStringContainsString('Max nesting exceeded', $e->getMessage());
+        }
+        $this->assertTrue($threwRepeated, 'Expected Exception for repeated message exceeding recursion limit');
     }
 }

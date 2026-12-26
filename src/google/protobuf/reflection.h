@@ -14,6 +14,7 @@
 #include <memory>
 #include <type_traits>
 
+#include "absl/log/absl_check.h"
 #include "absl/types/span.h"
 #include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/descriptor.h"
@@ -82,7 +83,7 @@ class RepeatedFieldRef<T, std::enable_if_t<!std::is_base_of_v<Message, T>>> {
   typedef ptrdiff_t difference_type;
 
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD iterator begin() const {
-    return iterator(data_, accessor_, true);
+    return iterator(data_, accessor_, /*begin=*/true);
   }
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD iterator end() const {
     return iterator(data_, accessor_, false);
@@ -93,8 +94,9 @@ class RepeatedFieldRef<T, std::enable_if_t<!std::is_base_of_v<Message, T>>> {
   RepeatedFieldRef(const MakeDependent<T, Message>& message,
                    const FieldDescriptor* PROTOBUF_NONNULL field) {
     const auto* reflection = message.GetReflection();
-    data_ = reflection->RepeatedFieldData(
-        message, field, internal::RefTypeTraits<T>::cpp_type, nullptr);
+    data_ = reflection->RepeatedFieldData(message, field,
+                                          internal::RefTypeTraits<T>::cpp_type,
+                                          /*message_type=*/nullptr);
     accessor_ = reflection->RepeatedFieldAccessor(field);
   }
 
@@ -138,7 +140,8 @@ class MutableRepeatedFieldRef<
     if constexpr (internal::CanMakeConstSpan<T, Container>::value) {
       absl::Span<const T> span = absl::MakeConstSpan(container);
       if (!span.empty()) {
-        accessor_->AddRange(data_, span.data(), sizeof(T), span.size());
+        accessor_->AddRange(data_, span.data(), sizeof(T), span.size(),
+                            /*prototype=*/nullptr);
       }
     } else {
       for (const auto& value : container) {
@@ -205,11 +208,12 @@ class RepeatedFieldRef<T, std::enable_if_t<std::is_base_of_v<Message, T>>> {
   typedef ptrdiff_t difference_type;
 
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD iterator begin() const {
-    return iterator(data_, accessor_, true, NewMessage());
+    return iterator(data_, accessor_, /*begin=*/true, NewMessage());
   }
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD iterator end() const {
     // The end iterator must not be dereferenced, no need for scratch space.
-    return iterator(data_, accessor_, false, nullptr);
+    return iterator(data_, accessor_, /*begin=*/false,
+                    /*scratch_space=*/nullptr);
   }
 
  private:
@@ -255,7 +259,9 @@ class MutableRepeatedFieldRef<T,
   void Set(int index, const T& value) const {
     accessor_->Set(data_, index, &value);
   }
-  void Add(const T& value) const { accessor_->Add(data_, &value); }
+  void Add(const T& value) const {
+    accessor_->Add(data_, &value, default_instance_);
+  }
   void RemoveLast() const { accessor_->RemoveLast(data_); }
   void SwapElements(int index1, int index2) const {
     accessor_->SwapElements(data_, index1, index2);
@@ -263,6 +269,10 @@ class MutableRepeatedFieldRef<T,
   void Clear() const { accessor_->Clear(data_); }
 
   void Swap(const MutableRepeatedFieldRef& other) const {
+    ABSL_CHECK(default_instance_ != nullptr &&
+               default_instance_ == other.default_instance_)
+        << "Cannot swap repeated fields with different message types or "
+           "factories.";
     accessor_->Swap(data_, other.accessor_, other.data_);
   }
 
@@ -271,7 +281,8 @@ class MutableRepeatedFieldRef<T,
     if constexpr (internal::CanMakeConstSpan<T, Container>::value) {
       absl::Span<const T> span = absl::MakeConstSpan(container);
       if (!span.empty()) {
-        accessor_->AddRange(data_, span.data(), sizeof(T), span.size());
+        accessor_->AddRange(data_, span.data(), sizeof(T), span.size(),
+                            default_instance_);
       }
     } else {
       for (const auto& value : container) {
@@ -353,10 +364,12 @@ class PROTOBUF_EXPORT RepeatedFieldAccessor {
   virtual void Set(Field* PROTOBUF_NONNULL data, int index,
                    const Value* PROTOBUF_NONNULL value) const = 0;
   virtual void Add(Field* PROTOBUF_NONNULL data,
-                   const Value* PROTOBUF_NONNULL value) const = 0;
+                   const Value* PROTOBUF_NONNULL value,
+                   const Value* PROTOBUF_NULLABLE prototype) const = 0;
   virtual void AddRange(Field* PROTOBUF_NONNULL data,
                         const Value* PROTOBUF_NONNULL values, int value_size,
-                        size_t size) const = 0;
+                        size_t size,
+                        const Value* PROTOBUF_NULLABLE prototype) const = 0;
   virtual void RemoveLast(Field* PROTOBUF_NONNULL data) const = 0;
   virtual void SwapElements(Field* PROTOBUF_NONNULL data, int index1,
                             int index2) const = 0;
@@ -429,7 +442,7 @@ class PROTOBUF_EXPORT RepeatedFieldAccessor {
     // may be a generated enum type while ActualType is int32_t). To be safe
     // we make a copy to get a temporary ActualType object and use it.
     ActualType tmp = static_cast<ActualType>(value);
-    Add(data, static_cast<const Value*>(&tmp));
+    Add(data, static_cast<const Value*>(&tmp), /*prototype=*/nullptr);
   }
 
  protected:

@@ -1,5 +1,5 @@
-# Copyright (c) 2025, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2025 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -12,6 +12,20 @@ load("//build_defs:cpp_opts.bzl", "COPTS")
 load(
     "//upb_generator:bootstrap_compiler.bzl",
     "bootstrap_cc_library",
+)
+
+cc_test(
+    name = "generator_test",
+    srcs = ["generator_test.cc"],
+    deps = [
+        ":rust",
+        "//:protobuf",
+        "//src/google/protobuf/compiler:command_line_interface_tester",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
 )
 
 cc_library(
@@ -99,11 +113,8 @@ cc_test(
     size = "small",
     srcs = ["naming_test.cc"],
     deps = [
-        ":context",
         ":naming",
         "//src/google/protobuf",
-        "//src/google/protobuf/io",
-        "@abseil-cpp//absl/container:flat_hash_map",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -128,6 +139,7 @@ cc_test(
     srcs = ["relative_path_test.cc"],
     deps = [
         ":relative_path",
+        "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
@@ -202,7 +214,8 @@ bootstrap_cc_library(
         ":enum",
         ":extension",
         ":message",
-        "//upb/reflection:reflection",
+        "//upb/reflection:reflection_cc",
+        "//upb_generator:file_layout",
         "//upb_generator:plugin",
     ],
     copts = COPTS,
@@ -244,7 +257,7 @@ bootstrap_cc_library(
     bootstrap_deps = [
         ":enum",
         ":extension",
-        "//upb/reflection:reflection",
+        "//upb/reflection:reflection_cc",
     ],
     copts = COPTS,
     strip_include_prefix = "/src",
@@ -272,7 +285,7 @@ bootstrap_cc_library(
     srcs = ["extension.cc"],
     hdrs = ["extension.h"],
     bootstrap_deps = [
-        "//upb/reflection:reflection",
+        "//upb/reflection:reflection_cc",
     ],
     copts = COPTS,
     strip_include_prefix = "/src",
@@ -291,7 +304,7 @@ bootstrap_cc_library(
     srcs = ["enum.cc"],
     hdrs = ["enum.h"],
     bootstrap_deps = [
-        "//upb/reflection:reflection",
+        "//upb/reflection:reflection_cc",
     ],
     copts = COPTS,
     strip_include_prefix = "/src",

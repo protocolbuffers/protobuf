@@ -1,5 +1,5 @@
-# Copyright (c) 2009-2024, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -20,19 +20,24 @@ licenses(["notice"])
 
 bootstrap_cc_library(
     name = "generator",
-    srcs = ["generator.cc"],
+    srcs = [
+        "generator.cc",
+        "layout_comment.cc",
+        "layout_comment.h",
+    ],
     hdrs = ["generator.h"],
     bootstrap_deps = [
         "//upb_generator:common",
         "//upb_generator:file_layout",
         "//upb/reflection:descriptor_upb_proto",
-        "//upb/reflection:reflection",
+        "//upb/reflection:reflection_cc",
     ],
     copts = UPB_DEFAULT_CPPOPTS,
     features = UPB_DEFAULT_FEATURES,
     deps = [
         ":names",
         ":names_internal",
+        "//src/google/protobuf",
         "//src/google/protobuf/compiler:code_generator",
         "//src/google/protobuf/compiler:code_generator_lite",
         "//upb/base",
@@ -61,7 +66,6 @@ cc_library(
         "//hpb_generator:__pkg__",
         "//src/google/protobuf/compiler/interop:__pkg__",
         "//src/google/protobuf/compiler/rust:__pkg__",
-        "//third_party/kotlin/protobuf/generator/native:__pkg__",
         "//upb_generator:__subpackages__",
     ],
     deps = [
@@ -93,13 +97,12 @@ bootstrap_cc_binary(
         "//upb_generator:file_layout",
         "//upb_generator:common",
         "//upb_generator:plugin",
-        "//upb/reflection:reflection",
+        "//upb/reflection:reflection_cc",
     ],
     copts = UPB_DEFAULT_CPPOPTS,
     features = UPB_DEFAULT_FEATURES,
     visibility = [
         "//editions/codegen_tests:__pkg__",
-        "//net/proto2/contrib/protoc_explorer:__pkg__",
         "//pkg:__pkg__",
         "//rust:__subpackages__",
         "//third_party/prototiller/transformer:__pkg__",

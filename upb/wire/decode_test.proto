@@ -1,3 +1,10 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 syntax = "proto2";
 
 package upb_decode_test;
@@ -10,8 +17,15 @@ message TestMessageSet {
 
 message SubMessage {
   optional int32 val = 1;
+  optional int32 val2 = 2;
+}
+
+message RequiredSubMessage {
+  required int32 req = 1;
+  optional int32 opt = 2;
 }
 
 extend TestMessageSet {
   optional SubMessage ext_message_set = 2000;
+  optional RequiredSubMessage ext_required_message_set = 2001;
 }

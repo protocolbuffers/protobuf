@@ -67,7 +67,7 @@ bool PushParse(ChunkStreamer chunk_stream) {
     memmove(buffer, end, 16);
   }
   overrun = YieldFunc(buffer + overrun, buffer + 16);
-  return overrun = 0;
+  return overrun == 0;
 }
 
 TEST(EpsCopyInputStreamTest, ZeroSize) {
@@ -77,4 +77,16 @@ TEST(EpsCopyInputStreamTest, ZeroSize) {
   EXPECT_TRUE(upb_EpsCopyInputStream_IsDone(&stream, &ptr));
 }
 
+TEST(EpsCopyInputStreamTest, PushLimitPtrdiffMaxOverflow) {
+  char buf[24] = {};
+  const char* ptr = buf;
+  upb_EpsCopyInputStream stream;
+  upb_EpsCopyInputStream_Init(&stream, &ptr, sizeof(buf));
+  // e->end = buf + 8, e->limit = 16. Push limit of 8 to set e->limit = 0.
+  ASSERT_GE(upb_EpsCopyInputStream_PushLimit(&stream, ptr, 8), 0);
+  // Advance ptr into slop bytes past e->end (overrun = +4).
+  ptr += 12;
+  EXPECT_LT(upb_EpsCopyInputStream_PushLimit(&stream, ptr, PTRDIFF_MAX), 0);
+  EXPECT_TRUE(upb_EpsCopyInputStream_IsError(&stream));
+}
 }  // namespace

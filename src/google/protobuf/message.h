@@ -107,10 +107,12 @@
 #include "absl/base/optimization.h"
 #include "absl/log/absl_check.h"
 #include "absl/memory/memory.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/generated_message_reflection.h"
 #include "google/protobuf/generated_message_tctable_decl.h"
@@ -137,13 +139,14 @@ class MessageFactory;
 
 // Defined in other files.
 class AssignDescriptorsHelper;
-class ConstMapIterator;
+class ABSL_ATTRIBUTE_VIEW ConstMapIterator;
 class DynamicMessageFactory;
 class GeneratedMessageReflectionTestHelper;
-class MapKey;
-class MapValueConstRef;
-class MapValueRef;
-class MapIterator;
+class ABSL_ATTRIBUTE_VIEW MapKey;
+class ABSL_ATTRIBUTE_VIEW MapValueConstRef;
+class ABSL_ATTRIBUTE_VIEW MapValueRef;
+class ABSL_ATTRIBUTE_VIEW GenericMapRef;
+class ABSL_ATTRIBUTE_VIEW GenericConstMapRef;
 class MapReflectionTester;
 class TextFormat;
 
@@ -213,7 +216,6 @@ class ReflectionAccessor;      // message.cc
 class ReflectionOps;           // reflection_ops.h
 class MapKeySorter;            // wire_format.cc
 class WireFormat;              // wire_format.h
-class MapFieldReflectionTest;  // map_test.cc
 }  // namespace internal
 
 template <typename T>
@@ -276,7 +278,7 @@ class PROTOBUF_EXPORT Message : public MessageLite {
   // Construct a new instance of the same type.  Ownership is passed to the
   // caller.  (This is also defined in MessageLite, but is defined again here
   // for return-type covariance.)
-  [[nodiscard]] Message* New() const { return New(nullptr); }
+  [[nodiscard]] Message* New() const { return New(/*arena=*/nullptr); }
 
   // Construct a new instance on the arena. Ownership is passed to the caller
   // if arena is a nullptr.
@@ -419,15 +421,18 @@ class PROTOBUF_EXPORT Message : public MessageLite {
   }
 
  protected:
-#if !defined(PROTOBUF_CUSTOM_VTABLE)
-  constexpr Message() {}
-#endif  // PROTOBUF_CUSTOM_VTABLE
+#if defined(PROTOBUF_PROTECTED_MESSAGE_BASE_DESTRUCTOR)
+  // Explicitly define the destructor as protected so it can't be called
+  // directly.
+  ~Message() = default;
+#endif  // PROTOBUF_PROTECTED_MESSAGE_BASE_DESTRUCTOR
+
   using MessageLite::MessageLite;
 
   // Get a struct containing the metadata for the Message, which is used in turn
   // to implement GetDescriptor() and GetReflection() above.
   Metadata GetMetadata() const;
-  static Metadata GetMetadataImpl(const internal::ClassDataFull& data);
+  static Metadata GetMetadataImpl(const internal::ClassDataPrefix& data);
 
   // For CODE_SIZE types
   static bool IsInitializedImpl(const MessageLite&);
@@ -442,7 +447,7 @@ class PROTOBUF_EXPORT Message : public MessageLite {
 
   // Reflection based version for reflection based types.
   static void MergeImpl(MessageLite& to, const MessageLite& from);
-  void ClearImpl();
+  static void ClearImpl(MessageLite& msg);
   static size_t ByteSizeLongImpl(const MessageLite& msg);
   static uint8_t* _InternalSerializeImpl(const MessageLite& msg,
                                          uint8_t* target,
@@ -459,6 +464,15 @@ void CreateSplitMessageGeneric(Arena* arena, void** split, size_t size);
 class RepeatedFieldAccessor;
 
 extern PROTOBUF_EXPORT const DescriptorMethods kDescriptorMethods;
+
+// Returns the estimated memory usage of `msg`.
+inline size_t SpaceUsedLong(const MessageLite& msg) {
+  const ClassData* class_data = GetClassData(msg);
+  if (class_data->is_lite) {
+    return class_data->allocation_size();
+  }
+  return class_data->descriptor_methods()->space_used_long(msg);
+}
 }  // namespace internal
 
 // This interface contains methods that can be used to dynamically access
@@ -633,8 +647,10 @@ class PROTOBUF_EXPORT Reflection final {
                              const FieldDescriptor* field) const;
   [[nodiscard]] std::string GetString(const Message& message,
                                       const FieldDescriptor* field) const;
-  [[nodiscard]] const EnumValueDescriptor* GetEnum(
-      const Message& message, const FieldDescriptor* field) const;
+  [[nodiscard]] [[deprecated(
+      "Please use GetEnumValue() instead. GetEnum() will be "
+      "removed in Q1 2027.")]] const EnumValueDescriptor*
+  GetEnum(const Message& message, const FieldDescriptor* field) const;
 
   // GetEnumValue() returns an enum field's value as an integer rather than
   // an EnumValueDescriptor*. If the integer value does not correspond to a
@@ -818,8 +834,11 @@ class PROTOBUF_EXPORT Reflection final {
   [[nodiscard]] std::string GetRepeatedString(const Message& message,
                                               const FieldDescriptor* field,
                                               int index) const;
-  [[nodiscard]] const EnumValueDescriptor* GetRepeatedEnum(
-      const Message& message, const FieldDescriptor* field, int index) const;
+  [[nodiscard]] [[deprecated(
+      "Please use GetRepeatedEnumValue() instead. GetRepeatedEnum() will be "
+      "removed in Q1 2027.")]] const EnumValueDescriptor*
+  GetRepeatedEnum(const Message& message, const FieldDescriptor* field,
+                  int index) const;
   // GetRepeatedEnumValue() returns an enum field's value as an integer rather
   // than an EnumValueDescriptor*. If the integer value does not correspond to a
   // known value descriptor, a new value descriptor is created. (Such a value
@@ -959,6 +978,77 @@ class PROTOBUF_EXPORT Reflection final {
   template <typename T>
   MutableRepeatedFieldRef<T> GetMutableRepeatedFieldRef(
       Message* message, const FieldDescriptor* field) const;
+
+  // Get a map field as a generic read-only handle.
+  // The generic key and value types give the relevant type information needed
+  // to access them.
+  //
+  // Class synopsis:
+  //
+  // class GenericConstMapRef {
+  //  public:
+  //   using iterator = ...;
+  //   using const_iterator = ...;
+  //   using value_type = ...;
+  //   using key_type = MapKey;
+  //   using mapped_type = MapValueConstRef;
+  //
+  //   iterator begin() const;
+  //   iterator end() const;
+  //   size_t size() const;
+  //   bool empty() const;
+  //   bool contains(const MapKey& key) const;
+  //   iterator find(const MapKey& key) const;
+  // };
+  //
+  // The `value_type` differs from standard map types in that the key and value
+  // are accessed as `elem.key()` and `elem.value()` instead of `elem.first` and
+  // `elem.second`. The accessors return `MapKey` and `MapValueConstRef`.
+  //
+  // Example usage:
+  //
+  // ASSIGN_OR_RETURN(auto map, reflection->GetMap(message, field));
+  // for (auto entry : map) {
+  //   MapKey key = entry.key();
+  //   MapValueConstRef value = entry.value();
+  //   ...
+  // }
+  absl::StatusOr<GenericConstMapRef> GetMap(const Message& message
+                                                ABSL_ATTRIBUTE_LIFETIME_BOUND,
+                                            const FieldDescriptor* field) const;
+
+  // Get a map field as a generic mutable handle.
+  // `GenericMapRef` is similar to `GenericConstMapRef` but adds the following
+  // mutating operations:
+  //
+  //    void clear() const;
+  //    size_t erase(const MapKey& key) const;
+  //    absl::StatusOr<InsertResult> try_emplace(const MapKey& key) const;
+  //
+  //    // Deep container operations
+  //    absl::Status assign(const GenericMapRef& other) const;
+  //    absl::Status swap(const GenericMapRef& other) const;
+  //
+  // `try_emplace` behaves like a standard one, except that does not allow
+  // passing an initial value. The `mapped_type` will always be default
+  // initialized if the operation results in an insertion.
+  //
+  // In addition, the `value()` you get from the iterator returns a
+  // `MapValueRef`, which allows for mutable access to the value.
+  //
+  // Example usage:
+  //
+  // // Increase value for the key
+  // MapKey key = ...;
+  // ASSIGN_OR_RETURN(auto map, reflection->MutableMap(message, field));
+  // auto it = map.find(key);
+  // if (it != map.end()) {
+  //   it->value().SetInt64Value(it->value().GetInt64Value() + 1);
+  // }
+  //
+  absl::StatusOr<GenericMapRef> MutableMap(Message* message
+                                               ABSL_ATTRIBUTE_LIFETIME_BOUND,
+                                           const FieldDescriptor* field) const;
 
   // DEPRECATED. Please use Get(Mutable)RepeatedFieldRef() for repeated field
   // access. The following repeated field accessors will be removed in the
@@ -1140,11 +1230,6 @@ class PROTOBUF_EXPORT Reflection final {
            IsEagerlyVerifiedLazyField(field);
   }
 
-  // Returns true if the field is lazy extension. It is meant to allow python
-  // reparse lazy field until b/157559327 is fixed.
-  bool IsLazyExtension(const Message& message,
-                       const FieldDescriptor* field) const;
-
   bool IsLazilyVerifiedLazyField(const FieldDescriptor* field) const;
   bool IsEagerlyVerifiedLazyField(const FieldDescriptor* field) const;
   internal::field_layout::TransformValidation GetLazyStyle(
@@ -1171,10 +1256,6 @@ class PROTOBUF_EXPORT Reflection final {
                                      const Message& message);
   friend void internal::MaybePoisonAfterClear(Message* root);
 
-  // Last non weak field index. This is an optimization when most weak fields
-  // are at the end of the containing message. If a message proto doesn't
-  // contain weak fields, then this field equals descriptor_->field_count().
-  int last_non_weak_field_index_;
   // The table-driven parser table.
   // This table is generated on demand for Message types that did not override
   // _InternalParse. It uses the reflection information to do so.
@@ -1229,7 +1310,6 @@ class PROTOBUF_EXPORT Reflection final {
   friend class util::MessageDifferencer;
 #define GOOGLE_PROTOBUF_HAS_CEL_MAP_REFLECTION_FRIEND
   friend class expr::CelMapReflectionFriend;
-  friend class internal::MapFieldReflectionTest;
   friend class internal::MapKeySorter;
   friend class internal::MessageUtil;
   friend class internal::WireFormat;
@@ -1258,60 +1338,35 @@ class PROTOBUF_EXPORT Reflection final {
 
   friend class MapReflectionTester;
 
-  // Returns true if key is in map. Returns false if key is not in map field.
+  // TODO: We keep these legacy functions temporarily.
+  // We have friend projects that are using the internal API.
+  // Once they are updated to use the public API we can clean this up.
+  [[deprecated("Legacy internal function. Use GetMap instead.")]]
   bool ContainsMapKey(const Message& message, const FieldDescriptor* field,
                       const MapKey& key) const;
-
-  // If key is in map field: Saves the value pointer to val and returns
-  // false. If key in not in map field: Insert the key into map, saves
-  // value pointer to val and returns true. Users are able to modify the
-  // map value by MapValueRef.
+  [[deprecated("Legacy internal function. Use MutableMap instead.")]]
   bool InsertOrLookupMapValue(Message* message, const FieldDescriptor* field,
                               const MapKey& key, MapValueRef* val) const;
-
-  // If key is in map field: Saves the value pointer to val and returns true.
-  // Returns false if key is not in map field. Users are NOT able to modify
-  // the value by MapValueConstRef.
+  [[deprecated("Legacy internal function. Use GetMap instead.")]]
   bool LookupMapValue(const Message& message, const FieldDescriptor* field,
                       const MapKey& key, MapValueConstRef* val) const;
-  bool LookupMapValue(const Message&, const FieldDescriptor*, const MapKey&,
-                      MapValueRef*) const = delete;
-
-  // Delete and returns true if key is in the map field. Returns false
-  // otherwise.
+  [[deprecated("Legacy internal function. Use MutableMap instead.")]]
   bool DeleteMapValue(Message* message, const FieldDescriptor* field,
                       const MapKey& key) const;
-
-  // Returns a MapIterator referring to the first element in the map field.
-  // If the map field is empty, this function returns the same as
-  // reflection::MapEnd. Mutation to the field may invalidate the iterator.
-  MapIterator MapBegin(Message* message, const FieldDescriptor* field) const;
-
-  // Returns a MapIterator referring to the theoretical element that would
-  // follow the last element in the map field. It does not point to any
-  // real element. Mutation to the field may invalidate the iterator.
-  MapIterator MapEnd(Message* message, const FieldDescriptor* field) const;
-
-  // Returns a ConstMapIterator referring to the first element in the map field.
-  // If the map field is empty, this function returns the same as
-  // reflection::ConstMapEnd. Mutation to the field may invalidate the iterator.
+  PROTOBUF_IGNORE_DEPRECATION_START
+  [[deprecated("Legacy internal function. Use GetMap instead.")]]
   ConstMapIterator ConstMapBegin(const Message* message,
                                  const FieldDescriptor* field) const;
-
-  // Returns a ConstMapIterator referring to the theoretical element that would
-  // follow the last element in the map field. It does not point to any
-  // real element. Mutation to the field may invalidate the iterator.
+  [[deprecated("Legacy internal function. Use GetMap instead.")]]
   ConstMapIterator ConstMapEnd(const Message* message,
                                const FieldDescriptor* field) const;
-
-  // Get the number of <key, value> pair of a map field. The result may be
-  // different from FieldSize which can have duplicate keys.
+  PROTOBUF_IGNORE_DEPRECATION_STOP
+  [[deprecated("Legacy internal function. Use GetMap instead.")]]
   int MapSize(const Message& message, const FieldDescriptor* field) const;
 
-  // Help method for MapIterator.
-  template <bool>
-  friend class MapIteratorBase;
   friend class WireFormatForMapFieldTest;
+  const internal::ClassData* GetClassDataForMapMessageValueType(
+      const FieldDescriptor* field, const internal::UntypedMapBase& map) const;
   internal::MapFieldBase* MutableMapData(Message* message,
                                          const FieldDescriptor* field) const;
 
@@ -1337,7 +1392,8 @@ class PROTOBUF_EXPORT Reflection final {
   template <typename Type>
   const Type& DefaultRaw(const FieldDescriptor* field) const;
 
-  const Message* GetDefaultMessageInstance(const FieldDescriptor* field) const;
+  const internal::ClassData* GetMessageClassData(
+      const FieldDescriptor* field) const;
 
   const uint32_t* GetHasBits(const Message& message) const;
   inline uint32_t* MutableHasBits(Message* message) const;
@@ -1345,7 +1401,7 @@ class PROTOBUF_EXPORT Reflection final {
                         const OneofDescriptor* oneof_descriptor) const;
   inline uint32_t* MutableOneofCase(
       Message* message, const OneofDescriptor* oneof_descriptor) const;
-  inline bool HasExtensionSet(const Message& /* message */) const {
+  bool HasExtensionSet(const Message& /* message */) const {
     return schema_.HasExtensionSet();
   }
   const internal::ExtensionSet& GetExtensionSet(const Message& message) const;
@@ -1360,11 +1416,11 @@ class PROTOBUF_EXPORT Reflection final {
     return &message->_internal_metadata_;
   }
 
-  inline bool IsInlined(const FieldDescriptor* field) const {
+  bool IsInlined(const FieldDescriptor* field) const {
     return schema_.IsFieldInlined(field);
   }
 
-  inline bool IsMicroString(const FieldDescriptor* field) const {
+  bool IsMicroString(const FieldDescriptor* field) const {
     return schema_.IsFieldMicroString(field);
   }
 
@@ -1531,7 +1587,7 @@ extern template void Reflection::SwapFieldsImpl<false>(
 // around GetPrototype for details
 class PROTOBUF_EXPORT MessageFactory {
  public:
-  inline MessageFactory() = default;
+  MessageFactory() = default;
   MessageFactory(const MessageFactory&) = delete;
   MessageFactory& operator=(const MessageFactory&) = delete;
   virtual ~MessageFactory();
@@ -1594,7 +1650,11 @@ class PROTOBUF_EXPORT MessageFactory {
 
  private:
   friend class DynamicMessageFactory;
-  static const Message* TryGetGeneratedPrototype(const Descriptor* type);
+  // Returns `type`'s prototype from `generated_factory()`, or `nullptr` if
+  // `caller` must construct it directly (avoiding re-entrancy when `caller`
+  // backs `generated_factory()`).
+  static const Message* TryGetGeneratedPrototype(
+      const Descriptor* type, const DynamicMessageFactory* caller);
 };
 
 #define DECLARE_GET_REPEATED_FIELD(TYPE)                    \
@@ -1701,7 +1761,7 @@ Reflection::GetRepeatedPtrFieldInternal<std::string>(
     const Message& message, const FieldDescriptor* field,
     GetRepeatedFieldIntent intent) const {
   return *static_cast<const RepeatedPtrField<std::string>*>(
-      GetRawRepeatedString(message, field, true, intent));
+      GetRawRepeatedString(message, field, /*is_string=*/true, intent));
 }
 
 template <>
@@ -1713,7 +1773,7 @@ Reflection::MutableRepeatedPtrFieldInternal<std::string>(
     SetHasBit(message, field);
   }
   return static_cast<RepeatedPtrField<std::string>*>(
-      MutableRawRepeatedString(message, field, true, intent));
+      MutableRawRepeatedString(message, field, /*is_string=*/true, intent));
 }
 
 
@@ -1723,8 +1783,9 @@ template <>
 inline const RepeatedPtrField<Message>& Reflection::GetRepeatedPtrFieldInternal(
     const Message& message, const FieldDescriptor* field,
     GetRepeatedFieldIntent intent) const {
-  return *static_cast<const RepeatedPtrField<Message>*>(GetRawRepeatedField(
-      message, field, FieldDescriptor::CPPTYPE_MESSAGE, -1, nullptr, intent));
+  return *static_cast<const RepeatedPtrField<Message>*>(
+      GetRawRepeatedField(message, field, FieldDescriptor::CPPTYPE_MESSAGE, -1,
+                          /*desc=*/nullptr, intent));
 }
 
 template <>
@@ -1734,8 +1795,9 @@ inline RepeatedPtrField<Message>* Reflection::MutableRepeatedPtrFieldInternal(
   if (!field->is_extension()) {
     SetHasBit(message, field);
   }
-  return static_cast<RepeatedPtrField<Message>*>(MutableRawRepeatedField(
-      message, field, FieldDescriptor::CPPTYPE_MESSAGE, -1, nullptr, intent));
+  return static_cast<RepeatedPtrField<Message>*>(
+      MutableRawRepeatedField(message, field, FieldDescriptor::CPPTYPE_MESSAGE,
+                              -1, /*desc=*/nullptr, intent));
 }
 
 template <typename PB>
@@ -1940,7 +2002,7 @@ const Type& Reflection::GetRaw(const Message& message,
                                const FieldDescriptor* field) const {
   VerifyFieldType<Type>(field);
 
-  const uint32_t field_offset = schema_.GetFieldOffset<Type>(field);
+  const uint32_t field_offset = schema_.GetFieldOffset(field);
 
   if (ABSL_PREDICT_FALSE(schema_.IsSplit(field))) {
     ABSL_DCHECK(!schema_.InRealOneof(field))
@@ -1981,7 +2043,7 @@ Type* Reflection::MutableRaw(Message* message,
     return reinterpret_cast<Type*>(MutableRawSplitImpl(message, field));
   }
 
-  const uint32_t field_offset = schema_.GetFieldOffset<Type>(field);
+  const uint32_t field_offset = schema_.GetFieldOffset(field);
   return internal::GetPointerAtOffset<Type>(message, field_offset);
 }
 

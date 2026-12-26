@@ -8,11 +8,16 @@ namespace Google\Protobuf\Internal\FeatureSet\ProtoLimitsFeature;
 use UnexpectedValueException;
 
 /**
+ * Possible structure-size limit enforcement modes in `protoc`.
+ * See https://protobuf.dev/editions/features/#enforce_proto_limits
+ *
  * Protobuf type <code>google.protobuf.FeatureSet.ProtoLimitsFeature.EnforceProtoLimits</code>
  */
 class EnforceProtoLimits
 {
     /**
+     * Unknown or unspecified limit mode; do not use explicitly.
+     *
      * Generated from protobuf enum <code>PROTO_LIMITS_UNKNOWN = 0;</code>
      */
     const PROTO_LIMITS_UNKNOWN = 0;
@@ -26,8 +31,10 @@ class EnforceProtoLimits
      */
     const LEGACY_NO_EXPLICIT_LIMITS = 1;
     /**
-     * A set of limits enforced by Edition 2026 by default. For a detailed
-     * list of all the limits please consult the Edition 2026 documentation.
+     * A set of limits enforced by Edition 2026 by default (up to 1500 fields
+     * and 1000 oneofs per message, 1200 fields per oneof, and 1700 values
+     * per enum). For a detailed list of all the limits please consult the
+     * Edition 2026 documentation.
      *
      * Generated from protobuf enum <code>PROTO_LIMITS2026 = 2;</code>
      */

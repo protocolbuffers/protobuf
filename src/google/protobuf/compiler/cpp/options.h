@@ -53,11 +53,13 @@ struct Options {
   bool proto_h = false;
   bool transitive_pb_h = true;
   bool annotate_headers = false;
+  bool inline_annotations = false;
   bool lite_implicit_weak_fields = false;
   bool descriptor_implicit_weak_messages = false;
   bool bootstrap = false;
   bool opensource_runtime = false;
   bool annotate_accessor = false;
+  bool allow_legacy_generic_services = false;
   bool force_split = false;
   bool force_eagerly_verified_lazy =
       google::protobuf::internal::ForceEagerlyVerifiedLazyInProtoc();

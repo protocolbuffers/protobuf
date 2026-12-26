@@ -11,12 +11,23 @@
 
 // Makes sure all the generated headers compile with ARC on.
 
+#import "objectivec/Tests/AnyTest.pbobjc.h"
+#import "objectivec/Tests/MapProto2Unittest.pbobjc.h"
+#import "objectivec/Tests/MapUnittest.pbobjc.h"
 #import "objectivec/Tests/Unittest.pbobjc.h"
 #import "objectivec/Tests/UnittestCycle.pbobjc.h"
 #import "objectivec/Tests/UnittestDeprecated.pbobjc.h"
 #import "objectivec/Tests/UnittestDeprecatedFile.pbobjc.h"
+#import "objectivec/Tests/UnittestExtensionChainA.pbobjc.h"
+#import "objectivec/Tests/UnittestExtensionChainB.pbobjc.h"
+#import "objectivec/Tests/UnittestExtensionChainC.pbobjc.h"
+#import "objectivec/Tests/UnittestExtensionChainD.pbobjc.h"
+#import "objectivec/Tests/UnittestExtensionChainE.pbobjc.h"
+#import "objectivec/Tests/UnittestExtensionChainF.pbobjc.h"
+#import "objectivec/Tests/UnittestExtensionChainG.pbobjc.h"
 #import "objectivec/Tests/UnittestImport.pbobjc.h"
 #import "objectivec/Tests/UnittestImportPublic.pbobjc.h"
+#import "objectivec/Tests/UnittestMapAllTypes.pbobjc.h"
 #import "objectivec/Tests/UnittestMset.pbobjc.h"
 #import "objectivec/Tests/UnittestObjc.pbobjc.h"
 #import "objectivec/Tests/UnittestObjcOptions.pbobjc.h"

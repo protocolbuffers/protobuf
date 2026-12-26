@@ -8,23 +8,41 @@ namespace Google\Protobuf\Internal\FeatureSet;
 use UnexpectedValueException;
 
 /**
+ * Possible field presence behaviors for singular fields in Editions.
+ * See https://protobuf.dev/editions/features/#field_presence
+ *
  * Protobuf type <code>google.protobuf.FeatureSet.FieldPresence</code>
  */
 class FieldPresence
 {
     /**
+     * Unknown or unspecified field presence; do not use explicitly.
+     *
      * Generated from protobuf enum <code>FIELD_PRESENCE_UNKNOWN = 0;</code>
      */
     const FIELD_PRESENCE_UNKNOWN = 0;
     /**
+     * Explicit presence tracking: any explicitly set value is serialized onto
+     * the wire (even if equal to the default value), and singular non-message
+     * fields generate `has_*` accessors (matching `optional` in proto2/proto3).
+     *
      * Generated from protobuf enum <code>EXPLICIT = 1;</code>
      */
     const EXPLICIT = 1;
     /**
+     * Implicit presence: default values are not serialized onto the wire (even
+     * if explicitly set), and singular non-message fields do not generate
+     * `has_*` accessors (matching singular scalar fields without `optional` in
+     * proto3).
+     *
      * Generated from protobuf enum <code>IMPLICIT = 2;</code>
      */
     const IMPLICIT = 2;
     /**
+     * Legacy required presence: the field is required for parsing and
+     * serialization, and any explicitly set value is serialized onto the wire
+     * (matching `required` in proto2).
+     *
      * Generated from protobuf enum <code>LEGACY_REQUIRED = 3;</code>
      */
     const LEGACY_REQUIRED = 3;

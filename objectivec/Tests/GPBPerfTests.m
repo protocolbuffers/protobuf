@@ -81,9 +81,7 @@ static const uint32_t kRepeatedCount = 100;
         [TestAllTypes parseFromData:allTypesData error:NULL];
       });
 
-      dispatch_group_notify(group, concurrentQueue,
-                            ^{
-                            });
+      dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 
       dispatch_release(group);
     }
@@ -140,9 +138,7 @@ static const uint32_t kRepeatedCount = 100;
                                    error:NULL];
       });
 
-      dispatch_group_notify(group, concurrentQueue,
-                            ^{
-                            });
+      dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 
       dispatch_release(group);
     }

@@ -14,10 +14,17 @@
 #ifndef GOOGLE_PROTOBUF_CLASS_DATA_H__
 #define GOOGLE_PROTOBUF_CLASS_DATA_H__
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <type_traits>
+#include <variant>
 
 #include "absl/log/absl_check.h"
+#include "absl/strings/string_view.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/port.h"
 
 // Must be included last.
@@ -37,14 +44,19 @@ class EpsCopyOutputStream;
 
 namespace internal {
 
-struct ClassDataFull;
 struct DescriptorTable;
 class LazyField;
 struct TcParseTableBase;
+struct DescriptorMethods;
+class SerialArena;
+
+inline constexpr size_t kClassDataAlignment = 64;
 
 class MessageCreator {
  public:
-  using Func = void* (*)(const void*, void*, Arena*);
+  using Func = void* PROTOBUF_NONNULL (*PROTOBUF_NULLABLE)(
+      const void* PROTOBUF_NONNULL prototype, void* PROTOBUF_NONNULL mem,
+      ArenaBundle arena_bundle);
 
   // Use -1/0/1 to be able to use <0, ==0, >0
   enum Tag : int8_t {
@@ -81,31 +93,71 @@ class MessageCreator {
 
   // Template for testing.
   template <typename MessageLite>
-  MessageLite* PlacementNew(const MessageLite* prototype_for_func,
-                            const MessageLite* prototype_for_copy, void* mem,
-                            Arena* arena) const;
+  MessageLite* PROTOBUF_NONNULL
+  PlacementNew(const MessageLite* PROTOBUF_NONNULL prototype_for_func,
+               const MessageLite* PROTOBUF_NONNULL prototype_for_copy,
+               void* PROTOBUF_NONNULL mem, ArenaBundle arena_bundle) const;
 
-  // Make this a template to avoid depending on arena.h.
-  template <typename Arena>
-  void* AllocateMessage(Arena* arena) const {
-    if (arena != nullptr) {
-      return arena->AllocateAligned(allocation_size_);
-    } else {
-      return Allocate(allocation_size_);
-    }
-  }
+  // Defined in message_lite.h
+  inline MessageAllocationResult AllocateMessage(
+      Arena* PROTOBUF_NULLABLE arena) const;
+  inline MessageAllocationResult AllocateMessage(
+      SerialArena* PROTOBUF_NULLABLE arena) const;
 
   Tag tag() const { return tag_; }
 
-  uint32_t allocation_size() const { return allocation_size_; }
+  uint32_t allocation_size() const {
+    // MessageLite contains a pointer member, so it must be at least
+    // alignof(void*)-aligned.
+    PROTOBUF_ASSUME(MemoryAlign::Of<void*>().IsAligned(allocation_size_));
+    return allocation_size_;
+  }
 
   uint8_t alignment() const { return alignment_; }
 
  private:
+  // The size to allocate for the message on an arena: `allocation_size_`,
+  // aligned up to the default arena alignment. Defined in message_lite.h.
+  inline size_t ArenaAllocationSize() const;
+
   uint32_t allocation_size_;
   Tag tag_;
   uint8_t alignment_;
+  [[maybe_unused]] uint16_t padding_ = 0;
   Func func_;
+};
+
+// ClassData* can and should be placed on read-only section to maximize sharing.
+// However, !LITE has mutable fields for lazy initialization of reflection
+// related data. We move these fields to a separate struct to keep the main
+// ClassData read-only. Extra indirection should be tolerable considering that
+// reflection isn't performance critical.
+struct PROTOBUF_EXPORT ReflectionData {
+  constexpr ReflectionData(
+      const DescriptorMethods* PROTOBUF_NONNULL descriptor_methods,
+      const internal::DescriptorTable* PROTOBUF_NULLABLE descriptor_table,
+      void (*PROTOBUF_NULLABLE get_metadata_tracker)())
+      : reflection(nullptr),
+        descriptor(nullptr),
+        descriptor_table(descriptor_table),
+        descriptor_methods(descriptor_methods),
+        get_metadata_tracker(get_metadata_tracker) {}
+
+  // `descriptor` is release-stored after `reflection` (and service descriptors)
+  // in `AssignDescriptorsImpl` for an acquire-load fast path in
+  // `GetMetadataImpl`. Populated eagerly when `descriptor_table` is null.
+  const Reflection* PROTOBUF_NULLABLE reflection;
+  std::atomic<const Descriptor * PROTOBUF_NULLABLE> descriptor;
+
+  // Codegen types will provide a DescriptorTable to do lazy
+  // registration/initialization of the reflection objects.
+  // Other types, like DynamicMessage, keep the table as null but eagerly
+  // populate `reflection`/`descriptor` fields.
+  const internal::DescriptorTable* PROTOBUF_NULLABLE descriptor_table;
+  const DescriptorMethods* PROTOBUF_NONNULL descriptor_methods;
+  // When an access tracker is installed, this function notifies the tracker
+  // that GetMetadata was called.
+  void (*PROTOBUF_NULLABLE get_metadata_tracker)();
 };
 
 // Note: The order of arguments in the functions is chosen so that it has
@@ -117,20 +169,121 @@ class MessageCreator {
 // otherwise be null. We can have some metadata in ClassData telling us if we
 // have them and their offset.
 
-struct PROTOBUF_EXPORT ClassData {
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-  const MessageLite* prototype;
-  const internal::TcParseTableBase* tc_table;
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-  bool (*is_initialized)(const MessageLite&);
-  void (*merge_to_from)(MessageLite& to, const MessageLite& from_msg);
-  internal::MessageCreator message_creator;
+// `ClassDataPrefix` is a 32-byte struct with the most frequently accessed
+// members of `ClassData`.
+struct PROTOBUF_EXPORT ClassDataPrefix {
+  using DestroyMessageFunc = void (*PROTOBUF_NONNULL)(MessageLite& msg);
+
+  union ReflectionDataOrTypeName {
+    explicit constexpr ReflectionDataOrTypeName(
+        ReflectionData* PROTOBUF_NONNULL reflection_data)
+        : reflection_data(reflection_data) {}
+    explicit constexpr ReflectionDataOrTypeName(
+        const char* PROTOBUF_NONNULL type_name)
+        : type_name(type_name) {}
+    ReflectionData* PROTOBUF_NONNULL reflection_data;
+    const char* PROTOBUF_NONNULL type_name;
+  };
+
 #if defined(PROTOBUF_CUSTOM_VTABLE)
-  void (*destroy_message)(MessageLite& msg);
-  void (MessageLite::*clear)();
-  size_t (*byte_size_long)(const MessageLite&);
-  uint8_t* (*serialize)(const MessageLite& msg, uint8_t* ptr,
-                        io::EpsCopyOutputStream* stream);
+  DestroyMessageFunc destroy_message;
+#endif
+
+  ReflectionDataOrTypeName aux_data;
+
+  internal::MessageCreator message_creator;
+
+#if !defined(PROTOBUF_CUSTOM_VTABLE)
+  constexpr ClassDataPrefix(
+      std::variant<ReflectionData*, const char*> reflection_or_name,
+      internal::MessageCreator message_creator)
+      : aux_data(GetAuxFromVariant(reflection_or_name)),
+        message_creator(message_creator) {}
+#endif
+
+  constexpr ClassDataPrefix(
+      [[maybe_unused]] DestroyMessageFunc destroy_message,
+      std::variant<ReflectionData*, const char*> reflection_or_name,
+      internal::MessageCreator message_creator)
+      :
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+        destroy_message(destroy_message),
+#endif
+        aux_data(GetAuxFromVariant(reflection_or_name)),
+        message_creator(message_creator) {
+  }
+
+  // Accessors for reflection related data (!LITE only).
+  const Reflection* PROTOBUF_NULLABLE reflection() const {
+    return reflection_data()->reflection;
+  }
+  const Descriptor* PROTOBUF_NULLABLE descriptor() const {
+    return reflection_data()->descriptor.load(std::memory_order_acquire);
+  }
+
+  void set_reflection(const Reflection* PROTOBUF_NULLABLE reflection) const {
+    reflection_data()->reflection = reflection;
+  }
+  void set_descriptor(const Descriptor* PROTOBUF_NULLABLE descriptor) const {
+    reflection_data()->descriptor.store(descriptor, std::memory_order_release);
+  }
+
+  const DescriptorTable* PROTOBUF_NULLABLE descriptor_table() const {
+    return reflection_data()->descriptor_table;
+  }
+  const DescriptorMethods* PROTOBUF_NONNULL descriptor_methods() const {
+    return reflection_data()->descriptor_methods;
+  }
+  bool has_get_metadata_tracker() const {
+    return reflection_data()->get_metadata_tracker != nullptr;
+  }
+  void get_metadata_tracker() const {
+    reflection_data()->get_metadata_tracker();
+  }
+
+  // Returns the ReflectionData object (non-LITE only).
+  ReflectionData* PROTOBUF_NONNULL reflection_data() const {
+    return aux_data.reflection_data;
+  }
+
+  // Accessors for type name (LITE only).
+  const char* PROTOBUF_NONNULL type_name() const { return aux_data.type_name; }
+
+  static constexpr ReflectionDataOrTypeName GetAuxFromVariant(
+      std::variant<ReflectionData*, const char*> reflection_or_name) {
+    if (std::holds_alternative<const char*>(reflection_or_name)) {
+      return ReflectionDataOrTypeName(
+          std::get<const char*>(reflection_or_name));
+    } else {
+      return ReflectionDataOrTypeName(
+          std::get<ReflectionData*>(reflection_or_name));
+    }
+  }
+
+  uint32_t allocation_size() const { return message_creator.allocation_size(); }
+
+  uint8_t alignment() const { return message_creator.alignment(); }
+};
+
+static_assert(std::has_unique_object_representations_v<ClassDataPrefix>,
+              "ClassDataPrefix must exactly fit its members with no padding.");
+
+struct PROTOBUF_EXPORT ClassData : ClassDataPrefix {
+  using IsInitializedFunc = bool (*PROTOBUF_NULLABLE)(const MessageLite&);
+  using MergeToFromFunc = void (*PROTOBUF_NONNULL)(MessageLite& to,
+                                                   const MessageLite& from_msg);
+  using ClearFunc = void (*PROTOBUF_NONNULL)(MessageLite& msg);
+  using ByteSizeLongFunc = size_t (*PROTOBUF_NONNULL)(const MessageLite&);
+  using SerializeFunc = uint8_t* PROTOBUF_NULLABLE (*PROTOBUF_NONNULL)(
+      const MessageLite& msg, uint8_t* PROTOBUF_NULLABLE ptr,
+      io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
+
+  IsInitializedFunc is_initialized;
+  MergeToFromFunc merge_to_from;
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+  ClearFunc clear;
+  ByteSizeLongFunc byte_size_long;
+  SerializeFunc serialize;
 #endif  // PROTOBUF_CUSTOM_VTABLE
 
   // Offset of the CachedSize member.
@@ -143,253 +296,108 @@ struct PROTOBUF_EXPORT ClassData {
   // In normal mode we have the small constructor to avoid the cost in
   // codegen.
 #if !defined(PROTOBUF_CUSTOM_VTABLE)
-  constexpr ClassData(const MessageLite* prototype,
-                      const internal::TcParseTableBase* tc_table,
-                      bool (*is_initialized)(const MessageLite&),
-                      void (*merge_to_from)(MessageLite& to,
-                                            const MessageLite& from_msg),
-                      internal::MessageCreator message_creator,
-                      uint32_t cached_size_offset, bool is_lite)
-      :
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-        prototype(prototype),
-        tc_table(tc_table),
-#endif  // PROTOBUF_MESSAGE_GLOBALS
+  constexpr ClassData(
+      IsInitializedFunc is_initialized, MergeToFromFunc merge_to_from,
+      internal::MessageCreator message_creator, uint32_t cached_size_offset,
+      std::variant<ReflectionData*, const char*> reflection_or_name)
+      : ClassDataPrefix(reflection_or_name, message_creator),
         is_initialized(is_initialized),
         merge_to_from(merge_to_from),
-        message_creator(message_creator),
         cached_size_offset(cached_size_offset),
-        is_lite(is_lite) {
-  }
+        is_lite(std::holds_alternative<const char*>(reflection_or_name)) {}
 #endif  // !PROTOBUF_CUSTOM_VTABLE
 
   // But we always provide the full constructor even in normal mode to make
   // helper code simpler.
   constexpr ClassData(
-      const MessageLite* prototype, const internal::TcParseTableBase* tc_table,
-      bool (*is_initialized)(const MessageLite&),
-      void (*merge_to_from)(MessageLite& to, const MessageLite& from_msg),
-      internal::MessageCreator message_creator,
-      [[maybe_unused]] void (*destroy_message)(MessageLite& msg),  //
-      [[maybe_unused]] void (MessageLite::*clear)(),
-      [[maybe_unused]] size_t (*byte_size_long)(const MessageLite&),
-      [[maybe_unused]] uint8_t* (*serialize)(const MessageLite& msg,
-                                             uint8_t* ptr,
-                                             io::EpsCopyOutputStream* stream),
-      uint32_t cached_size_offset, bool is_lite)
-      :
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-        prototype(prototype),
-        tc_table(tc_table),
-#endif  // PROTOBUF_MESSAGE_GLOBALS
+      IsInitializedFunc is_initialized, MergeToFromFunc merge_to_from,
+      internal::MessageCreator message_creator_obj,
+      ClassDataPrefix::DestroyMessageFunc destroy_message_fn,
+      [[maybe_unused]] ClearFunc clear,
+      [[maybe_unused]] ByteSizeLongFunc byte_size_long,
+      [[maybe_unused]] SerializeFunc serialize, uint32_t cached_size_offset,
+      std::variant<ReflectionData*, const char*> reflection_or_name)
+      : ClassDataPrefix(destroy_message_fn, reflection_or_name,
+                        message_creator_obj),
         is_initialized(is_initialized),
         merge_to_from(merge_to_from),
-        message_creator(message_creator),
 #if defined(PROTOBUF_CUSTOM_VTABLE)
-        destroy_message(destroy_message),
         clear(clear),
         byte_size_long(byte_size_long),
         serialize(serialize),
 #endif  // PROTOBUF_CUSTOM_VTABLE
         cached_size_offset(cached_size_offset),
-        is_lite(is_lite) {
+        is_lite(std::holds_alternative<const char*>(reflection_or_name)) {
   }
 
-  const ClassDataFull& full() const;
+  const TcParseTableBase* PROTOBUF_NONNULL GetTcParseTable() const;
 
-  const TcParseTableBase* GetTcParseTable() const;
-
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-  const MessageLite* default_instance() const { return prototype; }
-#else
-  const MessageLite* default_instance() const;
-#endif  // PROTOBUF_MESSAGE_GLOBALS
+  const MessageLite* PROTOBUF_NONNULL default_instance() const;
 
   // Defined in message_lite.h.
-  MessageLite* New(Arena* arena) const;
+  MessageLite* PROTOBUF_NONNULL New(Arena* PROTOBUF_NULLABLE arena) const;
 
   // Defined in message_lite.h.
-  MessageLite* PlacementNew(void* mem, Arena* arena) const;
+  MessageLite* PROTOBUF_NONNULL New(SerialArena* PROTOBUF_NULLABLE arena) const;
 
-  uint32_t allocation_size() const { return message_creator.allocation_size(); }
+  MessageLite* PROTOBUF_NONNULL New(std::nullptr_t) const {
+    return New(static_cast<Arena*>(nullptr));
+  }
 
-  uint8_t alignment() const { return message_creator.alignment(); }
+  // Defined in message_lite.h.
+  MessageLite* PROTOBUF_NONNULL PlacementNew(void* PROTOBUF_NONNULL mem,
+                                             ArenaBundle arena_bundle) const;
+
+  template <typename MessageLite = google::protobuf::MessageLite>
+  PROTOBUF_ALWAYS_INLINE void MergeToFrom(MessageLite& to,
+                                          const MessageLite& from) const {
+    ABSL_DCHECK(this == to.GetClassData())
+        << "Incorrect class data passed to MergeToFrom: expected "
+        << to.GetTypeName() << ", got "
+        << TypeDependent<MessageLite>(default_instance())->GetTypeName();
+    ABSL_DCHECK(this == from.GetClassData())
+        << "Invalid call to MergeFrom between types " << to.GetTypeName()
+        << " and " << from.GetTypeName();
+    this->merge_to_from(to, from);
+  }
+
+  std::string DebugName() const;
+
+  // Returns the ReflectionData object (non-LITE only).
+  ReflectionData* PROTOBUF_NONNULL reflection_data() const {
+    ABSL_DCHECK(!is_lite);
+    return ClassDataPrefix::reflection_data();
+  }
+
+  // Accessors for type name (LITE only).
+  const char* PROTOBUF_NONNULL type_name() const {
+    ABSL_DCHECK(is_lite);
+    return ClassDataPrefix::type_name();
+  }
 };
-
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-struct ClassDataLite : ClassData {
-  constexpr ClassDataLite(ClassData base, const char* type_name)
-      : ClassData(base), type_name_ptr(type_name) {}
-
-  const char* type_name() const { return type_name_ptr; }
-  const char* type_name_ptr;
-
-  constexpr const ClassData* base() const { return this; }
-};
-#else
-using ClassDataLite = ClassDataFull;
-#endif  // PROTOBUF_MESSAGE_GLOBALS
 
 // We use a secondary vtable for descriptor based methods. This way ClassData
 // does not grow with the number of descriptor methods. This avoids extra
 // costs in MessageLite.
 struct PROTOBUF_EXPORT DescriptorMethods {
-  absl::string_view (*get_type_name)(const ClassData* data);
-  std::string (*initialization_error_string)(const MessageLite&);
-  const internal::TcParseTableBase* (*get_tc_table)(const ClassData*);
-  size_t (*space_used_long)(const MessageLite&);
-  std::string (*debug_string)(const MessageLite&);
-  void (*verify_lazy_field_consistency)(const LazyField&);
+  using GetTypeNameFunc = absl::string_view (*PROTOBUF_NONNULL)(
+      const ClassDataPrefix* PROTOBUF_NONNULL data);
+  using InitializationErrorMessageFunc =
+      std::string (*PROTOBUF_NONNULL)(const MessageLite&);
+  using GetTcTableFunc = const internal::TcParseTableBase* PROTOBUF_NONNULL (
+      *PROTOBUF_NONNULL)(const ClassDataPrefix* PROTOBUF_NONNULL data);
+  using SpaceUsedLongFunc = size_t (*PROTOBUF_NONNULL)(const MessageLite&);
+  using DebugStringFunc = std::string (*PROTOBUF_NONNULL)(const MessageLite&);
+  using VerifyLazyFieldConsistencyFunc =
+      void (*PROTOBUF_NONNULL)(const LazyField&);
+
+  GetTypeNameFunc get_type_name;
+  InitializationErrorMessageFunc initialization_error_string;
+  GetTcTableFunc get_tc_table;
+  SpaceUsedLongFunc space_used_long;
+  DebugStringFunc debug_string;
+  VerifyLazyFieldConsistencyFunc verify_lazy_field_consistency;
 };
-
-// ClassData* can and should be placed on read-only section to maximize sharing.
-// However, ClassDataFull has mutable fields for lazy initialization of
-// reflection related data. To keep the lazy initialization and to move the
-// ClassDataFull to the read-only section we use a secondary table. Extra
-// indirection should be tolerable considering that reflection isn't performance
-// critical.
-struct PROTOBUF_EXPORT ReflectionData {
-  constexpr ReflectionData(const DescriptorMethods* descriptor_methods,
-                           const internal::DescriptorTable* descriptor_table,
-                           void (*get_metadata_tracker)())
-      : reflection(nullptr),
-        descriptor(nullptr),
-        descriptor_table(descriptor_table),
-        descriptor_methods(descriptor_methods),
-        get_metadata_tracker(get_metadata_tracker) {}
-
-  // Accesses are protected by the once_flag in `descriptor_table`. When the
-  // table is null these are populated from the beginning and need to
-  // protection.
-  const Reflection* reflection;
-  const Descriptor* descriptor;
-
-  // Codegen types will provide a DescriptorTable to do lazy
-  // registration/initialization of the reflection objects.
-  // Other types, like DynamicMessage, keep the table as null but eagerly
-  // populate `reflection`/`descriptor` fields.
-  const internal::DescriptorTable* descriptor_table;
-  const DescriptorMethods* descriptor_methods;
-  // When an access tracker is installed, this function notifies the tracker
-  // that GetMetadata was called.
-  void (*get_metadata_tracker)();
-};
-
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-struct PROTOBUF_EXPORT ClassDataFull : ClassData {
-  constexpr ClassDataFull(ClassData base,
-                          const DescriptorMethods* descriptor_methods,
-                          const internal::DescriptorTable* descriptor_table,
-                          void (*get_metadata_tracker)())
-      : ClassData(base),
-        reflection_ptr(nullptr),
-        descriptor_ptr(nullptr),
-        descriptor_table_ptr(descriptor_table),
-        descriptor_methods_ptr(descriptor_methods),
-        get_metadata_tracker_func(get_metadata_tracker) {}
-
-  constexpr const ClassData* base() const { return this; }
-
-  // Accessors for reflection related data.
-  const Reflection* reflection() const { return reflection_ptr; }
-  const Descriptor* descriptor() const { return descriptor_ptr; }
-
-  void set_reflection(const Reflection* reflection) const {
-    reflection_ptr = reflection;
-  }
-  void set_descriptor(const Descriptor* descriptor) const {
-    descriptor_ptr = descriptor;
-  }
-
-  const internal::DescriptorTable* descriptor_table() const {
-    return descriptor_table_ptr;
-  }
-  const DescriptorMethods* descriptor_methods() const {
-    return descriptor_methods_ptr;
-  }
-  bool has_get_metadata_tracker() const {
-    return get_metadata_tracker_func != nullptr;
-  }
-  void get_metadata_tracker() const { get_metadata_tracker_func(); }
-
-  // Accesses are protected by the once_flag in `descriptor_table`. When the
-  // table is null these are populated from the beginning and need to
-  // protection.
-  mutable const Reflection* reflection_ptr;
-  mutable const Descriptor* descriptor_ptr;
-
-  // Codegen types will provide a DescriptorTable to do lazy
-  // registration/initialization of the reflection objects.
-  // Other types, like DynamicMessage, keep the table as null but eagerly
-  // populate `reflection`/`descriptor` fields.
-  const internal::DescriptorTable* descriptor_table_ptr;
-  const DescriptorMethods* descriptor_methods_ptr;
-  // When an access tracker is installed, this function notifies the tracker
-  // that GetMetadata was called.
-  void (*get_metadata_tracker_func)();
-};
-#else
-// TODO b/474609573 - Rename this type to reflect that is's unified to
-// ClassDataLite as well.
-struct PROTOBUF_EXPORT ClassDataFull : ClassData {
-  constexpr ClassDataFull(ClassData base, ReflectionData* reflection_data)
-      : ClassData(base), aux_data{.reflection_data = reflection_data} {
-    ABSL_DCHECK(!is_lite);
-  }
-
-  constexpr ClassDataFull(ClassData base, const char* type_name)
-      : ClassData(base), aux_data{.type_name = type_name} {
-    ABSL_DCHECK(is_lite);
-  }
-
-  constexpr const ClassData* base() const { return this; }
-
-  // Accessors for reflection related data (ClassDataFull only).
-  const Reflection* reflection() const { return reflection_data()->reflection; }
-  const Descriptor* descriptor() const { return reflection_data()->descriptor; }
-
-  void set_reflection(const Reflection* reflection) const {
-    reflection_data()->reflection = reflection;
-  }
-  void set_descriptor(const Descriptor* descriptor) const {
-    reflection_data()->descriptor = descriptor;
-  }
-
-  const internal::DescriptorTable* descriptor_table() const {
-    return reflection_data()->descriptor_table;
-  }
-  const DescriptorMethods* descriptor_methods() const {
-    return reflection_data()->descriptor_methods;
-  }
-  bool has_get_metadata_tracker() const {
-    return reflection_data()->get_metadata_tracker != nullptr;
-  }
-  void get_metadata_tracker() const {
-    reflection_data()->get_metadata_tracker();
-  }
-
-  ReflectionData* reflection_data() const {
-    ABSL_DCHECK(!is_lite);
-    return aux_data.reflection_data;
-  }
-
-  // Accessors for type name (ClassDataLite only).
-  const char* type_name() const {
-    ABSL_DCHECK(is_lite);
-    return aux_data.type_name;
-  }
-
-  union ReflectionDataOrTypeName {
-    ReflectionData* reflection_data;
-    const char* type_name;
-  } aux_data;
-};
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-
-inline const ClassDataFull& ClassData::full() const {
-  ABSL_DCHECK(!is_lite);
-  return *static_cast<const ClassDataFull*>(this);
-}
 
 }  // namespace internal
 }  // namespace protobuf

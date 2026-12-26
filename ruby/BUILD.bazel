@@ -93,8 +93,8 @@ selects.config_setting_group(
 internal_copy_files(
     name = "copied_wkt_proto_files",
     srcs = [
-        "//:well_known_type_protos",
         "//src/google/protobuf:descriptor_proto_srcs",
+        "//src/google/protobuf:language_neutral_proto_srcs",
         "//src/google/protobuf/compiler:plugin.proto",
     ],
     strip_prefix = "src",
@@ -252,7 +252,7 @@ filegroup(
 conformance_test(
     name = "conformance_test",
     failure_list = "//conformance:failure_list_ruby.txt",
-    maximum_edition = "2023",
+    maximum_edition = "2026",
     target_compatible_with = select({
         ":ruby_native": [],
         "//conditions:default": ["@platforms//:incompatible"],
@@ -266,7 +266,7 @@ conformance_test(
         "PROTOCOL_BUFFERS_RUBY_IMPLEMENTATION": "ffi",
     },
     failure_list = "//conformance:failure_list_ruby.txt",
-    maximum_edition = "2023",
+    maximum_edition = "2026",
     target_compatible_with = select({
         ":ruby_ffi": [],
         "//conditions:default": ["@platforms//:incompatible"],
@@ -276,7 +276,11 @@ conformance_test(
 
 conformance_test(
     name = "conformance_test_jruby",
+    env = {
+        "JRUBY_OPTS": "--dev",
+    },
     failure_list = "//conformance:failure_list_jruby.txt",
+    # TODO: Register JsonEnumvalueOptionsProto in RubyDescriptorPool before bumping to 2026.
     maximum_edition = "2023",
     target_compatible_with = select({
         ":jruby_native": [],
@@ -289,9 +293,10 @@ conformance_test(
     name = "conformance_test_jruby_ffi",
     env = {
         "PROTOCOL_BUFFERS_RUBY_IMPLEMENTATION": "ffi",
+        "JRUBY_OPTS": "--dev",
     },
     failure_list = "//conformance:failure_list_jruby_ffi.txt",
-    maximum_edition = "2023",
+    maximum_edition = "2026",
     target_compatible_with = select({
         ":jruby_ffi": [],
         "//conditions:default": ["@platforms//:incompatible"],

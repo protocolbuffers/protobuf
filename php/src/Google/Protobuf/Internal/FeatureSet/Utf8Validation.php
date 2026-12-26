@@ -8,19 +8,30 @@ namespace Google\Protobuf\Internal\FeatureSet;
 use UnexpectedValueException;
 
 /**
+ * Possible UTF-8 validation behaviors for string fields.
+ * See https://protobuf.dev/editions/features/#utf8_validation
+ *
  * Protobuf type <code>google.protobuf.FeatureSet.Utf8Validation</code>
  */
 class Utf8Validation
 {
     /**
+     * Unknown or unspecified UTF-8 validation; do not use explicitly.
+     *
      * Generated from protobuf enum <code>UTF8_VALIDATION_UNKNOWN = 0;</code>
      */
     const UTF8_VALIDATION_UNKNOWN = 0;
     /**
+     * Verifies that string fields contain valid UTF-8 on the wire (matching
+     * default proto3 behavior).
+     *
      * Generated from protobuf enum <code>VERIFY = 2;</code>
      */
     const VERIFY = 2;
     /**
+     * Disables wire-level UTF-8 verification so string fields behave like
+     * unverified `bytes` on the wire (matching default proto2 behavior).
+     *
      * Generated from protobuf enum <code>NONE = 3;</code>
      */
     const NONE = 3;

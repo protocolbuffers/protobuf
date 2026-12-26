@@ -126,7 +126,16 @@ void Message_PrintMessage(StringBuilder* b, const upb_Message* msg,
   bool first = true;
   int n = upb_MessageDef_FieldCount(m);
   VALUE klass = Descriptor_DefToClass(m);
-  StringBuilder_Printf(b, "<%s: ", rb_class2name(klass));
+  // rb_mod_name returns nil if the class is not a module e.g. if it's a
+  // singleton or anonymous class, but doesn't allocate a new string.
+  // rb_class_name allocates a new string in all cases, but handles the cases
+  // where rb_mod_name returns nil.
+  VALUE klass_name = rb_mod_name(klass);
+  if (NIL_P(klass_name)) {
+    klass_name = rb_class_name(klass);
+  }
+  StringBuilder_Printf(b, "<%s: ", RSTRING_PTR(klass_name));
+  RB_GC_GUARD(klass_name);
 
   for (int i = 0; i < n; i++) {
     const upb_FieldDef* field = upb_MessageDef_Field(m, i);
@@ -286,7 +295,9 @@ static void Message_setfield(upb_Message* msg, const upb_FieldDef* f, VALUE val,
     msgval =
         Convert_RubyToUpb(val, upb_FieldDef_Name(f), TypeInfo_get(f), arena);
   }
-  upb_Message_SetFieldByDef(msg, f, msgval, arena);
+  if (!upb_Message_SetFieldByDef(msg, f, msgval, arena)) {
+    Arena_raise_oom();
+  }
 }
 
 VALUE Message_getfield_frozen(const upb_Message* msg, const upb_FieldDef* f,
@@ -328,6 +339,7 @@ VALUE Message_getfield(VALUE _self, const upb_FieldDef* f) {
   upb_Arena* arena = Arena_get(self->arena);
   if (upb_FieldDef_IsMap(f)) {
     upb_Map* map = upb_Message_Mutable(msg, f, arena).map;
+    if (!map) Arena_raise_oom();
     const upb_FieldDef* key_f = map_field_key(f);
     const upb_FieldDef* val_f = map_field_value(f);
     upb_CType key_type = upb_FieldDef_CType(key_f);
@@ -335,10 +347,12 @@ VALUE Message_getfield(VALUE _self, const upb_FieldDef* f) {
     return Map_GetRubyWrapper(map, key_type, value_type_info, self->arena);
   } else if (upb_FieldDef_IsRepeated(f)) {
     upb_Array* arr = upb_Message_Mutable(msg, f, arena).array;
+    if (!arr) Arena_raise_oom();
     return RepeatedField_GetRubyWrapper(arr, TypeInfo_get(f), self->arena);
   } else if (upb_FieldDef_IsSubMessage(f)) {
     if (!upb_Message_HasFieldByDef(msg, f)) return Qnil;
     upb_Message* submsg = upb_Message_Mutable(msg, f, arena).msg;
+    if (!submsg) Arena_raise_oom();
     const upb_MessageDef* m = upb_FieldDef_MessageSubDef(f);
     return Message_GetRubyWrapper(submsg, m, self->arena);
   } else {
@@ -390,7 +404,10 @@ static VALUE Message_field_accessor(VALUE _self, const upb_FieldDef* f,
         upb_MessageValue msgval = Convert_RubyToUpb(
             argv[1], upb_FieldDef_Name(f), TypeInfo_get(val_f), arena);
         upb_Message* wrapper = upb_Message_Mutable(msg, f, arena).msg;
-        upb_Message_SetFieldByDef(wrapper, val_f, msgval, arena);
+        if (!wrapper) Arena_raise_oom();
+        if (!upb_Message_SetFieldByDef(wrapper, val_f, msgval, arena)) {
+          Arena_raise_oom();
+        }
       }
       return Qnil;
     }
@@ -506,37 +523,54 @@ static VALUE Message_respond_to_missing(int argc, VALUE* argv, VALUE _self) {
   }
 }
 
-void Message_InitFromValue(upb_Message* msg, const upb_MessageDef* m, VALUE val,
-                           upb_Arena* arena);
+// Default recursion depth limit for Hash-based message initialization. Defined
+// as a compile-time C constant matching
+// Google::Protobuf::Internal::DEFAULT_RECURSION_LIMIT and upb's default depth
+// limit (100) to avoid a Ruby constant lookup on every recursive frame.
+#define PBRUBY_MAX_INIT_DEPTH 100
+
+// Populates |msg| from the Ruby Hash |val|. |depth| is the current submessage
+// nesting depth (0 for the root Message.new call).
+static void Message_InitFromValue(upb_Message* msg, const upb_MessageDef* m,
+                                  VALUE val, upb_Arena* arena, int depth);
 
 typedef struct {
   upb_Map* map;
   TypeInfo key_type;
   TypeInfo val_type;
   upb_Arena* arena;
+  int depth;
 } MapInit;
 
 static int Map_initialize_kwarg(VALUE key, VALUE val, VALUE _self) {
   MapInit* map_init = (MapInit*)_self;
   upb_MessageValue k, v;
-  k = Convert_RubyToUpb(key, "", map_init->key_type, NULL);
+  // Copy the key into the arena rather than aliasing it: building the value
+  // below allocates, which can trigger GC and free or move the String the key
+  // would otherwise point into.
+  k = Convert_RubyToUpb(key, "", map_init->key_type, map_init->arena);
 
   if (map_init->val_type.type == kUpb_CType_Message && TYPE(val) == T_HASH) {
     const upb_MiniTable* t =
         upb_MessageDef_MiniTable(map_init->val_type.def.msgdef);
     upb_Message* msg = upb_Message_New(t, map_init->arena);
+    if (!msg) Arena_raise_oom();
     Message_InitFromValue(msg, map_init->val_type.def.msgdef, val,
-                          map_init->arena);
+                          map_init->arena, map_init->depth + 1);
     v.msg_val = msg;
   } else {
     v = Convert_RubyToUpb(val, "", map_init->val_type, map_init->arena);
   }
-  upb_Map_Set(map_init->map, k, v, map_init->arena);
+  if (!upb_Map_Set(map_init->map, k, v, map_init->arena)) {
+    Arena_raise_oom();
+  }
   return ST_CONTINUE;
 }
 
+// Populates |map| from the Ruby Hash |val|, where |depth| is the nesting depth
+// of the owning message.
 static void Map_InitFromValue(upb_Map* map, const upb_FieldDef* f, VALUE val,
-                              upb_Arena* arena) {
+                              upb_Arena* arena, int depth) {
   const upb_MessageDef* entry_m = upb_FieldDef_MessageSubDef(f);
   const upb_FieldDef* key_f = upb_MessageDef_FindFieldByNumber(entry_m, 1);
   const upb_FieldDef* val_f = upb_MessageDef_FindFieldByNumber(entry_m, 2);
@@ -546,17 +580,21 @@ static void Map_InitFromValue(upb_Map* map, const upb_FieldDef* f, VALUE val,
              "(given %s).",
              upb_FieldDef_Name(f), rb_class2name(CLASS_OF(val)));
   }
-  MapInit map_init = {map, TypeInfo_get(key_f), TypeInfo_get(val_f), arena};
+  MapInit map_init = {map, TypeInfo_get(key_f), TypeInfo_get(val_f), arena,
+                      depth};
   rb_hash_foreach(val, Map_initialize_kwarg, (VALUE)&map_init);
 }
 
+// Converts |val| to a upb_MessageValue, where |depth| is the submessage nesting
+// depth to assign if |info| is a message type.
 static upb_MessageValue MessageValue_FromValue(VALUE val, TypeInfo info,
-                                               upb_Arena* arena) {
+                                               upb_Arena* arena, int depth) {
   if (info.type == kUpb_CType_Message) {
     upb_MessageValue msgval;
     const upb_MiniTable* t = upb_MessageDef_MiniTable(info.def.msgdef);
     upb_Message* msg = upb_Message_New(t, arena);
-    Message_InitFromValue(msg, info.def.msgdef, val, arena);
+    if (!msg) Arena_raise_oom();
+    Message_InitFromValue(msg, info.def.msgdef, val, arena, depth);
     msgval.msg_val = msg;
     return msgval;
   } else {
@@ -564,8 +602,11 @@ static upb_MessageValue MessageValue_FromValue(VALUE val, TypeInfo info,
   }
 }
 
+// Populates |arr| from the Ruby Array |val|, where |depth| is the nesting depth
+// of the owning message.
 static void RepeatedField_InitFromValue(upb_Array* arr, const upb_FieldDef* f,
-                                        VALUE val, upb_Arena* arena) {
+                                        VALUE val, upb_Arena* arena,
+                                        int depth) {
   TypeInfo type_info = TypeInfo_get(f);
 
   if (TYPE(val) != T_ARRAY) {
@@ -575,39 +616,49 @@ static void RepeatedField_InitFromValue(upb_Array* arr, const upb_FieldDef* f,
              upb_FieldDef_Name(f), rb_class2name(CLASS_OF(val)));
   }
 
-  for (int i = 0; i < RARRAY_LEN(val); i++) {
+  for (size_t i = 0; i < RARRAY_LEN(val); i++) {
     VALUE entry = rb_ary_entry(val, i);
     upb_MessageValue msgval;
     if (upb_FieldDef_IsSubMessage(f) && TYPE(entry) == T_HASH) {
-      msgval = MessageValue_FromValue(entry, type_info, arena);
+      msgval = MessageValue_FromValue(entry, type_info, arena, depth + 1);
     } else {
       msgval = Convert_RubyToUpb(entry, upb_FieldDef_Name(f), type_info, arena);
     }
-    upb_Array_Append(arr, msgval, arena);
+    if (!upb_Array_Append(arr, msgval, arena)) {
+      Arena_raise_oom();
+    }
   }
 }
 
+// Sets field |f| on |msg| from |val|, where |depth| is the nesting depth of
+// |msg|.
 static void Message_InitFieldFromValue(upb_Message* msg, const upb_FieldDef* f,
-                                       VALUE val, upb_Arena* arena) {
+                                       VALUE val, upb_Arena* arena, int depth) {
   if (TYPE(val) == T_NIL) return;
 
   if (upb_FieldDef_IsMap(f)) {
     upb_Map* map = upb_Message_Mutable(msg, f, arena).map;
-    Map_InitFromValue(map, f, val, arena);
+    if (!map) Arena_raise_oom();
+    Map_InitFromValue(map, f, val, arena, depth);
   } else if (upb_FieldDef_IsRepeated(f)) {
     upb_Array* arr = upb_Message_Mutable(msg, f, arena).array;
-    RepeatedField_InitFromValue(arr, f, val, arena);
+    if (!arr) Arena_raise_oom();
+    RepeatedField_InitFromValue(arr, f, val, arena, depth);
   } else if (upb_FieldDef_IsSubMessage(f)) {
     if (TYPE(val) == T_HASH) {
       upb_Message* submsg = upb_Message_Mutable(msg, f, arena).msg;
-      Message_InitFromValue(submsg, upb_FieldDef_MessageSubDef(f), val, arena);
+      if (!submsg) Arena_raise_oom();
+      Message_InitFromValue(submsg, upb_FieldDef_MessageSubDef(f), val, arena,
+                            depth + 1);
     } else {
       Message_setfield(msg, f, val, arena);
     }
   } else {
     upb_MessageValue msgval =
         Convert_RubyToUpb(val, upb_FieldDef_Name(f), TypeInfo_get(f), arena);
-    upb_Message_SetFieldByDef(msg, f, msgval, arena);
+    if (!upb_Message_SetFieldByDef(msg, f, msgval, arena)) {
+      Arena_raise_oom();
+    }
   }
 }
 
@@ -615,6 +666,7 @@ typedef struct {
   upb_Message* msg;
   const upb_MessageDef* msgdef;
   upb_Arena* arena;
+  int depth;
 } MsgInit;
 
 static int Message_initialize_kwarg(VALUE key, VALUE val, VALUE _self) {
@@ -639,13 +691,17 @@ static int Message_initialize_kwarg(VALUE key, VALUE val, VALUE _self) {
              "Unknown field name '%s' in initialization map entry.", name);
   }
 
-  Message_InitFieldFromValue(msg_init->msg, f, val, msg_init->arena);
+  Message_InitFieldFromValue(msg_init->msg, f, val, msg_init->arena,
+                             msg_init->depth);
   return ST_CONTINUE;
 }
 
-void Message_InitFromValue(upb_Message* msg, const upb_MessageDef* m, VALUE val,
-                           upb_Arena* arena) {
-  MsgInit msg_init = {msg, m, arena};
+static void Message_InitFromValue(upb_Message* msg, const upb_MessageDef* m,
+                                  VALUE val, upb_Arena* arena, int depth) {
+  if (depth > PBRUBY_MAX_INIT_DEPTH) {
+    rb_raise(rb_eArgError, "Maximum recursion depth exceeded");
+  }
+  MsgInit msg_init = {msg, m, arena, depth};
   if (TYPE(val) == T_HASH) {
     rb_hash_foreach(val, Message_initialize_kwarg, (VALUE)&msg_init);
   } else {
@@ -668,6 +724,7 @@ static VALUE Message_initialize(int argc, VALUE* argv, VALUE _self) {
   upb_Arena* arena = Arena_get(arena_rb);
   const upb_MiniTable* t = upb_MessageDef_MiniTable(self->msgdef);
   upb_Message* msg = upb_Message_New(t, arena);
+  if (!msg) Arena_raise_oom();
 
   Message_InitPtr(_self, msg, arena_rb);
 
@@ -677,7 +734,8 @@ static VALUE Message_initialize(int argc, VALUE* argv, VALUE _self) {
   if (argc != 1) {
     rb_raise(rb_eArgError, "Expected 0 or 1 arguments.");
   }
-  Message_InitFromValue((upb_Message*)self->msg, self->msgdef, argv[0], arena);
+  Message_InitFromValue((upb_Message*)self->msg, self->msgdef, argv[0], arena,
+                        /* depth */ 0);
   return Qnil;
 }
 
@@ -733,6 +791,9 @@ uint64_t Message_Hash(const upb_Message* msg, const upb_MessageDef* m,
   if (upb_Status_IsOk(&status)) {
     return return_value;
   } else {
+    if (strcmp(upb_Status_ErrorMessage(&status), "Out of memory") == 0) {
+      Arena_raise_oom();
+    }
     rb_raise(cParseError, "Message_Hash(): %s",
              upb_Status_ErrorMessage(&status));
   }
@@ -753,6 +814,12 @@ static VALUE Message_hash(VALUE _self) {
   return INT2FIX(hash_value & RUBY_FIXNUM_MAX);
 }
 
+// StringBuilder_Callback for Message_inspect(); |arg| is a Message*.
+static void Message_inspect_cb(StringBuilder* builder, void* arg) {
+  Message* self = (Message*)arg;
+  Message_PrintMessage(builder, self->msg, self->msgdef);
+}
+
 /*
  * ruby-doc: AbstractMessage#inspect
  *
@@ -764,35 +831,71 @@ static VALUE Message_hash(VALUE _self) {
  */
 static VALUE Message_inspect(VALUE _self) {
   Message* self = ruby_to_Message(_self);
-
-  StringBuilder* builder = StringBuilder_New();
-  Message_PrintMessage(builder, self->msg, self->msgdef);
-  VALUE ret = StringBuilder_ToRubyString(builder);
-  StringBuilder_Free(builder);
+  VALUE ret = StringBuilder_BuildRubyString(Message_inspect_cb, self);
+  RB_GC_GUARD(_self);
   return ret;
 }
 
 // Support functions for Message_to_h //////////////////////////////////////////
 
-static VALUE RepeatedField_CreateArray(const upb_Array* arr,
-                                       TypeInfo type_info) {
-  int size = arr ? upb_Array_Size(arr) : 0;
+static VALUE RepeatedField_CreateArray(const upb_Array* arr, TypeInfo type_info,
+                                       bool emit_defaults) {
+  size_t size = arr ? upb_Array_Size(arr) : 0;
   VALUE ary = rb_ary_new2(size);
 
-  for (int i = 0; i < size; i++) {
+  for (size_t i = 0; i < size; i++) {
     upb_MessageValue msgval = upb_Array_Get(arr, i);
-    VALUE val = Scalar_CreateHash(msgval, type_info);
+    VALUE val = Scalar_CreateHash(msgval, type_info, emit_defaults);
     rb_ary_push(ary, val);
   }
 
   return ary;
 }
 
-static VALUE Message_CreateHash(const upb_Message* msg,
-                                const upb_MessageDef* m) {
+static VALUE Message_CreateHash(const upb_Message* msg, const upb_MessageDef* m,
+                                bool emit_defaults) {
   if (!msg) return Qnil;
 
   VALUE hash = rb_hash_new();
+
+  if (emit_defaults) {
+    int n = upb_MessageDef_FieldCount(m);
+
+    for (int i = 0; i < n; i++) {
+      const upb_FieldDef* field = upb_MessageDef_Field(m, i);
+
+      if (upb_FieldDef_HasPresence(field) &&
+          !upb_Message_HasFieldByDef(msg, field)) {
+        continue;
+      }
+
+      TypeInfo type_info = TypeInfo_get(field);
+      upb_MessageValue val = upb_Message_GetFieldByDef(msg, field);
+      VALUE msg_value;
+
+      if (upb_FieldDef_IsMap(field)) {
+        const upb_MessageDef* entry_m = upb_FieldDef_MessageSubDef(field);
+        const upb_FieldDef* key_f =
+            upb_MessageDef_FindFieldByNumber(entry_m, 1);
+        const upb_FieldDef* val_f =
+            upb_MessageDef_FindFieldByNumber(entry_m, 2);
+        upb_CType key_type = upb_FieldDef_CType(key_f);
+        msg_value = Map_CreateHash(val.map_val, key_type, TypeInfo_get(val_f),
+                                   emit_defaults);
+      } else if (upb_FieldDef_IsRepeated(field)) {
+        msg_value =
+            RepeatedField_CreateArray(val.array_val, type_info, emit_defaults);
+      } else {
+        msg_value = Scalar_CreateHash(val, type_info, emit_defaults);
+      }
+
+      VALUE msg_key = ID2SYM(rb_intern(upb_FieldDef_Name(field)));
+      rb_hash_aset(hash, msg_key, msg_value);
+    }
+
+    return hash;
+  }
+
   size_t iter = kUpb_Message_Begin;
   const upb_DefPool* pool = upb_FileDef_Pool(upb_MessageDef_File(m));
   const upb_FieldDef* field;
@@ -813,11 +916,13 @@ static VALUE Message_CreateHash(const upb_Message* msg,
       const upb_FieldDef* key_f = upb_MessageDef_FindFieldByNumber(entry_m, 1);
       const upb_FieldDef* val_f = upb_MessageDef_FindFieldByNumber(entry_m, 2);
       upb_CType key_type = upb_FieldDef_CType(key_f);
-      msg_value = Map_CreateHash(val.map_val, key_type, TypeInfo_get(val_f));
+      msg_value = Map_CreateHash(val.map_val, key_type, TypeInfo_get(val_f),
+                                 emit_defaults);
     } else if (upb_FieldDef_IsRepeated(field)) {
-      msg_value = RepeatedField_CreateArray(val.array_val, type_info);
+      msg_value =
+          RepeatedField_CreateArray(val.array_val, type_info, emit_defaults);
     } else {
-      msg_value = Scalar_CreateHash(val, type_info);
+      msg_value = Scalar_CreateHash(val, type_info, emit_defaults);
     }
 
     VALUE msg_key = ID2SYM(rb_intern(upb_FieldDef_Name(field)));
@@ -827,9 +932,11 @@ static VALUE Message_CreateHash(const upb_Message* msg,
   return hash;
 }
 
-VALUE Scalar_CreateHash(upb_MessageValue msgval, TypeInfo type_info) {
+VALUE Scalar_CreateHash(upb_MessageValue msgval, TypeInfo type_info,
+                        bool emit_defaults) {
   if (type_info.type == kUpb_CType_Message) {
-    return Message_CreateHash(msgval.msg_val, type_info.def.msgdef);
+    return Message_CreateHash(msgval.msg_val, type_info.def.msgdef,
+                              emit_defaults);
   } else {
     return Convert_UpbToRuby(msgval, type_info, Qnil);
   }
@@ -840,11 +947,49 @@ VALUE Scalar_CreateHash(upb_MessageValue msgval, TypeInfo type_info) {
  *
  * Returns the message as a Ruby Hash object, with keys as symbols.
  *
+ * By default, only fields that are present are included. A field without
+ * presence (an implicit presence scalar or enum, or a repeated or map field)
+ * counts as present only when it holds a non-default value or is non-empty.
+ *
+ * +emit_defaults+ does not emit a default value for every field. It only
+ * additionally includes the fields that have no presence, using their default
+ * values (for example 0, "" or false, and empty arrays and hashes for repeated
+ * and map fields). This is the ProtoJSON "always emit fields without presence"
+ * option, called +always_print_fields_with_no_presence+ in C++ and Python.
+ *
+ * Fields that have presence are never added by +emit_defaults+ and are
+ * included only when they are set: singular message fields, fields in a
+ * oneof, and fields with explicit presence such as proto3 +optional+ fields
+ * and proto2 singular fields. To include one of these, set it explicitly.
+ *
+ * The option applies recursively, including to messages in repeated fields
+ * and map values. It selects the same fields as #inspect and as .encode_json
+ * with +emit_defaults+.
+ *
+ * @param kwargs [Hash]
+ * @option emit_defaults [Boolean] set true to also include fields that have
+ * no presence, with their default values (default is false). Fields that have
+ * presence are not affected.
  * @return [Hash]
  */
-static VALUE Message_to_h(VALUE _self) {
+static VALUE Message_to_h(int argc, VALUE* argv, VALUE _self) {
   Message* self = ruby_to_Message(_self);
-  return Message_CreateHash(self->msg, self->msgdef);
+  VALUE kwargs = Qnil;
+  bool emit_defaults = false;
+
+  rb_scan_args_kw(RB_SCAN_ARGS_PASS_CALLED_KEYWORDS, argc, argv, ":", &kwargs);
+
+  if (!NIL_P(kwargs)) {
+    ID keyword_ids[1];
+    VALUE values[1];
+    keyword_ids[0] = rb_intern("emit_defaults");
+    rb_get_kwargs(kwargs, keyword_ids, 0, 1, values);
+    if (values[0] != Qundef) {
+      emit_defaults = RTEST(values[0]);
+    }
+  }
+
+  return Message_CreateHash(self->msg, self->msgdef, emit_defaults);
 }
 
 /*
@@ -937,8 +1082,10 @@ static VALUE Message_index_set(VALUE _self, VALUE field_name, VALUE value) {
   }
 
   val = Convert_RubyToUpb(value, upb_FieldDef_Name(f), TypeInfo_get(f), arena);
-  upb_Message_SetFieldByDef(Message_GetMutable(_self, NULL), f, val, arena);
-
+  if (!upb_Message_SetFieldByDef(Message_GetMutable(_self, NULL), f, val,
+                                 arena)) {
+    Arena_raise_oom();
+  }
   return Qnil;
 }
 
@@ -995,6 +1142,9 @@ VALUE Message_decode_bytes(size_t size, const char* bytes, int options,
   upb_DecodeStatus status = upb_Decode(bytes, size, (upb_Message*)msg->msg,
                                        upb_MessageDef_MiniTable(msg->msgdef),
                                        extreg, options, Arena_get(msg->arena));
+  if (status == kUpb_DecodeStatus_OutOfMemory) {
+    Arena_raise_oom();
+  }
   if (status != kUpb_DecodeStatus_Ok) {
     rb_raise(cParseError, "Error occurred during parsing");
   }
@@ -1064,10 +1214,18 @@ static VALUE Message_decode_json(int argc, VALUE* argv, VALUE klass) {
   switch (result) {
     case kUpb_JsonDecodeResult_Ok:
       break;
-    case kUpb_JsonDecodeResult_Error:
+    case kUpb_JsonDecodeResult_Error: {
+      VALUE pending_err = rb_errinfo();
+      if (!NIL_P(pending_err)) {
+        rb_set_errinfo(Qnil);
+        rb_exc_raise(pending_err);
+      }
+
       rb_raise(cParseError, "Error occurred during parsing: %s",
                upb_Status_ErrorMessage(&status));
+
       break;
+    }
   }
 
   return msg_rb;
@@ -1113,6 +1271,9 @@ static VALUE Message_encode(int argc, VALUE* argv, VALUE klass) {
   }
 
   upb_Arena* arena = upb_Arena_New();
+  if (!arena) {
+    Arena_raise_oom();
+  }
 
   upb_EncodeStatus status =
       upb_Encode(msg->msg, upb_MessageDef_MiniTable(msg->msgdef), options,
@@ -1123,10 +1284,18 @@ static VALUE Message_encode(int argc, VALUE* argv, VALUE klass) {
     rb_enc_associate(ret, rb_ascii8bit_encoding());
     upb_Arena_Free(arena);
     return ret;
-  } else {
-    upb_Arena_Free(arena);
+  }
+  upb_Arena_Free(arena);
+  if (status == kUpb_EncodeStatus_OutOfMemory) {
+    Arena_raise_oom();
+  }
+  if (status == kUpb_EncodeStatus_MaxDepthExceeded) {
     rb_raise(rb_eRuntimeError, "Exceeded maximum depth (possibly cycle)");
   }
+  if (status == kUpb_EncodeStatus_MaxSizeExceeded) {
+    rb_raise(rb_eRuntimeError, "Exceeded maximum size");
+  }
+  rb_raise(cParseError, "Unknown encoding error");
 }
 
 /*
@@ -1138,8 +1307,12 @@ static VALUE Message_encode(int argc, VALUE* argv, VALUE klass) {
  * @param options [Hash]
  * @option preserve_proto_fieldnames [Boolean] set true to use original
  * fieldnames (default is to camelCase)
- * @option emit_defaults [Boolean] set true to emit 0/false values (default is
- * to omit them)
+ * @option emit_defaults [Boolean] set true to also emit fields that have no
+ * presence, with their default values (default is to omit them). Fields that
+ * have presence, such as message fields, oneof fields and +optional+ fields,
+ * are emitted only when set. See #to_h.
+ * @option recursion_limit [Integer] maximum JSON nesting depth (default is
+ * 100, values above 65535 are capped).
  * @return [String]
  */
 static VALUE Message_encode_json(int argc, VALUE* argv, VALUE klass) {
@@ -1159,6 +1332,10 @@ static VALUE Message_encode_json(int argc, VALUE* argv, VALUE klass) {
       if (RTEST(rb_funcall(hash_args, rb_intern("respond_to?"), 1,
                            rb_str_new2("to_h")))) {
         hash_args = rb_funcall(hash_args, rb_intern("to_h"), 0);
+        // rb_hash_lookup2() below requires a real Hash.
+        if (TYPE(hash_args) != T_HASH) {
+          rb_raise(rb_eArgError, "Expected hash arguments.");
+        }
       } else {
         rb_raise(rb_eArgError, "Expected hash arguments.");
       }
@@ -1179,6 +1356,24 @@ static VALUE Message_encode_json(int argc, VALUE* argv, VALUE klass) {
                               ID2SYM(rb_intern("format_enums_as_integers")),
                               Qfalse))) {
       options |= upb_JsonEncode_FormatEnumsAsIntegers;
+    }
+
+    // nil selects upb's default depth limit (100). upb stores the limit as a
+    // uint16, so larger positive values are capped at UINT16_MAX.
+    VALUE recursion_limit =
+        rb_hash_lookup2(hash_args, ID2SYM(rb_intern("recursion_limit")), Qnil);
+    if (!NIL_P(recursion_limit)) {
+      if (!RB_INTEGER_TYPE_P(recursion_limit) ||
+          !RTEST(rb_funcall(recursion_limit, rb_intern("positive?"), 0))) {
+        rb_raise(rb_eArgError,
+                 "Expected positive integer for recursion_limit.");
+      }
+      uint16_t depth = UINT16_MAX;
+      if (FIXNUM_P(recursion_limit) &&
+          FIX2LONG(recursion_limit) < UINT16_MAX) {
+        depth = (uint16_t)FIX2LONG(recursion_limit);
+      }
+      options |= upb_JsonEncodeOptions_MaxDepth(depth);
     }
   }
 
@@ -1310,9 +1505,15 @@ VALUE build_module_from_enumdesc(VALUE _enumdesc) {
   int n = upb_EnumDef_ValueCount(e);
   for (int i = 0; i < n; i++) {
     const upb_EnumValueDef* ev = upb_EnumDef_Value(e, i);
-    upb_Arena* arena = upb_Arena_New();
     const char* src_name = upb_EnumValueDef_Name(ev);
-    char* name = upb_strdup2(src_name, strlen(src_name), arena);
+    size_t len = strlen(src_name);
+    upb_Arena* arena = upb_Arena_NewSized(len);
+    if (!arena) Arena_raise_oom();
+    char* name = upb_strdup2(src_name, len, arena);
+    if (!name) {
+      upb_Arena_Free(arena);
+      Arena_raise_oom();
+    }
     int32_t value = upb_EnumValueDef_Number(ev);
     if (name[0] < 'A' || name[0] > 'Z') {
       if (name[0] >= 'a' && name[0] <= 'z') {
@@ -1341,21 +1542,40 @@ upb_Message* Message_deep_copy(const upb_Message* msg, const upb_MessageDef* m,
                                upb_Arena* arena) {
   // Serialize and parse.
   upb_Arena* tmp_arena = upb_Arena_New();
+  if (!tmp_arena) {
+    Arena_raise_oom();
+  }
   const upb_MiniTable* layout = upb_MessageDef_MiniTable(m);
   size_t size;
 
   upb_Message* new_msg = upb_Message_New(layout, arena);
+  if (!new_msg) {
+    upb_Arena_Free(tmp_arena);
+    Arena_raise_oom();
+  }
   char* data;
 
   const upb_FileDef* file = upb_MessageDef_File(m);
   const upb_ExtensionRegistry* extreg =
       upb_DefPool_ExtensionRegistry(upb_FileDef_Pool(file));
-  if (upb_Encode(msg, layout, 0, tmp_arena, &data, &size) !=
-          kUpb_EncodeStatus_Ok ||
-      upb_Decode(data, size, new_msg, layout, extreg, 0, arena) !=
-          kUpb_DecodeStatus_Ok) {
+  upb_EncodeStatus encode_status =
+      upb_Encode(msg, layout, 0, tmp_arena, &data, &size);
+  if (encode_status == kUpb_EncodeStatus_OutOfMemory) {
     upb_Arena_Free(tmp_arena);
-    rb_raise(cParseError, "Error occurred copying proto");
+    Arena_raise_oom();
+  } else if (encode_status != kUpb_EncodeStatus_Ok) {
+    upb_Arena_Free(tmp_arena);
+    rb_raise(cParseError, "Error occurred copying proto during encode");
+  }
+
+  upb_DecodeStatus decode_status =
+      upb_Decode(data, size, new_msg, layout, extreg, 0, arena);
+  if (decode_status == kUpb_DecodeStatus_OutOfMemory) {
+    upb_Arena_Free(tmp_arena);
+    Arena_raise_oom();
+  } else if (decode_status != kUpb_DecodeStatus_Ok) {
+    upb_Arena_Free(tmp_arena);
+    rb_raise(cParseError, "Error occurred copying proto during decode");
   }
 
   upb_Arena_Free(tmp_arena);
@@ -1392,8 +1612,10 @@ const upb_Message* Message_GetUpbMessage(VALUE value, const upb_MessageDef* m,
         time = rb_time_timespec(value);
         sec.int64_val = time.tv_sec;
         nsec.int32_val = time.tv_nsec;
-        upb_Message_SetFieldByDef(msg, sec_f, sec, arena);
-        upb_Message_SetFieldByDef(msg, nsec_f, nsec, arena);
+        if (!upb_Message_SetFieldByDef(msg, sec_f, sec, arena) ||
+            !upb_Message_SetFieldByDef(msg, nsec_f, nsec, arena)) {
+          Arena_raise_oom();
+        }
         return msg;
       }
       case kUpb_WellKnown_Duration: {
@@ -1408,8 +1630,10 @@ const upb_Message* Message_GetUpbMessage(VALUE value, const upb_MessageDef* m,
 
         sec.int64_val = NUM2LL(value);
         nsec.int32_val = round((NUM2DBL(value) - NUM2LL(value)) * 1000000000);
-        upb_Message_SetFieldByDef(msg, sec_f, sec, arena);
-        upb_Message_SetFieldByDef(msg, nsec_f, nsec, arena);
+        if (!upb_Message_SetFieldByDef(msg, sec_f, sec, arena) ||
+            !upb_Message_SetFieldByDef(msg, nsec_f, nsec, arena)) {
+          Arena_raise_oom();
+        }
         return msg;
       }
       default:
@@ -1442,7 +1666,7 @@ static void Message_define_class(VALUE klass) {
   rb_define_method(klass, "freeze", Message_freeze, 0);
   rb_define_method(klass, "frozen?", Message_frozen, 0);
   rb_define_method(klass, "hash", Message_hash, 0);
-  rb_define_method(klass, "to_h", Message_to_h, 0);
+  rb_define_method(klass, "to_h", Message_to_h, -1);
   rb_define_method(klass, "inspect", Message_inspect, 0);
   rb_define_method(klass, "to_s", Message_inspect, 0);
   rb_define_method(klass, "[]", Message_index, 1);

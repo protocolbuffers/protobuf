@@ -38,8 +38,10 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_replace.h"
+#include "absl/strings/string_view.h"
 #include "absl/strings/substitute.h"
 #include "google/protobuf/descriptor.h"
+#include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/io/tokenizer.h"
 #include "google/protobuf/io/zero_copy_stream_impl.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
@@ -82,8 +84,11 @@ namespace text_format_unittest {
 using ::absl_testing::IsOk;
 using ::absl_testing::StatusIs;
 using ::google::protobuf::internal::UnsetFieldsMetadataTextFormatTestUtil;
+using ::testing::_;
 using ::testing::AllOf;
+using ::testing::Gt;
 using ::testing::HasSubstr;
+using ::testing::Lt;
 using ::testing::UnorderedElementsAre;
 
 absl::string_view GetSubstring(absl::string_view input,
@@ -293,6 +298,99 @@ TEST_F(TextFormatTest, ShortFormat) {
                   "map_redacted_string: $0 "
                   "map_unredacted_string \\{ key: \"ghi\" value: \"jkl\" \\}",
                   value_replacement, kTextMarkerRegex)));
+}
+
+TEST_F(TextFormatTest, InputTooLarge) {
+  if (sizeof(size_t) <= sizeof(int)) {
+    GTEST_SKIP() << "Not supported in platform.";
+  }
+  unittest::TestAllTypes msg;
+
+  constexpr absl::string_view kError = "Input size too large";
+
+  const auto expect_error = [&](auto f) {
+    {
+      // First without a collector.
+      TextFormat::Parser parser;
+      absl::ScopedMockLog log(absl::MockLogDefault::kDisallowUnexpected);
+      EXPECT_CALL(log, Log(absl::LogSeverity::kError, _, HasSubstr(kError)))
+          .Times(1);
+      log.StartCapturingLogs();
+      EXPECT_FALSE(f(parser));
+    }
+
+    // Then with a collector.
+    TextFormat::Parser parser;
+    class MockErrorCollector : public io::ErrorCollector {
+     public:
+      MockErrorCollector() = default;
+      ~MockErrorCollector() override = default;
+
+      std::string text_;
+
+      // implements ErrorCollector -------------------------------------
+      void RecordError(int line, int column,
+                       absl::string_view message) override {
+        text_ = absl::StrCat(message);
+      }
+
+      void RecordWarning(int line, int column,
+                         absl::string_view message) override {}
+    };
+
+    MockErrorCollector error_collector;
+    parser.RecordErrorsTo(&error_collector);
+    EXPECT_FALSE(f(parser));
+    EXPECT_THAT(error_collector.text_, HasSubstr(kError));
+  };
+
+  // Use a fake string_view with very large size.
+  // The contents don't matter because it should fail just by the size.
+  const absl::string_view too_large_sv(
+      "asdf", size_t{std::numeric_limits<int>::max()} + 1);
+  expect_error([&](auto& p) { return p.ParseFromString(too_large_sv, &msg); });
+  expect_error([&](auto& p) { return p.MergeFromString(too_large_sv, &msg); });
+
+  absl::Cord too_large_cord("sdaf");
+  while (too_large_cord.size() < std::numeric_limits<int>::max()) {
+    too_large_cord.Append(too_large_cord);
+  }
+  expect_error([&](auto& p) { return p.ParseFromCord(too_large_cord, &msg); });
+}
+
+TEST_F(TextFormatTest, RedactionWithUndeclaredEnumOption) {
+  FileDescriptorProto file;
+  file.set_name("evil.proto");
+  file.set_package("evil");
+  file.set_edition(Edition::EDITION_2024);
+
+  DescriptorProto* msg = file.add_message_type();
+  msg->set_name("M");
+
+  FieldDescriptorProto* fld = msg->add_field();
+  fld->set_name("x");
+  fld->set_number(1);
+  fld->set_type(FieldDescriptorProto::TYPE_INT32);
+
+  // Set the compiled-in message-typed extension on the field's options,
+  // with an undeclared open-enum value.
+  FieldOptions* opts = fld->mutable_options();
+  proto2_unittest::TestNestedMessageEnum* nested_enum =
+      opts->MutableExtension(proto2_unittest::test_nested_message_enum);
+  nested_enum->add_direct_enum(
+      static_cast<proto2_unittest::MetaAnnotatedEnum>(999));
+
+  // Use the generated pool underlay so it can load the extension.
+  DescriptorPool pool(DescriptorPool::generated_pool());
+  const FileDescriptor* fd = pool.BuildFile(file);
+  ASSERT_NE(fd, nullptr);
+  const Descriptor* d = fd->message_type(0);
+
+  DynamicMessageFactory factory(&pool);
+  std::unique_ptr<Message> m(factory.GetPrototype(d)->New());
+  ASSERT_TRUE(TextFormat::ParseFromString("x: 42", m.get()));
+  // The field should be printed fine.
+  EXPECT_THAT(m->DebugString(), HasSubstr("x: 42"));
 }
 
 TEST_F(TextFormatTest, Utf8Format) {
@@ -731,6 +829,46 @@ TEST_F(TextFormatTest, FieldSpecificCustomPrinter) {
   std::string text;
   ASSERT_TRUE(printer.PrintToString(message, &text));
   EXPECT_EQ("optional_int32: value-is(42)\nrepeated_int32: 42\n", text);
+}
+
+class CustomEnumFieldValuePrinter : public TextFormat::FieldValuePrinter {
+ public:
+  std::string PrintEnum(int32_t val, const std::string& name) const override {
+    return absl::StrCat(FieldValuePrinter::PrintEnum(val, name), "(", val, ")");
+  }
+};
+
+class CustomEnumFastFieldValuePrinter
+    : public TextFormat::FastFieldValuePrinter {
+ public:
+  void PrintEnum(int32_t val, const std::string& name,
+                 TextFormat::BaseTextGenerator* generator) const override {
+    FastFieldValuePrinter::PrintEnum(val, name, generator);
+    generator->PrintString(absl::StrCat("(", val, ")"));
+  }
+};
+
+TEST_F(TextFormatTest, CustomEnumFieldValuePrinter) {
+  proto2_unittest::TestAllTypes message;
+  message.set_optional_nested_enum(proto2_unittest::TestAllTypes::BAR);
+  message.set_optional_foreign_enum(proto2_unittest::FOREIGN_BAZ);
+
+  TextFormat::Printer printer;
+  ASSERT_TRUE(printer.RegisterFieldValuePrinter(
+      message.GetDescriptor()->FindFieldByName("optional_nested_enum"),
+      new CustomEnumFieldValuePrinter()));
+  ASSERT_TRUE(printer.RegisterFieldValuePrinter(
+      message.GetDescriptor()->FindFieldByName("optional_foreign_enum"),
+      new CustomEnumFastFieldValuePrinter()));
+  std::string text;
+  ASSERT_TRUE(printer.PrintToString(message, &text));
+  EXPECT_EQ(
+      "optional_nested_enum: BAR(2)\noptional_foreign_enum: FOREIGN_BAZ(6)\n",
+      text);
+
+  const TextFormat::FieldValuePrinter& base_printer =
+      CustomEnumFieldValuePrinter();
+  EXPECT_EQ("BAR(2)", base_printer.PrintEnum(2, absl::string_view("BAR")));
 }
 
 TEST_F(TextFormatTest, FieldSpecificCustomPrinterRegisterSameFieldTwice) {
@@ -1331,6 +1469,7 @@ TEST_F(TextFormatTest, ParseConcatenatedString) {
   // Compare.
   EXPECT_EQ("foobar", proto_.optional_string());
 }
+
 
 TEST_F(TextFormatTest, ParseFloatWithSuffix) {
   // Test that we can parse a floating-point value with 'f' appended to the
@@ -2653,38 +2792,35 @@ TEST_F(TextFormatParserTest, ParseDeprecatedField) {
                 1, 20, &message, true);
 }
 
-TEST_F(TextFormatParserTest, SetRecursionLimit) {
-  const char* format = "child: { $0 }";
+TEST_F(TextFormatParserTest, DefaultRecursionLimit) {
+  constexpr absl::string_view kFormat = "child: { $0 }";
   std::string input;
-  for (int i = 0; i < 100; ++i) input = absl::Substitute(format, input);
+  for (int i = 0; i < 100; ++i) input = absl::Substitute(kFormat, input);
 
   unittest::NestedTestAllTypes message;
   ExpectSuccessAndTree(input, &message, nullptr);
+  EXPECT_TRUE(TextFormat::ParseFromString(input, &message));
 
-  input = absl::Substitute(format, input);
-  parser_.SetRecursionLimit(100);
+  input = absl::Substitute(kFormat, input);
   ExpectMessage(input,
                 "Message is too deep, the parser exceeded the configured "
                 "recursion limit of 100.",
                 1, 911, &message, false);
-
-  parser_.SetRecursionLimit(101);
-  ExpectSuccessAndTree(input, &message, nullptr);
+  EXPECT_FALSE(TextFormat::ParseFromString(input, &message));
 }
 
-TEST_F(TextFormatParserTest, SetRecursionLimitUnknownFieldValue) {
-  const char* format = "[$0]";
+TEST_F(TextFormatParserTest, DefaultRecursionLimitUnknownFieldValue) {
+  constexpr absl::string_view kFormat = "[$0]";
   std::string input = "\"test_value\"";
-  for (int i = 0; i < 99; ++i) input = absl::Substitute(format, input);
+  for (int i = 0; i < 99; ++i) input = absl::Substitute(kFormat, input);
   std::string not_deep_input = absl::StrCat("unknown_nested_array: ", input);
 
   parser_.AllowUnknownField(true);
-  parser_.SetRecursionLimit(100);
 
   unittest::NestedTestAllTypes message;
   ExpectSuccessAndTree(not_deep_input, &message, nullptr);
 
-  input = absl::Substitute(format, input);
+  input = absl::Substitute(kFormat, input);
   std::string deep_input = absl::StrCat("unknown_nested_array: ", input);
   ExpectMessage(
       deep_input,
@@ -2692,50 +2828,153 @@ TEST_F(TextFormatParserTest, SetRecursionLimitUnknownFieldValue) {
       "field named \"unknown_nested_array\".\n1:123: Message is too deep, the "
       "parser exceeded the configured recursion limit of 100.",
       1, 21, &message, false);
-
-  parser_.SetRecursionLimit(101);
-  ExpectSuccessAndTree(deep_input, &message, nullptr);
 }
 
-TEST_F(TextFormatParserTest, SetRecursionLimitUnknownFieldMessage) {
-  const char* format = "unknown_child: { $0 }";
+TEST_F(TextFormatParserTest, DefaultRecursionLimitUnknownFieldMessage) {
+  constexpr absl::string_view kFormat = "unknown_child: { $0 }";
   std::string input;
-  for (int i = 0; i < 100; ++i) input = absl::Substitute(format, input);
+  for (int i = 0; i < 100; ++i) input = absl::Substitute(kFormat, input);
 
   parser_.AllowUnknownField(true);
-  parser_.SetRecursionLimit(100);
 
   unittest::NestedTestAllTypes message;
   ExpectSuccessAndTree(input, &message, nullptr);
 
-  input = absl::Substitute(format, input);
+  input = absl::Substitute(kFormat, input);
   ExpectMessage(
       input,
       "WARNING:Message type \"proto2_unittest.NestedTestAllTypes\" has no "
       "field named \"unknown_child\".\n1:1716: Message is too deep, the parser "
       "exceeded the configured recursion limit of 100.",
       1, 14, &message, false);
-
-  parser_.SetRecursionLimit(101);
-  ExpectSuccessAndTree(input, &message, nullptr);
 }
 
-TEST_F(TextFormatParserTest, SetRecursionLimitAnyExpansion) {
-  const char* format = "[type.googleapis.com/google.protobuf.Any] { $0 }";
+TEST_F(TextFormatParserTest, DefaultRecursionLimitAnyExpansion) {
+  constexpr absl::string_view kFormat =
+      "[type.googleapis.com/google.protobuf.Any] { $0 }";
   std::string input = "value: \"\"";
-  for (int i = 0; i < 100; ++i) input = absl::Substitute(format, input);
+  for (int i = 0; i < 100; ++i) input = absl::Substitute(kFormat, input);
 
   google::protobuf::Any message;
   ExpectSuccessAndTree(input, &message, nullptr);
 
-  input = absl::Substitute(format, input);
-  parser_.SetRecursionLimit(100);
+  input = absl::Substitute(kFormat, input);
   ExpectMessage(input,
                 "Message is too deep, the parser exceeded the configured "
                 "recursion limit of 100.",
                 1, 4445, &message, false);
+}
 
-  parser_.SetRecursionLimit(101);
+TEST_F(TextFormatParserTest, SetRecursionLimit) {
+  constexpr absl::string_view kFormat = "child: { $0 }";
+  std::string input;
+  for (int i = 0; i < 50; ++i) input = absl::Substitute(kFormat, input);
+
+  parser_.SetRecursionLimit(50);
+
+  unittest::NestedTestAllTypes message;
+  ExpectSuccessAndTree(input, &message, nullptr);
+
+  input = absl::Substitute(kFormat, input);
+  ExpectMessage(input,
+                "Message is too deep, the parser exceeded the configured "
+                "recursion limit of 50.",
+                1, 461, &message, false);
+
+  parser_.SetRecursionLimit(51);
+  ExpectSuccessAndTree(input, &message, nullptr);
+}
+
+TEST_F(TextFormatParserTest, SetRecursionLimitAboveDefault) {
+  constexpr absl::string_view kFormat = "child: { $0 }";
+  std::string input;
+  for (int i = 0; i < 150; ++i) input = absl::Substitute(kFormat, input);
+
+  unittest::NestedTestAllTypes message;
+  ExpectMessage(input,
+                "Message is too deep, the parser exceeded the configured "
+                "recursion limit of 100.",
+                1, 910, &message, false);
+
+  parser_.SetRecursionLimit(150);
+  ExpectSuccessAndTree(input, &message, nullptr);
+
+  input = absl::Substitute(kFormat, input);
+  ExpectMessage(input,
+                "Message is too deep, the parser exceeded the configured "
+                "recursion limit of 150.",
+                1, 1361, &message, false);
+
+  parser_.SetRecursionLimit(151);
+  ExpectSuccessAndTree(input, &message, nullptr);
+}
+
+TEST_F(TextFormatParserTest, SetRecursionLimitUnknownFieldValue) {
+  constexpr absl::string_view kFormat = "[$0]";
+  std::string input = "\"test_value\"";
+  for (int i = 0; i < 49; ++i) input = absl::Substitute(kFormat, input);
+  std::string not_deep_input = absl::StrCat("unknown_nested_array: ", input);
+
+  parser_.AllowUnknownField(true);
+  parser_.SetRecursionLimit(50);
+
+  unittest::NestedTestAllTypes message;
+  ExpectSuccessAndTree(not_deep_input, &message, nullptr);
+
+  input = absl::Substitute(kFormat, input);
+  std::string deep_input = absl::StrCat("unknown_nested_array: ", input);
+  ExpectMessage(
+      deep_input,
+      "WARNING:Message type \"proto2_unittest.NestedTestAllTypes\" has no "
+      "field named \"unknown_nested_array\".\n1:73: Message is too deep, the "
+      "parser exceeded the configured recursion limit of 50.",
+      1, 21, &message, false);
+
+  parser_.SetRecursionLimit(51);
+  ExpectSuccessAndTree(deep_input, &message, nullptr);
+}
+
+TEST_F(TextFormatParserTest, SetRecursionLimitUnknownFieldMessage) {
+  constexpr absl::string_view kFormat = "unknown_child: { $0 }";
+  std::string input;
+  for (int i = 0; i < 50; ++i) input = absl::Substitute(kFormat, input);
+
+  parser_.AllowUnknownField(true);
+  parser_.SetRecursionLimit(50);
+
+  unittest::NestedTestAllTypes message;
+  ExpectSuccessAndTree(input, &message, nullptr);
+
+  input = absl::Substitute(kFormat, input);
+  ExpectMessage(
+      input,
+      "WARNING:Message type \"proto2_unittest.NestedTestAllTypes\" has no "
+      "field named \"unknown_child\".\n1:866: Message is too deep, the parser "
+      "exceeded the configured recursion limit of 50.",
+      1, 14, &message, false);
+
+  parser_.SetRecursionLimit(51);
+  ExpectSuccessAndTree(input, &message, nullptr);
+}
+
+TEST_F(TextFormatParserTest, SetRecursionLimitAnyExpansion) {
+  constexpr absl::string_view kFormat =
+      "[type.googleapis.com/google.protobuf.Any] { $0 }";
+  std::string input = "value: \"\"";
+  for (int i = 0; i < 50; ++i) input = absl::Substitute(kFormat, input);
+
+  parser_.SetRecursionLimit(50);
+
+  google::protobuf::Any message;
+  ExpectSuccessAndTree(input, &message, nullptr);
+
+  input = absl::Substitute(kFormat, input);
+  ExpectMessage(input,
+                "Message is too deep, the parser exceeded the configured "
+                "recursion limit of 50.",
+                1, 2245, &message, false);
+
+  parser_.SetRecursionLimit(51);
   ExpectSuccessAndTree(input, &message, nullptr);
 }
 

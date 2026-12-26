@@ -22,8 +22,10 @@
 #include "absl/base/optimization.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/dynamic_message.h"
@@ -274,10 +276,8 @@ size_t WireFormat::ComputeUnknownMessageSetItemsSize(
     if (field.type() == UnknownField::TYPE_LENGTH_DELIMITED) {
       size += WireFormatLite::kMessageSetItemTagsSize;
       size += io::CodedOutputStream::VarintSize32(field.number());
-
-      int field_size = field.GetLengthDelimitedSize();
-      size += io::CodedOutputStream::VarintSize32(field_size);
-      size += field_size;
+      size +=
+          WireFormatLite::LengthDelimitedSize(field.GetLengthDelimitedSize());
     }
   }
 
@@ -652,12 +652,15 @@ struct WireFormat::MessageSetParser {
                     : reflection->MutableMessage(msg, field,
                                                  ctx->data().factory);
             const char* p;
-            // We can't use regular parse from string as we have to track
-            // proper recursion depth and descriptor pools. Spawn a new
-            // ParseContext inheriting those attributes.
-            ParseContext tmp_ctx(ParseContext::kSpawn, *ctx, &p, payload);
-            GOOGLE_PROTOBUF_PARSER_ASSERT(value->_InternalParse(p, &tmp_ctx) &&
-                                           tmp_ctx.EndedAtLimit());
+            // Use Spawn to transfer all attributes for recursion.
+            // However, use Spawn<1> to decrease depth an extra time to take
+            // into account that `payload` came from a subfield.
+            ParseContext::Spawned tmp_ctx(ParseContext::Spawn<1>{}, *ctx, &p,
+                                          payload);
+            GOOGLE_PROTOBUF_PARSER_ASSERT(p);
+            GOOGLE_PROTOBUF_PARSER_ASSERT(
+                value->_InternalParse(p, tmp_ctx.get()) &&
+                tmp_ctx->EndedAtLimit());
           }
           state = State::kDone;
         }
@@ -834,16 +837,15 @@ const char* WireFormat::_InternalParseAndMergeField(
       WireTypeForFieldType(field->type())) {
     if (field->is_packable() && WireFormatLite::GetTagWireType(tag) ==
                                     WireFormatLite::WIRETYPE_LENGTH_DELIMITED) {
-      Arena* arena = msg->GetArena();
-
       switch (field->type()) {
 #define HANDLE_PACKED_TYPE(TYPE, CPPTYPE, CPPTYPE_METHOD)           \
   case FieldDescriptor::TYPE_##TYPE: {                              \
     ptr = internal::Packed##CPPTYPE_METHOD##Parser(                 \
+        *msg,                                                       \
         reflection->MutableRepeatedFieldInternal<CPPTYPE>(          \
             msg, field,                                             \
             Reflection::GetRepeatedFieldIntent::kHiddenOrInternal), \
-        arena, ptr, ctx);                                           \
+        ptr, ctx);                                                  \
     return ptr;                                                     \
   }
 
@@ -870,12 +872,12 @@ const char* WireFormat::_InternalParseAndMergeField(
               msg, field,
               Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);
           if (!field->legacy_enum_field_treated_as_closed()) {
-            ptr = internal::PackedEnumParser(rep_enum, arena, ptr, ctx);
+            ptr = internal::PackedEnumParser(*msg, rep_enum, ptr, ctx);
           } else {
             return ctx->ReadPackedVarint(
-                ptr, [rep_enum, field, reflection, msg, arena](int32_t val) {
+                ptr, [rep_enum, field, reflection, msg](int32_t val) {
                   if (field->enum_type()->FindValueByNumber(val) != nullptr) {
-                    rep_enum->AddWithArena(arena, val);
+                    rep_enum->AddWithArena(msg, val);
                   } else {
                     WriteVarint(field->number(), val,
                                 reflection->MutableUnknownFields(msg));
@@ -982,7 +984,7 @@ const char* WireFormat::_InternalParseAndMergeField(
     case FieldDescriptor::TYPE_STRING:
       utf8_check = true;
       strict_utf8_check = field->requires_utf8_validation();
-      ABSL_FALLTHROUGH_INTENDED;
+      [[fallthrough]];
     case FieldDescriptor::TYPE_BYTES: {
       int size = ReadSize(&ptr);
       if (ptr == nullptr) return nullptr;
@@ -1140,9 +1142,9 @@ class MapKeySorter {
                                      const Reflection* reflection,
                                      const FieldDescriptor* field) {
     std::vector<MapKey> sorted_key_list;
-    for (ConstMapIterator it = reflection->ConstMapBegin(&message, field);
-         it != reflection->ConstMapEnd(&message, field); ++it) {
-      sorted_key_list.push_back(it.GetKey());
+    auto map = *reflection->GetMap(message, field);
+    for (auto entry : map) {
+      sorted_key_list.push_back(entry.key());
     }
     MapKeyComparator comparator;
     std::sort(sorted_key_list.begin(), sorted_key_list.end(), comparator);
@@ -1169,7 +1171,7 @@ class MapKeySorter {
 
         default:
           ABSL_DLOG(FATAL) << "Invalid key for map field.";
-          return true;
+          return false;
       }
     }
   };
@@ -1228,22 +1230,20 @@ uint8_t* WireFormat::InternalSerializeField(const FieldDescriptor* field,
     const MapFieldBase* map_field =
         message_reflection->GetMapData(message, field);
     if (map_field->IsMapValid()) {
+      GenericConstMapRef map = *message_reflection->GetMap(message, field);
       if (stream->IsSerializationDeterministic()) {
         std::vector<MapKey> sorted_key_list =
             MapKeySorter::SortKey(message, message_reflection, field);
         for (std::vector<MapKey>::iterator it = sorted_key_list.begin();
              it != sorted_key_list.end(); ++it) {
-          MapValueConstRef map_value;
-          message_reflection->LookupMapValue(message, field, *it, &map_value);
+          MapValueConstRef map_value = map.find(*it)->value();
           target =
               InternalSerializeMapEntry(field, *it, map_value, target, stream);
         }
       } else {
-        for (ConstMapIterator it =
-                 message_reflection->ConstMapBegin(&message, field);
-             it != message_reflection->ConstMapEnd(&message, field); ++it) {
-          target = InternalSerializeMapEntry(field, it.GetKey(),
-                                             it.GetValueRef(), target, stream);
+        for (auto entry : map) {
+          target = InternalSerializeMapEntry(field, entry.key(), entry.value(),
+                                             target, stream);
         }
       }
 
@@ -1272,14 +1272,15 @@ uint8_t* WireFormat::InternalSerializeField(const FieldDescriptor* field,
     if (count == 0) return target;
     target = stream->EnsureSpace(target);
     switch (field->type()) {
-#define HANDLE_PRIMITIVE_TYPE(TYPE, CPPTYPE, TYPE_METHOD, CPPTYPE_METHOD)   \
-  case FieldDescriptor::TYPE_##TYPE: {                                      \
-    auto r = message_reflection->GetRepeatedFieldInternal<CPPTYPE>(         \
-        message, field,                                                     \
-        Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);             \
-    target = stream->Write##TYPE_METHOD##Packed(                            \
-        field->number(), r, FieldDataOnlyByteSize(field, message), target); \
-    break;                                                                  \
+#define HANDLE_PRIMITIVE_TYPE(TYPE, CPPTYPE, TYPE_METHOD, CPPTYPE_METHOD)  \
+  case FieldDescriptor::TYPE_##TYPE: {                                     \
+    const auto& r = message_reflection->GetRepeatedFieldInternal<CPPTYPE>( \
+        message, field,                                                    \
+        Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);            \
+    target = stream->Write##TYPE_METHOD##Packed(                           \
+        field->number(), r,                                                \
+        ToCachedSize(WireFormatLite::TYPE_METHOD##Size(r)), target);       \
+    break;                                                                 \
   }
 
       HANDLE_PRIMITIVE_TYPE(INT32, int32_t, Int32, Int32)
@@ -1291,13 +1292,13 @@ uint8_t* WireFormat::InternalSerializeField(const FieldDescriptor* field,
       HANDLE_PRIMITIVE_TYPE(ENUM, int, Enum, Enum)
 
 #undef HANDLE_PRIMITIVE_TYPE
-#define HANDLE_PRIMITIVE_TYPE(TYPE, CPPTYPE, TYPE_METHOD, CPPTYPE_METHOD) \
-  case FieldDescriptor::TYPE_##TYPE: {                                    \
-    auto r = message_reflection->GetRepeatedFieldInternal<CPPTYPE>(       \
-        message, field,                                                   \
-        Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);           \
-    target = stream->WriteFixedPacked(field->number(), r, target);        \
-    break;                                                                \
+#define HANDLE_PRIMITIVE_TYPE(TYPE, CPPTYPE, TYPE_METHOD, CPPTYPE_METHOD)  \
+  case FieldDescriptor::TYPE_##TYPE: {                                     \
+    const auto& r = message_reflection->GetRepeatedFieldInternal<CPPTYPE>( \
+        message, field,                                                    \
+        Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);            \
+    target = stream->WriteFixedPacked(field->number(), r, target);         \
+    break;                                                                 \
   }
 
       HANDLE_PRIMITIVE_TYPE(FIXED32, uint32_t, Fixed32, UInt32)
@@ -1372,12 +1373,12 @@ uint8_t* WireFormat::InternalSerializeField(const FieldDescriptor* field,
       } break;
 
       case FieldDescriptor::TYPE_ENUM: {
-        const EnumValueDescriptor* value =
+        int value =
             field->is_repeated()
-                ? message_reflection->GetRepeatedEnum(message, field, j)
-                : message_reflection->GetEnum(message, field);
-        target = WireFormatLite::WriteEnumToArray(field->number(),
-                                                  value->number(), target);
+                ? message_reflection->GetRepeatedEnumValue(message, field, j)
+                : message_reflection->GetEnumValue(message, field);
+        target =
+            WireFormatLite::WriteEnumToArray(field->number(), value, target);
         break;
       }
 
@@ -1499,7 +1500,7 @@ size_t WireFormat::FieldByteSize(const FieldDescriptor* field,
       const MapFieldBase* map_field =
           message_reflection->GetMapData(message, field);
       if (map_field->IsMapValid()) {
-        count = FromIntSize(map_field->size());
+        count = map_field->GetMap().size();
       } else {
         count = FromIntSize(message_reflection->FieldSize(message, field));
       }
@@ -1620,15 +1621,13 @@ size_t WireFormat::FieldDataOnlyByteSize(const FieldDescriptor* field,
     const MapFieldBase* map_field =
         message_reflection->GetMapData(message, field);
     if (map_field->IsMapValid()) {
-      ConstMapIterator iter(&message, field);
-      ConstMapIterator end(&message, field);
       const FieldDescriptor* key_field = field->message_type()->field(0);
       const FieldDescriptor* value_field = field->message_type()->field(1);
-      for (map_field->ConstMapBegin(&iter), map_field->ConstMapEnd(&end);
-           iter != end; ++iter) {
+      auto map = *message_reflection->GetMap(message, field);
+      for (auto entry : map) {
         size_t size = kMapEntryTagByteSize;
-        size += MapKeyDataOnlyByteSize(key_field, iter.GetKey());
-        size += MapValueRefDataOnlyByteSize(value_field, iter.GetValueRef());
+        size += MapKeyDataOnlyByteSize(key_field, entry.key());
+        size += MapValueRefDataOnlyByteSize(value_field, entry.value());
         data_size += WireFormatLite::LengthDelimitedSize(size);
       }
       return data_size;
@@ -1711,11 +1710,11 @@ size_t WireFormat::FieldDataOnlyByteSize(const FieldDescriptor* field,
       if (field->is_repeated()) {
         for (size_t j = 0; j < count; j++) {
           data_size += WireFormatLite::EnumSize(
-              message_reflection->GetRepeatedEnum(message, field, j)->number());
+              message_reflection->GetRepeatedEnumValue(message, field, j));
         }
       } else {
         data_size += WireFormatLite::EnumSize(
-            message_reflection->GetEnum(message, field)->number());
+            message_reflection->GetEnumValue(message, field));
       }
       break;
     }

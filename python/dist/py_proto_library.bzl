@@ -1,5 +1,5 @@
-# Copyright (c) 2009-2021, Google LLC
-# All rights reserved.
+# Protocol Buffers - Google's data interchange format
+# Copyright 2009 Google LLC
 #
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file or at
@@ -91,6 +91,7 @@ def _py_proto_library_aspect_impl(target, ctx):
     srcs = [_generate_output_file(ctx, name, "_pb2.py") for name in proto_sources]
     transitive_sets = proto_info.transitive_descriptor_sets.to_list()
     ctx.actions.run(
+        mnemonic = "PyProtoLibrary",
         inputs = depset(
             direct = [proto_info.direct_descriptor_set],
             transitive = [proto_info.transitive_descriptor_sets],
@@ -104,7 +105,11 @@ def _py_proto_library_aspect_impl(target, ctx):
                     [_get_real_short_path(file) for file in proto_sources],
         progress_message = "Generating Python protos for :" + ctx.label.name,
     )
-    outs_depset = depset(srcs)
+    transitive_py_sources = [dep[PyInfo].transitive_sources for dep in ctx.rule.attr.deps if PyInfo in dep] if hasattr(ctx.rule.attr, "deps") else []
+    outs_depset = depset(
+        direct = srcs,
+        transitive = transitive_py_sources,
+    )
     return [
         PyInfo(transitive_sources = outs_depset),
     ]

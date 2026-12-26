@@ -8,13 +8,13 @@
 """Test use of numpy types with repeated and non-repeated scalar fields."""
 
 from datetime import datetime
-import unittest
 
+from absl.testing import absltest
+from absl.testing import parameterized
 from google.protobuf.internal import api_implementation
 from google.protobuf.internal import testing_refleaks
 import numpy as np
 
-from absl.testing import parameterized
 from google.protobuf import unittest_pb2
 from google.protobuf import unittest_proto3_arena_pb2
 from google.protobuf.util import json_format_pb2
@@ -62,7 +62,7 @@ np_22_object_array_bool = np.array([[False, True], [False, True]], dtype=object)
 
 
 @testing_refleaks.TestCase
-class NumpyIntProtoTest(unittest.TestCase):
+class NumpyIntProtoTest(absltest.TestCase):
 
   # Assigning dim 1 ndarray of ints to repeated field should pass
   def testNumpyDim1IntArrayToRepeated_IsValid(self):
@@ -220,9 +220,35 @@ class NumpyIntProtoTest(unittest.TestCase):
     with self.assertRaises(TypeError):
       message.optional_int64 = np_22_float_array
 
+  def testRepeatedFieldSelfSliceAssignment(self):
+    msg = unittest_pb2.NestedTestAllTypes()
+    msg.payload.repeated_int32[:] = np.arange(4, dtype=np.int32)
+    msg.payload.repeated_int32[:] = np.asarray(msg.payload.repeated_int32)
+    self.assertEqual([0, 1, 2, 3], msg.payload.repeated_int32)
+
+  def testNumpyArrayIsMutableCopy(self):
+    msg = unittest_pb2.NestedTestAllTypes()
+    msg.payload.repeated_int32[:] = np.arange(4, dtype=np.int32)
+    arr = np.asarray(msg.payload.repeated_int32)
+    arr[0] = 100
+    self.assertEqual([0, 1, 2, 3], msg.payload.repeated_int32)
+    np.testing.assert_equal([100, 1, 2, 3], arr)
+
+  def testNumpyDifferentIntTypeSliceAssignment(self):
+    msg = unittest_pb2.NestedTestAllTypes()
+    # int64 -> int32
+    msg.payload.repeated_int32[:] = np.arange(4, dtype=np.int64)
+    self.assertEqual([0, 1, 2, 3], msg.payload.repeated_int32)
+    # int32 -> int64
+    msg.payload.repeated_int64[:] = np.arange(4, dtype=np.int32)
+    self.assertEqual([0, 1, 2, 3], msg.payload.repeated_int64)
+    # int64 overflow -> int32
+    with self.assertRaises((ValueError, OverflowError, TypeError)):
+      msg.payload.repeated_int32[:] = np.array([0, 1, 2, 2**35], dtype=np.int64)
+
 
 @testing_refleaks.TestCase
-class NumpyFloatProtoTest(unittest.TestCase):
+class NumpyFloatProtoTest(absltest.TestCase):
 
   # Assigning dim 1 ndarray of floats to repeated field should pass
   def testNumpyDim1FloatArrayToRepeated_IsValid(self):
@@ -274,9 +300,23 @@ class NumpyFloatProtoTest(unittest.TestCase):
     with self.assertRaises(TypeError):
       message.optional_float = np_22_object_array_float
 
+  def testNumpyDifferentFloatTypeSliceAssignment(self):
+    msg = unittest_pb2.NestedTestAllTypes()
+    # float64 -> float32
+    msg.payload.repeated_float[:] = np.array([1.5, 2.5, 3.5], dtype=np.float64)
+    self.assertEqual([1.5, 2.5, 3.5], msg.payload.repeated_float)
+    # float32 -> float64
+    msg.payload.repeated_double[:] = np.array([1.5, 2.5, 3.5], dtype=np.float32)
+    self.assertEqual([1.5, 2.5, 3.5], msg.payload.repeated_double)
+    # float64 overflow -> float32
+    msg.payload.repeated_float[:] = np.array(
+        [1.5, 2.5, 1e300], dtype=np.float64
+    )
+    self.assertEqual([1.5, 2.5, float('inf')], msg.payload.repeated_float)
+
 
 @testing_refleaks.TestCase
-class NumpyBoolProtoTest(unittest.TestCase):
+class NumpyBoolProtoTest(absltest.TestCase):
 
   # Assigning dim 1 ndarray of bool to repeated field should pass
   def testNumpyDim1BoolArrayToRepeated_IsValid(self):
@@ -330,7 +370,7 @@ class NumpyBoolProtoTest(unittest.TestCase):
 
 
 @testing_refleaks.TestCase
-class NumpyProtoIndexingTest(unittest.TestCase):
+class NumpyProtoIndexingTest(absltest.TestCase):
 
   def testNumpyIntScalarIndexing_Passes(self):
     data = unittest_pb2.TestAllTypes(repeated_int64=[0, 1, 2])
@@ -749,6 +789,101 @@ class NumpyBindingTest(parameterized.TestCase):
     arr = np.array(m.repeated_int32, order='F')
     np.testing.assert_equal(arr, np.array([1, 2, 3]))
 
+  @parameterized.product(
+      message_module=[unittest_pb2, unittest_proto3_arena_pb2],
+      field_name=[
+          'repeated_int32',
+          'repeated_int64',
+          'repeated_uint32',
+          'repeated_uint64',
+          'repeated_sint32',
+          'repeated_sint64',
+          'repeated_fixed32',
+          'repeated_fixed64',
+          'repeated_sfixed32',
+          'repeated_sfixed64',
+      ],
+      dtype=[
+          np.int8,
+          np.int16,
+          np.int32,
+          np.int64,
+          np.uint8,
+          np.uint16,
+          np.uint32,
+          np.uint64,
+      ],
+  )
+  def test_assign_integer_numpy_array_to_repeated(
+      self, message_module, field_name, dtype
+  ):
+    m = message_module.TestAllTypes()
+    field = getattr(m, field_name)
+    arr = np.array([0, 1, 2, 3], dtype=dtype)
+    field[:] = arr
+    self.assertEqual([0, 1, 2, 3], field)
+    field[1:-1] = arr
+    self.assertEqual([0, 0, 1, 2, 3, 3], field)
+
+  @parameterized.product(
+      message_module=[unittest_pb2, unittest_proto3_arena_pb2],
+      field_name=[
+          'repeated_float',
+          'repeated_double',
+      ],
+      dtype=[
+          np.float32,
+          np.float64,
+      ],
+  )
+  def test_assign_float_numpy_array_to_repeated(
+      self, message_module, field_name, dtype
+  ):
+    m = message_module.TestAllTypes()
+    field = getattr(m, field_name)
+    arr = np.array([1.5, 2.5, 3.5], dtype=dtype)
+    field[:] = arr
+    self.assertEqual([1.5, 2.5, 3.5], field)
+    field[1:-1] = arr
+    self.assertEqual([1.5, 1.5, 2.5, 3.5, 3.5], field)
+
+  @parameterized.product(
+      message_module=[unittest_pb2, unittest_proto3_arena_pb2],
+  )
+  def test_assign_bool_numpy_array_to_repeated(self, message_module):
+    m = message_module.TestAllTypes()
+    arr = np.array([False, True, False, True], dtype=bool)
+    m.repeated_bool[:] = arr
+    self.assertEqual([False, True, False, True], m.repeated_bool)
+    m.repeated_bool[1:-1] = arr
+    self.assertEqual(
+        [False, False, True, False, True, True], m.repeated_bool
+    )
+    m.repeated_bool.extend(arr)
+    self.assertEqual(
+        [False, False, True, False, True, True, False, True, False, True],
+        m.repeated_bool,
+    )
+
+  @parameterized.named_parameters(
+      ('_proto2', unittest_pb2), ('_proto3', unittest_proto3_arena_pb2)
+  )
+  def test_assign_non_canonical_bool_buffer_to_repeated(self, message_module):
+    expected = message_module.TestAllTypes(
+        repeated_bool=[True, False, True, True]
+    )
+    arr = np.frombuffer(b'\x02\x00\x80\xff', dtype=bool)
+    m = message_module.TestAllTypes()
+    m.repeated_bool[:] = arr
+    self.assertEqual([True, False, True, True], m.repeated_bool)
+    self.assertEqual(m, expected)
+    self.assertEqual(m.SerializeToString(), expected.SerializeToString())
+
+    if api_implementation.Type() != 'python':
+      # b/433381257: Python implementation does not support bool assignment.
+      m.repeated_int32[:] = arr
+      self.assertEqual([1, 0, 1, 1], m.repeated_int32)
+
 
 if __name__ == '__main__':
-  unittest.main()
+  absltest.main()

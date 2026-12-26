@@ -8,9 +8,11 @@
 #include "google/protobuf/compiler/objectivec/enum.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_cat.h"
@@ -44,16 +46,20 @@ EnumGenerator::EnumGenerator(const EnumDescriptor* descriptor,
     : descriptor_(descriptor),
       generation_options_(generation_options),
       name_(EnumName(descriptor_)) {
-  // Track the names for the enum values, and if an alias overlaps a base
-  // value, skip making a name for it. Likewise if two alias overlap, the
-  // first one wins.
+  // Track the ObjC names claimed by enum values along with their numeric
+  // values. Base values are registered first so an alias always yields to a
+  // colliding base value regardless of declaration order; if two aliases
+  // collide, the first one wins.
   // The one gap in this logic is if two base values overlap, but for that
   // to happen you have to have "Foo" and "FOO" or "FOO_BAR" and "FooBar",
   // and if an enum has that, it is already going to be confusing and a
   // compile error is just fine.
-  // The values are still tracked to support the reflection apis and
-  // TextFormat handing since they are different there.
-  absl::flat_hash_set<std::string> value_names;
+  // Skipped aliases remain in all_values_ to support reflection and TextFormat
+  // handling. When a skipped alias collides with a different numeric value,
+  // record it in cross_number_colliding_aliases_ so GenerateSource emits the
+  // canonical base short name in valueNames (keeping getValue:forEnumName:
+  // accurate) while still mapping the entry to v->name() for TextFormat.
+  absl::flat_hash_map<std::string, int32_t> value_names;
 
   for (int i = 0; i < descriptor_->value_count(); i++) {
     const EnumValueDescriptor* value = descriptor_->value(i);
@@ -62,13 +68,24 @@ EnumGenerator::EnumGenerator(const EnumDescriptor* descriptor,
 
     if (value == canonical_value) {
       base_values_.push_back(value);
-      value_names.insert(EnumValueName(value));
-    } else {
-      if (!value_names.insert(EnumValueName(value)).second) {
-        alias_values_to_skip_.insert(value);
-      }
+      value_names.emplace(EnumValueName(value), value->number());
     }
     all_values_.push_back(value);
+  }
+
+  for (const EnumValueDescriptor* value : all_values_) {
+    const EnumValueDescriptor* canonical_value =
+        descriptor_->FindValueByNumber(value->number());
+    if (value != canonical_value) {
+      auto [it, inserted] =
+          value_names.emplace(EnumValueName(value), value->number());
+      if (!inserted) {
+        alias_values_to_skip_.insert(value);
+        if (it->second != value->number()) {
+          cross_number_colliding_aliases_.insert(value);
+        }
+      }
+    }
   }
 }
 
@@ -174,7 +191,16 @@ void EnumGenerator::GenerateSource(io::Printer* printer) const {
 
   for (const auto* v : all_values_) {
     ++enum_value_description_key;
-    std::string short_name(EnumValueShortName(v));
+    // If an alias collided with an ObjC enumerator for a different numeric
+    // value, emit the canonical base enumerator's short name in valueNames so
+    // -[GPBEnumDescriptor getValue:forEnumName:] and getEnumNameForIndex: never
+    // associate the colliding enumerator's ObjC name with the wrong number.
+    // extraTextFormatInfo still maps this entry to v->name() for TextFormat.
+    const EnumValueDescriptor* name_value =
+        cross_number_colliding_aliases_.contains(v)
+            ? descriptor_->FindValueByNumber(v->number())
+            : v;
+    std::string short_name(EnumValueShortName(name_value));
     text_blob += short_name + '\0';
     if (UnCamelCaseEnumShortName(short_name) != v->name()) {
       text_format_decode_data.AddString(enum_value_description_key, short_name,
@@ -200,7 +226,12 @@ void EnumGenerator::GenerateSource(io::Printer* printer) const {
        {"values",
         [&] {
           for (const auto* v : all_values_) {
-            printer->Emit({{"value_name", EnumValueName(v)}},
+            // Always emit the canonical base enumerator for v->number(): an
+            // alias skipped due to an ObjC camelCase collision may share its
+            // EnumValueName() with a different numeric value.
+            const EnumValueDescriptor* canonical_value =
+                descriptor_->FindValueByNumber(v->number());
+            printer->Emit({{"value_name", EnumValueName(canonical_value)}},
                           R"objc(
                             $value_name$,
                           )objc");
@@ -209,9 +240,10 @@ void EnumGenerator::GenerateSource(io::Printer* printer) const {
        {"maybe_extra_text_format_decl",
         [&] {
           if (text_format_decode_data.num_entries()) {
-            printer->Emit({{"extraTextFormatInfo",
-                            absl::CEscape(text_format_decode_data.Data())}},
-                          R"objc(
+            printer->Emit(
+                {{"extraTextFormatInfo", EscapeTrigraphs(absl::CEscape(
+                                             text_format_decode_data.Data()))}},
+                R"objc(
                             static const char *extraTextFormatInfo = "$extraTextFormatInfo$";
                           )objc");
           }

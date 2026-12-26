@@ -7,6 +7,8 @@
 
 //! Traits that are implemented by codegen types.
 
+#[cfg(not(lite_runtime))]
+use crate::__internal::runtime::KernelWithReflection;
 use crate::__internal::runtime::{
     KernelMessage, KernelMessageMut, KernelMessageView, MessageMutInterop, MessageViewInterop,
     OwnedMessageInterop,
@@ -28,10 +30,15 @@ pub(crate) trait MessageTypeHelper<T> {}
 impl<T: EntityType<Tag = entity_tag::MessageTag>> MessageTypeHelper<entity_tag::MessageTag> for T {}
 
 /// A trait implemented only by Message types.
+#[doc(hidden)]
 pub trait MessageType {}
 impl<T> MessageType for T where T: EntityType + MessageTypeHelper<T::Tag> {}
 
 /// A trait that all generated owned message types implement.
+#[diagnostic::on_unimplemented(
+    message = "the trait `Message` is not implemented for `{Self}`",
+    note = "if `{Self}` is a view or a mut, consider calling `.to_owned()` to get an owned message"
+)]
 pub trait Message: SealedInternal
   + EntityType<Tag = entity_tag::MessageTag>
   + MessageType
@@ -63,7 +70,21 @@ pub trait Message: SealedInternal
     type MessageMut<'msg>: MessageMut<'msg, Message = Self>;
 }
 
+/// A trait for messages that support reflection.
+#[cfg(not(lite_runtime))]
+pub trait WithReflection: Message + KernelWithReflection {
+    /// Returns the fully-qualified name of the message, implemented by the kernel.
+    fn full_name() -> &'static str {
+        <Self as KernelWithReflection>::kernel_full_name(crate::__internal::Private)
+    }
+}
+
 /// A trait that all generated message views implement.
+#[diagnostic::on_unimplemented(
+    message = "the trait `MessageView` is not implemented for `{Self}`",
+    note = "if `{Self}` is an owned message or a mut, consider calling `.as_view()`, or changing \
+            the fn to accept `impl AsView<Proxied = T>`"
+)]
 pub trait MessageView<'msg>: SealedInternal
     + AsView<Proxied = Self::Message>
     + IntoView<'msg, Proxied = Self::Message>
@@ -83,6 +104,11 @@ pub trait MessageView<'msg>: SealedInternal
 }
 
 /// A trait that all generated message muts implement.
+#[diagnostic::on_unimplemented(
+    message = "the trait `MessageMut` is not implemented for `{Self}`",
+    note = "if `{Self}` is an owned message, consider calling `.as_mut()`, or changing the fn to \
+            accept `impl AsMut<MutProxied = T>`"
+)]
 pub trait MessageMut<'msg>: SealedInternal
     + AsView<Proxied = Self::Message>
     + IntoView<'msg, Proxied = Self::Message>
@@ -109,10 +135,12 @@ pub trait MessageMut<'msg>: SealedInternal
 /// whether the entity is a message, enum, primitive, view proxy, or mut proxy. The main purpose of
 /// this is to allow us to have separate blanket implementations of various traits for messages
 /// and enums.
+#[doc(hidden)]
 pub trait EntityType {
     type Tag;
 }
 
+#[doc(hidden)]
 pub mod entity_tag {
     pub struct MessageTag;
     pub struct EnumTag;
@@ -167,7 +195,19 @@ pub(crate) mod read {
     use super::SealedInternal;
 
     pub trait Serialize: SealedInternal {
-        fn serialize(&self) -> Result<Vec<u8>, crate::SerializeError>;
+        /// Serializes the message to the Protobuf binary wire format.
+        ///
+        /// Equivalent to `serialize_with_options(SerializeOptions::default())`.
+        fn serialize(&self) -> Result<Vec<u8>, crate::SerializeError> {
+            self.serialize_with_options(crate::SerializeOptions::default())
+        }
+
+        /// Serializes the message to the Protobuf binary wire format, configured by `options`.
+        fn serialize_with_options(
+            &self,
+            options: crate::SerializeOptions,
+        ) -> Result<Vec<u8>, crate::SerializeError>;
+
         fn serialized_len(&self) -> usize;
     }
 }

@@ -107,10 +107,14 @@ void EnumNonLiteGenerator::Generate(io::Printer* printer) {
   }
 
   if (!descriptor_->is_closed()) {
+    std::string unrecognized_value =
+        absl::StrCat(GetUnrecognizedValue(descriptor_));
     if (ordinal_is_index) {
-      printer->Print("${$UNRECOGNIZED$}$(-1),\n", "{", "", "}", "");
+      printer->Print("${$UNRECOGNIZED$}$($unrecognized_value$),\n", "{", "",
+                     "}", "", "unrecognized_value", unrecognized_value);
     } else {
-      printer->Print("${$UNRECOGNIZED$}$(-1, -1),\n", "{", "", "}", "");
+      printer->Print("${$UNRECOGNIZED$}$(-1, $unrecognized_value$),\n", "{", "",
+                     "}", "", "unrecognized_value", unrecognized_value);
     }
     printer->Annotate("{", "}", descriptor_);
   }
@@ -184,6 +188,8 @@ void EnumNonLiteGenerator::Generate(io::Printer* printer) {
   if (google::protobuf::internal::IsOss()) {
     printer->Print(
         "/**\n"
+        " * Returns the enum value of the specified numeric wire value.\n"
+        " *\n"
         " * @param value The numeric wire value of the corresponding enum "
         "entry.\n"
         " * @return The enum associated with the given numeric wire value.\n"
@@ -198,6 +204,8 @@ void EnumNonLiteGenerator::Generate(io::Printer* printer) {
   }
   printer->Print(
       "/**\n"
+      " * Returns the enum value of the specified numeric wire value.\n"
+      " *\n"
       " * @param value The numeric wire value of the corresponding enum "
       "entry.\n"
       " * @return The enum associated with the given numeric wire value.\n"

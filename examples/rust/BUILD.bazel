@@ -1,0 +1,18 @@
+load("@com_google_protobuf//rust:defs.bzl", "rust_proto_library")
+load("@rules_rust//rust:defs.bzl", "rust_test")
+
+rust_proto_library(
+    name = "addressbook_rust_proto",
+    tags = ["manual"],
+    deps = ["//:addressbook_proto"],
+)
+
+rust_test(
+    name = "addressbook_test",
+    srcs = ["addressbook_test.rs"],
+    edition = "2024",
+    deps = [
+        ":addressbook_rust_proto",
+        "@com_google_protobuf//rust:protobuf",
+    ],
+)

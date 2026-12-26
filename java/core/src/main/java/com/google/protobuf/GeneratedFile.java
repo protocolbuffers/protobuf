@@ -1,3 +1,10 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 package com.google.protobuf;
 
 /**
@@ -19,9 +26,10 @@ public abstract class GeneratedFile {
   protected static void addOptionalExtension(
       ExtensionRegistry registry, final String className, final String fieldName) {
     try {
+      Class<?> extClass =
+          Class.forName(className);
       GeneratedMessage.GeneratedExtension<?, ?> ext =
-          (GeneratedMessage.GeneratedExtension<?, ?>)
-              Class.forName(className).getField(fieldName).get(null);
+          (GeneratedMessage.GeneratedExtension<?, ?>) extClass.getField(fieldName).get(null);
       registry.add(ext);
     } catch (ClassNotFoundException e) {
       // ignore missing class if it's not in the classpath.

@@ -8,25 +8,43 @@
 #ifndef GOOGLE_PROTOBUF_CONFORMANCE_TEXT_FORMAT_CONFORMANCE_SUITE_H__
 #define GOOGLE_PROTOBUF_CONFORMANCE_TEXT_FORMAT_CONFORMANCE_SUITE_H__
 
+#include <functional>
 #include <string>
 
-#include "conformance_test.h"
+#include "absl/strings/string_view.h"
+#include "conformance/conformance_test.h"
 #include "google/protobuf/message.h"
 
 namespace google {
 namespace protobuf {
+namespace conformance {
 
 class TextFormatConformanceTestSuite : public ConformanceTestSuite {
  public:
   TextFormatConformanceTestSuite();
 
  private:
-  void RunSuiteImpl() override;
+  using Validator = std::function<bool(absl::string_view)>;
 
-  bool ParseTextFormatResponse(const conformance::ConformanceResponse& response,
-                               const ConformanceRequestSetting& setting,
-                               Message* test_message);
-  bool ParseResponse(const conformance::ConformanceResponse& response,
+  void RunSuiteImpl() override;
+  void RunEdition2026Tests();
+
+  template <typename MessageType>
+  void ExpectParseFailure(const std::string& test_name, ConformanceLevel level,
+                          const std::string& input);
+  void ValidateTextFormatResponse(const ConformanceRequestSetting& setting,
+                                  const std::string& expected_text,
+                                  const Validator& validator);
+  template <typename MessageType>
+  void RunValidTextFormatTestWithValidator(const std::string& test_name,
+                                           ConformanceLevel level,
+                                           const std::string& input_text,
+                                           const Validator& validator);
+
+  bool ParseTextFormatResponse(
+      const ::conformance::ConformanceResponse& response,
+      const ConformanceRequestSetting& setting, Message* test_message);
+  bool ParseResponse(const ::conformance::ConformanceResponse& response,
                      const ConformanceRequestSetting& setting,
                      Message* test_message) override;
 
@@ -76,6 +94,7 @@ class TextFormatConformanceTestSuiteImpl {
   TextFormatConformanceTestSuite& suite_;
 };
 
+}  // namespace conformance
 }  // namespace protobuf
 }  // namespace google
 

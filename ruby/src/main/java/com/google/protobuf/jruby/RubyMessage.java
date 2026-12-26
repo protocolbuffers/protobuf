@@ -1,34 +1,9 @@
-/*
- * Protocol Buffers - Google's data interchange format
- * Copyright 2014 Google Inc.  All rights reserved.
- * https://developers.google.com/protocol-buffers/
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are
- * met:
- *
- *     * Redistributions of source code must retain the above copyright
- * notice, this list of conditions and the following disclaimer.
- *     * Redistributions in binary form must reproduce the above
- * copyright notice, this list of conditions and the following disclaimer
- * in the documentation and/or other materials provided with the
- * distribution.
- *     * Neither the name of Google Inc. nor the names of its
- * contributors may be used to endorse or promote products derived from
- * this software without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
- * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
- * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
- * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
- * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- */
+// Protocol Buffers - Google's data interchange format
+// Copyright 2014 Google Inc.  All rights reserved.
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
 
 package com.google.protobuf.jruby;
 
@@ -41,18 +16,23 @@ import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.OneofDescriptor;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.InvalidProtocolBufferException.RecursionLimitExceededException;
 import com.google.protobuf.Message;
 import com.google.protobuf.UnknownFieldSet;
 import com.google.protobuf.util.JsonFormat;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.jruby.*;
 import org.jruby.anno.JRubyMethod;
 import org.jruby.exceptions.RaiseException;
+import org.jruby.internal.runtime.methods.DynamicMethod;
 import org.jruby.runtime.Block;
 import org.jruby.runtime.Helpers;
 import org.jruby.runtime.ThreadContext;
@@ -93,64 +73,98 @@ public class RubyMessage extends RubyObject {
       if (!(args[0] instanceof RubyHash)) {
         throw runtime.newArgumentError("expected Hash arguments.");
       }
-      RubyHash hash = args[0].convertToHash();
-      hash.visitAll(
-          context,
-          new RubyHash.Visitor() {
-            @Override
-            public void visit(IRubyObject key, IRubyObject value) {
-              if (!(key instanceof RubySymbol) && !(key instanceof RubyString)) {
-                throw Utils.createTypeError(
-                    context, "Expected string or symbols as hash keys in initialization map.");
-              }
-              final FieldDescriptor fieldDescriptor =
-                  findField(context, key, ignoreUnknownFieldsOnInit);
-
-              if (value == null || value.isNil()) return;
-
-              if (fieldDescriptor.isMapField()) {
-                if (!(value instanceof RubyHash))
-                  throw runtime.newArgumentError(
-                      "Expected Hash object as initializer value for map field '"
-                          + key.asJavaString()
-                          + "' (given "
-                          + value.getMetaClass()
-                          + ").");
-
-                final RubyMap map = newMapForField(context, fieldDescriptor);
-                map.mergeIntoSelf(context, value);
-                fields.put(fieldDescriptor, map);
-              } else if (fieldDescriptor.isRepeated()) {
-                if (!(value instanceof RubyArray))
-                  throw runtime.newArgumentError(
-                      "Expected array as initializer value for repeated field '"
-                          + key.asJavaString()
-                          + "' (given "
-                          + value.getMetaClass()
-                          + ").");
-                fields.put(fieldDescriptor, rubyToRepeatedField(context, fieldDescriptor, value));
-              } else {
-                OneofDescriptor oneof = fieldDescriptor.getContainingOneof();
-                if (oneof != null) {
-                  oneofCases.put(oneof, fieldDescriptor);
-                }
-
-                if (value instanceof RubyHash
-                    && fieldDescriptor.getType() == FieldDescriptor.Type.MESSAGE) {
-                  RubyDescriptor descriptor =
-                      (RubyDescriptor) getDescriptorForField(context, fieldDescriptor);
-                  RubyClass typeClass = (RubyClass) descriptor.msgclass(context);
-                  value = (IRubyObject) typeClass.newInstance(context, value, Block.NULL_BLOCK);
-                  fields.put(fieldDescriptor, value);
-                } else {
-                  indexSet(context, key, value);
-                }
-              }
-            }
-          },
-          null);
+      initializeFromHash(context, args[0].convertToHash(), 0);
     }
     return this;
+  }
+
+  /**
+   * Allocates and initializes a {@link RubyMessage} of {@code typeClass} from {@code hash}.
+   *
+   * @param depth Current submessage nesting depth (0 for the root {@code Message.new} call).
+   */
+  static RubyMessage newInstanceFromHash(
+      ThreadContext context, RubyClass typeClass, RubyHash hash, int depth) {
+    if (depth > DEFAULT_RECURSION_LIMIT) {
+      throw context.runtime.newArgumentError("Maximum recursion depth exceeded");
+    }
+    RubyMessage msg = (RubyMessage) typeClass.newInstance(context, Block.NULL_BLOCK);
+    msg.initializeFromHash(context, hash, depth);
+    return msg;
+  }
+
+  /**
+   * Populates this message's fields from {@code hash}.
+   *
+   * @param depth Current submessage nesting depth (0 for the root {@code Message.new} call).
+   */
+  void initializeFromHash(final ThreadContext context, RubyHash hash, final int depth) {
+    if (depth > DEFAULT_RECURSION_LIMIT) {
+      throw context.runtime.newArgumentError("Maximum recursion depth exceeded");
+    }
+    final Ruby runtime = context.runtime;
+    hash.visitAll(
+        context,
+        new RubyHash.Visitor() {
+          @Override
+          public void visit(IRubyObject key, IRubyObject value) {
+            if (!(key instanceof RubySymbol) && !(key instanceof RubyString)) {
+              throw Utils.createTypeError(
+                  context, "Expected string or symbols as hash keys in initialization map.");
+            }
+            final FieldDescriptor fieldDescriptor =
+                findField(context, key, ignoreUnknownFieldsOnInit);
+
+            if (fieldDescriptor == null || value == null || value.isNil()) {
+              return;
+            }
+
+            if (fieldDescriptor.isMapField()) {
+              if (!(value instanceof RubyHash))
+                throw runtime.newArgumentError(
+                    "Expected Hash object as initializer value for map field '"
+                        + key.asJavaString()
+                        + "' (given "
+                        + value.getMetaClass()
+                        + ").");
+
+              final RubyMap map = newMapForField(context, fieldDescriptor);
+              map.mergeIntoSelf(context, value, depth);
+              fields.put(fieldDescriptor, map);
+            } else if (fieldDescriptor.isRepeated()) {
+              if (!(value instanceof RubyArray))
+                throw runtime.newArgumentError(
+                    "Expected array as initializer value for repeated field '"
+                        + key.asJavaString()
+                        + "' (given "
+                        + value.getMetaClass()
+                        + ").");
+              fields.put(
+                  fieldDescriptor, rubyToRepeatedField(context, fieldDescriptor, value, depth));
+            } else {
+              OneofDescriptor oneof = fieldDescriptor.getContainingOneof();
+
+              if (value instanceof RubyHash
+                  && fieldDescriptor.getType() == FieldDescriptor.Type.MESSAGE) {
+                RubyDescriptor descriptor =
+                    (RubyDescriptor) getDescriptorForField(context, fieldDescriptor);
+                RubyClass typeClass = (RubyClass) descriptor.msgclass(context);
+                value = newInstanceFromHash(context, typeClass, value.convertToHash(), depth + 1);
+                if (oneof != null) {
+                  FieldDescriptor oneofCase = oneofCases.get(oneof);
+                  if (oneofCase != null && oneofCase != fieldDescriptor) {
+                    fields.remove(oneofCase);
+                  }
+                  oneofCases.put(oneof, fieldDescriptor);
+                }
+                fields.put(fieldDescriptor, value);
+              } else {
+                indexSet(context, key, value);
+              }
+            }
+          }
+        },
+        null);
   }
 
   /*
@@ -597,7 +611,7 @@ public class RubyMessage extends RubyObject {
       }
     }
     return context.runtime.newString(
-        new ByteList(message.build(context, 0, recursionLimitInt).toByteArray()));
+        new ByteList(message.buildOrRaise(context, recursionLimitInt).toByteArray()));
   }
 
   /*
@@ -673,10 +687,12 @@ public class RubyMessage extends RubyObject {
    *     MessageClass.encode_json(msg, options = {}) => json_string
    *
    * Encodes the given message object into its serialized JSON representation.
-   * @param options [Hash] options for the decoder
+   * @param options [Hash] options for the encoder
    *  preserve_proto_fieldnames: set true to use original fieldnames (default is to camelCase)
-   *  emit_defaults: set true to emit 0/false values (default is to omit them)
+   *  emit_defaults: set true to also emit fields that have no presence, with their default values
+   *  (default is to omit them). Fields that have presence are emitted only when set.
    *  format_enums_as_integers: set true to emit enum values as integer (default is string)
+   *  recursion_limit: maximum JSON nesting depth (default is 100, values above 65535 are capped)
    */
   @JRubyMethod(name = "encode_json", required = 1, optional = 1, meta = true)
   public static IRubyObject encodeJson(
@@ -684,22 +700,24 @@ public class RubyMessage extends RubyObject {
     Ruby runtime = context.runtime;
     RubyMessage message = (RubyMessage) args[0];
     JsonFormat.Printer printer = JsonFormat.printer().omittingInsignificantWhitespace();
+    int recursionLimit = DEFAULT_RECURSION_LIMIT;
     String result;
 
     if (args.length > 1) {
-      RubyHash options;
-      if (args[1] instanceof RubyHash) {
-        options = (RubyHash) args[1];
-      } else if (args[1].respondsTo("to_h")) {
-        options = (RubyHash) args[1].callMethod(context, "to_h");
-      } else {
+      IRubyObject rawOptions = args[1];
+      if (!(rawOptions instanceof RubyHash) && rawOptions.respondsTo("to_h")) {
+        rawOptions = rawOptions.callMethod(context, "to_h");
+      }
+      if (!(rawOptions instanceof RubyHash)) {
         throw runtime.newArgumentError("Expected hash arguments.");
       }
+      RubyHash options = (RubyHash) rawOptions;
 
       IRubyObject emitDefaults = options.fastARef(runtime.newSymbol("emit_defaults"));
       IRubyObject preserveNames = options.fastARef(runtime.newSymbol("preserve_proto_fieldnames"));
       IRubyObject printingEnumsAsInts =
           options.fastARef(runtime.newSymbol("format_enums_as_integers"));
+      IRubyObject recursionLimitOption = options.fastARef(runtime.newSymbol("recursion_limit"));
 
       if (emitDefaults != null && emitDefaults.isTrue()) {
         printer = printer.alwaysPrintFieldsWithNoPresence();
@@ -712,13 +730,26 @@ public class RubyMessage extends RubyObject {
       if (printingEnumsAsInts != null && printingEnumsAsInts.isTrue()) {
         printer = printer.printingEnumsAsInts();
       }
+
+      recursionLimit = parseJsonRecursionLimit(runtime, recursionLimitOption);
     }
     printer =
-        printer.usingTypeRegistry(
-            JsonFormat.TypeRegistry.newBuilder().add(message.descriptor).build());
+        printer
+            .usingRecursionLimit(recursionLimit)
+            .usingTypeRegistry(
+                JsonFormat.TypeRegistry.newBuilder().add(message.descriptor).build());
+
+    DynamicMessage builtMessage;
+    try {
+      builtMessage = message.build(context, 0, recursionLimit);
+    } catch (BuildRecursionLimitException e) {
+      throw createParseError(context, "Error occurred during encoding: Max depth exceeded");
+    }
 
     try {
-      result = printer.print(message.build(context, 0, SINK_MAXIMUM_NESTING));
+      result = printer.print(builtMessage);
+    } catch (RecursionLimitExceededException e) {
+      throw createParseError(context, e.getMessage());
     } catch (InvalidProtocolBufferException e) {
       throw runtime.newRuntimeError(e.getMessage());
     } catch (IllegalArgumentException e) {
@@ -726,6 +757,31 @@ public class RubyMessage extends RubyObject {
     }
 
     return runtime.newString(result);
+  }
+
+  /**
+   * Returns the JSON depth limit selected by an encode_json {@code recursion_limit} option.
+   * Absent ({@code null}) or {@code nil} selects the default; positive integers are capped at
+   * {@link #MAX_JSON_RECURSION_LIMIT}.
+   */
+  private static int parseJsonRecursionLimit(Ruby runtime, IRubyObject recursionLimit) {
+    if (recursionLimit == null || recursionLimit.isNil()) {
+      return DEFAULT_RECURSION_LIMIT;
+    }
+    if (recursionLimit instanceof RubyFixnum) {
+      long value = ((RubyFixnum) recursionLimit).getLongValue();
+      if (value > 0) {
+        return (int) Math.min(value, MAX_JSON_RECURSION_LIMIT);
+      }
+    } else if (recursionLimit instanceof RubyBignum) {
+      BigInteger value = ((RubyBignum) recursionLimit).getValue();
+      if (value.signum() > 0) {
+        return value.compareTo(BigInteger.valueOf(MAX_JSON_RECURSION_LIMIT)) >= 0
+            ? MAX_JSON_RECURSION_LIMIT
+            : value.intValue();
+      }
+    }
+    throw runtime.newArgumentError("Expected positive integer for recursion_limit.");
   }
 
   /*
@@ -782,13 +838,74 @@ public class RubyMessage extends RubyObject {
     return ret;
   }
 
-  @JRubyMethod(name = "to_h")
-  public IRubyObject toHash(ThreadContext context) {
+  /*
+   * call-seq:
+   *     Message.to_h(emit_defaults: false) => hash
+   *
+   * Returns the message as a Ruby Hash object, with keys as symbols. With
+   * emit_defaults: true, fields that have no presence are also included with their
+   * default values. Fields that have presence (message fields, oneof fields and
+   * fields with explicit presence) are included only when set.
+   */
+  @JRubyMethod(name = "to_h", optional = 1)
+  public IRubyObject toHash(ThreadContext context, IRubyObject[] args) {
+    boolean emitDefaults = false;
+
+    if (args.length > 0 && !args[0].isNil()) {
+      RubyHash opts = args[0].convertToHash();
+      IRubyObject value = opts.fastARef(context.runtime.newSymbol("emit_defaults"));
+      emitDefaults = value != null && value.isTrue();
+    }
+
+    return toHashInternal(context, emitDefaults);
+  }
+
+  static IRubyObject invokeToHash(ThreadContext context, IRubyObject receiver, IRubyObject[] args) {
+    if (args.length == 0 || !toHashAcceptsOptions(context, receiver)) {
+      return Helpers.invoke(context, receiver, "to_h");
+    }
+
+    context.callInfo = ThreadContext.CALL_KEYWORD;
+    try {
+      return Helpers.invoke(context, receiver, "to_h", args);
+    } finally {
+      context.callInfo = 0;
+    }
+  }
+
+  // A user-supplied `to_h` override may take no arguments at all; passing it
+  // the options would raise ArgumentError. Fall back to a plain `to_h` call for
+  // those, so that overriding `to_h` keeps working. The subtree it returns then
+  // carries no defaults, which is also what the CRuby and FFI backends produce.
+  private static boolean toHashAcceptsOptions(ThreadContext context, IRubyObject receiver) {
+    DynamicMethod method = receiver.getMetaClass().searchMethod("to_h");
+    return method != null && !method.isUndefined() && !method.getSignature().isNoArguments();
+  }
+
+  private IRubyObject toHashInternal(ThreadContext context, boolean emitDefaults) {
     Ruby runtime = context.runtime;
     RubyHash ret = RubyHash.newHash(runtime);
-    build(context, 0, SINK_MAXIMUM_NESTING); // Sync Ruby data to the Builder object.
-    for (Map.Entry<FieldDescriptor, Object> field : builder.getAllFields().entrySet()) {
-      FieldDescriptor fdef = field.getKey();
+    buildOrRaise(context, SINK_MAXIMUM_NESTING); // Sync Ruby data to the Builder object.
+    IRubyObject[] toHArgs =
+        emitDefaults
+            ? new IRubyObject[] {RubyHash.newKwargs(runtime, "emit_defaults", runtime.getTrue())}
+            : IRubyObject.NULL_ARRAY;
+
+    Collection<FieldDescriptor> fieldsToEmit;
+    if (emitDefaults) {
+      List<FieldDescriptor> present = new ArrayList<FieldDescriptor>();
+      for (FieldDescriptor fdef : descriptor.getFields()) {
+        if (fdef.hasPresence() && !builder.hasField(fdef)) {
+          continue;
+        }
+        present.add(fdef);
+      }
+      fieldsToEmit = present;
+    } else {
+      fieldsToEmit = builder.getAllFields().keySet();
+    }
+
+    for (FieldDescriptor fdef : fieldsToEmit) {
       IRubyObject value = getFieldInternal(context, fdef, !fdef.hasPresence());
 
       if (fdef.isRepeated() && !fdef.isMapField()) {
@@ -797,14 +914,19 @@ public class RubyMessage extends RubyObject {
         } else {
           RubyArray ary = value.convertToArray();
           for (int i = 0; i < ary.size(); i++) {
-            IRubyObject submsg = Helpers.invoke(context, ary.eltInternal(i), "to_h");
+            IRubyObject submsg = invokeToHash(context, ary.eltInternal(i), toHArgs);
             ary.eltInternalSet(i, submsg);
           }
 
           value = ary.to_ary();
         }
+      } else if (emitDefaults && value instanceof RubyMap) {
+        // Map#to_h takes no options, so recurse into it directly rather than
+        // dispatching -- otherwise the messages stored as map values would be
+        // converted without the option.
+        value = ((RubyMap) value).toHashInternal(context, true);
       } else if (value.respondsTo("to_h")) {
-        value = Helpers.invoke(context, value, "to_h");
+        value = invokeToHash(context, value, toHArgs);
       } else if (value.respondsTo("to_a")) {
         value = Helpers.invoke(context, value, "to_a");
       }
@@ -833,9 +955,27 @@ public class RubyMessage extends RubyObject {
     return this;
   }
 
+  /** Thrown by {@link #build} when the message is nested more deeply than its recursion limit. */
+  static final class BuildRecursionLimitException extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    BuildRecursionLimitException() {
+      super("Recursion limit exceeded during encoding.", null, false, false);
+    }
+  }
+
+  /** Like {@link #build}, but reports an exceeded recursion limit as a Ruby RuntimeError. */
+  private DynamicMessage buildOrRaise(ThreadContext context, int recursionLimit) {
+    try {
+      return build(context, 0, recursionLimit);
+    } catch (BuildRecursionLimitException e) {
+      throw context.runtime.newRuntimeError(e.getMessage());
+    }
+  }
+
   protected DynamicMessage build(ThreadContext context, int depth, int recursionLimit) {
-    if (depth >= recursionLimit) {
-      throw context.runtime.newRuntimeError("Recursion limit exceeded during encoding.");
+    if (depth > recursionLimit) {
+      throw new BuildRecursionLimitException();
     }
 
     RubySymbol typeBytesSymbol = RubySymbol.newSymbol(context.runtime, "TYPE_BYTES");
@@ -1095,7 +1235,7 @@ public class RubyMessage extends RubyObject {
               (RubyClass)
                   ((RubyDescriptor) getDescriptorForField(context, fieldDescriptor))
                       .msgclass(context);
-          msg = (RubyMessage) typeClass.newInstance(context, value);
+          msg = newInstanceFromHash(context, typeClass, value.convertToHash(), depth + 1);
         } else {
           msg = (RubyMessage) value;
         }
@@ -1373,6 +1513,11 @@ public class RubyMessage extends RubyObject {
   private IRubyObject getDescriptorForField(
       ThreadContext context, FieldDescriptor fieldDescriptor) {
     RubyDescriptor thisRbDescriptor = (RubyDescriptor) getDescriptor(context, metaClass);
+    if (fieldDescriptor.isExtension()) {
+      // Extensions are not fields of this message's descriptor, so resolve them through the pool
+      // instead. An extension is always defined in the same pool as the message it extends.
+      return thisRbDescriptor.getPool().lookupExtension(fieldDescriptor).getSubtype(context);
+    }
     RubyFieldDescriptor fd =
         (RubyFieldDescriptor)
             thisRbDescriptor.lookup(context, context.runtime.newString(fieldDescriptor.getName()));
@@ -1398,8 +1543,13 @@ public class RubyMessage extends RubyObject {
     return context.runtime.newSymbol("UNKNOWN");
   }
 
+  /**
+   * Converts a Ruby array into a {@link RubyRepeatedField} for {@code fieldDescriptor}.
+   *
+   * @param depth Current submessage nesting depth of the enclosing message.
+   */
   private RubyRepeatedField rubyToRepeatedField(
-      ThreadContext context, FieldDescriptor fieldDescriptor, IRubyObject value) {
+      ThreadContext context, FieldDescriptor fieldDescriptor, IRubyObject value, int depth) {
     RubyArray arr = value.convertToArray();
     RubyRepeatedField repeatedField = repeatedFieldForFieldDescriptor(context, fieldDescriptor);
     IRubyObject[] values = new IRubyObject[arr.size()];
@@ -1420,8 +1570,9 @@ public class RubyMessage extends RubyObject {
       if (item.isNil()) {
         throw Utils.createTypeError(context, "nil message not allowed here.");
       }
-      if (item instanceof RubyHash && typeClass != null) {
-        values[i] = ((RubyClass) typeClass).newInstance(context, item, Block.NULL_BLOCK);
+      if (item instanceof RubyHash && fieldType == FieldDescriptor.Type.MESSAGE) {
+        values[i] =
+            newInstanceFromHash(context, (RubyClass) typeClass, item.convertToHash(), depth + 1);
       } else {
         if (fieldType == FieldDescriptor.Type.ENUM) {
           item = enumToSymbol(context, fieldDescriptor.getEnumType(), item);
@@ -1506,6 +1657,13 @@ public class RubyMessage extends RubyObject {
   private static final String HAS_PREFIX = "has_";
   private static final String QUESTION_MARK = "?";
   private static final int SINK_MAXIMUM_NESTING = 64;
+  // Upper bound for a user-supplied recursion_limit, not a default: upb stores the JSON depth
+  // limit as a uint16 (upb_JsonEncodeOptions_MaxDepth), so CRuby and FFI cap larger values at
+  // 65535. Capping here too keeps all three backends consistent.
+  private static final int MAX_JSON_RECURSION_LIMIT = 65535;
+  // Default recursion depth limit, matching protobuf-java's defaults (JsonFormat.Printer's private
+  // DEFAULT_RECURSION_LIMIT and CodedInputStream's default recursion limit) and upb's.
+  private static final int DEFAULT_RECURSION_LIMIT = 100;
 
   private Descriptor descriptor;
   private DynamicMessage.Builder builder;

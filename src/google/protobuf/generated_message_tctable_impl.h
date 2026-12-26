@@ -20,11 +20,12 @@
 #include "absl/status/status.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/extension_set.h"
 #include "google/protobuf/generated_message_tctable_decl.h"
 #include "google/protobuf/map.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/message_lite.h"
-#include "google/protobuf/metadata_lite.h"
 #include "google/protobuf/parse_context.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/raw_ptr.h"
@@ -157,9 +158,8 @@ enum TransformValidation : uint16_t {
   kTvUtf8      = 2 << kTvShift,  // proto3
 
   // Message fields:
-  kTvDefault   = 1 << kTvShift,  // Aux has default_instance*
-  kTvTable     = 2 << kTvShift,  // Aux has TcParseTableBase*
-  kTvWeakPtr   = 3 << kTvShift,  // Aux has default_instance** (for weak)
+  kTvClassData = 1 << kTvShift,  // Aux has ClassData*
+  kTvWeakPtr   = 2 << kTvShift,  // Aux has default_instance** (for weak)
 
   // Lazy message fields:
   kTvEager     = 1 << kTvShift,
@@ -330,7 +330,7 @@ inline void AlignFail(std::integral_constant<size_t, 1>,
 //    2: two byte encoded tag
 //
 // Examples:
-//   FastV8S1, FastZ64S2, FastEr1P2, FastBcS1, FastMtR2, FastEndG1
+//   FastV8S1, FastZ64S2, FastEr1P2, FastBcS1, FastMcR2, FastEndG1
 //
 #define PROTOBUF_TC_PARSE_FUNCTION_LIST                           \
   /* These functions have the Fast entry ABI */                   \
@@ -353,10 +353,8 @@ inline void AlignFail(std::integral_constant<size_t, 1>,
   PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastUc)                \
   PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastBm)                  \
   PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastUm)                  \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastGd)                \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastGt)                \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastMd)                \
-  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastMt)                \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastGc)                \
+  PROTOBUF_TC_PARSE_FUNCTION_LIST_REPEATED(FastMc)                \
   PROTOBUF_TC_PARSE_FUNCTION_LIST_SINGLE(FastMl)                  \
   PROTOBUF_TC_PARSE_FUNCTION_LIST_END_GROUP()                     \
   PROTOBUF_TC_PARSE_FUNCTION_X(MessageSetWireFormatParseLoopLite) \
@@ -379,17 +377,6 @@ enum class TcParseFunction : uint8_t { kNone, PROTOBUF_TC_PARSE_FUNCTION_LIST };
 // TcParser implements most of the parsing logic for tailcall tables.
 class PROTOBUF_EXPORT TcParser final {
  public:
-  template <typename T>
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-  static constexpr auto GetTable() -> decltype(&T::_table_.header) {
-    return &T::_table_.header;
-  }
-#else
-  static const TcParseTableBase* GetTable() {
-    return MessageTraits<T>::tc_table();
-  }
-#endif
-
   static PROTOBUF_ALWAYS_INLINE const char* ParseMessage(
       MessageLite* msg, const char* ptr, ParseContext* ctx,
       const TcParseTableBase* tc_table) {
@@ -449,6 +436,7 @@ class PROTOBUF_EXPORT TcParser final {
   PROTOBUF_NOINLINE PROTOBUF_CC static const char* ParseLoopPreserveNone(
       MessageLite* msg, const char* ptr, ParseContext* ctx,
       const TcParseTableBase* table);
+
 
   // Functions referenced by generated fast tables (numeric types):
   //   F: fixed      V: varint     Z: zigzag
@@ -681,38 +669,22 @@ class PROTOBUF_EXPORT TcParser final {
   //   d: default*   t: TcParseTable* (the contents of aux)  l: lazy
   //   S: singular   R: repeated
   //   1/2: tag length (bytes)
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMdS1(
+  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMcS1(
       PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMdS2(
+  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMcS2(
       PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGdS1(
+  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGcS1(
       PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGdS2(
-      PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMtS1(
-      PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMtS2(
-      PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGtS1(
-      PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGtS2(
+  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGcS2(
       PROTOBUF_TC_PARAM_DECL);
 
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMdR1(
+  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMcR1(
       PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMdR2(
+  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMcR2(
       PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGdR1(
+  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGcR1(
       PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGdR2(
-      PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMtR1(
-      PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMtR2(
-      PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGtR1(
-      PROTOBUF_TC_PARAM_DECL);
-  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGtR2(
+  PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastGcR2(
       PROTOBUF_TC_PARAM_DECL);
 
   PROTOBUF_NOINLINE PROTOBUF_CC static const char* FastMlS1(
@@ -729,8 +701,7 @@ class PROTOBUF_EXPORT TcParser final {
 #if !defined(NDEBUG) && !(defined(_MSC_VER) && defined(_M_IX86))
     // Check the alignment in debug mode, except in 32-bit msvc because it does
     // not respect the alignment as expressed by `alignof(T)`
-    if (ABSL_PREDICT_FALSE(reinterpret_cast<uintptr_t>(target) % alignof(T) !=
-                           0)) {
+    if (ABSL_PREDICT_FALSE(!MemoryAlign::Of<T>().IsAligned(target))) {
       AlignFail(std::integral_constant<size_t, alignof(T)>(),
                 reinterpret_cast<uintptr_t>(target));
     }
@@ -745,8 +716,7 @@ class PROTOBUF_EXPORT TcParser final {
 #if !defined(NDEBUG) && !(defined(_MSC_VER) && defined(_M_IX86))
     // Check the alignment in debug mode, except in 32-bit msvc because it does
     // not respect the alignment as expressed by `alignof(T)`
-    if (ABSL_PREDICT_FALSE(reinterpret_cast<uintptr_t>(target) % alignof(T) !=
-                           0)) {
+    if (ABSL_PREDICT_FALSE(!MemoryAlign::Of<T>().IsAligned(target))) {
       AlignFail(std::integral_constant<size_t, alignof(T)>(),
                 reinterpret_cast<uintptr_t>(target));
     }
@@ -754,65 +724,56 @@ class PROTOBUF_EXPORT TcParser final {
     return *target;
   }
 
-  struct TableAndClassData {
-    const TcParseTableBase* table;
-    const ClassData* class_data;
-  };
-
-  template <bool kIsTable>
-  static TableAndClassData GetTableAndClassDataFromAux(
-      TcParseTableBase::FieldAux aux);
-  static TableAndClassData GetTableAndClassDataFromAux(
-      uint16_t type_card, TcParseTableBase::FieldAux aux);
   static MessageLite* NewMessage(const ClassData* class_data, Arena* arena);
   static MessageLite* AddMessage(const ClassData* class_data,
-                                 RepeatedPtrFieldBase& field, Arena* arena);
+                                 RepeatedPtrFieldBase& field,
+                                 SerialArena* arena);
 
-  template <typename T>
-  static inline const T& GetFieldAtMaybeSplit(const void* x, size_t offset,
-                                              const MessageLite* msg,
-                                              bool is_split) {
-    if (ABSL_PREDICT_TRUE(!is_split)) return RefAt<const T>(x, offset);
-    return *RefAt<const T*>(x, offset);
-  }
-
-  template <typename T>
-  static inline const T& GetRepeatedFieldAt(const void* x, size_t offset,
-                                            const MessageLite* msg,
-                                            bool is_split) {
-    return GetFieldAtMaybeSplit<T>(x, offset, msg, is_split);
-  }
-
-  static inline const UntypedMapBase& GetMapFieldAt(const void* x,
-                                                    size_t offset,
-                                                    const MessageLite* msg) {
-    return GetFieldAtMaybeSplit<MapFieldBaseForParse>(x, offset, msg,
-                                                      /*is_split=*/false)
-        .GetMap();
-  }
+  static void* MutableSplitField(MessageLite* msg,
+                                 const TcParseTableBase* table,
+                                 const TcParseTableBase::FieldEntry& entry);
 
   template <typename T, bool is_split>
-  static inline T& MaybeCreateRepeatedRefAt(void* x, size_t offset,
-                                            MessageLite* msg) {
-    if (!is_split) return RefAt<T>(x, offset);
-    void*& ptr = RefAt<void*>(x, offset);
-    if (ptr == DefaultRawPtr()) {
-      ptr = Arena::Create<T>(msg->GetArena());
+  static T& MutableField(MessageLite* msg, const TcParseTableBase* table,
+                         const TcParseTableBase::FieldEntry& entry);
+
+  template <typename T>
+  static const T& GetField(const MessageLite* msg,
+                           const TcParseTableBase* table,
+                           const TcParseTableBase::FieldEntry& entry);
+
+  template <typename T>
+  static const T& GetRepeatedField(const MessageLite* msg,
+                                   const TcParseTableBase* table,
+                                   const TcParseTableBase::FieldEntry& entry);
+
+  template <typename T, bool is_split>
+  static T& MutableRepeatedImpl(MessageLite* msg, const TcParseTableBase* table,
+                                const TcParseTableBase::FieldEntry& entry) {
+    if constexpr (!is_split) {
+      return MutableField<T, is_split>(msg, table, entry);
+    } else {
+      auto& raw = MutableField<RawPtr<T>, is_split>(msg, table, entry);
+      if (raw.IsDefault()) {
+        raw.Set(Arena::Create<T>(msg->GetArena()));
+      }
+      return *raw;
     }
-    return *static_cast<T*>(ptr);
   }
 
   template <typename T, bool is_split>
-  static inline RepeatedField<T>& MaybeCreateRepeatedFieldRefAt(
-      void* x, size_t offset, MessageLite* msg) {
-    return MaybeCreateRepeatedRefAt<RepeatedField<T>, is_split>(x, offset, msg);
+  static RepeatedField<T>& MutableRepeatedField(
+      MessageLite* msg, const TcParseTableBase* table,
+      const TcParseTableBase::FieldEntry& entry) {
+    return MutableRepeatedImpl<RepeatedField<T>, is_split>(msg, table, entry);
   }
 
   template <typename T, bool is_split>
-  static inline RepeatedPtrField<T>& MaybeCreateRepeatedPtrFieldRefAt(
-      void* x, size_t offset, MessageLite* msg) {
-    return MaybeCreateRepeatedRefAt<RepeatedPtrField<T>, is_split>(x, offset,
-                                                                   msg);
+  static inline RepeatedPtrField<T>& MutableRepeatedPtrField(
+      MessageLite* msg, const TcParseTableBase* table,
+      const TcParseTableBase::FieldEntry& entry) {
+    return MutableRepeatedImpl<RepeatedPtrField<T>, is_split>(msg, table,
+                                                              entry);
   }
 
   template <typename T>
@@ -880,8 +841,7 @@ class PROTOBUF_EXPORT TcParser final {
   // well-optimized, so it should only be called in debug builds.
   static bool RepeatedFieldIsEmptySlow(
       const MessageLite* msg, const TcParseTableBase* table,
-      const TcParseTableBase::FieldEntry& entry, const void* base,
-      bool is_split);
+      const TcParseTableBase::FieldEntry& entry);
 
   template <typename TagTaype>
   PROTOBUF_ALWAYS_INLINE PROTOBUF_CC static const char* FastMpImpl(
@@ -892,8 +852,6 @@ class PROTOBUF_EXPORT TcParser final {
   PROTOBUF_CC static const char* FastVarintS1(PROTOBUF_TC_PARAM_DECL);
 
   friend class GeneratedTcTableLiteTest;
-  static void* MaybeGetSplitBase(MessageLite* msg, bool is_split,
-                                 const TcParseTableBase* table);
 
   // Test only access to verify that the right function is being called via
   // MiniParse.
@@ -908,10 +866,10 @@ class PROTOBUF_EXPORT TcParser final {
   template <bool export_called_function>
   PROTOBUF_CC static const char* MiniParse(PROTOBUF_TC_PARAM_DECL);
 
-  template <typename TagType, bool group_coding, bool aux_is_table>
+  template <typename TagType, bool group_coding>
   PROTOBUF_CC static inline const char* SingularParseMessageAuxImpl(
       PROTOBUF_TC_PARAM_DECL);
-  template <typename TagType, bool group_coding, bool aux_is_table>
+  template <typename TagType, bool group_coding>
   PROTOBUF_CC static inline const char* RepeatedParseMessageAuxImpl(
       PROTOBUF_TC_PARAM_DECL);
   template <typename TagType>
@@ -973,9 +931,9 @@ class PROTOBUF_EXPORT TcParser final {
 
     ABSL_DCHECK(table->extension_offset != 0);
     return RefAt<ExtensionSet>(msg, table->extension_offset)
-        .ParseField(tag, ptr,
+        .ParseField(*msg, tag, ptr,
                     static_cast<const MessageBaseT*>(table->default_instance()),
-                    &msg->_internal_metadata_, ctx);
+                    ctx);
   }
 
   template <class MessageBaseT>
@@ -983,8 +941,8 @@ class PROTOBUF_EXPORT TcParser final {
       PROTOBUF_TC_PARAM_NO_DATA_DECL) {
     return RefAt<ExtensionSet>(msg, table->extension_offset)
         .ParseMessageSet(
-            ptr, static_cast<const MessageBaseT*>(table->default_instance()),
-            &msg->_internal_metadata_, ctx);
+            *msg, ptr,
+            static_cast<const MessageBaseT*>(table->default_instance()), ctx);
   }
 
   // Note: `inline` is needed on template function declarations below to avoid
@@ -1037,9 +995,16 @@ class PROTOBUF_EXPORT TcParser final {
   template <typename TagType, Utf8Type utf8>
   PROTOBUF_CC static inline const char* RepeatedCord(PROTOBUF_TC_PARAM_DECL);
 
-  static inline const char* ParseRepeatedStringOnce(
-      const char* ptr, Arena* arena, SerialArena* serial_arena,
-      ParseContext* ctx, RepeatedPtrField<std::string>& field);
+  // For certain repeated fields we want to keep going as long as we continue
+  // seeing the same tag. This reduces dispatching and increases the efficiency
+  // of container shrinking.
+  // We use this function as a way to annotate intention on the call sites.
+  static bool DataAvailableForRepeatedField(const char*& ptr,
+                                            ParseContext* ctx);
+
+  static inline std::string* ParseRepeatedStringOnce(
+      const char*& ptr, SerialArena* serial_arena, ParseContext* ctx,
+      RepeatedPtrField<std::string>& field);
 
   PROTOBUF_NOINLINE
   static void AddUnknownEnum(MessageLite* msg, const TcParseTableBase* table,
@@ -1075,6 +1040,7 @@ class PROTOBUF_EXPORT TcParser final {
                           const TcParseTableBase::FieldEntry& entry,
                           uint32_t field_num, ParseContext* ctx,
                           MessageLite* msg);
+
 
   // UTF-8 validation:
   static void ReportFastUtf8Error(uint32_t decoded_tag,

@@ -7,9 +7,12 @@
 
 #include "google/protobuf/json/json.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "google/protobuf/duration.pb.h"
 #include "google/protobuf/field_mask.pb.h"
@@ -22,10 +25,12 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/cord.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/descriptor_database.h"
 #include "google/protobuf/dynamic_message.h"
+#include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/test_zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/util/json_format.pb.h"
@@ -36,6 +41,7 @@
 #include "google/protobuf/util/type_resolver_util.h"
 #include "google/protobuf/stubs/status_macros.h"
 
+
 // Must be included last.
 #include "google/protobuf/port_def.inc"
 
@@ -45,6 +51,8 @@ namespace json {
 namespace {
 using ::google::protobuf::util::TypeResolver;
 using ::proto3::MapIn;
+using ::proto3::MapOut;
+using ::proto3::MapOutWireFormat;
 using ::proto3::TestAny;
 using ::proto3::TestEnumValue;
 using ::proto3::TestMap;
@@ -112,6 +120,56 @@ class JsonTest : public testing::TestWithParam<Codec> {
     return result;
   }
 
+  template <typename T>
+  absl::StatusOr<std::string> WireToJson(const std::string& proto_data,
+                                         PrintOptions options = {}) {
+    if (GetParam() == Codec::kReflective) {
+      T proto;
+      if (!proto.ParseFromString(proto_data)) {
+        return absl::InvalidArgumentError("ParseFromString failed");
+      }
+      std::string result;
+      RETURN_IF_ERROR(MessageToJsonString(proto, &result, options));
+      return result;
+    }
+    io::ArrayInputStream in(proto_data.data(), proto_data.size());
+    std::string result;
+    io::StringOutputStream out(&result);
+    RETURN_IF_ERROR(BinaryToJsonStream(
+        resolver_.get(),
+        absl::StrCat("type.googleapis.com/", T::descriptor()->full_name()), &in,
+        &out, options));
+    return result;
+  }
+
+  absl::Status ToProto(Message& proto, io::ZeroCopyInputStream& input,
+                       ParseOptions options = {}) {
+    if (GetParam() == Codec::kReflective) {
+      return JsonStreamToMessage(&input, &proto, options);
+    }
+
+    std::string result;
+    io::StringOutputStream out(&result);
+
+    RETURN_IF_ERROR(JsonToBinaryStream(
+        resolver_.get(),
+        absl::StrCat("type.googleapis.com/", proto.GetTypeName()), &input, &out,
+        options));
+
+    if (!proto.ParseFromString(result)) {
+      return absl::InternalError("wire format parse failed");
+    }
+    return absl::OkStatus();
+  }
+
+  template <typename Proto>
+  absl::StatusOr<Proto> ToProto(io::ZeroCopyInputStream& input,
+                                ParseOptions options = {}) {
+    Proto proto;
+    RETURN_IF_ERROR(ToProto(proto, input, options));
+    return proto;
+  }
+
   // The out parameter comes first since `json` tends to be a very long string,
   // and clang-format does a poor job if it is not the last parameter.
   absl::Status ToProto(Message& proto, absl::string_view json,
@@ -120,19 +178,7 @@ class JsonTest : public testing::TestWithParam<Codec> {
       return JsonStringToMessage(json, &proto, options);
     }
     io::ArrayInputStream in(json.data(), json.size());
-
-    std::string result;
-    io::StringOutputStream out(&result);
-
-    RETURN_IF_ERROR(JsonToBinaryStream(
-        resolver_.get(),
-        absl::StrCat("type.googleapis.com/", proto.GetTypeName()), &in, &out,
-        options));
-
-    if (!proto.ParseFromString(result)) {
-      return absl::InternalError("wire format parse failed");
-    }
-    return absl::OkStatus();
+    return ToProto(proto, in, options);
   }
 
   template <typename Proto>
@@ -713,6 +759,63 @@ TEST_P(JsonTest, BinaryToJsonStreamMapEntryWithNoKeyOrValue) {
   ASSERT_EQ(printed, R"({"stringMap":{"":""}})");
 }
 
+TEST_P(JsonTest, MapEntryWithNoMessageValue) {
+  MapOutWireFormat emulated;
+  emulated.add_map1()->set_key("hello");
+  std::string wire = emulated.SerializeAsString();
+
+  EXPECT_THAT(WireToJson<MapOut>(wire),
+              IsOkAndHolds(R"({"map1":{"hello":{}}})"));
+
+  PrintOptions options;
+  options.always_print_fields_with_no_presence = true;
+  EXPECT_THAT(WireToJson<MapOut>(wire, options),
+              IsOkAndHolds(R"({"map1":{"hello":{"foo":""}},)"
+                           R"("map2":{},"map3":{},"bar":"","map4":{}})"));
+}
+
+TEST_P(JsonTest, MapEntryWithNoKeyOrMessageValue) {
+  MapOutWireFormat emulated;
+  (void)emulated.add_map1();
+  EXPECT_THAT(WireToJson<MapOut>(emulated.SerializeAsString()),
+              IsOkAndHolds(R"({"map1":{"":{}}})"));
+
+  MapOutWireFormat recursive_emulated;
+  recursive_emulated.add_map2()->set_key("nested");
+  EXPECT_THAT(WireToJson<MapOut>(recursive_emulated.SerializeAsString()),
+              IsOkAndHolds(R"({"map2":{"nested":{}}})"));
+}
+
+TEST_P(JsonTest, MapEntryWithNoMessageValueRepeatedReflection) {
+  MapOut proto;
+  const FieldDescriptor* map_field =
+      MapOut::descriptor()->FindFieldByName("map1");
+  Message* entry = proto.GetReflection()->AddMessage(&proto, map_field);
+  entry->GetReflection()->SetString(entry, entry->GetDescriptor()->map_key(),
+                                    "hello");
+
+  EXPECT_THAT(ToJson(proto), IsOkAndHolds(R"({"map1":{"hello":{}}})"));
+}
+
+TEST_P(JsonTest, MapEntryWithNoGoogleProtobufValue) {
+  // TestStringMapOverlay (repeated {1: string, 2: ...} at field 1) shares the
+  // wire layout of google.protobuf.Struct's `map<string, Value> fields = 1`
+  // when field 2 (value) is omitted on the wire.
+  TestStringMapOverlay omitted_entry;
+  omitted_entry.add_string_map()->set_key("empty");
+  std::string omitted_wire = omitted_entry.SerializeAsString();
+
+  EXPECT_THAT(WireToJson<google::protobuf::Struct>(omitted_wire),
+              IsOkAndHolds("{}"));
+
+  google::protobuf::Struct with_present;
+  (*with_present.mutable_fields())["present"].set_string_value("world");
+  std::string combined_wire =
+      absl::StrCat(with_present.SerializeAsString(), omitted_wire);
+  EXPECT_THAT(WireToJson<google::protobuf::Struct>(combined_wire),
+              IsOkAndHolds(R"({"present":"world"})"));
+}
+
 TEST_P(JsonTest, BinaryToJsonStreamDuplicateNonRepeatedField) {
   // The wire tag for field 6 (float_value) is (6 << 3) | 5 = 0x35.
   // We provide multiple values for the same non-repeated field.
@@ -1032,6 +1135,115 @@ TEST_P(JsonTest, TestParsingBrokenAny) {
           R"({"value":{"@type":"type.googleapis.com/proto3.TestMessage"}})"));
 }
 
+TEST_P(JsonTest, TestParsingChunkedAny) {
+  // Sweep chunk boundaries with TestZeroCopyInputStream so
+  // ZeroCopyBufferedStream enters buffered mode (`using_buf_ == true`) and
+  // hands off BufferingGuard ownership to AnyReparseState across every split
+  // point and multi-chunk buffer growth.
+  const auto for_each_chunk_split = [](absl::string_view json, auto fn) {
+    for (size_t split = 0; split <= json.size(); ++split) {
+      SCOPED_TRACE(absl::StrCat("2-way split at ", split));
+      io::internal::TestZeroCopyInputStream input(
+          {std::string(json.substr(0, split)),
+           std::string(json.substr(split))});
+      fn(input);
+      if (HasFailure()) return;
+    }
+    for (size_t chunk_size : {1, 3, 7}) {
+      SCOPED_TRACE(absl::StrCat("chunk size ", chunk_size));
+      std::vector<std::string> chunks;
+      for (size_t pos = 0; pos < json.size(); pos += chunk_size) {
+        chunks.emplace_back(json.substr(pos, chunk_size));
+      }
+      io::internal::TestZeroCopyInputStream input(chunks);
+      fn(input);
+      if (HasFailure()) return;
+    }
+  };
+
+  for_each_chunk_split(
+      R"json(
+        {
+          "value": {
+            "value": {
+              "int32_value": 5,
+              "string_value": "expected_value",
+              "@type": "type.googleapis.com/proto3.TestMessage"
+            },
+            "@type": "type.googleapis.com/google.protobuf.Any"
+          },
+          "repeatedValue": [
+            {
+              "int32_value": 7,
+              "@type": "type.googleapis.com/proto3.TestMessage"
+            }
+          ]
+        }
+      )json",
+      [this](io::ZeroCopyInputStream& input) {
+        auto m = ToProto<TestAny>(input);
+        ASSERT_OK(m);
+
+        google::protobuf::Any inner;
+        ASSERT_TRUE(m->value().UnpackTo(&inner));
+        TestMessage t;
+        ASSERT_TRUE(inner.UnpackTo(&t));
+        EXPECT_EQ(t.int32_value(), 5);
+        EXPECT_EQ(t.string_value(), "expected_value");
+
+        ASSERT_EQ(m->repeated_value_size(), 1);
+        TestMessage t2;
+        ASSERT_TRUE(m->repeated_value(0).UnpackTo(&t2));
+        EXPECT_EQ(t2.int32_value(), 7);
+      });
+
+  // Empty `{}` in legacy mode, followed by another field to verify buffer
+  // cleanup after PrepareAnyReparse returns early.
+  ParseOptions legacy_options;
+  legacy_options.allow_legacy_nonconformant_behavior = true;
+  for_each_chunk_split(
+      R"json(
+        {
+          "value": { },
+          "repeatedValue": [
+            {
+              "@type": "type.googleapis.com/proto3.TestMessage",
+              "int32_value": 9
+            }
+          ]
+        }
+      )json",
+      [this, legacy_options](io::ZeroCopyInputStream& input) {
+        auto m = ToProto<TestAny>(input, legacy_options);
+        ASSERT_OK(m);
+        EXPECT_TRUE(m->has_value());
+        EXPECT_EQ(m->value().type_url(), "");
+        EXPECT_EQ(m->value().value(), "");
+        ASSERT_EQ(m->repeated_value_size(), 1);
+        TestMessage t;
+        ASSERT_TRUE(m->repeated_value(0).UnpackTo(&t));
+        EXPECT_EQ(t.int32_value(), 9);
+      });
+
+  // Non-empty object without `@type` fails in legacy mode.
+  for_each_chunk_split(R"json({"value":{"int32_value":5}})json",
+                       [this, legacy_options](io::ZeroCopyInputStream& input) {
+                         EXPECT_THAT(
+                             ToProto<TestAny>(input, legacy_options),
+                             StatusIs(absl::StatusCode::kInvalidArgument));
+                       });
+
+  // Empty `{}` fails when legacy mode is disabled.
+  ParseOptions strict_options;
+  strict_options.allow_legacy_nonconformant_behavior = false;
+  for_each_chunk_split(R"json({"value":{}})json",
+                       [this, strict_options](io::ZeroCopyInputStream& input) {
+                         EXPECT_THAT(
+                             ToProto<TestAny>(input, strict_options),
+                             StatusIs(absl::StatusCode::kInvalidArgument));
+                       });
+}
+
 TEST_P(JsonTest, TestFlatList) {
   auto m = ToProto<TestMessage>(R"json(
     {
@@ -1305,6 +1517,46 @@ TEST_P(JsonTest, TestAny) {
   EXPECT_EQ(round_trip->value(), "");
 }
 
+TEST_P(JsonTest, TestAnyWrappingEmptyValue) {
+  google::protobuf::Value empty_value;
+  google::protobuf::Any any;
+  ASSERT_TRUE(any.PackFrom(empty_value));
+
+  auto as_json = ToJson(any);
+  ASSERT_OK(as_json);
+  EXPECT_EQ(*as_json,
+            R"({"@type":"type.googleapis.com/google.protobuf.Value"})");
+
+  auto round_trip = ToProto<google::protobuf::Any>(*as_json);
+  ASSERT_OK(round_trip);
+  EXPECT_EQ(round_trip->type_url(),
+            "type.googleapis.com/google.protobuf.Value");
+  EXPECT_EQ(round_trip->value(), "");
+}
+
+TEST_P(JsonTest, TestPrintingInvalidAnyPayload) {
+  google::protobuf::Any any;
+  any.set_type_url("type.googleapis.com/proto3.TestMessage");
+  any.set_value(
+      "\x08\x05\x12\x05"
+      "abc");
+  EXPECT_THAT(ToJson(any), StatusIs(absl::StatusCode::kInvalidArgument));
+
+  google::protobuf::Struct root;
+  google::protobuf::Struct* cur = &root;
+  for (int i = 1; i < 33; ++i) {
+    cur = (*cur->mutable_fields())["a"].mutable_struct_value();
+  }
+  (*cur->mutable_fields())["a"].set_string_value("leaf");
+  ASSERT_TRUE(any.PackFrom(root));
+  EXPECT_OK(ToJson(any));
+
+  cur = (*cur->mutable_fields())["a"].mutable_struct_value();
+  (*cur->mutable_fields())["a"].set_string_value("leaf");
+  ASSERT_TRUE(any.PackFrom(root));
+  EXPECT_THAT(ToJson(any), StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
 TEST_P(JsonTest, TestDuration) {
   auto m = ToProto<proto3::TestDuration>(R"json(
     {
@@ -1403,6 +1655,41 @@ TEST_P(JsonTest, TestTimestamp) {
 
   EXPECT_EQ(m2->value().seconds(), 4);
   EXPECT_EQ(m2->value().nanos(), 5);
+}
+
+TEST_P(JsonTest, TestTimestampRejectsInvalidComponents) {
+  for (absl::string_view value : {
+           "00001-01-01T00:00:00Z",
+           "1970-1-01T00:00:00Z",
+           "1970-1-01T00:00:00.0Z",
+           "1970-13-01T00:00:00Z",
+           "1970-01-32T00:00:00Z",
+           "2001-02-29T00:00:00Z",
+           "1970-01-01T24:00:00Z",
+           "1970-01-01T00:60:00Z",
+           "1970-01-01T00:00:60Z",
+           "1970-01-01T00:00:00+24:00",
+           "1970-01-01T00:00:00+00:60",
+           "0001-01-01T00:00:00+00:01",
+           "9999-12-31T23:59:59-00:01",
+       }) {
+    EXPECT_THAT(
+        ToProto<google::protobuf::Timestamp>(absl::StrCat("\"", value, "\"")),
+        StatusIs(absl::StatusCode::kInvalidArgument))
+        << value;
+  }
+}
+
+TEST_P(JsonTest, TestTimestampAcceptsValidBoundaries) {
+  // Positive controls cover a leap day and timezone-adjusted range edges.
+  for (absl::string_view value : {
+           "2000-02-29T00:00:00Z",
+           "0001-01-01T00:00:00-00:01",
+           "9999-12-31T23:59:59+00:01",
+       }) {
+    EXPECT_OK(
+        ToProto<google::protobuf::Timestamp>(absl::StrCat("\"", value, "\"")));
+  }
 }
 
 // This test case comes from Envoy's tests. They like to parse a Value out of
@@ -1685,8 +1972,8 @@ TEST_P(JsonTest, OversizedStringRejected) {
   GTEST_SKIP() << "Test is too slow in non-opt builds.";
 #else
 
-  if (sizeof(void*) < 8) {
-    GTEST_SKIP() << "Test requires 64-bit environment.";
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
   }
 
   absl::Cord chunk(std::string(1024 * 1024, 'a'));
@@ -1768,6 +2055,73 @@ TEST(JsonTest, MapsThroughCodegenWorksProperly) {
                 }
               )pb")));
 }
+
+TEST_P(JsonTest, SerializeRecursionLimit) {
+  // Nesting is counted per JSON object or array, the same as when parsing.
+  auto make_messages = [](int depth, bool repeated) {
+    proto2_unittest::NestedTestAllTypes root;
+    auto* cur = &root;
+    for (int i = 1; i < depth; ++i) {
+      cur = repeated ? cur->add_repeated_child() : cur->mutable_child();
+    }
+    return root;
+  };
+  auto at_limit = ToJson(make_messages(100, /*repeated=*/false));
+  ASSERT_OK(at_limit);
+  EXPECT_OK(ToProto<proto2_unittest::NestedTestAllTypes>(*at_limit));
+  EXPECT_THAT(ToJson(make_messages(101, /*repeated=*/false)),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+  // Each repeated level is two levels of JSON nesting: `[{`.
+  EXPECT_OK(ToJson(make_messages(50, /*repeated=*/true)));
+  EXPECT_THAT(ToJson(make_messages(51, /*repeated=*/true)),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  PrintOptions options;
+  options.recursion_limit = 3;
+  EXPECT_OK(ToJson(make_messages(3, /*repeated=*/false), options));
+  EXPECT_THAT(ToJson(make_messages(4, /*repeated=*/false), options),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  auto make_anys = [](int depth) {
+    google::protobuf::Any cur;
+    for (int i = 1; i < depth; ++i) {
+      google::protobuf::Any outer;
+      EXPECT_TRUE(outer.PackFrom(cur));
+      cur = std::move(outer);
+    }
+    return cur;
+  };
+  EXPECT_OK(ToJson(make_anys(100)));
+  EXPECT_THAT(ToJson(make_anys(101)),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  if (GetParam() == Codec::kReflective) {
+    google::protobuf::Value list, strukt;
+    google::protobuf::Value* cur_list = &list;
+    google::protobuf::Value* cur_struct = &strukt;
+    for (int i = 0; i < 100; ++i) {
+      cur_list = cur_list->mutable_list_value()->add_values();
+      cur_struct =
+          &(*cur_struct->mutable_struct_value()->mutable_fields())["a"];
+    }
+    cur_list->set_null_value(google::protobuf::NULL_VALUE);
+    cur_struct->set_null_value(google::protobuf::NULL_VALUE);
+
+    std::string out;
+    EXPECT_OK(MessageToJsonString(list, &out));
+    EXPECT_OK(MessageToJsonString(strukt, &out));
+
+    cur_list->mutable_list_value()->add_values()->set_null_value(
+        google::protobuf::NULL_VALUE);
+    (*cur_struct->mutable_struct_value()->mutable_fields())["a"].set_null_value(
+        google::protobuf::NULL_VALUE);
+    EXPECT_THAT(MessageToJsonString(list, &out),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+    EXPECT_THAT(MessageToJsonString(strukt, &out),
+                StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+}
+
 
 }  // namespace
 }  // namespace json

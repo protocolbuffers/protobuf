@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -34,7 +35,6 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/io/strtod.h"
@@ -52,7 +52,7 @@ namespace {
 using TypeNameMap =
     absl::flat_hash_map<absl::string_view, FieldDescriptorProto::Type>;
 
-absl::optional<absl::string_view> NumericTypeMaybeReplacedWith(
+std::optional<absl::string_view> NumericTypeMaybeReplacedWith(
     absl::string_view type_name) {
   static const auto* const kReplacements =
       new absl::flat_hash_map<absl::string_view, absl::string_view>{
@@ -60,8 +60,8 @@ absl::optional<absl::string_view> NumericTypeMaybeReplacedWith(
           {"sfixed64", "int64"}, {"sint32", "zigzag32"}, {"sint64", "zigzag64"},
       };
   auto it = kReplacements->find(type_name);
-  return it == kReplacements->end() ? absl::nullopt
-                                    : absl::make_optional(it->second);
+  return it == kReplacements->end() ? std::nullopt
+                                    : std::make_optional(it->second);
 }
 
 const TypeNameMap& GetTypeNameTable() {
@@ -739,6 +739,9 @@ bool Parser::ParseSyntaxIdentifier(const FileDescriptorProto* file,
 
 bool Parser::ParseTopLevelStatement(FileDescriptorProto* file,
                                     const LocationRecorder& root_location) {
+  // Maximum depth allowed by the DescriptorPool.
+  recursion_depth_ = internal::cpp::MaxMessageDeclarationNestingDepth();
+
   if (TryConsumeEndOfDeclaration(";", nullptr)) {
     // empty statement; ignore
     return true;
@@ -753,8 +756,6 @@ bool Parser::ParseTopLevelStatement(FileDescriptorProto* file,
     LocationRecorder location(root_location,
                               FileDescriptorProto::kMessageTypeFieldNumber,
                               file->message_type_size());
-    // Maximum depth allowed by the DescriptorPool.
-    recursion_depth_ = internal::cpp::MaxMessageDeclarationNestingDepth();
     return ParseMessageDefinition(file->add_message_type(), visibility,
                                   location, file);
   } else if (LookingAt("enum")) {
@@ -1145,6 +1146,17 @@ bool Parser::ParseMessageFieldNoLabel(
 
     field->set_type_name(group->name());
     if (LookingAt("{")) {
+      const auto undo_depth = absl::MakeCleanup([&] {
+        if (limit_group_nesting_) ++recursion_depth_;
+      });
+
+      if (limit_group_nesting_) {
+        if (--recursion_depth_ <= 0) {
+          RecordError("Reached maximum recursion limit for nested messages.");
+          return false;
+        }
+      }
+
       DO(ParseMessageBlock(group, group_location, containing_file));
     } else {
       RecordError("Missing group body.");
@@ -1671,7 +1683,7 @@ bool Parser::ParseOption(Message* options,
         }
         // value too large for an integer; fall through below to treat as
         // floating point
-        ABSL_FALLTHROUGH_INTENDED;
+        [[fallthrough]];
       }
 
       case io::Tokenizer::TYPE_FLOAT: {

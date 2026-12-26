@@ -8,19 +8,29 @@ namespace Google\Protobuf\Internal\FeatureSet;
 use UnexpectedValueException;
 
 /**
+ * Possible wire encodings for message-typed fields.
+ * See https://protobuf.dev/editions/features/#message_encoding
+ *
  * Protobuf type <code>google.protobuf.FeatureSet.MessageEncoding</code>
  */
 class MessageEncoding
 {
     /**
+     * Unknown or unspecified message encoding; do not use explicitly.
+     *
      * Generated from protobuf enum <code>MESSAGE_ENCODING_UNKNOWN = 0;</code>
      */
     const MESSAGE_ENCODING_UNKNOWN = 0;
     /**
+     * Encodes message fields using the standard length-delimited wire type.
+     *
      * Generated from protobuf enum <code>LENGTH_PREFIXED = 1;</code>
      */
     const LENGTH_PREFIXED = 1;
     /**
+     * Encodes message fields using start/end group tags instead of a length
+     * prefix, providing wire compatibility with legacy proto2 `group` fields.
+     *
      * Generated from protobuf enum <code>DELIMITED = 2;</code>
      */
     const DELIMITED = 2;

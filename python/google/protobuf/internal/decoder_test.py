@@ -150,6 +150,31 @@ class DecoderTest(parameterized.TestCase):
   def test_not_default_scalar(self, value):
     self.assertFalse(decoder.IsDefaultScalarValue(value))
 
+  def test_decode_size_rejects_overlong_and_overflow(self):
+    self.assertEqual(decoder._DecodeSize(memoryview(b'\x00'), 0), (0, 1))
+    self.assertEqual(decoder._DecodeSize(memoryview(b'\x7f'), 0), (127, 1))
+    self.assertEqual(
+        decoder._DecodeSize(memoryview(b'\xff\x80\x01'), 1), (128, 3)
+    )
+    self.assertEqual(
+        decoder._DecodeSize(memoryview(b'\xff\xff\xff\xff\x07'), 0),
+        (0x7FFFFFFF, 5),
+    )
+    for bad in (
+        b'\x83\x80\x80\x80\x80\x00',  # 6-byte overlong
+        b'\x83\x80\x80\x80\x10',  # 5-byte > UINT32_MAX
+        b'\x80\x80\x80\x80\x08',  # 5-byte > INT32_MAX
+    ):
+      with self.assertRaises(message.DecodeError):
+        decoder._DecodeSize(memoryview(bad), 0)
+    with self.assertRaises(IndexError):
+      decoder._DecodeSize(memoryview(b'\x80'), 0)
+
+    # End-to-end ParseFromString rejects overlong WT=2 length prefix.
+    proto = message_set_extensions_pb2.TestMessageSet()
+    with self.assertRaises(message.DecodeError):
+      proto.ParseFromString(b'\x12\x83\x80\x80\x80\x80\x00abc')
+
 
 if __name__ == '__main__':
   unittest.main()

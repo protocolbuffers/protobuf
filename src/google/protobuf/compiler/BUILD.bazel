@@ -79,7 +79,6 @@ cc_library(
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:cord",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:optional",
     ],
 )
 
@@ -139,7 +138,12 @@ cc_library(
         "//src/google/protobuf",
         "//src/google/protobuf:port",
         "@abseil-cpp//absl/strings",
-    ],
+    ] + select({
+        "//bazel/flags:internal_do_not_use_require_prebuilt_protoc.flag_set": [
+            "//bazel/private/oss/toolchains/prebuilt:building_protoc_from_source_is_disallowed",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 cc_library(
@@ -204,6 +208,7 @@ cc_library(
         "//src/google/protobuf/io:io_win32",
         "//src/google/protobuf/io:printer",
         "//src/google/protobuf/stubs",
+        "//src/google/protobuf/util:differencer",
         "@abseil-cpp//absl/algorithm",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:core_headers",
@@ -218,7 +223,6 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:optional",
         "@abseil-cpp//absl/types:span",
     ],
 )
@@ -313,7 +317,6 @@ cc_library(
         "//src/google/protobuf/testing:file",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/types:optional",
         "@googletest//:gtest",
     ],
 )
@@ -349,6 +352,7 @@ exports_files(
     srcs = ["plugin.proto"],
     visibility = [
         "//:__pkg__",
+        "//java/core:__pkg__",
         "//python:__pkg__",
         "//ruby:__pkg__",
     ],

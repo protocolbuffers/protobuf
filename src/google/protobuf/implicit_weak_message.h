@@ -13,6 +13,9 @@
 #include <string>
 
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
+#include "google/protobuf/class_data.h"
 #include "google/protobuf/field_with_arena.h"
 #include "google/protobuf/generated_message_tctable_decl.h"
 #include "google/protobuf/internal_visibility.h"
@@ -36,34 +39,28 @@ namespace protobuf {
 namespace internal {
 
 struct ImplicitWeakMessageDefaultType;
-extern ImplicitWeakMessageDefaultType implicit_weak_message_globals;
+extern ImplicitWeakMessageDefaultType implicit_weak_message_globals alignas(
+    kClassDataAlignment);
 
 // An implementation of MessageLite that treats all data as unknown. This type
 // acts as a placeholder for an implicit weak field in the case where the true
 // message type does not get linked into the binary.
 class PROTOBUF_EXPORT ImplicitWeakMessage final : public MessageLite {
  public:
-  ImplicitWeakMessage() : ImplicitWeakMessage(nullptr) {}
+  ImplicitWeakMessage() : ImplicitWeakMessage(ArenaBundle::NoArena()) {}
   explicit constexpr ImplicitWeakMessage(ConstantInitialized);
   ImplicitWeakMessage(const ImplicitWeakMessage&) = delete;
   ImplicitWeakMessage& operator=(const ImplicitWeakMessage&) = delete;
 
   // Arena enabled constructors: for internal use only.
-  ImplicitWeakMessage(internal::InternalVisibility, Arena* arena)
-      : ImplicitWeakMessage(arena) {}
+  ImplicitWeakMessage(internal::InternalVisibility, ArenaBundle arena_bundle)
+      : ImplicitWeakMessage(arena_bundle) {}
 
   // TODO: make this constructor private
-  explicit ImplicitWeakMessage(Arena* arena)
-      : MessageLite(arena,
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-                    class_data_.base()
-#else
-                    MessageGlobalsBase::GetClassData(
-                        &implicit_weak_message_globals)
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-                        ),
-        data_(Arena::Create<std::string>(arena)) {
-  }
+  explicit ImplicitWeakMessage(ArenaBundle arena_bundle)
+      : MessageLite(arena_bundle, MessageGlobalsBase::GetClassData(
+                                      &implicit_weak_message_globals)),
+        data_(Arena::Create<std::string>(arena_bundle.arena)) {}
 
   ~ImplicitWeakMessage() PROTOBUF_FINAL { delete data_; }
 
@@ -71,7 +68,7 @@ class PROTOBUF_EXPORT ImplicitWeakMessage final : public MessageLite {
 
   const ClassData* GetClassData() const PROTOBUF_FINAL;
 
-  void Clear() PROTOBUF_FINAL { data_->clear(); }
+  void Clear() PROTOBUF_FINAL { ClearImpl(*this); }
 
   size_t ByteSizeLong() const PROTOBUF_FINAL {
     size_t size = data_ == nullptr ? 0 : data_->size();
@@ -91,23 +88,16 @@ class PROTOBUF_EXPORT ImplicitWeakMessage final : public MessageLite {
   using InternalArenaConstructable_ = void;
   using DestructorSkippable_ = void;
 
+ private:
+  friend ImplicitWeakMessageDefaultType;
+  friend class ImplicitWeakPrivateAccess;
+
   static PROTOBUF_CC const char* ParseImpl(ImplicitWeakMessage* msg,
                                            const char* ptr, ParseContext* ctx);
 
-  static constexpr auto InternalGenerateClassData_(
-      const MessageLite& prototype, const TcParseTableBase* tc_table = nullptr);
-  static constexpr auto InternalGenerateParseTable_(
-      const ClassData* class_data);
-
- private:
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-  static const TcParseTable<0> table_;
-  static const ClassDataLite class_data_;
-#endif  // PROTOBUF_MESSAGE_GLOBALS
-
-  friend ImplicitWeakMessageDefaultType;
-
   static void MergeImpl(MessageLite&, const MessageLite&);
+
+  static void ClearImpl(MessageLite& msg);
 
   static void DestroyImpl(MessageLite& msg) {
     static_cast<ImplicitWeakMessage&>(msg).~ImplicitWeakMessage();
@@ -192,6 +182,7 @@ struct WeakRepeatedPtrField {
       const_pointer_iterator;
 
   bool empty() const { return base().empty(); }
+  int size() const { return base().size(); }
   iterator begin() { return iterator(base().raw_data()); }
   const_iterator begin() const { return iterator(base().raw_data()); }
   const_iterator cbegin() const { return begin(); }

@@ -4,6 +4,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -40,12 +41,6 @@ class ProtoAPIDescriptorDatabase : public google::protobuf::DescriptorDatabase {
 
   bool FindFileByName(absl::string_view filename,
                       google::protobuf::FileDescriptorProto* output) override {
-    if (PyErr_Occurred()) {
-      // If an error has already occurred, PyObject_CallMethod will assert.
-      // Reset it so we can continue.
-      PyErr_Clear();
-    }
-
     PyObject* pyfile_name =
         PyUnicode_FromStringAndSize(filename.data(), filename.size());
     if (pyfile_name == nullptr) {
@@ -57,8 +52,9 @@ class ProtoAPIDescriptorDatabase : public google::protobuf::DescriptorDatabase {
         PyObject_CallMethod(pool_, "FindFileByName", "O", pyfile_name);
     Py_DECREF(pyfile_name);
     if (pyfile == nullptr) {
-      PyErr_Format(PyExc_TypeError, "Default python pool fail to find %s",
-                   filename.data());
+      if (PyErr_ExceptionMatches(PyExc_KeyError)) {
+        PyErr_Clear();
+      }
       return false;
     }
 
@@ -351,12 +347,6 @@ struct ApiImplementation : google::protobuf::python::PyProto_API {
     return CreatePythonConstMessagePointer(*msg, *msg, py_msg);
   }
 
-  const google::protobuf::Message* GetMessagePointer(PyObject* msg) const override {
-    return google::protobuf::python::PyMessage_GetMessagePointer(msg);
-  }
-  google::protobuf::Message* GetMutableMessagePointer(PyObject* msg) const override {
-    return google::protobuf::python::PyMessage_GetMutableMessagePointer(msg);
-  }
   const google::protobuf::Descriptor* MessageDescriptor_AsDescriptor(
       PyObject* desc) const override {
     return google::protobuf::python::PyMessageDescriptor_AsDescriptor(desc);
@@ -382,10 +372,6 @@ struct ApiImplementation : google::protobuf::python::PyProto_API {
       google::protobuf::Message* msg, PyObject* py_message_factory) const override {
     return google::protobuf::python::PyMessage_NewMessageOwnedExternally(
         msg, py_message_factory);
-  }
-  PyObject* DescriptorPool_FromPool(
-      const google::protobuf::DescriptorPool* pool) const override {
-    return google::protobuf::python::PyDescriptorPool_FromPool(pool);
   }
   PyObject* DescriptorPool_FromSharedPool(
       std::shared_ptr<const google::protobuf::DescriptorPool> pool,
@@ -419,6 +405,11 @@ static PyMethodDef ModuleMethods[] = {
     {"SetAllowOversizeProtos",
      (PyCFunction)google::protobuf::python::cmessage::SetAllowOversizeProtos, METH_O,
      "Enable/disable oversize proto parsing."},
+    {"_InternalForceEnableAccessGuard",
+     (PyCFunction)google::protobuf::python::cmessage::InternalForceEnableAccessGuard,
+     METH_NOARGS,
+     "Internal-only: Force-enable AccessGuard in TSan builds for testing. "
+     "Must be called single-threaded before spawning worker threads."},
     // DO NOT USE: For migration and testing only.
     {nullptr, nullptr}};
 

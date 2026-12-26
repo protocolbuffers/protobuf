@@ -12,6 +12,7 @@ import static com.google.common.truth.Truth.assertWithMessage;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Random;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -69,6 +70,127 @@ public class Utf8Test {
     assertIsValid(new byte[] {(byte) 0xF0, (byte) 0x81, (byte) 0x81, (byte) 0x81}, false);
     // byte1 == 0xF4 && byte2 > 0x8F
     assertIsValid(new byte[] {(byte) 0xF4, (byte) 0x90, (byte) 0x81, (byte) 0x81}, false);
+  }
+
+  @Test
+  public void testEncode_offsetPlusLengthExceeded_server() {
+    byte[] out = new byte[16];
+    assertEncodeNaiveThrowsOutOfBounds(serverProcessor, "hello", out, 10, 2);
+    assertThat(out).isEqualTo(new byte[16]);
+  }
+
+  @Test
+  public void testEncode_offsetPlusLengthExceeded_mobileUnpairedSurrogate() {
+    byte[] mobileOut = new byte[16];
+    assertEncodeNaiveThrowsOutOfBounds(mobileProcessor, "a\uD800bc", mobileOut, 10, 2);
+    assertThat(Arrays.copyOfRange(mobileOut, 12, mobileOut.length)).isEqualTo(new byte[4]);
+  }
+
+  @Test
+  public void testEncode_offsetPlusLengthExceeded_mobileUnpairedSurrogateHeadroom() {
+    byte[] mobileOut = new byte[16];
+    // Remaining length 4 enters Utf8.java's j <= limit - 4 fallback to encodeUtf8Naive.
+    assertEncodeNaiveThrowsOutOfBounds(mobileProcessor, "\uD800bcde", mobileOut, 10, 4);
+    assertThat(mobileOut).isEqualTo(new byte[16]);
+  }
+
+  @Test
+  public void testEncode_offsetPlusLengthExceeded_heapByteBufferPositioned() {
+    byte[] bufBacking = new byte[16];
+    ByteBuffer positioned = ByteBuffer.wrap(bufBacking, 10, 2);
+    assertEncodeByteBufferThrowsOutOfBounds("hello", positioned);
+    // Android MobileProcessor writes up to limit (indices 10..11) before throwing; verify beyond.
+    assertThat(Arrays.copyOfRange(bufBacking, 12, bufBacking.length)).isEqualTo(new byte[4]);
+  }
+
+  @Test
+  public void testEncode_offsetPlusLengthExceeded_heapByteBufferSlicedOffset() {
+    byte[] bufBacking = new byte[16];
+    ByteBuffer sliced = ByteBuffer.wrap(bufBacking, 10, 2).slice();
+    assertEncodeByteBufferThrowsOutOfBounds("hello", sliced);
+    // Android MobileProcessor writes up to limit (indices 10..11) before throwing; verify beyond.
+    assertThat(Arrays.copyOfRange(bufBacking, 12, bufBacking.length)).isEqualTo(new byte[4]);
+  }
+
+  private static void assertEncodeByteBufferThrowsOutOfBounds(String in, ByteBuffer out) {
+    try {
+      Utf8.encodeUtf8(in, out);
+      assertWithMessage("Expected ArrayIndexOutOfBoundsException").fail();
+    } catch (ArrayIndexOutOfBoundsException expected) {
+      assertThat(expected)
+          .hasMessageThat()
+          .isEqualTo("Not enough space in output buffer to encode UTF-8 string");
+    }
+  }
+
+  @Test
+  public void testEncode_largeLengthWithinBackingArray_succeeds() {
+    byte[] out = new byte[20];
+    int offset = 5;
+    int end = serverProcessor.encodeUtf8("a\u00e9", out, offset, Integer.MAX_VALUE);
+    assertThat(end).isEqualTo(offset + 3);
+    assertThat(Arrays.copyOfRange(out, offset, end))
+        .isEqualTo("a\u00e9".getBytes(StandardCharsets.UTF_8));
+  }
+
+  @Test
+  public void testEncode_largeLengthExceedsBackingArray_throws() {
+    byte[] tight = new byte[10];
+    assertEncodeNaiveThrowsOutOfBounds(serverProcessor, "aa\u00e9", tight, 7, 100);
+    assertThat(tight).isEqualTo(new byte[10]);
+  }
+
+  @Test
+  public void testEncode_emptyAtExactArrayEnd_returnsEndOffset() {
+    byte[] out = new byte[16];
+    assertThat(serverProcessor.encodeUtf8("", out, out.length, 0)).isEqualTo(out.length);
+  }
+
+  @Test
+  public void testEncode_outOfRangeOffset_throws() {
+    byte[] out = new byte[16];
+    for (int badOffset : new int[] {-1, Integer.MIN_VALUE, 17, Integer.MAX_VALUE}) {
+      for (String input : new String[] {"", "hello"}) {
+        assertEncodeNaiveThrowsOutOfBounds(serverProcessor, input, out, badOffset, 10);
+        assertThat(out).isEqualTo(new byte[16]);
+      }
+    }
+  }
+
+  @Test
+  public void testEncode_negativeLength_throws() {
+    byte[] out = new byte[16];
+    for (int offset : new int[] {0, 10}) {
+      assertEncodeNaiveThrowsOutOfBounds(serverProcessor, "", out, offset, -1);
+    }
+  }
+
+  @Test
+  public void testEncode_insufficientSpace_betweenUtf16AndUtf8Length() {
+    String[] samples = {
+      "abc\u00e9", "abc\u4e2d", "\uD83D\uDE00ab", "abcdefghijklmnopqrstuvwx\u4e2d",
+    };
+    for (String s : samples) {
+      byte[] expected = s.getBytes(StandardCharsets.UTF_8);
+      for (int cap = s.length(); cap < expected.length; cap++) {
+        for (Utf8.Processor proc : new Utf8.Processor[] {mobileProcessor, serverProcessor}) {
+          byte[] arr = new byte[cap + 12];
+          assertEncodeNaiveThrowsOutOfBounds(proc, s, arr, 4, cap);
+        }
+      }
+    }
+  }
+
+  private static void assertEncodeNaiveThrowsOutOfBounds(
+      Utf8.Processor processor, String in, byte[] out, int offset, int length) {
+    try {
+      int unused = processor.encodeUtf8(in, out, offset, length);
+      assertWithMessage("Expected ArrayIndexOutOfBoundsException").fail();
+    } catch (ArrayIndexOutOfBoundsException expected) {
+      assertThat(expected)
+          .hasMessageThat()
+          .isEqualTo("Not enough space in output buffer to encode UTF-8 string");
+    }
   }
 
   private static String randomString(int maxCodePoint) {

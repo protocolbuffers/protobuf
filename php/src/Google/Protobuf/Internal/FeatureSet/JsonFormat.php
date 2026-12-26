@@ -8,19 +8,30 @@ namespace Google\Protobuf\Internal\FeatureSet;
 use UnexpectedValueException;
 
 /**
+ * Possible JSON support and schema-validation modes.
+ * See https://protobuf.dev/editions/features/#json_format
+ *
  * Protobuf type <code>google.protobuf.FeatureSet.JsonFormat</code>
  */
 class JsonFormat
 {
     /**
+     * Unknown or unspecified JSON format mode; do not use explicitly.
+     *
      * Generated from protobuf enum <code>JSON_FORMAT_UNKNOWN = 0;</code>
      */
     const JSON_FORMAT_UNKNOWN = 0;
     /**
+     * Requires runtimes to support JSON parsing and serialization and enforces
+     * compile-time checks for a well-defined JSON mapping (matching proto3).
+     *
      * Generated from protobuf enum <code>ALLOW = 1;</code>
      */
     const ALLOW = 1;
     /**
+     * Performs best-effort JSON parsing and serialization without strict
+     * compile-time JSON mapping checks (matching proto2).
+     *
      * Generated from protobuf enum <code>LEGACY_BEST_EFFORT = 2;</code>
      */
     const LEGACY_BEST_EFFORT = 2;

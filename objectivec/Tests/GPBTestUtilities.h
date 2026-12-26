@@ -39,6 +39,16 @@ static inline NSData *_DataFromBytesInternal(__unused int32_t unused, ...) {
 // The number of repetitions of any repeated objects inside of test messages.
 extern const uint32_t kGPBDefaultRepeatCount;
 
+// Helper to observe synchronous deallocation of an object under MRC.
+// Instances can be held directly (e.g., in a collection) or attached to
+// another object via +attachToObject:deallocatedFlag:.
+@interface GPBTestDeallocWatcher : NSObject
+- (instancetype)initWithDeallocatedFlag:(BOOL *)deallocated NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
++ (void)attachToObject:(id)object deallocatedFlag:(BOOL *)deallocated;
+@end
+
 @interface GPBTestCase : XCTestCase
 
 - (void)setAllFields:(TestAllTypes *)message repeatedCount:(uint32_t)count;

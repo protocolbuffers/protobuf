@@ -46,6 +46,9 @@ struct upb_EpsCopyInputStream {
   bool error;                // To distinguish between EOF and error.
 #ifndef NDEBUG
   int guaranteed_bytes;
+  // End of the region validated by SizeFitsWithoutSwap() to lie within
+  // e->limit_ptr without a buffer flip. Cleared whenever limit_ptr changes.
+  const char* checked_end;
 #endif
   // Allocate double the size of what's required; this permits a fixed-size copy
   // from the input buffer, regardless of how many bytes actually remain in the
@@ -54,7 +57,13 @@ struct upb_EpsCopyInputStream {
 };
 
 UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
-    struct upb_EpsCopyInputStream* e);
+    struct upb_EpsCopyInputStream* e, int n);
+UPB_INLINE int UPB_PRIVATE(upb_EpsCopyInputStream_GetBoundsCheckedBytes)(
+    const struct upb_EpsCopyInputStream* e);
+UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(
+    struct upb_EpsCopyInputStream* e, const char* end);
+UPB_INLINE const char* UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(
+    const struct upb_EpsCopyInputStream* e);
 
 UPB_INLINE bool upb_EpsCopyInputStream_IsError(
     struct upb_EpsCopyInputStream* e) {
@@ -80,7 +89,9 @@ UPB_INLINE void upb_EpsCopyInputStream_InitWithErrorHandler(
   }
   e->limit_ptr = e->end;
   e->error = false;
-  UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(e);
+  UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
+      e, kUpb_EpsCopyInputStream_SlopBytes);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
 }
 
 UPB_INLINE void upb_EpsCopyInputStream_Init(struct upb_EpsCopyInputStream* e,
@@ -126,9 +137,34 @@ UPB_INLINE const char* UPB_PRIVATE(upb_EpsCopyInputStream_AssumeResult)(
 // bytes, even if each varint is its maximum possible length.
 
 UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
-    struct upb_EpsCopyInputStream* e) {
+    struct upb_EpsCopyInputStream* e, int n) {
 #ifndef NDEBUG
-  e->guaranteed_bytes = kUpb_EpsCopyInputStream_SlopBytes;
+  e->guaranteed_bytes = n;
+#endif
+}
+
+UPB_INLINE int UPB_PRIVATE(upb_EpsCopyInputStream_GetBoundsCheckedBytes)(
+    const struct upb_EpsCopyInputStream* e) {
+#ifndef NDEBUG
+  return e ? e->guaranteed_bytes : 0;
+#else
+  return 0;
+#endif
+}
+
+UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(
+    struct upb_EpsCopyInputStream* e, const char* end) {
+#ifndef NDEBUG
+  e->checked_end = end;
+#endif
+}
+
+UPB_INLINE const char* UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(
+    const struct upb_EpsCopyInputStream* e) {
+#ifndef NDEBUG
+  return e->checked_end;
+#else
+  return NULL;
 #endif
 }
 
@@ -171,7 +207,8 @@ UPB_INLINE upb_IsDoneStatus UPB_PRIVATE(upb_EpsCopyInputStream_IsDoneStatus)(
     struct upb_EpsCopyInputStream* e, const char* ptr, int* overrun) {
   *overrun = ptr - e->end;
   if (UPB_LIKELY(ptr < e->limit_ptr)) {
-    UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(e);
+    UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
+        e, kUpb_EpsCopyInputStream_SlopBytes);
     return kUpb_IsDoneStatus_NotDone;
   } else if (UPB_LIKELY(*overrun == e->limit)) {
     UPB_PRIVATE(upb_EpsCopyInputStream_BoundsHit)(e);
@@ -193,13 +230,15 @@ UPB_INLINE bool upb_EpsCopyInputStream_IsDone(struct upb_EpsCopyInputStream* e,
       UPB_PRIVATE(upb_EpsCopyInputStream_BoundsHit)(e);
       return true;
     case kUpb_IsDoneStatus_NotDone:
-      UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(e);
+      UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
+          e, kUpb_EpsCopyInputStream_SlopBytes);
       return false;
     case kUpb_IsDoneStatus_NeedFallback:
       *ptr =
           UPB_PRIVATE(upb_EpsCopyInputStream_IsDoneFallback)(e, *ptr, overrun);
       if (*ptr) {
-        UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(e);
+        UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
+            e, kUpb_EpsCopyInputStream_SlopBytes);
       } else {
         UPB_PRIVATE(upb_EpsCopyInputStream_BoundsHit)(e);
       }
@@ -212,6 +251,48 @@ UPB_INLINE bool upb_EpsCopyInputStream_CheckSize(
     const struct upb_EpsCopyInputStream* e, const char* ptr, int size) {
   UPB_ASSERT(size >= 0);
   return size <= e->limit - (ptr - e->end);
+}
+
+// Returns the bounds-check budget for a position from which `size` bytes of
+// payload are known to be present in the buffer: the payload itself plus the
+// slop bytes that always follow it.
+UPB_INLINE int UPB_PRIVATE(upb_EpsCopyInputStream_GuaranteedBytes)(
+    ptrdiff_t size) {
+  return size > INT32_MAX - kUpb_EpsCopyInputStream_SlopBytes
+             ? INT32_MAX
+             : (int)size + kUpb_EpsCopyInputStream_SlopBytes;
+}
+
+UPB_FORCEINLINE bool upb_EpsCopyInputStream_SizeFitsWithoutSwap(
+    struct upb_EpsCopyInputStream* e, const char* ptr, int size) {
+  if (UPB_UNLIKELY(size < 0 || (ptrdiff_t)size > e->limit_ptr - ptr)) {
+    return false;
+  }
+  UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
+      e, UPB_PRIVATE(upb_EpsCopyInputStream_GuaranteedBytes)(size));
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, ptr + size);
+  return true;
+}
+
+// Re-establishes the bounds-check budget at `ptr` for a region ending at `end`
+// that was already validated by upb_EpsCopyInputStream_SizeFitsWithoutSwap().
+//
+// upb_EpsCopyInputStream_ConsumeBytes() charges every read its worst-case
+// length (eg. 10 bytes for a varint, even though most varints are one byte),
+// and those charges accumulate without regard for how far `ptr` actually
+// advanced. Code that performs several reads inside a single validated region
+// therefore has to restore the budget as it goes, or it will exhaust an
+// allowance that the reads never really spent.
+//
+// This grants reads up to `end + kUpb_EpsCopyInputStream_SlopBytes`, which is
+// the exact same final address that SizeFitsWithoutSwap() already established
+// for the region, so it relaxes nothing: it only re-expresses the remaining
+// guarantee relative to the new `ptr`.
+UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_BoundsCheckedToEnd)(
+    struct upb_EpsCopyInputStream* e, const char* ptr, const char* end) {
+  UPB_ASSERT(ptr <= end);
+  UPB_PRIVATE(upb_EpsCopyInputStream_BoundsChecked)(
+      e, UPB_PRIVATE(upb_EpsCopyInputStream_GuaranteedBytes)(end - ptr));
 }
 
 // Returns a pointer into an input buffer that corresponds to the parsing
@@ -292,15 +373,19 @@ UPB_INLINE void UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(
 UPB_INLINE ptrdiff_t upb_EpsCopyInputStream_PushLimit(
     struct upb_EpsCopyInputStream* e, const char* ptr, size_t size) {
   UPB_ASSERT(size <= PTRDIFF_MAX);
-  ptrdiff_t limit = (ptrdiff_t)size + (ptr - e->end);
-  ptrdiff_t delta = e->limit - limit;
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
+  ptrdiff_t overrun = ptr - e->end;
+  ptrdiff_t rem = e->limit - overrun;
+  if (UPB_UNLIKELY(rem < (ptrdiff_t)size)) {
+    UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(e);
+    return -1;
+  }
+  ptrdiff_t delta = rem - (ptrdiff_t)size;
+  ptrdiff_t limit = (ptrdiff_t)size + overrun;
   e->limit = limit;
   e->limit_ptr = e->end + UPB_MIN(0, limit);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
-  if (UPB_UNLIKELY(delta < 0)) {
-    UPB_PRIVATE(upb_EpsCopyInputStream_ReturnError)(e);
-  }
   return delta;
 }
 
@@ -313,31 +398,58 @@ UPB_INLINE void upb_EpsCopyInputStream_PopLimit(
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
   e->limit += saved_delta;
   e->limit_ptr = e->end + UPB_MIN(0, e->limit);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
   UPB_PRIVATE(upb_EpsCopyInputStream_CheckLimit)(e);
 }
 
 typedef const char* upb_EpsCopyInputStream_ParseDelimitedFunc(
     struct upb_EpsCopyInputStream* e, const char* ptr, int size, void* ctx);
 
-UPB_FORCEINLINE bool upb_EpsCopyInputStream_TryParseDelimitedFast(
+// Like upb_EpsCopyInputStream_TryParseDelimitedFast(), but requires that the
+// caller has already validated via upb_EpsCopyInputStream_SizeFitsWithoutSwap()
+// that [*ptr, *ptr + size) fits within e->limit_ptr without a buffer flip.
+UPB_FORCEINLINE void UPB_PRIVATE(upb_EpsCopyInputStream_ParseDelimitedFast)(
     struct upb_EpsCopyInputStream* e, const char** ptr, size_t size,
     upb_EpsCopyInputStream_ParseDelimitedFunc* func, void* ctx) {
   UPB_ASSERT(size <= PTRDIFF_MAX);
-  if ((ptrdiff_t)size > e->limit_ptr - *ptr) {
-    return false;
-  }
+  UPB_ASSERT((ptrdiff_t)size <= e->limit_ptr - *ptr);
+#ifndef NDEBUG
+  UPB_ASSERT(e->checked_end != NULL);
+  UPB_ASSERT(*ptr + size <= e->checked_end);
+  UPB_ASSERT(e->checked_end <= e->limit_ptr);
+#endif
 
-  // Fast case: Sub-message is <128 bytes and fits in the current buffer.
-  // This means we can preserve limit/limit_ptr verbatim.
+  // Fast case: Sub-message fits in the current buffer, so no buffer flip can
+  // happen inside it and we can preserve limit/limit_ptr verbatim.
   const char* saved_limit_ptr = e->limit_ptr;
   ptrdiff_t saved_limit = e->limit;
+  const char* saved_checked_end =
+      UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(e);
   e->limit_ptr = *ptr + size;
   e->limit = e->limit_ptr - e->end;
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, NULL);
   UPB_ASSERT(e->limit_ptr == e->end + UPB_MIN(0, e->limit));
   *ptr = func(e, *ptr, size, ctx);
   e->limit_ptr = saved_limit_ptr;
   e->limit = saved_limit;
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, saved_checked_end);
   UPB_ASSERT(e->limit_ptr == e->end + UPB_MIN(0, e->limit));
+}
+
+UPB_FORCEINLINE bool upb_EpsCopyInputStream_TryParseDelimitedFast(
+    struct upb_EpsCopyInputStream* e, const char** ptr, size_t size,
+    upb_EpsCopyInputStream_ParseDelimitedFunc* func, void* ctx) {
+  UPB_ASSERT(size <= PTRDIFF_MAX);
+  if (UPB_UNLIKELY((ptrdiff_t)size > e->limit_ptr - *ptr)) {
+    return false;
+  }
+
+  const char* saved_checked_end =
+      UPB_PRIVATE(upb_EpsCopyInputStream_GetCheckedEnd)(e);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, *ptr + size);
+  UPB_PRIVATE(upb_EpsCopyInputStream_ParseDelimitedFast)(e, ptr, size, func,
+                                                         ctx);
+  UPB_PRIVATE(upb_EpsCopyInputStream_SetCheckedEnd)(e, saved_checked_end);
   return true;
 }
 

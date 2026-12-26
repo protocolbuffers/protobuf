@@ -7,15 +7,35 @@
 
 #include "python/repeated.h"
 
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
 #include "google/protobuf/breaking_changes.h"
+#include "python/buffer_convert.h"
 #include "python/convert.h"
+#include "python/free_threading/weak_map.h"
 #include "python/message.h"
 #include "python/protobuf.h"
+#include "upb/base/descriptor_constants.h"
+#include "upb/mem/arena.h"
+#include "upb/message/array.h"
+#include "upb/message/copy.h"
+#include "upb/message/message.h"
+#include "upb/mini_table/message.h"
+#include "upb/port/overflow.h"
+#include "upb/reflection/def.h"
 
 // Must be last.
 #include "upb/port/def.inc"
 
+#if defined(Py_LIMITED_API) && Py_LIMITED_API + 0 < 0x030B0000
 #define PyUpb_SUPPORT_BUFFER_VIEW 0
+#else
+#define PyUpb_SUPPORT_BUFFER_VIEW 1
+#endif
 
 static PyObject* PyUpb_RepeatedCompositeContainer_Append(PyObject* _self,
                                                          PyObject* value);
@@ -28,7 +48,7 @@ typedef struct {
   PyObject_HEAD
   PyObject* arena;
   // clang-format on
-  // The field descriptor (PyObject*).
+  // The field (const upb_FieldDef*), kept alive by the arena's pool.
   // The low bit indicates whether the container is reified (see ptr below).
   //   - low bit set: repeated field is a stub (no underlying data).
   //   - low bit clear: repeated field is reified (points to upb_Array).
@@ -37,21 +57,25 @@ typedef struct {
     PyObject* parent;  // stub: owning pointer to parent message.
     upb_Array* arr;    // reified: the data for this array.
   } ptr;
+  // For repeated message fields, a borrowed pointer to the element's
+  // MessageMeta class (kept alive by `arena -> pool -> pool->classes`), so
+  // element access doesn't need a lookup in the pool's shared obj_cache. NULL
+  // for repeated scalar fields.
+  PyObject* elem_class;
 } PyUpb_RepeatedContainer;
 
 static bool PyUpb_RepeatedContainer_IsStub(PyUpb_RepeatedContainer* self) {
   return self->field & 1;
 }
 
-static PyObject* PyUpb_RepeatedContainer_GetFieldDescriptor(
-    PyUpb_RepeatedContainer* self) {
-  return (PyObject*)(self->field & ~(uintptr_t)1);
-}
-
 static const upb_FieldDef* PyUpb_RepeatedContainer_GetField(
     PyUpb_RepeatedContainer* self) {
-  return PyUpb_FieldDescriptor_GetDef(
-      PyUpb_RepeatedContainer_GetFieldDescriptor(self));
+  return (const upb_FieldDef*)(self->field & ~(uintptr_t)1);
+}
+
+static PyObject* PyUpb_RepeatedContainer_GetPool(
+    PyUpb_RepeatedContainer* self) {
+  return PyUpb_Arena_GetPool(self->arena);
 }
 
 // If the repeated field is reified, returns it.  Otherwise, returns NULL.
@@ -61,25 +85,44 @@ static upb_Array* PyUpb_RepeatedContainer_GetIfReified(
   return PyUpb_RepeatedContainer_IsStub(self) ? NULL : self->ptr.arr;
 }
 
+/*
+ * PyUpb_RepeatedContainer_Reify()
+ *
+ * Transitions the wrapper from the unset "stub" state (owning a reference on
+ * self->ptr.parent) to the set state (having a non-owning pointer to
+ * self->ptr.arr).
+ *
+ * If `arr` is NULL, a new array is allocated, otherwise the wrapper will be
+ * attached to the provided `arr`.
+ *
+ * An important part of this transition is moving the container from the
+ * parent's unset_subobj_map to the arena's cache.  If `iter` is non-NULL,
+ * this is happening during iteration, and we remove the entry from the map.
+ */
 upb_Array* PyUpb_RepeatedContainer_Reify(PyObject* _self, upb_Array* arr,
-                                         PyUpb_WeakMap* subobj_map,
-                                         intptr_t iter) {
+                                         PyUpb_WeakMapIter* iter) {
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
   assert(PyUpb_RepeatedContainer_IsStub(self));
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   if (!arr) {
     upb_Arena* arena = PyUpb_Arena_Get(self->arena);
     arr = upb_Array_New(arena, upb_FieldDef_CType(f));
-  }
-  if (subobj_map) {
-    PyUpb_WeakMap_DeleteIter(subobj_map, &iter);
-  } else {
-    if (!PyUpb_Message_SetConcreteSubobj(
-            self->ptr.parent, f, (upb_MessageValue){.array_val = arr})) {
+    if (!arr) {
+      PyErr_SetNone(PyExc_MemoryError);
       return NULL;
     }
   }
-  PyUpb_ObjCache_Add(arr, &self->ob_base);
+  if (iter) {
+    PyUpb_WeakMapIter_Delete(iter);
+  } else {
+    if (!PyUpb_Message_SetConcreteSubobj(
+            self->ptr.parent, f, (upb_MessageValue){.array_val = arr}, _self)) {
+      return NULL;
+    }
+  }
+  if (!PyUpb_Arena_CacheUniqueAdd(self->arena, arr, &self->ob_base)) {
+    return NULL;
+  }
   Py_DECREF(self->ptr.parent);
   self->ptr.arr = arr;  // Overwrites self->ptr.parent.
   self->field &= ~(uintptr_t)1;
@@ -98,33 +141,35 @@ bool PyUpb_RepeatedContainer_IsFrozen(PyUpb_RepeatedContainer* self) {
 upb_Array* PyUpb_RepeatedContainer_AssureWritable(PyObject* _self) {
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
   if (PyUpb_RepeatedContainer_IsFrozen(self)) {
-    return (upb_Array*)PyUpb_SetFrozenErrorWithMsg("Container is immutable");
+    if (!PyUpb_CheckFrozen(PyUpb_Arena_GetModuleState(self->arena), true,
+                           "Container is immutable")) {
+      return NULL;
+    }
   }
 
   upb_Array* arr = PyUpb_RepeatedContainer_GetIfReified(self);
   if (arr) return arr;  // Already writable.
 
-  return PyUpb_RepeatedContainer_Reify((PyObject*)self, NULL, NULL, 0);
+  return PyUpb_RepeatedContainer_Reify((PyObject*)self, NULL, NULL);
 }
 
 static void PyUpb_RepeatedContainer_Dealloc(PyObject* _self) {
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
-  Py_DECREF(self->arena);
   if (PyUpb_RepeatedContainer_IsStub(self)) {
     PyUpb_Message_CacheDelete(self->ptr.parent,
-                              PyUpb_RepeatedContainer_GetField(self));
+                              PyUpb_RepeatedContainer_GetField(self), _self);
     Py_DECREF(self->ptr.parent);
-  } else {
-    PyUpb_ObjCache_Delete(self->ptr.arr);
+  } else if (self->arena) {
+    PyUpb_Arena_CacheEraseIfEqual(self->arena, self->ptr.arr, _self);
   }
-  Py_DECREF(PyUpb_RepeatedContainer_GetFieldDescriptor(self));
+  Py_XDECREF(self->arena);
   PyUpb_Dealloc(self);
 }
 
-static PyTypeObject* PyUpb_RepeatedContainer_GetClass(const upb_FieldDef* f) {
+static PyTypeObject* PyUpb_RepeatedContainer_GetClass(PyObject* arena,
+                                                      const upb_FieldDef* f) {
   assert(upb_FieldDef_IsRepeated(f) && !upb_FieldDef_IsMap(f));
-  PyUpb_ModuleState* state = PyUpb_ModuleState_MaybeGet();
-  if (!state) return NULL;
+  PyUpb_ModuleState* state = PyUpb_Arena_GetModuleState(arena);
   return upb_FieldDef_IsSubMessage(f) ? state->repeated_composite_container_type
                                       : state->repeated_scalar_container_type;
 }
@@ -138,39 +183,48 @@ static Py_ssize_t PyUpb_RepeatedContainer_Length(PyObject* self) {
 PyObject* PyUpb_RepeatedContainer_NewStub(PyObject* parent,
                                           const upb_FieldDef* f,
                                           PyObject* arena) {
-  PyTypeObject* cls = PyUpb_RepeatedContainer_GetClass(f);
-  if (!cls) {
-    PyErr_SetString(PyExc_RuntimeError, "Interpreter is finalizing");
-    return NULL;
+  PyObject* elem_class = NULL;
+  if (upb_FieldDef_IsSubMessage(f)) {
+    elem_class = PyUpb_MessageMeta_GetSubClass(parent, f);
+    if (!elem_class) return NULL;
   }
+  PyTypeObject* cls = PyUpb_RepeatedContainer_GetClass(arena, f);
   PyUpb_RepeatedContainer* repeated = (void*)PyType_GenericAlloc(cls, 0);
+  if (repeated == NULL) return NULL;
+  repeated->elem_class = elem_class;
   repeated->arena = arena;
-  repeated->field = (uintptr_t)PyUpb_FieldDescriptor_Get(f) | 1;
+  repeated->field = (uintptr_t)f | 1;
   repeated->ptr.parent = parent;
   Py_INCREF(arena);
   Py_INCREF(parent);
   return &repeated->ob_base;
 }
 
-PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(upb_Array* arr,
+PyObject* PyUpb_RepeatedContainer_GetOrCreateWrapper(PyObject* parent,
+                                                     upb_Array* arr,
                                                      const upb_FieldDef* f,
                                                      PyObject* arena) {
-  PyObject* ret = PyUpb_ObjCache_Get(arr);
+  PyObject* ret = PyUpb_Arena_CacheGet(arena, arr);
   if (ret) return ret;
 
-  PyTypeObject* cls = PyUpb_RepeatedContainer_GetClass(f);
-  if (!cls) {
-    PyErr_SetString(PyExc_RuntimeError, "Interpreter is finalizing");
-    return NULL;
+  PyObject* elem_class = NULL;
+  if (upb_FieldDef_IsSubMessage(f)) {
+    elem_class = PyUpb_MessageMeta_GetSubClass(parent, f);
+    if (!elem_class) return NULL;
   }
+  PyTypeObject* cls = PyUpb_RepeatedContainer_GetClass(arena, f);
   PyUpb_RepeatedContainer* repeated = (void*)PyType_GenericAlloc(cls, 0);
   if (repeated == NULL) return NULL;
+  repeated->elem_class = elem_class;
   repeated->arena = arena;
-  repeated->field = (uintptr_t)PyUpb_FieldDescriptor_Get(f);
+  repeated->field = (uintptr_t)f;
   repeated->ptr.arr = arr;
   ret = &repeated->ob_base;
   Py_INCREF(arena);
-  PyUpb_ObjCache_Add(arr, ret);
+  if (!PyUpb_Arena_CacheAdd(arena, arr, &ret)) {
+    Py_DECREF(ret);
+    return NULL;
+  }
   return ret;
 }
 
@@ -183,54 +237,37 @@ PyObject* PyUpb_RepeatedContainer_DeepCopy(PyObject* _self, PyObject* value) {
       (void*)PyType_GenericAlloc(Py_TYPE(_self), 0);
   if (clone == NULL) return NULL;
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
-  clone->arena = PyUpb_Arena_New();
-  clone->field = (uintptr_t)PyUpb_FieldDescriptor_Get(f);
+  clone->arena = PyUpb_Arena_New(PyUpb_RepeatedContainer_GetPool(self));
+  if (clone->arena == NULL) goto err;
+  clone->field = (uintptr_t)f;
+  clone->elem_class = self->elem_class;
   clone->ptr.arr =
       upb_Array_New(PyUpb_Arena_Get(clone->arena), upb_FieldDef_CType(f));
-  PyUpb_ObjCache_Add(clone->ptr.arr, (PyObject*)clone);
+  if (clone->ptr.arr == NULL) {
+    PyErr_SetNone(PyExc_MemoryError);
+    goto err;
+  }
+  PyObject* tmp_clone = (PyObject*)clone;
+  if (!PyUpb_Arena_CacheAdd(clone->arena, clone->ptr.arr, &tmp_clone)) {
+    goto err;
+  }
+  clone = (PyUpb_RepeatedContainer*)tmp_clone;
   PyObject* result = PyUpb_RepeatedContainer_MergeFrom((PyObject*)clone, _self);
   if (!result) {
-    Py_DECREF(clone);
-    return NULL;
+    goto err;
   }
   Py_DECREF(result);
   return (PyObject*)clone;
+
+err:
+  Py_DECREF(clone);
+  return NULL;
 }
 
 #if PyUpb_SUPPORT_BUFFER_VIEW
-static bool IsContiguous1DAndMatchesFieldType(const Py_buffer* view,
-                                              const upb_FieldDef* field) {
-  const char* format = view->format;
-  if (format == NULL || view->ndim != 1 ||
-      (view->strides != NULL && view->itemsize != view->strides[0])) {
-    return false;
-  }
-
-  const char fmt = format[0];
-  // Always allow objects.
-  if (fmt == 'O') {
-    return true;
-  }
-
-  switch (upb_FieldDef_CType(field)) {
-    case kUpb_CType_Int32:
-    case kUpb_CType_Enum:
-      return view->itemsize == 4 && (fmt == 'i' || fmt == 'l');
-    case kUpb_CType_Int64:
-      return view->itemsize == 8 && (fmt == 'q' || fmt == 'l');
-    case kUpb_CType_UInt32:
-      return view->itemsize == 4 && (fmt == 'I');
-    case kUpb_CType_UInt64:
-      return view->itemsize == 8 && (fmt == 'Q');
-    case kUpb_CType_Float:
-      return view->itemsize == 4 && (fmt == 'f');
-    case kUpb_CType_Double:
-      return view->itemsize == 8 && (fmt == 'd');
-    case kUpb_CType_Bool:
-      return view->itemsize == 1 && (fmt == '?' || fmt == 'B');
-    default:
-      return false;
-  }
+static bool IsContiguous1D(const Py_buffer* view) {
+  return view->ndim == 1 &&
+         (view->strides == NULL || view->itemsize == view->strides[0]);
 }
 #endif
 
@@ -250,6 +287,122 @@ typedef bool (*PyUpb_ElemCb)(upb_MessageValue val, void* ctx);
 typedef bool (*PyUpb_BulkCb)(const void* data, Py_ssize_t count,
                              Py_ssize_t itemsize, void* ctx);
 
+static PyUpb_TryResult PyUpb_IterInputTryRepeatedContainer(
+    PyUpb_ModuleState* state, PyObject* value, const upb_FieldDef* field,
+    PyUpb_BulkCb bulk_cb, void* ctx) {
+  // Detect if value is a repeated scalar container of a compatible field type.
+  if (Py_TYPE(value) != state->repeated_scalar_container_type) {
+    return kPyUpb_TryResult_NotSupported;
+  }
+  PyUpb_RepeatedContainer* src = (PyUpb_RepeatedContainer*)value;
+  const upb_FieldDef* src_f = PyUpb_RepeatedContainer_GetField(src);
+  const upb_CType src_type = upb_FieldDef_CType(src_f);
+  const PyUpb_SourceKind src_kind = PyUpb_SourceKindFromCType(src_type);
+
+  upb_Array* src_arr = PyUpb_RepeatedContainer_GetIfReified(src);
+  size_t count = src_arr ? upb_Array_Size(src_arr) : 0;
+  if (count == 0) {
+    return bulk_cb(NULL, 0, 0, ctx) ? kPyUpb_TryResult_Success
+                                    : kPyUpb_TryResult_Failure;
+  }
+  const void* src_data = upb_Array_DataPtr(src_arr);
+  void* cast_data = NULL;
+  PyUpb_TryResult res =
+      PyUpb_TryConvertBuffer(field, src_kind, &src_data, count, &cast_data);
+  if (res != kPyUpb_TryResult_Success) {
+    return res;
+  }
+
+  const size_t target_item_size =
+      PyUpb_GetTargetItemSize(upb_FieldDef_CType(field));
+  bool ok = bulk_cb(src_data, count, target_item_size, ctx);
+
+  if (cast_data != NULL) {
+    PyMem_Free(cast_data);
+  }
+
+  return ok ? kPyUpb_TryResult_Success : kPyUpb_TryResult_Failure;
+}
+
+#if PyUpb_SUPPORT_BUFFER_VIEW
+static PyUpb_TryResult PyUpb_IterInputTryBufferView(
+    PyObject* value, const upb_FieldDef* field, upb_Arena* arena,
+    PyUpb_SizeCb size_cb, PyUpb_ElemCb elem_cb, PyUpb_BulkCb bulk_cb,
+    void* ctx) {
+  Py_buffer view;
+  if (PyObject_GetBuffer(value, &view, PyBUF_RECORDS_RO) != 0) {
+    PyErr_Clear();
+    return kPyUpb_TryResult_NotSupported;
+  }
+  if (!IsContiguous1D(&view)) {
+    PyBuffer_Release(&view);
+    return kPyUpb_TryResult_NotSupported;
+  }
+  const void* src_buf = view.buf;
+  void* temp_buf = NULL;
+  const char format = view.format == NULL ? 'B' : view.format[0];
+  Py_ssize_t count = view.len / view.itemsize;
+  if (count == 0) {
+    PyBuffer_Release(&view);
+    return bulk_cb(NULL, 0, 0, ctx) ? kPyUpb_TryResult_Success
+                                    : kPyUpb_TryResult_Failure;
+  }
+  if (format == 'O') {
+    PyObject** objs = (PyObject**)src_buf;
+    if (!size_cb(count, ctx)) {
+      goto error;
+    }
+    for (Py_ssize_t i = 0; i < count; i++) {
+      PyObject* item = objs[i] ? objs[i] : Py_None;
+      upb_MessageValue msgval;
+      if (!PyUpb_PyToUpb(item, field, &msgval, arena)) {
+        goto error;
+      }
+      if (!elem_cb(msgval, ctx)) {
+        goto error;
+      }
+    }
+    goto done;
+  }
+  const PyUpb_SourceKind src_kind =
+      PyUpb_SourceKindFromFormat(view.itemsize, format);
+  switch (PyUpb_TryConvertBuffer(field, src_kind, &src_buf, count, &temp_buf)) {
+    case kPyUpb_TryResult_Success:
+      break;
+    case kPyUpb_TryResult_Failure:
+      goto error;
+    case kPyUpb_TryResult_NotSupported:
+      goto not_supported;
+  }
+  const size_t target_item_size =
+      PyUpb_GetTargetItemSize(upb_FieldDef_CType(field));
+  if (bulk_cb(src_buf, count, target_item_size, ctx)) {
+    goto done;
+  } else {
+    goto error;
+  }
+
+done:
+  if (temp_buf) {
+    PyMem_Free(temp_buf);
+  }
+  PyBuffer_Release(&view);
+  return kPyUpb_TryResult_Success;
+error:
+  if (temp_buf) {
+    PyMem_Free(temp_buf);
+  }
+  PyBuffer_Release(&view);
+  return kPyUpb_TryResult_Failure;
+not_supported:
+  if (temp_buf) {
+    PyMem_Free(temp_buf);
+  }
+  PyBuffer_Release(&view);
+  return kPyUpb_TryResult_NotSupported;
+}
+#endif  // PyUpb_SUPPORT_BUFFER_VIEW
+
 // Iterates the elements of a Python iterable `value`, converting each to
 // upb_MessageValue via PyUpb_PyToUpb, and invoking `elem_cb` per element.
 //
@@ -260,64 +413,30 @@ typedef bool (*PyUpb_BulkCb)(const void* data, Py_ssize_t count,
 // called for each element.
 //
 // Returns whether a Python error occurred.
-static bool PyUpb_IterInput(PyObject* value, const upb_FieldDef* field,
-                            upb_Arena* arena, PyUpb_SizeCb size_cb,
-                            PyUpb_ElemCb elem_cb, PyUpb_BulkCb bulk_cb,
-                            void* ctx) {
-#if PyUpb_SUPPORT_BUFFER_VIEW
-  Py_buffer view;
-  if (PyObject_GetBuffer(value, &view, PyBUF_RECORDS_RO) == 0) {
-    if (IsContiguous1DAndMatchesFieldType(&view, field)) {
-      Py_ssize_t count = view.len / view.itemsize;
-      if (count == 0) {
-        PyBuffer_Release(&view);
-        return bulk_cb(NULL, 0, 0, ctx);
-      }
-      if (view.format[0] != 'O') {
-        if (upb_FieldDef_CType(field) == kUpb_CType_Enum) {
-          const upb_EnumDef* e = upb_FieldDef_EnumSubDef(field);
-          if (upb_EnumDef_IsClosed(e)) {
-            const int32_t* i32 = (const int32_t*)view.buf;
-            for (Py_ssize_t i = 0; i < count; i++) {
-              if (!upb_EnumDef_CheckNumber(e, i32[i])) {
-                PyErr_Format(PyExc_ValueError, "invalid enumerator %d",
-                             (int)i32[i]);
-                PyBuffer_Release(&view);
-                return false;
-              }
-            }
-          }
-        }
-        bool ok = bulk_cb(view.buf, count, view.itemsize, ctx);
-        PyBuffer_Release(&view);
-        return ok;
-      }
-      PyObject** objs = (PyObject**)view.buf;
-      if (!size_cb(count, ctx)) {
-        PyBuffer_Release(&view);
-        return false;
-      }
-      for (Py_ssize_t i = 0; i < count; i++) {
-        PyObject* item = objs[i] ? objs[i] : Py_None;
-        upb_MessageValue msgval;
-        if (!PyUpb_PyToUpb(item, field, &msgval, arena)) {
-          PyBuffer_Release(&view);
-          return false;
-        }
-        if (!elem_cb(msgval, ctx)) {
-          PyBuffer_Release(&view);
-          return false;
-        }
-      }
-      PyBuffer_Release(&view);
+static bool PyUpb_IterInput(PyUpb_ModuleState* state, PyObject* value,
+                            const upb_FieldDef* field, upb_Arena* arena,
+                            PyUpb_SizeCb size_cb, PyUpb_ElemCb elem_cb,
+                            PyUpb_BulkCb bulk_cb, void* ctx) {
+  switch (
+      PyUpb_IterInputTryRepeatedContainer(state, value, field, bulk_cb, ctx)) {
+    case kPyUpb_TryResult_Success:
       return true;
-    }
-    PyBuffer_Release(&view);
-  } else {
-    PyErr_Clear();
+    case kPyUpb_TryResult_Failure:
+      return false;
+    case kPyUpb_TryResult_NotSupported:
+      break;
   }
-#else
-  (void)bulk_cb;
+
+#if PyUpb_SUPPORT_BUFFER_VIEW
+  switch (PyUpb_IterInputTryBufferView(value, field, arena, size_cb, elem_cb,
+                                       bulk_cb, ctx)) {
+    case kPyUpb_TryResult_Success:
+      return true;
+    case kPyUpb_TryResult_Failure:
+      return false;
+    case kPyUpb_TryResult_NotSupported:
+      break;
+  }
 #endif
   PyObject* iter = NULL;
   PyObject* materialized = PySequence_Fast(value, "must assign iterable");
@@ -356,15 +475,23 @@ static bool PyUpb_ExtendSizeCb(Py_ssize_t size, void* vctx) {
   PyUpb_ExtendCtx* ctx = (PyUpb_ExtendCtx*)vctx;
   ctx->size_hint = size;
   size_t old_size = upb_Array_Size(ctx->arr);
-  if (size > 0 && ((size_t)size <= SIZE_MAX - old_size)) {
-    upb_Array_Reserve(ctx->arr, old_size + size, ctx->arena);
+  size_t new_size;
+  if (size > 0 && !upb_AddOverflow(old_size, (size_t)size, &new_size)) {
+    if (!upb_Array_Reserve(ctx->arr, new_size, ctx->arena)) {
+      PyErr_SetNone(PyExc_MemoryError);
+      return false;
+    }
   }
   return true;
 }
 
 static bool PyUpb_ExtendElemCb(upb_MessageValue val, void* vctx) {
   PyUpb_ExtendCtx* ctx = (PyUpb_ExtendCtx*)vctx;
-  return upb_Array_Append(ctx->arr, val, ctx->arena);
+  if (!upb_Array_Append(ctx->arr, val, ctx->arena)) {
+    PyErr_SetNone(PyExc_MemoryError);
+    return false;
+  }
+  return true;
 }
 
 typedef enum {
@@ -397,12 +524,18 @@ static bool PyUpb_ExtendBulkCb(const void* data, Py_ssize_t count,
   char* dst;
   switch (PyUpb_ArrayOverlaps(ctx->arr, data, count, itemsize)) {
     case kDisjoint:
-      upb_Array_Resize(ctx->arr, old_size + count, ctx->arena);
+      if (!upb_Array_Resize(ctx->arr, old_size + count, ctx->arena)) {
+        PyErr_SetNone(PyExc_MemoryError);
+        return false;
+      }
       dst = upb_Array_MutableDataPtr(ctx->arr);
       break;
     case kSubset: {
       char* old_dst = upb_Array_MutableDataPtr(ctx->arr);
-      upb_Array_Resize(ctx->arr, old_size + count, ctx->arena);
+      if (!upb_Array_Resize(ctx->arr, old_size + count, ctx->arena)) {
+        PyErr_SetNone(PyExc_MemoryError);
+        return false;
+      }
       dst = upb_Array_MutableDataPtr(ctx->arr);
       if (old_dst != dst) {
         data = dst + ((const char*)data - old_dst);
@@ -427,6 +560,23 @@ PyObject* PyUpb_RepeatedContainer_Extend(PyObject* _self, PyObject* value) {
   if (upb_FieldDef_IsSubMessage(f)) {
     // Composite fields: iterate and append via MergeFrom.
     // Buffer views don't apply to sub-messages.
+    if (value == _self) {
+      // Append copies of the elements that were there to begin with, so that
+      // the new elements are not visited.
+      const upb_MiniTable* layout =
+          upb_MessageDef_MiniTable(upb_FieldDef_MessageSubDef(f));
+      size_t size = upb_Array_Size(arr);
+      for (size_t i = 0; i < size; i++) {
+        upb_MessageValue copy;
+        copy.msg_val =
+            upb_Message_DeepClone(upb_Array_Get(arr, i).msg_val, layout, arena);
+        if (!copy.msg_val || !upb_Array_Append(arr, copy, arena)) {
+          PyErr_SetNone(PyExc_MemoryError);
+          return NULL;
+        }
+      }
+      Py_RETURN_NONE;
+    }
     PyObject* iter = PyObject_GetIter(value);
     if (!iter) return NULL;
     PyObject* item;
@@ -445,12 +595,25 @@ PyObject* PyUpb_RepeatedContainer_Extend(PyObject* _self, PyObject* value) {
   }
   size_t old_size = upb_Array_Size(arr);
   PyUpb_ExtendCtx ctx = {arr, arena};
-  if (!PyUpb_IterInput(value, f, arena, PyUpb_ExtendSizeCb, PyUpb_ExtendElemCb,
+  if (!PyUpb_IterInput(PyUpb_Arena_GetModuleState(self->arena), value, f, arena,
+                       PyUpb_ExtendSizeCb, PyUpb_ExtendElemCb,
                        PyUpb_ExtendBulkCb, &ctx)) {
-    upb_Array_Resize(arr, old_size, NULL);
+    bool ok = upb_Array_Resize(arr, old_size, NULL);
+    UPB_ASSERT(ok);
     return NULL;
   }
   Py_RETURN_NONE;
+}
+
+// Converts element `val` of this container to a Python object.
+static PyObject* PyUpb_RepeatedContainer_ElemToPy(PyUpb_RepeatedContainer* self,
+                                                  upb_MessageValue val,
+                                                  const upb_FieldDef* f) {
+  if (self->elem_class) {
+    return PyUpb_Message_GetWithClass(self->elem_class,
+                                      (upb_Message*)val.msg_val, self->arena);
+  }
+  return PyUpb_UpbToPy(val, f, self->arena);
 }
 
 static PyObject* PyUpb_RepeatedContainer_Item(PyObject* _self,
@@ -463,7 +626,7 @@ static PyObject* PyUpb_RepeatedContainer_Item(PyObject* _self,
     return NULL;
   }
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
-  return PyUpb_UpbToPy(upb_Array_Get(arr, index), f, self->arena);
+  return PyUpb_RepeatedContainer_ElemToPy(self, upb_Array_Get(arr, index), f);
 }
 
 PyObject* PyUpb_RepeatedContainer_ToList(PyObject* _self) {
@@ -475,7 +638,8 @@ PyObject* PyUpb_RepeatedContainer_ToList(PyObject* _self) {
   size_t n = upb_Array_Size(arr);
   PyObject* list = PyList_New(n);
   for (size_t i = 0; i < n; i++) {
-    PyObject* val = PyUpb_UpbToPy(upb_Array_Get(arr, i), f, self->arena);
+    PyObject* val =
+        PyUpb_RepeatedContainer_ElemToPy(self, upb_Array_Get(arr, i), f);
     if (!val) {
       Py_DECREF(list);
       return NULL;
@@ -522,12 +686,12 @@ static PyObject* PyUpb_RepeatedContainer_Subscript(PyObject* _self,
   if (!PyUpb_IndexToRange(key, size, &idx, &count, &step)) return NULL;
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   if (step == 0) {
-    return PyUpb_UpbToPy(upb_Array_Get(arr, idx), f, self->arena);
+    return PyUpb_RepeatedContainer_ElemToPy(self, upb_Array_Get(arr, idx), f);
   } else {
     PyObject* list = PyList_New(count);
     for (Py_ssize_t i = 0; i < count; i++, idx += step) {
-      upb_MessageValue msgval = upb_Array_Get(self->ptr.arr, idx);
-      PyObject* item = PyUpb_UpbToPy(msgval, f, self->arena);
+      upb_MessageValue msgval = upb_Array_Get(arr, idx);
+      PyObject* item = PyUpb_RepeatedContainer_ElemToPy(self, msgval, f);
       if (!item) {
         Py_DECREF(list);
         return NULL;
@@ -552,7 +716,11 @@ static bool PyUpb_SetSubscriptSizeCb(Py_ssize_t seq_size, void* vctx) {
     if (ctx->step == 1) {
       // We must shift the tail elements (either right or left).
       size_t tail = upb_Array_Size(ctx->arr) - (ctx->index + ctx->count);
-      upb_Array_Resize(ctx->arr, ctx->index + seq_size + tail, ctx->arena);
+      if (!upb_Array_Resize(ctx->arr, ctx->index + seq_size + tail,
+                            ctx->arena)) {
+        PyErr_SetNone(PyExc_MemoryError);
+        return false;
+      }
       upb_Array_Move(ctx->arr, ctx->index + seq_size, ctx->index + ctx->count,
                      tail);
       ctx->count = seq_size;
@@ -620,7 +788,10 @@ static bool PyUpb_SetSubscriptBulkCb(const void* data, Py_ssize_t count,
             count, ctx->count);
         return false;
       }
-      upb_Array_Resize(ctx->arr, ctx->index + count + tail, ctx->arena);
+      if (!upb_Array_Resize(ctx->arr, ctx->index + count + tail, ctx->arena)) {
+        PyErr_SetNone(PyExc_MemoryError);
+        return false;
+      }
       dst = upb_Array_MutableDataPtr(ctx->arr);
       upb_Array_Move(ctx->arr, ctx->index + count, ctx->index + ctx->count,
                      tail);
@@ -654,7 +825,9 @@ static bool PyUpb_SetSubscriptBulkCb(const void* data, Py_ssize_t count,
     if (count < ctx->count) {
       upb_Array_Move(ctx->arr, ctx->index + count, ctx->index + ctx->count,
                      tail);
-      upb_Array_Resize(ctx->arr, ctx->index + count + tail, ctx->arena);
+      bool ok =
+          upb_Array_Resize(ctx->arr, ctx->index + count + tail, ctx->arena);
+      UPB_UNUSED(ok);
     }
     return true;
   }
@@ -664,7 +837,10 @@ static bool PyUpb_SetSubscriptBulkCb(const void* data, Py_ssize_t count,
 
   // Append to the end of the array.
   char* old_dst = upb_Array_MutableDataPtr(ctx->arr);
-  upb_Array_Resize(ctx->arr, old_size + count, ctx->arena);
+  if (!upb_Array_Resize(ctx->arr, old_size + count, ctx->arena)) {
+    PyErr_SetNone(PyExc_MemoryError);
+    return false;
+  }
   dst = upb_Array_MutableDataPtr(ctx->arr);
   if (old_dst != dst) {
     data = dst + ((const char*)data - old_dst);
@@ -692,7 +868,8 @@ static bool PyUpb_SetSubscriptBulkCb(const void* data, Py_ssize_t count,
     }
   }
 
-  upb_Array_Resize(ctx->arr, ctx->index + count + tail, ctx->arena);
+  bool ok = upb_Array_Resize(ctx->arr, ctx->index + count + tail, ctx->arena);
+  UPB_UNUSED(ok);
   return true;
 }
 
@@ -721,9 +898,9 @@ static int PyUpb_RepeatedContainer_SetSubscript(
     return 0;
   }
   PyUpb_SetSubscriptCtx ctx = {arr, arena, idx, step, count};
-  if (!PyUpb_IterInput(value, f, arena, PyUpb_SetSubscriptSizeCb,
-                       PyUpb_SetSubscriptElemCb, PyUpb_SetSubscriptBulkCb,
-                       &ctx)) {
+  if (!PyUpb_IterInput(PyUpb_Arena_GetModuleState(self->arena), value, f, arena,
+                       PyUpb_SetSubscriptSizeCb, PyUpb_SetSubscriptElemCb,
+                       PyUpb_SetSubscriptBulkCb, &ctx)) {
     return -1;
   }
   return 0;
@@ -733,6 +910,8 @@ static int PyUpb_RepeatedContainer_DeleteSubscript(upb_Array* arr,
                                                    Py_ssize_t idx,
                                                    Py_ssize_t count,
                                                    Py_ssize_t step) {
+  if (count == 0) return 0;
+
   // Normalize direction: deletion is order-independent.
   Py_ssize_t start = idx;
   if (step < 0) {
@@ -764,7 +943,8 @@ static int PyUpb_RepeatedContainer_DeleteSubscript(upb_Array* arr,
   size_t new_size = dst + tail;
   assert(new_size == upb_Array_Size(arr) - count);
   upb_Array_Move(arr, dst, src, tail);
-  upb_Array_Resize(arr, new_size, NULL);
+  bool ok = upb_Array_Resize(arr, new_size, NULL);
+  UPB_UNUSED(ok);
   return 0;
 }
 
@@ -794,13 +974,6 @@ static PyObject* PyUpb_RepeatedContainer_Pop(PyObject* _self, PyObject* args) {
   if (!arr) return NULL;
   size_t size = upb_Array_Size(arr);
   if (index < 0) index += size;
-#if PROTOBUF_PY_FUTURE_REMOVE_POP_CLAMP
-#else
-  if (index >= size) {
-    PyErr_WarnEx(PyExc_FutureWarning, "pop index out of range", 1);
-    index = size - 1;
-  }
-#endif  // PROTOBUF_PY_FUTURE_REMOVE_POP_CLAMP
   PyObject* ret = PyUpb_RepeatedContainer_Item(_self, index);
   if (!ret) return NULL;
   upb_Array_Delete(self->ptr.arr, index, 1);
@@ -855,6 +1028,18 @@ static bool PyUpb_RepeatedContainer_Assign(PyObject* _self, PyObject* list) {
   return true;
 }
 
+// A helper function used only for Sort(): fails if the container changed size
+// while `list`, a sorted snapshot of it, was being sorted (e.g. by the sort
+// key). Assigning `list` back would otherwise write past the end of `arr`.
+static bool PyUpb_RepeatedContainer_CheckUnmodified(upb_Array* arr,
+                                                    PyObject* list) {
+  if ((Py_ssize_t)upb_Array_Size(arr) != PyList_Size(list)) {
+    PyErr_SetString(PyExc_ValueError, "RepeatedContainer modified during sort");
+    return false;
+  }
+  return true;
+}
+
 static PyObject* PyUpb_RepeatedContainer_Sort(PyObject* pself, PyObject* args,
                                               PyObject* kwds) {
   // Support the old sort_function argument for backwards
@@ -869,8 +1054,12 @@ static PyObject* PyUpb_RepeatedContainer_Sort(PyObject* pself, PyObject* args,
     }
   }
 
-  if (PyUpb_RepeatedContainer_IsFrozen((PyUpb_RepeatedContainer*)pself)) {
-    return PyUpb_SetFrozenErrorWithMsg("Container is immutable");
+  PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)pself;
+  if (PyUpb_RepeatedContainer_IsFrozen(self)) {
+    if (!PyUpb_CheckFrozen(PyUpb_Arena_GetModuleState(self->arena), true,
+                           "Container is immutable")) {
+      return NULL;
+    }
   }
 
   // TODO:b/517235198 - Reify even for empty sequences.
@@ -889,6 +1078,7 @@ static PyObject* PyUpb_RepeatedContainer_Sort(PyObject* pself, PyObject* args,
       (list = PyUpb_RepeatedContainer_Subscript(pself, full_slice)) &&
       (m = PyObject_GetAttrString(list, "sort")) &&
       (res = PyObject_Call(m, args, kwds)) &&
+      PyUpb_RepeatedContainer_CheckUnmodified(arr, list) &&
       PyUpb_RepeatedContainer_Assign(pself, list)) {
     Py_INCREF(Py_None);
     ret = Py_None;
@@ -901,7 +1091,9 @@ static PyObject* PyUpb_RepeatedContainer_Sort(PyObject* pself, PyObject* args,
   return ret;
 }
 
-static PyObject* PyUpb_RepeatedContainer_Reverse(PyObject* _self) {
+static PyObject* PyUpb_RepeatedContainer_Reverse(PyObject* _self,
+                                                 PyObject* arg) {
+  UPB_UNUSED(arg);
   upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
   if (!arr) return NULL;
   size_t n = upb_Array_Size(arr);
@@ -916,7 +1108,8 @@ static PyObject* PyUpb_RepeatedContainer_Reverse(PyObject* _self) {
   Py_RETURN_NONE;
 }
 
-static PyObject* PyUpb_RepeatedContainer_Clear(PyObject* _self) {
+static PyObject* PyUpb_RepeatedContainer_Clear(PyObject* _self, PyObject* arg) {
+  UPB_UNUSED(arg);
   Py_ssize_t size = PyUpb_RepeatedContainer_Length(_self);
   // TODO: b/517235198 - Reify even for empty sequences.
   if (size == 0) Py_RETURN_NONE;
@@ -930,6 +1123,30 @@ static PyObject* PyUpb_RepeatedContainer_Clear(PyObject* _self) {
 
 static PyObject* PyUpb_RepeatedContainer_MergeFrom(PyObject* _self,
                                                    PyObject* args) {
+  if (args == _self) {
+    // Self-merge is not supported, as for messages and maps.
+    PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
+    if (!PyUpb_RepeatedContainer_AssureWritable(_self)) return NULL;
+    bool raise =
+        upb_FieldDef_IsSubMessage(PyUpb_RepeatedContainer_GetField(self));
+#if PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+    raise = true;
+#endif  // PROTOBUF_PY_FUTURE_SELF_MERGE_RAISES
+    // For repeated messages this used to loop forever, so it raises
+    // unconditionally. Repeated scalars used to append a copy.
+    if (raise) {
+      PyErr_SetString(PyExc_AssertionError,
+                      "Cannot merge a repeated field into itself.");
+      return NULL;
+    }
+    if (PyErr_WarnEx(PyExc_FutureWarning,
+                     "Merging a repeated field into itself will raise "
+                     "AssertionError in a future release. Use extend() to "
+                     "append the field to itself instead.",
+                     1) < 0) {
+      return NULL;
+    }
+  }
   return PyUpb_RepeatedContainer_Extend(_self, args);
 }
 
@@ -937,28 +1154,39 @@ static PyObject* PyUpb_RepeatedContainer_MergeFrom(PyObject* _self,
 // RepeatedCompositeContainer
 // -----------------------------------------------------------------------------
 
-static PyObject* PyUpb_RepeatedCompositeContainer_AppendNew(PyObject* _self) {
-  PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
-  upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
-  if (!arr) return NULL;
+static PyObject* PyUpb_RepeatedCompositeContainer_NewMessage(
+    PyUpb_RepeatedContainer* self, upb_Arena* arena, upb_Message** msg_out) {
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
-  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
   const upb_MessageDef* m = upb_FieldDef_MessageSubDef(f);
   const upb_MiniTable* layout = upb_MessageDef_MiniTable(m);
   upb_Message* msg = upb_Message_New(layout, arena);
-  upb_MessageValue msgval = {.msg_val = msg};
-  upb_Array_Append(arr, msgval, arena);
-  return PyUpb_Message_Get(msg, m, self->arena);
+  if (!msg) {
+    PyErr_SetNone(PyExc_MemoryError);
+    return NULL;
+  }
+  *msg_out = msg;
+  assert(self->elem_class);
+  return PyUpb_Message_GetWithClass(self->elem_class, msg, self->arena);
 }
 
 PyObject* PyUpb_RepeatedCompositeContainer_Add(PyObject* _self, PyObject* args,
                                                PyObject* kwargs) {
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
-  PyObject* py_msg = PyUpb_RepeatedCompositeContainer_AppendNew(_self);
+  upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
+  if (!arr) return NULL;
+  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Message* msg;
+  PyObject* py_msg =
+      PyUpb_RepeatedCompositeContainer_NewMessage(self, arena, &msg);
   if (!py_msg) return NULL;
   if (PyUpb_Message_InitAttributes(py_msg, args, kwargs) < 0) {
     Py_DECREF(py_msg);
-    upb_Array_Delete(self->ptr.arr, upb_Array_Size(self->ptr.arr) - 1, 1);
+    return NULL;
+  }
+  upb_MessageValue msgval = {.msg_val = msg};
+  if (!upb_Array_Append(arr, msgval, arena)) {
+    Py_DECREF(py_msg);
+    PyErr_SetNone(PyExc_MemoryError);
     return NULL;
   }
   return py_msg;
@@ -967,7 +1195,13 @@ PyObject* PyUpb_RepeatedCompositeContainer_Add(PyObject* _self, PyObject* args,
 static PyObject* PyUpb_RepeatedCompositeContainer_Append(PyObject* _self,
                                                          PyObject* value) {
   if (!PyUpb_Message_Verify(value)) return NULL;
-  PyObject* py_msg = PyUpb_RepeatedCompositeContainer_AppendNew(_self);
+  PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)_self;
+  upb_Array* arr = PyUpb_RepeatedContainer_AssureWritable(_self);
+  if (!arr) return NULL;
+  upb_Arena* arena = PyUpb_Arena_Get(self->arena);
+  upb_Message* msg;
+  PyObject* py_msg =
+      PyUpb_RepeatedCompositeContainer_NewMessage(self, arena, &msg);
   if (!py_msg) return NULL;
   PyObject* none = PyUpb_Message_MergeFrom(py_msg, value);
   if (!none) {
@@ -975,6 +1209,12 @@ static PyObject* PyUpb_RepeatedCompositeContainer_Append(PyObject* _self,
     return NULL;
   }
   Py_DECREF(none);
+  upb_MessageValue msgval = {.msg_val = msg};
+  if (!upb_Array_Append(arr, msgval, arena)) {
+    Py_DECREF(py_msg);
+    PyErr_SetNone(PyExc_MemoryError);
+    return NULL;
+  }
   return py_msg;
 }
 
@@ -997,11 +1237,10 @@ static PyObject* PyUpb_RepeatedContainer_Insert(PyObject* _self,
   upb_MessageValue msgval;
   upb_Arena* arena = PyUpb_Arena_Get(self->arena);
   if (upb_FieldDef_IsSubMessage(f)) {
-    // Create message.
-    const upb_MessageDef* m = upb_FieldDef_MessageSubDef(f);
-    const upb_MiniTable* layout = upb_MessageDef_MiniTable(m);
-    upb_Message* msg = upb_Message_New(layout, arena);
-    PyObject* py_msg = PyUpb_Message_Get(msg, m, self->arena);
+    upb_Message* msg;
+    PyObject* py_msg =
+        PyUpb_RepeatedCompositeContainer_NewMessage(self, arena, &msg);
+    if (!py_msg) return NULL;
     PyObject* ret = PyUpb_Message_MergeFrom(py_msg, value);
     Py_DECREF(py_msg);
     if (!ret) return NULL;
@@ -1011,7 +1250,10 @@ static PyObject* PyUpb_RepeatedContainer_Insert(PyObject* _self,
     if (!PyUpb_PyToUpb(value, f, &msgval, arena)) return NULL;
   }
 
-  upb_Array_Insert(arr, index, 1, arena);
+  if (!upb_Array_Insert(arr, index, 1, arena)) {
+    PyErr_SetNone(PyExc_MemoryError);
+    return NULL;
+  }
   upb_Array_Set(arr, index, msgval);
 
   Py_RETURN_NONE;
@@ -1034,9 +1276,9 @@ static PyMethodDef PyUpb_RepeatedCompositeContainer_Methods[] = {
      "Removes an object from the repeated container."},
     {"sort", (PyCFunction)PyUpb_RepeatedContainer_Sort,
      METH_VARARGS | METH_KEYWORDS, "Sorts the repeated container."},
-    {"reverse", (PyCFunction)PyUpb_RepeatedContainer_Reverse, METH_NOARGS,
+    {"reverse", PyUpb_RepeatedContainer_Reverse, METH_NOARGS,
      "Reverses elements order of the repeated container."},
-    {"clear", (PyCFunction)PyUpb_RepeatedContainer_Clear, METH_NOARGS,
+    {"clear", PyUpb_RepeatedContainer_Clear, METH_NOARGS,
      "Clears repeated container."},
     {"MergeFrom", PyUpb_RepeatedContainer_MergeFrom, METH_O,
      "Adds objects to the repeated container."},
@@ -1079,7 +1321,10 @@ static PyObject* PyUpb_RepeatedScalarContainer_Append(PyObject* _self,
   if (!PyUpb_PyToUpb(value, f, &msgval, arena)) {
     return NULL;
   }
-  upb_Array_Append(arr, msgval, arena);
+  if (!upb_Array_Append(arr, msgval, arena)) {
+    PyErr_SetNone(PyExc_MemoryError);
+    return NULL;
+  }
   Py_RETURN_NONE;
 }
 
@@ -1143,7 +1388,7 @@ char* GetDefaultDTypeStr(upb_CType cpp_type) {
   return NULL;
 }
 
-PyObject* CreateArrayFromView(PyObject* _self, PyObject* np_module) {
+PyObject* CreateArrayFromView(PyObject* _self, PyObject* np_module, bool copy) {
   PyUpb_RepeatedContainer* self = (PyUpb_RepeatedContainer*)(_self);
   upb_Array* arr = PyUpb_RepeatedContainer_GetIfReified(self);
   size_t size = arr ? upb_Array_Size(arr) : 0;
@@ -1196,11 +1441,37 @@ PyObject* CreateArrayFromView(PyObject* _self, PyObject* np_module) {
     return PyObject_CallMethod(np_module, "empty", "is", 0, out_dtype);
   }
   const void* out_ptr = upb_Array_DataPtr(arr);
+#if PyUpb_SUPPORT_BUFFER_VIEW
+  if (copy) {
+    PyObject* nparray = PyObject_CallMethod(np_module, "empty", "ns",
+                                            (Py_ssize_t)size, out_dtype);
+    if (nparray == NULL) return NULL;
+    Py_buffer view;
+    if (PyObject_GetBuffer(nparray, &view, PyBUF_WRITABLE) != 0) {
+      Py_DECREF(nparray);
+      return NULL;
+    }
+    if (view.len != out_buffer_size_bytes) {
+      PyBuffer_Release(&view);
+      Py_DECREF(nparray);
+      PyErr_SetString(PyExc_SystemError, "Unexpected numpy buffer size.");
+      return NULL;
+    }
+    memcpy(view.buf, out_ptr, out_buffer_size_bytes);
+    PyBuffer_Release(&view);
+    return nparray;
+  }
+#endif  // PyUpb_SUPPORT_BUFFER_VIEW
   PyObject* view = PyMemoryView_FromMemory(
       (char*)(const char*)out_ptr, out_buffer_size_bytes, 0x100 /*PyBUF_READ*/);
   PyObject* return_value =
       PyObject_CallMethod(np_module, "frombuffer", "Os", view, out_dtype);
   Py_DECREF(view);
+  if (copy && return_value != NULL) {
+    PyObject* copied = PyObject_CallMethod(return_value, "copy", NULL);
+    Py_DECREF(return_value);
+    return copied;
+  }
   return return_value;
 }
 
@@ -1276,26 +1547,13 @@ static PyObject* PyUpb_RepeatedScalarContainer_AsNpArray(PyObject* _self,
   }
 
   // non-string scalar repeated
-  if (dtype_requested == NULL) {
-    char* returned_dtype = GetDefaultDTypeStr(c_type);
-    if (returned_dtype == NULL) {
-      PyErr_SetString(PyExc_SystemError,
-                      "Implementation error: Unhandled case in AsNpArray.");
-      return NULL;
-    }
-    if (PyUpb_RepeatedContainer_Length(_self) == 0) {
-      return_value =
-          PyObject_CallMethod(np_module, "empty", "is", 0, returned_dtype);
-      goto ret;
-    }
-
-    dtype_requested =
-        PyObject_CallMethod(np_module, "dtype", "s", returned_dtype);
-    // For ref-counting.
-    default_dtype = dtype_requested;
-  }
-  nparray = CreateArrayFromView(_self, np_module);
+  nparray = CreateArrayFromView(_self, np_module, dtype_requested == NULL);
   if (nparray == NULL) {
+    goto ret;
+  }
+  if (dtype_requested == NULL) {
+    return_value = nparray;
+    nparray = NULL;
     goto ret;
   }
 
@@ -1305,7 +1563,6 @@ ret:
   Py_XDECREF(default_dtype);
   Py_XDECREF(nparray);
   Py_DECREF(np_module);
-  assert(!PyErr_Occurred());
   return return_value;
 }
 
@@ -1328,9 +1585,9 @@ static PyMethodDef PyUpb_RepeatedScalarContainer_Methods[] = {
      "Removes an object from the repeated container."},
     {"sort", (PyCFunction)PyUpb_RepeatedContainer_Sort,
      METH_VARARGS | METH_KEYWORDS, "Sorts the repeated container."},
-    {"reverse", (PyCFunction)PyUpb_RepeatedContainer_Reverse, METH_NOARGS,
+    {"reverse", PyUpb_RepeatedContainer_Reverse, METH_NOARGS,
      "Reverses elements order of the repeated container."},
-    {"clear", (PyCFunction)PyUpb_RepeatedContainer_Clear, METH_NOARGS,
+    {"clear", PyUpb_RepeatedContainer_Clear, METH_NOARGS,
      "Clears repeated container."},
     {"MergeFrom", PyUpb_RepeatedContainer_MergeFrom, METH_O,
      "Merges a repeated container into the current container."},

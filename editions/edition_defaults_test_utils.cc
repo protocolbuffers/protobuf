@@ -1,24 +1,32 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
 #include "editions/edition_defaults_test_utils.h"
+
+#include <optional>
 
 #include "google/protobuf/descriptor.pb.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "google/protobuf/test_textproto.h"
 
 namespace google {
 namespace protobuf {
 namespace compiler {
 
-absl::optional<FeatureSetDefaults::FeatureSetEditionDefault> FindEditionDefault(
+std::optional<FeatureSetDefaults::FeatureSetEditionDefault> FindEditionDefault(
     const FeatureSetDefaults& defaults, Edition edition) {
   for (const auto& edition_default : defaults.defaults()) {
     if (edition_default.edition() == edition) {
       return edition_default;
     }
   }
-  return absl::nullopt;
+  return std::nullopt;
 }
 
 namespace {

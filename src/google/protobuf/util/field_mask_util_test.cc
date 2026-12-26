@@ -122,6 +122,10 @@ TEST(FieldMaskUtilTest, StringFormat) {
   EXPECT_EQ(2, mask.paths_size());
   EXPECT_EQ("fooBar", mask.paths(0));
   EXPECT_EQ("bazQuz", mask.paths(1));
+  FieldMaskUtil::FromString(",fooBar,,bazQuz,", &mask);
+  EXPECT_EQ(2, mask.paths_size());
+  EXPECT_EQ("fooBar", mask.paths(0));
+  EXPECT_EQ("bazQuz", mask.paths(1));
 }
 
 TEST(FieldMaskUtilTest, JsonStringFormat) {
@@ -145,6 +149,40 @@ TEST(FieldMaskUtilTest, JsonStringFormat) {
   EXPECT_EQ(2, mask.paths_size());
   EXPECT_EQ("foo_bar", mask.paths(0));
   EXPECT_EQ("baz_quz", mask.paths(1));
+  EXPECT_TRUE(FieldMaskUtil::FromJsonString(",fooBar,,bazQuz,", &mask));
+  EXPECT_EQ(2, mask.paths_size());
+  EXPECT_EQ("foo_bar", mask.paths(0));
+  EXPECT_EQ("baz_quz", mask.paths(1));
+  EXPECT_FALSE(FieldMaskUtil::FromJsonString("foo_bar", &mask));
+}
+
+TEST(FieldMaskUtilTest, ToJsonStringRejectsInvalidCharacters) {
+  FieldMask mask;
+  std::string value;
+  mask.add_paths("foo_bar");
+  mask.add_paths("a1.b2");
+  mask.add_paths("*");
+  mask.add_paths("foo.*.bar_baz");
+  EXPECT_TRUE(FieldMaskUtil::ToJsonString(mask, &value));
+  EXPECT_EQ("fooBar,a1.b2,*,foo.*.barBaz", value);
+
+  for (absl::string_view bad_path :
+       {absl::string_view("a\"b"), absl::string_view("a\\b"),
+        absl::string_view("a\nb"), absl::string_view("a\0b", 3),
+        absl::string_view("a\x7f"), absl::string_view("a<b"),
+        absl::string_view("a>b"), absl::string_view("a&b"),
+        absl::string_view("a{b"), absl::string_view("a}b"),
+        absl::string_view("a:b"), absl::string_view("a[b"),
+        absl::string_view("a]b"), absl::string_view("a b"),
+        absl::string_view("a,b"), absl::string_view("a\x80"),
+        absl::string_view("Foo")}) {
+    mask.Clear();
+    mask.add_paths("foo_bar");
+    mask.add_paths(std::string(bad_path));
+    value = "stale";
+    EXPECT_FALSE(FieldMaskUtil::ToJsonString(mask, &value)) << bad_path;
+    EXPECT_TRUE(value.empty()) << bad_path;
+  }
 }
 
 TEST(FieldMaskUtilTest, FromFieldNumbers) {
@@ -346,6 +384,65 @@ TEST(FieldMaskUtilTest, TestIntersect) {
   FieldMaskUtil::FromString("foo.bar,bar", &mask2);
   FieldMaskUtil::Intersect(mask1, mask2, &out);
   EXPECT_EQ("foo.bar.baz", FieldMaskUtil::ToString(out));
+  FieldMaskUtil::Intersect(mask2, mask1, &out);
+  EXPECT_EQ("foo.bar.baz", FieldMaskUtil::ToString(out));
+  FieldMaskUtil::FromString("foo.bar.baz,foo.bar.quz,foo.qux,quz", &mask1);
+  FieldMaskUtil::FromString("foo.bar,bar", &mask2);
+  FieldMaskUtil::Intersect(mask1, mask2, &out);
+  EXPECT_EQ("foo.bar.baz,foo.bar.quz", FieldMaskUtil::ToString(out));
+  FieldMaskUtil::Intersect(mask2, mask1, &out);
+  EXPECT_EQ("foo.bar.baz,foo.bar.quz", FieldMaskUtil::ToString(out));
+  // Overlap with duplicate and nested prefixes in mask2.
+  FieldMaskUtil::FromString("foo.bar.baz,foo.bar.quz,quz", &mask1);
+  FieldMaskUtil::FromString("foo.bar,foo.bar,foo.bar.baz,foo", &mask2);
+  FieldMaskUtil::Intersect(mask1, mask2, &out);
+  EXPECT_EQ("foo.bar.baz,foo.bar.quz", FieldMaskUtil::ToString(out));
+  FieldMaskUtil::Intersect(mask2, mask1, &out);
+  EXPECT_EQ("foo.bar.baz,foo.bar.quz", FieldMaskUtil::ToString(out));
+  // Overlap across multi-level branching trees with matching and non-matching
+  // siblings.
+  FieldMaskUtil::FromString("a.b.c,a.b.d,a.e.f,a.e.g,h", &mask1);
+  FieldMaskUtil::FromString("a.b.d,a.b.x,a.e.g,a.e.y,i", &mask2);
+  FieldMaskUtil::Intersect(mask1, mask2, &out);
+  EXPECT_EQ("a.b.d,a.e.g", FieldMaskUtil::ToString(out));
+  FieldMaskUtil::Intersect(mask2, mask1, &out);
+  EXPECT_EQ("a.b.d,a.e.g", FieldMaskUtil::ToString(out));
+  // Intersect with empty mask.
+  mask1.Clear();
+  FieldMaskUtil::Intersect(mask1, mask2, &out);
+  EXPECT_EQ("", FieldMaskUtil::ToString(out));
+  FieldMaskUtil::Intersect(mask2, mask1, &out);
+  EXPECT_EQ("", FieldMaskUtil::ToString(out));
+  // Intersect with masks containing empty paths alongside non-empty paths.
+  mask1.Clear();
+  mask1.add_paths("");
+  mask1.add_paths("foo.bar");
+  mask2.Clear();
+  mask2.add_paths("");
+  mask2.add_paths("foo.bar.baz");
+  mask2.add_paths("quz");
+  FieldMaskUtil::Intersect(mask1, mask2, &out);
+  EXPECT_EQ("foo.bar.baz", FieldMaskUtil::ToString(out));
+  FieldMaskUtil::Intersect(mask2, mask1, &out);
+  EXPECT_EQ("foo.bar.baz", FieldMaskUtil::ToString(out));
+  // Intersect when out aliases mask1 or mask2.
+  FieldMaskUtil::FromString("foo.bar.baz,quz", &mask1);
+  FieldMaskUtil::FromString("foo.bar,bar", &mask2);
+  FieldMaskUtil::Intersect(mask1, mask2, &mask1);
+  EXPECT_EQ("foo.bar.baz", FieldMaskUtil::ToString(mask1));
+  FieldMaskUtil::FromString("foo.bar.baz,quz", &mask1);
+  FieldMaskUtil::Intersect(mask1, mask2, &mask2);
+  EXPECT_EQ("foo.bar.baz", FieldMaskUtil::ToString(mask2));
+  // Intersect with malformed dotted paths.
+  FieldMaskUtil::FromString(".,..,.a,a.", &mask1);
+  FieldMaskUtil::Intersect(mask1, mask1, &out);
+  EXPECT_EQ("a,a.", FieldMaskUtil::ToString(out));
+  FieldMaskUtil::FromString("a..b", &mask1);
+  FieldMaskUtil::FromString("a", &mask2);
+  FieldMaskUtil::Intersect(mask1, mask2, &out);
+  EXPECT_EQ("a..b", FieldMaskUtil::ToString(out));
+  FieldMaskUtil::Intersect(mask2, mask1, &out);
+  EXPECT_EQ("a..b", FieldMaskUtil::ToString(out));
 }
 
 TEST(FieldMaskUtilTest, TestSubtract) {
@@ -379,6 +476,53 @@ TEST(FieldMaskUtilTest, TestSubtract) {
   FieldMaskUtil::FromString("optional_nested_message.nonexist_field", &mask2);
   FieldMaskUtil::Subtract<TestAllTypes>(mask1, mask2, &out);
   EXPECT_EQ("optional_nested_message", FieldMaskUtil::ToString(out));
+
+  // Recursive message with a multi-level invalid path does not expand or
+  // modify the wildcard leaf.
+  FieldMaskUtil::FromString("child", &mask1);
+  FieldMaskUtil::FromString("child.child.child.nonexist_field", &mask2);
+  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_EQ("child", FieldMaskUtil::ToString(out));
+
+  // Multi-level invalid path whose intermediate segment is a non-message field
+  // does not expand or modify the wildcard leaf.
+  FieldMaskUtil::FromString("child", &mask1);
+  FieldMaskUtil::FromString("child.payload.optional_int32.nonexist_field",
+                            &mask2);
+  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_EQ("child", FieldMaskUtil::ToString(out));
+
+  // Recursive message with a multi-level valid path expands each wildcard
+  // level and removes only the target sub-path.
+  FieldMaskUtil::FromString("child", &mask1);
+  FieldMaskUtil::FromString("child.child.payload", &mask2);
+  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_EQ(
+      "child.child.child,child.child.eager_child,child.child.lazy_child,"
+      "child.child.repeated_child,child.eager_child,child.lazy_child,"
+      "child.payload,child.repeated_child",
+      FieldMaskUtil::ToString(out));
+
+  // Multi-level path across distinct message types expands each level with the
+  // corresponding message descriptor and removes only the target leaf.
+  FieldMaskUtil::FromString("child", &mask1);
+  FieldMaskUtil::FromString("child.payload.optional_foreign_message.c", &mask2);
+  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_FALSE(FieldMaskUtil::IsPathInFieldMask(
+      "child.payload.optional_foreign_message.c", out));
+  EXPECT_TRUE(FieldMaskUtil::IsPathInFieldMask(
+      "child.payload.optional_foreign_message.d", out));
+  EXPECT_TRUE(
+      FieldMaskUtil::IsPathInFieldMask("child.payload.optional_int32", out));
+  EXPECT_TRUE(FieldMaskUtil::IsPathInFieldMask("child.child", out));
+
+  // Invalid path after transitioning across distinct message types does not
+  // expand or modify the wildcard leaf.
+  FieldMaskUtil::FromString("child", &mask1);
+  FieldMaskUtil::FromString(
+      "child.payload.optional_foreign_message.nonexist_field", &mask2);
+  FieldMaskUtil::Subtract<NestedTestAllTypes>(mask1, mask2, &out);
+  EXPECT_EQ("child", FieldMaskUtil::ToString(out));
 
   // mask1 is "optional_nested_message" and mask2 is
   // "optional_nested_message".
@@ -903,9 +1047,144 @@ TEST(FieldMaskUtilTest, TestCanonicalizeFieldMaskWithEmptyAndNonEmptyPaths) {
   FieldMaskUtil::ToCanonicalForm(mask, &canonical);
   EXPECT_EQ(canonical.paths().size(), 1);
   EXPECT_EQ(canonical.paths(0), "a.b");
+
+  FieldMask other;
+  other.add_paths("");
+  other.add_paths("a");
+  FieldMask intersected;
+  FieldMaskUtil::Intersect(mask, other, &intersected);
+  EXPECT_EQ(intersected.paths().size(), 1);
+  EXPECT_EQ(intersected.paths(0), "a.b");
 }
 
 
+
+TEST(FieldMaskUtilTest, MergeMessageMaterializeEvenIfUnsetOnSource) {
+  FieldMask mask;
+  FieldMaskUtil::FromString("payload.optional_int32", &mask);
+
+  // Opting into materialize_even_if_unset_on_source == true creates an empty
+  // parent submessage even when unset in both source and destination.
+  {
+    NestedTestAllTypes src, dst;
+    FieldMaskUtil::MergeOptions options;
+    EXPECT_FALSE(options.materialize_even_if_unset_on_source());
+    options.set_materialize_even_if_unset_on_source(true);
+    FieldMaskUtil::MergeMessageTo(src, mask, options, &dst);
+    EXPECT_TRUE(dst.has_payload());
+    EXPECT_FALSE(dst.payload().has_optional_int32());
+  }
+
+  FieldMaskUtil::MergeOptions default_options;
+
+  // Unset parent in both source and destination is not materialized by default.
+  for (bool replace_message_fields : {false, true}) {
+    NestedTestAllTypes src, dst;
+    FieldMaskUtil::MergeOptions options = default_options;
+    options.set_replace_message_fields(replace_message_fields);
+    FieldMaskUtil::MergeMessageTo(src, mask, options, &dst);
+    EXPECT_FALSE(dst.has_payload());
+  }
+
+  // Present in source only (even when empty) still creates the parent.
+  {
+    NestedTestAllTypes src, dst;
+    src.mutable_payload();
+    FieldMaskUtil::MergeMessageTo(src, mask, default_options, &dst);
+    EXPECT_TRUE(dst.has_payload());
+    EXPECT_FALSE(dst.payload().has_optional_int32());
+  }
+
+  // Set outer parent still skips unset intermediate submessages.
+  {
+    NestedTestAllTypes src, dst;
+    dst.mutable_child();
+    FieldMask nested_mask;
+    FieldMaskUtil::FromString("child.payload.optional_int32", &nested_mask);
+    FieldMaskUtil::MergeMessageTo(src, nested_mask, default_options, &dst);
+    EXPECT_TRUE(dst.has_child());
+    EXPECT_FALSE(dst.child().has_payload());
+  }
+
+  // Present in destination only still clears the masked leaf while preserving
+  // unmasked siblings.
+  {
+    NestedTestAllTypes src, dst;
+    dst.mutable_payload()->set_optional_int32(1234);
+    dst.mutable_payload()->set_optional_int64(5678);
+    FieldMaskUtil::MergeMessageTo(src, mask, default_options, &dst);
+    EXPECT_TRUE(dst.has_payload());
+    EXPECT_FALSE(dst.payload().has_optional_int32());
+    EXPECT_EQ(dst.payload().optional_int64(), 5678);
+  }
+
+  // Unset oneof submessage path does not clobber another active oneof branch.
+  {
+    TestAllTypes src, dst;
+    dst.set_oneof_uint32(11);
+    FieldMask oneof_mask;
+    FieldMaskUtil::FromString("oneof_nested_message.bb", &oneof_mask);
+    FieldMaskUtil::MergeMessageTo(src, oneof_mask, default_options, &dst);
+    EXPECT_TRUE(dst.has_oneof_uint32());
+    EXPECT_EQ(dst.oneof_uint32(), 11);
+    EXPECT_FALSE(dst.has_oneof_nested_message());
+  }
+
+  // Deep dotted path on empty messages does not recurse or allocate parents.
+  {
+    constexpr int kDepth = 100000;
+    std::string deep_path = "child";
+    for (int i = 1; i < kDepth; ++i) {
+      deep_path += ".child";
+    }
+    deep_path += ".payload.optional_int32";
+    FieldMask deep_mask;
+    FieldMaskUtil::FromString(deep_path, &deep_mask);
+    NestedTestAllTypes src, dst;
+    FieldMaskUtil::MergeMessageTo(src, deep_mask, default_options, &dst);
+    EXPECT_FALSE(dst.has_child());
+  }
+}
+
+TEST(FieldMaskUtilTest, TrimMessageKeepRequiredFieldsDeepAndCyclic) {
+  // Deep dotted mask path on a shallow message must not recurse along the mask.
+  constexpr int kDepth = 100000;
+  std::string deep_path = "child";
+  for (int i = 1; i < kDepth; ++i) {
+    deep_path += ".child";
+  }
+  deep_path += ".payload.optional_int32";
+
+  FieldMask deep_mask;
+  FieldMaskUtil::FromString(deep_path, &deep_mask);
+  NestedTestAllTypes shallow_msg;
+  shallow_msg.mutable_payload()->set_optional_int32(1);
+  FieldMaskUtil::TrimOptions trim_options;
+  trim_options.set_keep_required_fields(true);
+  EXPECT_TRUE(
+      FieldMaskUtil::TrimMessage(deep_mask, &shallow_msg, trim_options));
+  EXPECT_FALSE(shallow_msg.has_payload());
+
+  // Cyclic required message descriptors must terminate cleanly, trimming
+  // optional fields only on required submessages that have direct required
+  // fields and keeping required submessages without direct required fields
+  // intact.
+  third_party_protobuf_util::TestTrimMessageCyclicRequiredA msg;
+  msg.set_opt(1);
+  msg.mutable_b()->set_req(2);
+  msg.mutable_b()->set_opt(3);
+  msg.mutable_c()->set_opt(4);
+
+  FieldMask mask;
+  FieldMaskUtil::FromString("opt", &mask);
+  EXPECT_TRUE(FieldMaskUtil::TrimMessage(mask, &msg, trim_options));
+  EXPECT_EQ(msg.opt(), 1);
+  ASSERT_TRUE(msg.has_b());
+  EXPECT_EQ(msg.b().req(), 2);
+  EXPECT_FALSE(msg.b().has_opt());
+  ASSERT_TRUE(msg.has_c());
+  EXPECT_EQ(msg.c().opt(), 4);
+}
 
 }  // namespace
 }  // namespace util

@@ -20,9 +20,11 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/log/absl_check.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/compiler/cpp/generator.h"
@@ -43,6 +45,7 @@ absl::flat_hash_map<absl::string_view, std::string> EnumVars(
     const EnumDescriptor* enum_, const Options& options,
     const EnumValueDescriptor* min, const EnumValueDescriptor* max) {
   auto classname = ClassName(enum_, false);
+  const bool is_deprecated = enum_->options().deprecated();
   return {
       {"Enum", std::string(enum_->name())},
       {"Enum_", ResolveKnownNameCollisions(enum_->name(),
@@ -63,6 +66,10 @@ absl::flat_hash_map<absl::string_view, std::string> EnumVars(
                           : "const ::std::string&"},
       // TODO: Enable this everywhere.
       {"nodiscard", options.opensource_runtime ? "[[nodiscard]]" : ""},
+      {"IGNORE_DEPRECATION_START",
+       is_deprecated ? "PROTOBUF_IGNORE_DEPRECATION_START\n" : ""},
+      {"IGNORE_DEPRECATION_STOP",
+       is_deprecated ? "PROTOBUF_IGNORE_DEPRECATION_STOP\n" : ""},
   };
 }
 
@@ -183,12 +190,16 @@ void EnumGenerator::GenerateDefinition(io::Printer* p) {
           $open_enum_sentinels$,
         };
 
+        $IGNORE_DEPRECATION_START$
         $dllexport_decl $extern const uint32_t $Msg_Enum$_internal_data_[];
         inline constexpr $Msg_Enum$ $Msg_Enum_Enum_MIN$ =
             static_cast<$Msg_Enum$>($kMin$);
         inline constexpr $Msg_Enum$ $Msg_Enum_Enum_MAX$ =
             static_cast<$Msg_Enum$>($kMax$);
       )cc");
+  absl::Cleanup stop_deprecation = [&] {
+    p->Emit(R"cc($IGNORE_DEPRECATION_STOP$)cc");
+  };
 
   // Generate the inline `_IsValid` function choosing the best implementation
   // for the values.
@@ -285,6 +296,10 @@ void EnumGenerator::GenerateDefinition(io::Printer* p) {
 
 void EnumGenerator::GenerateGetEnumDescriptorSpecializations(io::Printer* p) {
   auto v = p->WithVars(EnumVars(enum_, options_, limits_.min, limits_.max));
+  p->Emit(R"cc($IGNORE_DEPRECATION_START$)cc");
+  absl::Cleanup stop_deprecation = [&] {
+    p->Emit(R"cc($IGNORE_DEPRECATION_STOP$)cc");
+  };
 
   p->Emit(R"cc(
     template <>
@@ -312,6 +327,10 @@ void EnumGenerator::GenerateGetEnumDescriptorSpecializations(io::Printer* p) {
 
 void EnumGenerator::GenerateSymbolImports(io::Printer* p) const {
   auto v = p->WithVars(EnumVars(enum_, options_, limits_.min, limits_.max));
+  p->Emit(R"cc($IGNORE_DEPRECATION_START$)cc");
+  absl::Cleanup stop_deprecation = [&] {
+    p->Emit(R"cc($IGNORE_DEPRECATION_STOP$)cc");
+  };
 
   p->Emit({Sub("Enum_", p->LookupVar("Enum_")).AnnotatedAs(enum_)}, R"cc(
     using $Enum_$ = $Msg_Enum$;
@@ -430,6 +449,10 @@ void EnumGenerator::GenerateIsValid(io::Printer* p) const {
 
 void EnumGenerator::GenerateMethods(int idx, io::Printer* p) {
   auto v = p->WithVars(EnumVars(enum_, options_, limits_.min, limits_.max));
+  p->Emit(R"cc($IGNORE_DEPRECATION_START$)cc");
+  absl::Cleanup stop_deprecation = [&] {
+    p->Emit(R"cc($IGNORE_DEPRECATION_STOP$)cc");
+  };
 
   if (has_reflection_) {
     p->Emit({{"idx", idx}}, R"cc(
@@ -485,16 +508,19 @@ void EnumGenerator::GenerateMethods(int idx, io::Printer* p) {
     // Build the offset table for the strings table.
     struct Offset {
       int number;
-      size_t index, byte_offset, len;
+      size_t index;
+      uint64_t byte_offset;
+      size_t len;
     };
     std::vector<Offset> offsets;
     size_t index = 0;
-    size_t offset = 0;
+    uint64_t offset = 0;
     for (const auto& e : name_to_number) {
       offsets.push_back(Offset{e.second, index, offset, e.first.size()});
       ++index;
       offset += e.first.size();
     }
+    ABSL_CHECK_LE(offset, uint64_t{std::numeric_limits<uint32_t>::max()});
     absl::c_stable_sort(offsets, [](const auto& a, const auto& b) {
       return a.byte_offset < b.byte_offset;
     });
@@ -533,11 +559,11 @@ void EnumGenerator::GenerateMethods(int idx, io::Printer* p) {
             {"entries",
              [&] {
                for (const auto& offset : offsets) {
-                 p->Emit({{"number", offset.number},
+                 p->Emit({{"number", Int32ToString(offset.number)},
                           {"offset", offset.byte_offset},
                           {"len", offset.len}},
                          R"cc(
-                           {{&$Msg_Enum$_names[$offset$], $len$}, $number$},
+                           {$offset$u, $len$u, $number$},
                          )cc");
                }
              }},
@@ -569,8 +595,9 @@ void EnumGenerator::GenerateMethods(int idx, io::Printer* p) {
           $nodiscard $bool $Msg_Enum$_Parse(::absl::string_view name,
                                             $Msg_Enum$* $nonnull$ value) {
             int int_value;
-            bool success = $pbi$::LookUpEnumValue(
-                $Msg_Enum$_entries, $num_declared$, name, &int_value);
+            bool success =
+                $pbi$::LookUpEnumValue($Msg_Enum$_entries, $Msg_Enum$_names,
+                                       $num_declared$, name, &int_value);
             if (success) {
               *value = static_cast<$Msg_Enum$>(int_value);
             }
@@ -588,7 +615,7 @@ void EnumGenerator::GenerateMethods(int idx, io::Printer* p) {
           return idx == -1
                      ? ""
                      : $Msg_Enum$_entries[$Msg_Enum$_entries_by_number[idx]]
-                           .name;
+                           .name($Msg_Enum$_names);
         }
       )cc");
     } else {
@@ -596,10 +623,10 @@ void EnumGenerator::GenerateMethods(int idx, io::Printer* p) {
         static $pbi$::ExplicitlyConstructed<::std::string>
             $Msg_Enum$_strings[$num_unique$] = {};
 
-        $nodiscard $const ::std::string& $Msg_Enum$_Name($Msg_Enum$ value) {
+        $nodiscard $const::std::string& $Msg_Enum$_Name($Msg_Enum$ value) {
           static const bool kDummy = $pbi$::InitializeEnumStrings(
-              $Msg_Enum$_entries, $Msg_Enum$_entries_by_number, $num_unique$,
-              $Msg_Enum$_strings);
+              $Msg_Enum$_entries, $Msg_Enum$_names,
+              $Msg_Enum$_entries_by_number, $num_unique$, $Msg_Enum$_strings);
           (void)kDummy;
 
           int idx = $pbi$::LookUpEnumName($Msg_Enum$_entries,

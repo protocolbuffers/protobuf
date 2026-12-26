@@ -1072,7 +1072,7 @@ TEST_P(BlockSizes, ReadCordReuseCord) {
                                  16, 17, 50, 100, 1023, 1024, 8000, 16000};
     int total_size = 0;
     std::vector<int> sizes;
-    for (size_t i = 0; i < ABSL_ARRAYSIZE(kSizes); ++i) {
+    for (size_t i = 0; i < std::size(kSizes); ++i) {
       sizes.push_back(kSizes[i]);
       total_size += kSizes[i];
     }
@@ -1309,6 +1309,43 @@ TEST_F(CodedStreamTest, GetDirectBufferPointerInlineInput) {
   coded_input.GetDirectBufferPointerInline(&ptr, &size);
   EXPECT_EQ(buffer_ + 8, ptr);
   EXPECT_EQ(0, size);
+}
+
+TEST_F(CodedStreamTest, GetDirectBufferForNBytesAndAdvanceNegativeSizeErrors) {
+  for (int size : {-16, INT_MIN}) {
+    std::vector<uint8_t> out(32, 0);
+    ArrayOutputStream output(out.data(), static_cast<int>(out.size()));
+    CodedOutputStream coded_output(&output);
+
+    EXPECT_EQ(coded_output.GetDirectBufferForNBytesAndAdvance(size), nullptr);
+    EXPECT_TRUE(coded_output.HadError());
+  }
+}
+
+TEST_F(CodedStreamTest, SkipOutput) {
+  std::vector<uint8_t> out(32, 'x');
+  ArrayOutputStream output(out.data(), static_cast<int>(out.size()));
+  CodedOutputStream coded_output(&output);
+
+  coded_output.WriteRaw("ab", 2);
+  EXPECT_TRUE(coded_output.Skip(2));
+  coded_output.WriteRaw("cd", 2);
+  coded_output.Trim();
+  EXPECT_FALSE(coded_output.HadError());
+  EXPECT_EQ(coded_output.ByteCount(), 6);
+  EXPECT_EQ(absl::string_view(reinterpret_cast<const char*>(out.data()), 6),
+            "abxxcd");
+}
+
+TEST_F(CodedStreamTest, SkipOutputNegativeCountErrors) {
+  for (int count : {-1, INT_MIN}) {
+    std::vector<uint8_t> out(32, 0);
+    ArrayOutputStream output(out.data(), static_cast<int>(out.size()));
+    CodedOutputStream coded_output(&output);
+
+    EXPECT_FALSE(coded_output.Skip(count));
+    EXPECT_TRUE(coded_output.HadError());
+  }
 }
 
 // -------------------------------------------------------------------

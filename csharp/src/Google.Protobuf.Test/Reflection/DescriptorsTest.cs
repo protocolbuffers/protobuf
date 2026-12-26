@@ -16,6 +16,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Threading.Tasks;
 using UnitTest.Issues.TestProtos;
 using static Google.Protobuf.Reflection.FeatureSet.Types;
 using proto2 = Google.Protobuf.TestProtos.Proto2;
@@ -28,6 +31,97 @@ namespace Google.Protobuf.Reflection
     /// </summary>
     public class DescriptorsTest
     {
+        [Test]
+        [NonParallelizable]
+        public void FileDescriptor_ConcurrentExtensionCaching()
+        {
+            var cachingEnabled = typeof(FileDescriptor).GetField(
+                "extensionCachingEnabled",
+                BindingFlags.NonPublic | BindingFlags.Static
+            );
+            var originalCachingEnabled = cachingEnabled.GetValue(null);
+            try
+            {
+                // The performance test disables this process-wide cache.
+                cachingEnabled.SetValue(null, true);
+                var prefix = Guid.NewGuid().ToString("N");
+                var generatedInfo = new GeneratedClrTypeInfo(null, null, null);
+                var extensionDescriptor = UnittestCustomOptionsProto3Reflection.Descriptor;
+                var dependencies = Enumerable
+                    .Range(0, 4096)
+                    .Select(i =>
+                        FileDescriptor.FromGeneratedCode(
+                            new FileDescriptorProto
+                            {
+                                Name = $"{prefix}_{i}.proto",
+                                Dependency = { extensionDescriptor.Name },
+                            }.ToByteArray(),
+                            new[] { extensionDescriptor },
+                            generatedInfo
+                        )
+                    )
+                    .ToArray();
+
+                Parallel.For(
+                    0,
+                    dependencies.Length,
+                    i =>
+                    {
+                        // Exercise both distinct cache misses and concurrent access to shared dependencies.
+                        var fileDependencies = new[] { dependencies[i], dependencies[i / 2] }
+                            .Distinct()
+                            .ToArray();
+                        var proto = new FileDescriptorProto
+                        {
+                            Name = $"{prefix}_dependent_{i}.proto",
+                            Dependency = { fileDependencies.Select(dependency => dependency.Name) },
+                            Options = new FileOptions(),
+                        };
+                        proto.Options.SetExtension(
+                            UnittestCustomOptionsProto3Extensions.FileOpt1,
+                            (ulong)i + 1
+                        );
+                        var descriptor = FileDescriptor.FromGeneratedCode(
+                            proto.ToByteArray(),
+                            fileDependencies,
+                            generatedInfo
+                        );
+                        CollectionAssert.AreEqual(fileDependencies, descriptor.Dependencies);
+                        Assert.AreEqual(
+                            (ulong)i + 1,
+                            descriptor
+                                .GetOptions()
+                                .GetExtension(UnittestCustomOptionsProto3Extensions.FileOpt1)
+                        );
+                    }
+                );
+
+                // Separate instances of the same file must still share cached extensions by name.
+                var duplicateDependency = FileDescriptor.FromGeneratedCode(
+                    new FileDescriptorProto
+                    {
+                        Name = dependencies[0].Name,
+                        Dependency = { extensionDescriptor.Name },
+                    }.ToByteArray(),
+                    new[] { extensionDescriptor },
+                    generatedInfo
+                );
+                var getExtensions = typeof(FileDescriptor).GetMethod(
+                    "GetAllDependedExtensions",
+                    BindingFlags.NonPublic | BindingFlags.Static
+                );
+                Assert.AreNotSame(dependencies[0], duplicateDependency);
+                Assert.AreSame(
+                    getExtensions.Invoke(null, new object[] { dependencies[0] }),
+                    getExtensions.Invoke(null, new object[] { duplicateDependency })
+                );
+            }
+            finally
+            {
+                cachingEnabled.SetValue(null, originalCachingEnabled);
+            }
+        }
+
         [Test]
         public void FileDescriptor_GeneratedCode()
         {
@@ -205,6 +299,163 @@ namespace Google.Protobuf.Reflection
             // This will fail, because the dependencies should come first
             Assert.Throws<ArgumentException>(() => FileDescriptor.BuildFromByteStrings(descriptorData));
 
+        }
+
+        [Test]
+        public void FileDescriptor_BuildFromByteStrings_DeepPublicDependencyChain()
+        {
+            // Warm up on the test thread so JIT compilation does not consume the worker's stack.
+            FileDescriptor.BuildFromByteStrings(CreatePublicDependencyChain(3));
+
+            const int chainLength = 4000;
+            var descriptorData = CreatePublicDependencyChain(chainLength);
+
+            IReadOnlyList<FileDescriptor> descriptors = null;
+            Exception threadException = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    descriptors = FileDescriptor.BuildFromByteStrings(descriptorData);
+                }
+                catch (Exception ex)
+                {
+                    threadException = ex;
+                }
+            }, maxStackSize: 256 * 1024);
+            thread.Start();
+            thread.Join();
+
+            if (threadException != null)
+            {
+                ExceptionDispatchInfo.Capture(threadException).Throw();
+            }
+
+            Assert.NotNull(descriptors);
+            Assert.AreEqual(chainLength, descriptors.Count);
+            var leafMessage = descriptors[0].FindTypeByName<MessageDescriptor>("Leaf");
+            var topMessage = descriptors[chainLength - 1].FindTypeByName<MessageDescriptor>("Top");
+            Assert.AreSame(leafMessage, topMessage.FindFieldByName("leaf").MessageType);
+        }
+
+        private static List<ByteString> CreatePublicDependencyChain(int chainLength)
+        {
+            var descriptorData = new List<ByteString>(chainLength)
+            {
+                new FileDescriptorProto
+                {
+                    Name = "file_0.proto",
+                    Package = "pkg0",
+                    Syntax = "proto3",
+                    MessageType = { new DescriptorProto { Name = "Leaf" } }
+                }.ToByteString()
+            };
+
+            for (int i = 1; i < chainLength - 1; i++)
+            {
+                descriptorData.Add(new FileDescriptorProto
+                {
+                    Name = $"file_{i}.proto",
+                    Syntax = "proto3",
+                    Dependency = { $"file_{i - 1}.proto" },
+                    PublicDependency = { 0 }
+                }.ToByteString());
+            }
+
+            descriptorData.Add(new FileDescriptorProto
+            {
+                Name = $"file_{chainLength - 1}.proto",
+                Syntax = "proto3",
+                Dependency = { $"file_{chainLength - 2}.proto" },
+                MessageType =
+                {
+                    new DescriptorProto
+                    {
+                        Name = "Top",
+                        Field =
+                        {
+                            new FieldDescriptorProto
+                            {
+                                Name = "leaf",
+                                Number = 1,
+                                Label = FieldDescriptorProto.Types.Label.Optional,
+                                Type = FieldDescriptorProto.Types.Type.Message,
+                                TypeName = ".pkg0.Leaf"
+                            }
+                        }
+                    }
+                }
+            }.ToByteString());
+
+            return descriptorData;
+        }
+
+        [Test]
+        [NonParallelizable]
+        public void FileDescriptor_BuildFromByteStrings_PackageLimits()
+        {
+            static IReadOnlyList<FileDescriptor> BuildWithPackage(string package) =>
+                FileDescriptor.BuildFromByteStrings(new[]
+                {
+                    new FileDescriptorProto
+                    {
+                        Name = "package_limits.proto",
+                        Package = package,
+                        Syntax = "proto3",
+                        MessageType = { new DescriptorProto { Name = "M" } }
+                    }.ToByteString()
+                });
+
+            // Boundary values at the defaults succeed.
+            string maxLengthPkg = new string('a', DescriptorPool.MaxPackageLength);
+            string maxPeriodsPkg = string.Join(".", Enumerable.Repeat("a", DescriptorPool.MaxPackagePeriods + 1));
+            Assert.AreEqual(maxLengthPkg, BuildWithPackage(maxLengthPkg)[0].Package);
+            Assert.AreEqual(maxPeriodsPkg, BuildWithPackage(maxPeriodsPkg)[0].Package);
+
+            // Values exceeding either limit are rejected by default.
+            string tooLongPkg = new string('a', DescriptorPool.MaxPackageLength + 1);
+            string tooManyPeriodsPkg = string.Join(".", Enumerable.Repeat("a", DescriptorPool.MaxPackagePeriods + 2));
+            var tooLongEx = Assert.Throws<DescriptorValidationException>(() => BuildWithPackage(tooLongPkg));
+            StringAssert.Contains("maximum length", tooLongEx.Description);
+            var tooManyEx = Assert.Throws<DescriptorValidationException>(() => BuildWithPackage(tooManyPeriodsPkg));
+            StringAssert.Contains("maximum depth", tooManyEx.Description);
+
+            // Opting out allows packages exceeding either limit without overflowing the stack.
+            bool originalFlag = FileDescriptor.UnsafeDisableLimitChecks;
+            try
+            {
+                FileDescriptor.UnsafeDisableLimitChecks = true;
+                Assert.AreEqual(tooLongPkg, BuildWithPackage(tooLongPkg)[0].Package);
+
+                string deepPackage = string.Join(".", Enumerable.Repeat("a", 8000));
+                IReadOnlyList<FileDescriptor> descriptors = null;
+                Exception threadException = null;
+                var thread = new Thread(() =>
+                {
+                    try
+                    {
+                        descriptors = BuildWithPackage(deepPackage);
+                    }
+                    catch (Exception ex)
+                    {
+                        threadException = ex;
+                    }
+                }, 512 * 1024);
+                thread.Start();
+                thread.Join();
+
+                if (threadException != null)
+                {
+                    ExceptionDispatchInfo.Capture(threadException).Throw();
+                }
+
+                Assert.AreEqual(deepPackage, descriptors[0].Package);
+                Assert.AreEqual(deepPackage + ".M", descriptors[0].FindTypeByName<MessageDescriptor>("M").FullName);
+            }
+            finally
+            {
+                FileDescriptor.UnsafeDisableLimitChecks = originalFlag;
+            }
         }
 
         [Test]

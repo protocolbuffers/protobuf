@@ -9,15 +9,14 @@
 #define GOOGLE_PROTOBUF_COMPILER_CPP_PARSE_FUNCTION_GENERATOR_H__
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/functional/function_ref.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
-#include "google/protobuf/compiler/cpp/helpers.h"
 #include "google/protobuf/compiler/cpp/options.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/generated_message_tctable_gen.h"
@@ -44,8 +43,8 @@ class ParseFunctionGenerator {
   // construct "virtual" fast parse tables using this class. Instead, we allow
   // callers to provide a function that returns the hasbit index for a given
   // field.
-  using GetHasBitIndex = absl::FunctionRef<absl::optional<int>(
-      const FieldDescriptor* field) const>;
+  using GetHasBitIndex =
+      absl::FunctionRef<std::optional<int>(const FieldDescriptor* field) const>;
 
   ParseFunctionGenerator(
       const Descriptor* descriptor, bool has_hasbits,
@@ -60,7 +59,7 @@ class ParseFunctionGenerator {
       int index_in_file_messages)
       : ParseFunctionGenerator(
             descriptor, /*has_hasbits=*/false,
-            [](const FieldDescriptor*) { return absl::nullopt; }, options, vars,
+            [](const FieldDescriptor*) { return std::nullopt; }, options, vars,
             index_in_file_messages) {}
 
   static std::vector<internal::TailCallTableInfo::FieldOptions>
@@ -76,12 +75,6 @@ class ParseFunctionGenerator {
   // Emit alias parse table type.
   void GenerateAliasParseTableType(io::Printer* printer);
 
-  // Emits class-level data member declarations to `printer`:
-  void GenerateDataDecls(io::Printer* printer);
-
-  // Emits out-of-class data member definitions to `printer`:
-  void GenerateDataDefinitions(io::Printer* printer);
-
   // Emits the helper function definition to `printer`:
   void GenerateParseTableHelperDefinition(io::Printer* printer);
 
@@ -94,7 +87,7 @@ class ParseFunctionGenerator {
   void GenerateTailCallTable(io::Printer* printer);
   void GenerateFastFieldEntries(io::Printer* printer);
   void GenerateFieldEntries(io::Printer* p);
-  void GenerateFieldNames(Formatter& format);
+  void GenerateFieldNames(io::Printer* p);
 
   const Descriptor* descriptor_;
   const Options& options_;

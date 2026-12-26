@@ -148,6 +148,7 @@ cc_test(
     srcs = ["names_unittest.cc"],
     deps = [
         ":names",
+        "//src/google/protobuf",
         "//src/google/protobuf/io",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
@@ -160,6 +161,18 @@ cc_test(
     deps = [
         ":objectivec",
         "//src/google/protobuf:port",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "generator_unittest",
+    srcs = ["generator_unittest.cc"],
+    deps = [
+        ":objectivec",
+        "//:protobuf",
+        "//src/google/protobuf/compiler:command_line_interface_tester",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

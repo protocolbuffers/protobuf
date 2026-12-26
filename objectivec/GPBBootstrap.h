@@ -6,7 +6,7 @@
 // https://developers.google.com/open-source/licenses/bsd
 
 // For int32_t in GPB_ENUM/GPB_ENUM_FWD_DECLARE below.
-#import <stdint.h>
+#include <stdint.h>
 
 /**
  * The Objective C runtime has complete enough info that most protos don’t end
@@ -51,7 +51,13 @@
  * @end
  * ```
  **/
+#if (defined(__cplusplus) && __cplusplus && __cplusplus < 201103L)
 #define GPB_ENUM_FWD_DECLARE(X) enum X : int32_t
+#elif defined(__has_attribute) && __has_attribute(enum_extensibility)
+#define GPB_ENUM_FWD_DECLARE(X) enum __attribute__((enum_extensibility(open))) X : int32_t
+#else
+#define GPB_ENUM_FWD_DECLARE(X) enum X : int32_t
+#endif
 
 /**
  * Based upon CF_INLINE. Forces inlining in non DEBUG builds.

@@ -48,7 +48,7 @@ final class FloatArrayList extends AbstractProtobufList<Float>
   /**
    * Constructs a new mutable {@code FloatArrayList} containing the same elements as {@code other}.
    */
-  private FloatArrayList(float[] other, int size, boolean isMutable) {
+  FloatArrayList(float[] other, int size, boolean isMutable) {
     super(isMutable);
     this.array = other;
     this.size = size;
@@ -62,6 +62,17 @@ final class FloatArrayList extends AbstractProtobufList<Float>
         other.size == 0 ? EMPTY_ARRAY : Arrays.copyOf(other.array, other.size),
         other.size,
         isMutable);
+  }
+
+  /**
+   * Returns a new mutable list that takes ownership of {@code array} and contains all of its
+   * elements.
+   *
+   * <p>The array is used directly as the backing store, without copying. The caller must not read
+   * or write {@code array} after passing it in.
+   */
+  static FloatArrayList unsafeWrap(float[] array) {
+    return new FloatArrayList(array, array.length, /* isMutable= */ true);
   }
 
   @Override
@@ -248,8 +259,15 @@ final class FloatArrayList extends AbstractProtobufList<Float>
     }
 
     int newSize = size + list.size;
+    // The first addAll is sized exactly, as it is common that it is used exactly once and perfect
+    // sizing saves memory. Otherwise, grow at least as much as add() would, to avoid quadratic
+    // copying when addAll() is called repeatedly with small lists.
     if (newSize > array.length) {
-      array = Arrays.copyOf(array, newSize);
+      if (size == 0) {
+        array = new float[newSize];
+      } else {
+        array = Arrays.copyOf(array, max(newSize, growSize(array.length)));
+      }
     }
 
     System.arraycopy(list.array, 0, array, size, list.size);
@@ -273,7 +291,9 @@ final class FloatArrayList extends AbstractProtobufList<Float>
   }
 
   /** Ensures the backing array can fit at least minCapacity elements. */
+  @Override
   void ensureCapacity(int minCapacity) {
+    ensureIsMutable();
     if (minCapacity <= array.length) {
       return;
     }
@@ -281,19 +301,9 @@ final class FloatArrayList extends AbstractProtobufList<Float>
       array = new float[max(minCapacity, DEFAULT_CAPACITY)];
       return;
     }
-    // To avoid quadratic copying when calling .addAllFoo(List) in a loop, we must not size to
-    // exactly the requested capacity, but must exponentially grow instead. This is similar
-    // behaviour to ArrayList.
-    int n = array.length;
-    while (n < minCapacity) {
-      n = growSize(n);
-    }
-    array = Arrays.copyOf(array, n);
-  }
-
-  private static int growSize(int previousSize) {
-    // Resize to 1.5x the size, rounding up to DEFAULT_CAPACITY.
-    return max(((previousSize * 3) / 2) + 1, DEFAULT_CAPACITY);
+    // To avoid quadratic copying when calling .addAllFoo(List) in a loop, grow by at least 1.5x
+    // (or directly to minCapacity if larger), similar to ArrayList.
+    array = Arrays.copyOf(array, max(minCapacity, growSize(array.length)));
   }
 
   /**

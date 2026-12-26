@@ -6,9 +6,11 @@ load("//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("//bazel:java_lite_proto_library.bzl", "java_lite_proto_library")
 load("//bazel:java_proto_library.bzl", "java_proto_library")
 load("//bazel:proto_library.bzl", "proto_library")
+load("//bazel:py_proto_library.bzl", "py_proto_library")
 load("//bazel/toolchains:proto_lang_toolchain.bzl", "proto_lang_toolchain")
+load("//build_defs:cc_blacklisted_protos.bzl", "CC_BLACKLISTED_PROTOS")
 load("//build_defs:cpp_opts.bzl", "COPTS", "LINK_OPTS")
-load(":protobuf.bzl", "internal_objc_proto_library", "internal_php_proto_library", "internal_py_proto_library")
+load(":protobuf.bzl", "internal_objc_proto_library", "internal_php_proto_library")
 
 licenses(["notice"])
 
@@ -507,6 +509,12 @@ alias(
 )
 
 alias(
+    name = "json_enumvalue_options_proto_srcs",
+    actual = "//src/google/protobuf:json_enumvalue_options_proto_srcs",
+    visibility = ["//visibility:public"],
+)
+
+alias(
     name = "json_enumvalue_options_cc_proto",
     actual = "//src/google/protobuf:json_enumvalue_options_cc_proto",
     visibility = ["//visibility:public"],
@@ -593,13 +601,12 @@ alias(
 
 proto_lang_toolchain(
     name = "cc_toolchain",
-    blacklisted_protos = [
-        "//:compiler_plugin_proto",
-        "//:cpp_features_proto",
-        "//:descriptor_proto",
-    ],
+    blacklisted_protos = CC_BLACKLISTED_PROTOS,
     command_line = "--cpp_out=$(OUT)",
-    plugin = "//src/google/protobuf/compiler/cpp:protoc-gen-cpp",
+    plugin = select({
+        "//bazel/flags:prefer_prebuilt_protoc.flag_set": None,
+        "//conditions:default": "//src/google/protobuf/compiler/cpp:protoc-gen-cpp",
+    }),
     plugin_format_flag = "--plugin=protoc-gen-cpp=%s",
     protoc_minimal_do_not_use = select({
         # Set minimal protoc if prefer_prebuilt_protoc.flag_set is true since a prebuilt for protoc_minimal is not available
@@ -708,15 +715,14 @@ proto_library(
     name = "generated_protos_proto",
     testonly = 1,
     srcs = [":generated_protos"],
+    exports = ["//src/google/protobuf:generic_test_protos"],
     deps = ["//src/google/protobuf:generic_test_protos"],
 )
 
-internal_py_proto_library(
+py_proto_library(
     name = "generated_protos_py",
     testonly = 1,
-    srcs = [":generated_protos"],
-    default_runtime = "",
-    deps = ["//python:python_common_test_protos"],
+    deps = [":generated_protos_proto"],
 )
 
 ################################################################################

@@ -13,10 +13,13 @@ import json
 import math
 import struct
 import unittest
+from unittest import mock
 
 from absl.testing import parameterized
+from google.protobuf import descriptor_pb2
 from google.protobuf import descriptor_pool
 from google.protobuf import json_format
+from google.protobuf import message_factory
 from google.protobuf.internal import more_messages_pb2
 from google.protobuf.internal import test_proto2_pb2
 from google.protobuf.internal import test_proto3_optional_pb2
@@ -1483,6 +1486,40 @@ class JsonFormatTest(JsonFormatBase):
         message,
     )
 
+  def testErrorPathThroughNestedStructAndList(self):
+    class UnknownClass(object):
+
+      def __str__(self):
+        return 'v'
+
+    self.assertRaisesRegex(
+        json_format.ParseError,
+        r'unexpected type .* at Struct\.a\.b\[1\]\.c$',
+        json_format.ParseDict,
+        {'a': {'b': [0, {'c': UnknownClass()}]}},
+        struct_pb2.Struct(),
+    )
+
+  def testErrorPathNotMaterializedOnValidParse(self):
+    with mock.patch.object(
+        json_format._LazyPath,
+        '__str__',
+        side_effect=AssertionError('path should not be formatted'),
+    ):
+      struct_msg = struct_pb2.Struct()
+      json_format.ParseDict({'a': {'b': [0, 1, 2]}}, struct_msg)
+      self.assertLen(
+          struct_msg.fields['a'].struct_value.fields['b'].list_value.values, 3
+      )
+
+      enum_msg = json_format_proto3_pb2.TestMessage()
+      json_format.ParseDict(
+          {'repeatedEnumValue': ['UNKNOWN_ENUM']},
+          enum_msg,
+          ignore_unknown_fields=True,
+      )
+      self.assertEmpty(enum_msg.repeated_enum_value)
+
   def testTimestampInvalidStringValue(self):
     message = json_format_proto3_pb2.TestTimestamp()
     text = '{"value": {"foo": 123}}'
@@ -1884,6 +1921,103 @@ class JsonFormatTest(JsonFormatBase):
         max_recursion_depth=5,
     )
 
+  def testSerializeAnyRecursionDepthLimit(self):
+    def _MakeNestedAny(levels):
+      msg = any_pb2.Any()
+      for _ in range(levels - 1):
+        outer = any_pb2.Any()
+        outer.Pack(msg)
+        msg = outer
+      return msg
+
+    # Depth 5 succeeds with max_recursion_depth=5; depth 6 fails.
+    json_format.MessageToDict(_MakeNestedAny(5), max_recursion_depth=5)
+    self.assertRaisesRegex(
+        json_format.SerializeToJsonError,
+        'Message too deep. Max recursion depth is 5',
+        json_format.MessageToJson,
+        _MakeNestedAny(6),
+        max_recursion_depth=5,
+    )
+    # Default max_recursion_depth=100 rejects >100 nested Any messages.
+    self.assertRaisesRegex(
+        json_format.SerializeToJsonError,
+        'Message too deep. Max recursion depth is 100',
+        json_format.MessageToJson,
+        _MakeNestedAny(101),
+    )
+    # None disables the recursion depth limit.
+    json_format.MessageToJson(_MakeNestedAny(101), max_recursion_depth=None)
+
+  def testSerializeWktRecursionDepthLimit(self):
+    # max_recursion_depth counts protobuf message nesting depth (each recursive
+    # call to _Printer._MessageToJsonObject, matching _Parser.ConvertMessage),
+    # rather than raw JSON `{`/`[` bracket depth.
+    #
+    # Well-known types Struct (map<string, Value>) and ListValue (repeated
+    # Value) wrap every entry in an intermediate google.protobuf.Value message
+    # that is transparent in JSON syntax. Each nested JSON object/array inside
+    # a Struct or ListValue therefore adds 2 protobuf message levels
+    # (Value -> Struct or Value -> ListValue), so JSON nesting does not map 1:1
+    # to protobuf message depth.
+    #
+    # For example, 3 nested JSON objects {'a': {'b': {}}} have protobuf message
+    # depth 5:
+    #   Struct(1) -> Value(2, 'a') -> Struct(3) -> Value(4, 'b') -> Struct(5)
+    shallow_struct = json_format.ParseDict(
+        {'a': {'b': {}}}, struct_pb2.Struct()
+    )
+    self.assertEqual(
+        {'a': {'b': {}}},
+        json_format.MessageToDict(shallow_struct, max_recursion_depth=5),
+    )
+    # 4 nested JSON objects add Value(6, 'c') -> Struct(7), exceeding limit 5
+    # when entering Value(6, 'c').
+    deep_struct = json_format.ParseDict(
+        {'a': {'b': {'c': {}}}}, struct_pb2.Struct()
+    )
+    self.assertRaisesRegex(
+        json_format.SerializeToJsonError,
+        'Message too deep. Max recursion depth is 5',
+        json_format.MessageToJson,
+        deep_struct,
+        max_recursion_depth=5,
+    )
+
+    # 3 nested JSON arrays:
+    #   ListValue(1) -> Value(2) -> ListValue(3) -> Value(4) -> ListValue(5)
+    shallow_list = json_format.ParseDict([[[]]], struct_pb2.ListValue())
+    self.assertEqual(
+        [[[]]],
+        json_format.MessageToDict(shallow_list, max_recursion_depth=5),
+    )
+    # 4 nested JSON arrays add Value(6) -> ListValue(7), failing at depth 6.
+    deep_list = json_format.ParseDict([[[[]]]], struct_pb2.ListValue())
+    self.assertRaisesRegex(
+        json_format.SerializeToJsonError,
+        'Message too deep. Max recursion depth is 5',
+        json_format.MessageToJson,
+        deep_list,
+        max_recursion_depth=5,
+    )
+
+    # Rooted at Value, 2 nested JSON arrays reach depth 4:
+    #   Value(1) -> ListValue(2) -> Value(3) -> ListValue(4)
+    shallow_value = json_format.ParseDict([[]], struct_pb2.Value())
+    self.assertEqual(
+        [[]],
+        json_format.MessageToDict(shallow_value, max_recursion_depth=4),
+    )
+    # 3 nested JSON arrays add Value(5) -> ListValue(6), failing at depth 5.
+    deep_value = json_format.ParseDict([[[]]], struct_pb2.Value())
+    self.assertRaisesRegex(
+        json_format.SerializeToJsonError,
+        'Message too deep. Max recursion depth is 4',
+        json_format.MessageToJson,
+        deep_value,
+        max_recursion_depth=4,
+    )
+
   def testJsonNameConflictSerilize(self):
     message = more_messages_pb2.ConflictJsonName(value=2)
     self.assertEqual(
@@ -1955,6 +2089,11 @@ class JsonFormatTest(JsonFormatBase):
           json_enumval_custom_string_pb2.Armor.ARMOR_PAULDRON,
           'p\taul\ndron',
       ),
+      (
+          'SameAsName',
+          json_enumval_custom_string_pb2.Armor.ARMOR_GREAVES,
+          'ARMOR_GREAVES',
+      ),
   )
   def testEnumValue(self, enum_value, expected_string):
     msg = json_enumval_custom_string_pb2.Knight(armor=enum_value)
@@ -1981,6 +2120,336 @@ class JsonFormatTest(JsonFormatBase):
         json.loads(json_format.MessageToJson(msg, use_integers_for_enums=True)),
         {'armor': 1},
     )
+
+  def testAliasedEnumValuesSerializeToSharedCustomString(self):
+    for enum_val in (
+        json_enumval_custom_string_pb2.Armor.ARMOR_SABATON,
+        json_enumval_custom_string_pb2.Armor.ARMOR_SOLLERET,
+    ):
+      msg = json_enumval_custom_string_pb2.Knight(armor=enum_val)
+      json_output = json_format.MessageToJson(msg)
+      self.assertEqual(json.loads(json_output), {'armor': 'sabaton'})
+
+  def testNumericCustomStringOptionSerializesAsString(self):
+    msg = json_enumval_custom_string_pb2.Knight(
+        armor=json_enumval_custom_string_pb2.Armor.ARMOR_HACHI_MAI_DO
+    )
+    json_output = json_format.MessageToJson(msg)
+    self.assertEqual(json.loads(json_output), {'armor': '8'})
+
+  def testParseRawEnumNameWithCustomOptionOk(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    json_format.Parse('{"armor": "ARMOR_GREAT_HELM"}', msg)
+    self.assertEqual(
+        msg.armor, json_enumval_custom_string_pb2.Armor.ARMOR_GREAT_HELM
+    )
+
+  def testParseAliasedCustomStringOk(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    json_format.Parse('{"armor": "sabaton"}', msg)
+    self.assertEqual(
+        msg.armor, json_enumval_custom_string_pb2.Armor.ARMOR_SABATON
+    )
+
+  def testParseAliasedRawEnumNameOk(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    json_format.Parse('{"armor": "ARMOR_SOLLERET"}', msg)
+    self.assertEqual(
+        msg.armor, json_enumval_custom_string_pb2.Armor.ARMOR_SOLLERET
+    )
+
+  def testParseNumericCustomStringOptionOk(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    json_format.Parse('{"armor": "8"}', msg)
+    self.assertEqual(
+        msg.armor, json_enumval_custom_string_pb2.Armor.ARMOR_HACHI_MAI_DO
+    )
+
+  def testParseIntegerInputForEnumWithNumericCustomOptionOk(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    json_format.Parse('{"armor": 8}', msg)
+    self.assertEqual(
+        msg.armor, json_enumval_custom_string_pb2.Armor.ARMOR_HACHI_MAI_DO
+    )
+
+  def testParseCustomStringSingleElementArrayFails(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    with self.assertRaises(json_format.ParseError):
+      json_format.Parse('{"armor": ["gr8 helm"]}', msg)
+
+  def testParseBooleanInputForEnumFails(self):
+    # In Python, bool is a subclass of int (int(True) == 1), but JSON boolean
+    # literals must not be accepted for enum fields.
+    msg = json_enumval_custom_string_pb2.Knight()
+    with self.assertRaises(json_format.ParseError):
+      json_format.Parse('{"armor": true}', msg)
+    with self.assertRaises(json_format.ParseError):
+      json_format.Parse('{"armor": false}', msg)
+
+  @parameterized.named_parameters(
+      ('Float', 'float_value'),
+      ('Double', 'double_value'),
+  )
+  def testParseBooleanInputForFloatFails(self, field_name):
+    # In Python, bool is a subclass of int (float(True) == 1.0), but JSON
+    # boolean literals must not be accepted for float/double fields.
+    msg = json_format_proto3_pb2.TestMessage()
+    with self.assertRaises(json_format.ParseError):
+      json_format.Parse('{"%s": true}' % field_name, msg)
+    with self.assertRaises(json_format.ParseError):
+      json_format.Parse('{"%s": false}' % field_name, msg)
+
+  def testParseCustomStringCaseMismatchFails(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    with self.assertRaises(json_format.ParseError):
+      json_format.Parse('{"armor": "GR8 HELM"}', msg)
+
+  def testParseUnknownEnumStringFails(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    with self.assertRaises(json_format.ParseError):
+      json_format.Parse('{"armor": "UNKNOWN_ARMOR"}', msg)
+
+  def testParseUnknownEnumStringWithIgnoreUnknownFieldsOk(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    json_format.Parse(
+        '{"armor": "UNKNOWN_ARMOR"}', msg, ignore_unknown_fields=True
+    )
+    self.assertEqual(
+        msg.armor, json_enumval_custom_string_pb2.Armor.ARMOR_UNKNOWN
+    )
+
+  def testParseMapFieldWithCustomEnumNameOk(self):
+    msg = json_enumval_custom_string_pb2.Knight()
+    json_format.Parse(
+        '{"armor_map": {"helmet": "gr8 helm", "boots": "sabaton", "chest": 8}}',
+        msg,
+    )
+    self.assertEqual(
+        msg.armor_map['helmet'],
+        json_enumval_custom_string_pb2.Armor.ARMOR_GREAT_HELM,
+    )
+    self.assertEqual(
+        msg.armor_map['boots'],
+        json_enumval_custom_string_pb2.Armor.ARMOR_SABATON,
+    )
+    self.assertEqual(
+        msg.armor_map['chest'],
+        json_enumval_custom_string_pb2.Armor.ARMOR_HACHI_MAI_DO,
+    )
+
+  @classmethod
+  def _GetDynamicEmptyOptionKnightClass(cls):
+    pool = descriptor_pool.Default()
+    try:
+      desc = pool.FindMessageTypeByName(
+          'json_enumval_custom_string_dynamic.DynamicKnight'
+      )
+      return message_factory.GetMessageClass(desc)
+    except KeyError:
+      pass
+
+    json_ext = pool.FindExtensionByName('pb.enumvalue.json')
+    file_proto = descriptor_pb2.FileDescriptorProto(
+        name='dynamic_empty_json_option.proto',
+        package='json_enumval_custom_string_dynamic',
+        syntax='editions',
+        edition=descriptor_pb2.Edition.EDITION_2026,
+        dependency=[json_ext.file.name],
+    )
+
+    def AddVal(enum_proto, name, number, has_json_opt=False, custom_str=None):
+      ev = enum_proto.value.add(name=name, number=number)
+      if has_json_opt:
+        opt = ev.options.Extensions[json_ext]
+        if custom_str is not None:
+          opt.string = custom_str
+        else:
+          opt.SetInParent()
+
+    armor = file_proto.enum_type.add(name='DynamicArmor')
+    armor.options.allow_alias = True
+    AddVal(armor, 'ARMOR_UNKNOWN', 0)
+    AddVal(armor, 'ARMOR_COIF', 5, has_json_opt=True, custom_str='')
+    AddVal(armor, 'ARMOR_VAMBRACE', 10, has_json_opt=True)
+    AddVal(armor, 'ARMOR_BRACERS', 11, has_json_opt=True)
+    AddVal(armor, 'ARMOR_CUIRASS', 12, has_json_opt=True)
+    AddVal(armor, 'ARMOR_BREASTPLATE', 12)
+
+    weapon = file_proto.enum_type.add(name='DynamicWeapon')
+    AddVal(weapon, 'WEAPON_UNKNOWN', 0, has_json_opt=True)
+    AddVal(weapon, 'WEAPON_SWORD', 1, has_json_opt=True)
+    AddVal(weapon, 'WEAPON_MACE', 2, has_json_opt=True)
+
+    order = file_proto.enum_type.add(name='EmptyOptionOrder')
+    AddVal(order, 'VAL_UNSPECIFIED', 0)
+    AddVal(order, 'VAL_EMPTY_OPT', 1, has_json_opt=True)
+    AddVal(order, 'VAL_EMPTY_STR', 2, has_json_opt=True, custom_str='')
+
+    msg = file_proto.message_type.add(name='DynamicKnight')
+    msg.field.add(
+        name='armor',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_ENUM,
+        type_name='DynamicArmor',
+    )
+    msg.field.add(
+        name='weapon',
+        number=2,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_ENUM,
+        type_name='DynamicWeapon',
+    )
+    msg.field.add(
+        name='empty_option_order',
+        number=3,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_ENUM,
+        type_name='EmptyOptionOrder',
+    )
+
+    file_desc = pool.AddSerializedFile(file_proto.SerializeToString())
+    return message_factory.GetMessageClass(
+        file_desc.message_types_by_name['DynamicKnight']
+    )
+
+  def testGetCustomJsonEnumNames(self):
+    enum_type = json_enumval_custom_string_pb2.Armor.DESCRIPTOR
+    cache = {}
+    names = json_format._GetCustomJsonEnumNames(enum_type, cache)
+    self.assertIn('gr8 helm', names)
+    self.assertEqual(names['gr8 helm'].name, 'ARMOR_GREAT_HELM')
+    self.assertEqual(names['gr8 helm'].number, 1)
+    self.assertIn('', names)
+    self.assertEqual(names[''].name, 'ARMOR_COIF')
+    self.assertEqual(names[''].number, 5)
+    self.assertIn('sabaton', names)
+    self.assertEqual(names['sabaton'].number, 7)
+    self.assertIn(names['sabaton'].name, ('ARMOR_SABATON', 'ARMOR_SOLLERET'))
+    self.assertIn('8', names)
+    self.assertEqual(names['8'].name, 'ARMOR_HACHI_MAI_DO')
+    self.assertEqual(names['8'].number, 8)
+    self.assertNotIn('ARMOR_GORGET', names)
+
+    # Verify cache is populated and subsequent calls return the cached dict.
+    self.assertIn(enum_type, cache)
+    self.assertIs(cache[enum_type], names)
+    cached_names = json_format._GetCustomJsonEnumNames(enum_type, cache)
+    self.assertIs(cached_names, names)
+
+  def testGetCustomJsonEnumNamesDynamicExplicitAndEmptyOptions(self):
+    # Verify dynamic enum with both explicit "" and multiple {} options.
+    dyn_cls = self._GetDynamicEmptyOptionKnightClass()
+    enum_type = dyn_cls.DESCRIPTOR.fields_by_name['armor'].enum_type
+    cache = {}
+    names = json_format._GetCustomJsonEnumNames(enum_type, cache)
+    self.assertEqual(list(names.keys()), [''])
+    self.assertEqual(names[''].name, 'ARMOR_COIF')
+    self.assertEqual(names[''].number, 5)
+
+  def testGetCustomJsonEnumNamesOnlyEmptyOptions(self):
+    for enum_type in (
+        json_enumval_custom_string_pb2.Weapon.DESCRIPTOR,
+        self._GetDynamicEmptyOptionKnightClass()
+        .DESCRIPTOR.fields_by_name['weapon']
+        .enum_type,
+    ):
+      cache = {}
+      names = json_format._GetCustomJsonEnumNames(enum_type, cache)
+      self.assertEqual(names, {})
+      self.assertIn(enum_type, cache)
+      self.assertEqual(cache[enum_type], {})
+
+  def testEmptyJsonOptionWeaponAndOrder(self):
+    dyn_cls = self._GetDynamicEmptyOptionKnightClass()
+    for armor_num, expected_name in (
+        (10, 'ARMOR_VAMBRACE'),
+        (11, 'ARMOR_BRACERS'),
+    ):
+      dyn_msg = dyn_cls(armor=armor_num)
+      json_output = json_format.MessageToJson(dyn_msg)
+      self.assertEqual(json.loads(json_output), {'armor': expected_name})
+      parsed_dyn = dyn_cls()
+      json_format.Parse(json_output, parsed_dyn)
+      self.assertEqual(parsed_dyn.armor, armor_num)
+
+    msg = dyn_cls(weapon=1, empty_option_order=1)
+    json_output = json_format.MessageToJson(msg)
+    self.assertEqual(
+        json.loads(json_output),
+        {
+            'weapon': 'WEAPON_SWORD',
+            'emptyOptionOrder': 'VAL_EMPTY_OPT',
+        },
+    )
+    parsed = dyn_cls()
+    json_format.Parse(json_output, parsed)
+    self.assertEqual(parsed.weapon, 1)
+    self.assertEqual(parsed.empty_option_order, 1)
+
+    zero_msg = dyn_cls(weapon=0)
+    self.assertEqual(
+        json.loads(json_format.MessageToJson(zero_msg)),
+        {'weapon': 'WEAPON_UNKNOWN'},
+    )
+
+  def testEmptyStringResolvesToExplicitEmptyCustomString(self):
+    dyn_cls = self._GetDynamicEmptyOptionKnightClass()
+    msg = dyn_cls()
+    json_format.Parse('{"armor": "", "emptyOptionOrder": ""}', msg)
+    self.assertEqual(msg.armor, 5)
+    self.assertEqual(msg.empty_option_order, 2)
+    self.assertEqual(
+        json.loads(json_format.MessageToJson(msg)),
+        {'armor': '', 'emptyOptionOrder': ''},
+    )
+
+  def testEmptyJsonOptionRejectsEmptyString(self):
+    for cls in (
+        json_enumval_custom_string_pb2.Knight,
+        self._GetDynamicEmptyOptionKnightClass(),
+    ):
+      msg = cls()
+      with self.assertRaises(json_format.ParseError):
+        json_format.Parse('{"weapon": ""}', msg)
+
+      json_format.Parse('{"weapon": ""}', msg, ignore_unknown_fields=True)
+      self.assertFalse(msg.HasField('weapon'))
+
+  def testAliasedEmptyOptionAndOmitted(self):
+    gen_msg = json_enumval_custom_string_pb2.Knight(
+        weapon=json_enumval_custom_string_pb2.Weapon.WEAPON_SWORD
+    )
+    self.assertEqual(
+        json.loads(json_format.MessageToJson(gen_msg)),
+        {'weapon': 'WEAPON_SWORD'},
+    )
+    for raw_name in ('WEAPON_SWORD', 'WEAPON_BLADE'):
+      parsed_gen = json_enumval_custom_string_pb2.Knight()
+      json_format.Parse('{"weapon": "%s"}' % raw_name, parsed_gen)
+      self.assertEqual(
+          parsed_gen.weapon,
+          json_enumval_custom_string_pb2.Weapon.WEAPON_SWORD,
+      )
+
+    dyn_cls = self._GetDynamicEmptyOptionKnightClass()
+    msg = dyn_cls(armor=12)
+    self.assertEqual(
+        json.loads(json_format.MessageToJson(msg)),
+        {'armor': 'ARMOR_CUIRASS'},
+    )
+    for raw_name in ('ARMOR_CUIRASS', 'ARMOR_BREASTPLATE'):
+      parsed = dyn_cls()
+      json_format.Parse('{"armor": "%s"}' % raw_name, parsed)
+      self.assertEqual(parsed.armor, 12)
+
+  def testGetCustomJsonEnumNamesNoCustomOptions(self):
+    enum_type = unittest_pb2.ForeignEnum.DESCRIPTOR
+    cache = {}
+    names = json_format._GetCustomJsonEnumNames(enum_type, cache)
+    self.assertEqual(names, {})
+    self.assertIn(enum_type, cache)
+    self.assertEqual(cache[enum_type], {})
 
 
 if __name__ == '__main__':

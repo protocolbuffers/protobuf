@@ -1,3 +1,10 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 # Rules for distributable C++ libraries
 
 load("@rules_cc//cc:action_names.bzl", cc_action_names = "ACTION_NAMES")
@@ -156,6 +163,7 @@ def _cc_file_list_aspect_impl(target, ctx):
 
     # We're going to reach directly into the attrs on the traversed rule.
     rule_attr = ctx.rule.attr
+    deps = rule_attr.deps + getattr(rule_attr, "implementation_deps", [])
 
     # CcInfo is a proxy for what we expect this rule to look like.
     # However, some deps may expose `CcInfo` without having `srcs`,
@@ -176,19 +184,19 @@ def _cc_file_list_aspect_impl(target, ctx):
         hdrs = _get_transitive_sources(
             _flatten_target_files(getattr(rule_attr, "hdrs", [])).to_list(),
             "hdrs",
-            rule_attr.deps,
+            deps,
         ),
         textual_hdrs = _get_transitive_sources(
             _flatten_target_files(getattr(rule_attr, "textual_hdrs", [])).to_list(),
             "textual_hdrs",
-            rule_attr.deps,
+            deps,
         ),
         internal_hdrs = _get_transitive_sources(
             internal_hdrs,
             "internal_hdrs",
-            rule_attr.deps,
+            deps,
         ),
-        srcs = _get_transitive_sources(srcs, "srcs", rule_attr.deps),
+        srcs = _get_transitive_sources(srcs, "srcs", deps),
     )]
 
 cc_file_list_aspect = aspect(
@@ -216,7 +224,7 @@ Output is CcFileList. Example:
 """,
     required_providers = [CcInfo],
     implementation = _cc_file_list_aspect_impl,
-    attr_aspects = ["deps"],
+    attr_aspects = ["deps", "implementation_deps"],
 )
 
 ################################################################################

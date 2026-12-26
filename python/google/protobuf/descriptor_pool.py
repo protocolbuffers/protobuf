@@ -34,6 +34,7 @@ directly instead of this class.
 __author__ = 'matthewtoia@google.com (Matt Toia)'
 
 import collections
+import copy
 import threading
 import warnings
 
@@ -44,6 +45,24 @@ from google.protobuf.internal import python_edition_defaults
 from google.protobuf.internal import python_message
 
 _USE_C_DESCRIPTORS = descriptor._USE_C_DESCRIPTORS  # pylint: disable=protected-access
+
+_MAX_PACKAGE_NAME_LENGTH = 511
+_MAX_PACKAGE_PERIODS = 64
+_MAX_DEPENDENCY_DEPTH = 100
+
+
+def _ValidatePackageName(package):
+  if not package:
+    return
+  if len(package) > _MAX_PACKAGE_NAME_LENGTH:
+    raise TypeError(
+        'Package name exceeds maximum length of %d characters.'
+        % _MAX_PACKAGE_NAME_LENGTH
+    )
+  if package.count('.') > _MAX_PACKAGE_PERIODS:
+    raise TypeError(
+        'Package name exceeds maximum of %d periods.' % _MAX_PACKAGE_PERIODS
+    )
 
 
 def _NormalizeFullyQualifiedName(name):
@@ -127,6 +146,20 @@ class DescriptorPool(object):
     )
     self._edition_defaults = None
     self._feature_cache = dict()
+    self._lock = threading.RLock()
+    self._in_progress = set()
+    self._load_depth = 0
+
+  def __deepcopy__(self, memo):
+    cls = self.__class__
+    result = cls.__new__(cls)
+    memo[id(self)] = result
+    for k, v in self.__dict__.items():
+      if k == '_lock':
+        result._lock = threading.RLock()
+      else:
+        setattr(result, k, copy.deepcopy(v, memo))
+    return result
 
   def _CheckConflictRegister(self, desc, desc_name, file_name):
     """Check if the descriptor name conflicts with another of the same name.
@@ -180,6 +213,7 @@ class DescriptorPool(object):
       file_desc_proto (FileDescriptorProto): The file descriptor to add.
     """
 
+    _ValidatePackageName(file_desc_proto.package)
     self._internal_db.Add(file_desc_proto)
 
   def AddSerializedFile(self, serialized_file_desc_proto):
@@ -365,6 +399,18 @@ class DescriptorPool(object):
       raise TypeError('Expected instance of descriptor.FileDescriptor.')
     self._file_descriptors[file_desc.name] = file_desc
 
+  def _FindFileProtoByName(self, file_name):
+    try:
+      file_proto = self._internal_db.FindFileByName(file_name)
+    except KeyError as error:
+      if self._descriptor_db:
+        file_proto = self._descriptor_db.FindFileByName(file_name)
+      else:
+        raise error
+    if not file_proto:
+      raise KeyError('Cannot find a file named %s' % file_name)
+    return file_proto
+
   def FindFileByName(self, file_name):
     """Gets a FileDescriptor by file name.
 
@@ -375,7 +421,9 @@ class DescriptorPool(object):
       FileDescriptor: The descriptor for the named file.
 
     Raises:
-      KeyError: if the file cannot be found in the pool.
+      KeyError: if the file cannot be found in the pool or recursively imports
+        itself.
+      TypeError: if dependency loading exceeds the maximum depth.
     """
 
     try:
@@ -383,16 +431,8 @@ class DescriptorPool(object):
     except KeyError:
       pass
 
-    try:
-      file_proto = self._internal_db.FindFileByName(file_name)
-    except KeyError as error:
-      if self._descriptor_db:
-        file_proto = self._descriptor_db.FindFileByName(file_name)
-      else:
-        raise error
-    if not file_proto:
-      raise KeyError('Cannot find a file named %s' % file_name)
-    return self._ConvertFileProtoToFileDescriptor(file_proto)
+    with self._lock:
+      return self._LoadFileLocked(file_name)
 
   def FindFileContainingSymbol(self, symbol):
     """Gets the FileDescriptor for the file containing the specified symbol.
@@ -842,101 +882,137 @@ class DescriptorPool(object):
 
     Returns:
       A FileDescriptor matching the passed in proto.
+
+    Raises:
+      KeyError: if the file recursively imports itself.
+      TypeError: if dependency loading exceeds the maximum depth.
     """
-    if file_proto.name not in self._file_descriptors:
-      built_deps = list(self._GetDeps(file_proto.dependency))
-      direct_deps = [self.FindFileByName(n) for n in file_proto.dependency]
-      public_deps = [direct_deps[i] for i in file_proto.public_dependency]
+    if file_proto.name in self._file_descriptors:
+      return self._file_descriptors[file_proto.name]
 
-      # pylint: disable=g-import-not-at-top
-      from google.protobuf import descriptor_pb2
+    with self._lock:
+      return self._LoadFileLocked(file_proto.name, file_proto)
 
-      file_descriptor = descriptor.FileDescriptor(
-          pool=self,
-          name=file_proto.name,
-          package=file_proto.package,
-          syntax=file_proto.syntax,
-          edition=descriptor_pb2.Edition.Name(file_proto.edition),
-          options=_OptionsOrNone(file_proto),
-          serialized_pb=file_proto.SerializeToString(),
-          dependencies=direct_deps,
-          public_dependencies=public_deps,
-          # pylint: disable=protected-access
-          create_key=descriptor._internal_create_key,
+  def _LoadFileLocked(self, lookup_name, file_proto=None):
+    """Loads a FileDescriptor under self._lock with cycle and depth checks."""
+    if lookup_name in self._file_descriptors:
+      return self._file_descriptors[lookup_name]
+    if lookup_name in self._in_progress:
+      raise KeyError('File recursively imports itself: %s' % lookup_name)
+    if self._load_depth >= _MAX_DEPENDENCY_DEPTH:
+      raise TypeError(
+          'DescriptorPool dependency depth exceeds maximum of %d.'
+          % _MAX_DEPENDENCY_DEPTH
       )
-      scope = {}
-
-      # This loop extracts all the message and enum types from all the
-      # dependencies of the file_proto. This is necessary to create the
-      # scope of available message types when defining the passed in
-      # file proto.
-      for dependency in built_deps:
-        scope.update(
-            self._ExtractSymbols(dependency.message_types_by_name.values())
+    self._in_progress.add(lookup_name)
+    self._load_depth += 1
+    try:
+      if file_proto is None:
+        file_proto = self._FindFileProtoByName(lookup_name)
+      if file_proto.name in self._file_descriptors:
+        return self._file_descriptors[file_proto.name]
+      _ValidatePackageName(file_proto.package)
+      if file_proto.name == lookup_name:
+        return self._BuildFileDescriptor(file_proto)
+      if file_proto.name in self._in_progress:
+        raise KeyError(
+            'File recursively imports itself: %s' % file_proto.name
         )
-        scope.update(
-            (_PrefixWithDot(enum.full_name), enum)
-            for enum in dependency.enum_types_by_name.values()
-        )
+      self._in_progress.add(file_proto.name)
+      try:
+        return self._BuildFileDescriptor(file_proto)
+      finally:
+        self._in_progress.discard(file_proto.name)
+    finally:
+      self._load_depth -= 1
+      self._in_progress.discard(lookup_name)
 
-      for message_type in file_proto.message_type:
-        message_desc = self._ConvertMessageDescriptor(
-            message_type,
-            file_proto.package,
-            file_descriptor,
-            scope,
-            file_proto.syntax,
-        )
-        file_descriptor.message_types_by_name[message_desc.name] = message_desc
+  def _BuildFileDescriptor(self, file_proto):
+    """Builds and registers a FileDescriptor from a FileDescriptorProto."""
+    built_deps = list(self._GetDeps(file_proto.dependency))
+    direct_deps = [self.FindFileByName(n) for n in file_proto.dependency]
+    public_deps = [direct_deps[i] for i in file_proto.public_dependency]
 
-      for enum_type in file_proto.enum_type:
-        file_descriptor.enum_types_by_name[enum_type.name] = (
-            self._ConvertEnumDescriptor(
-                enum_type,
-                file_proto.package,
-                file_descriptor,
-                None,
-                scope,
-                True,
-            )
-        )
+    # pylint: disable=g-import-not-at-top
+    from google.protobuf import descriptor_pb2
 
-      for index, extension_proto in enumerate(file_proto.extension):
-        extension_desc = self._MakeFieldDescriptor(
-            extension_proto,
-            file_proto.package,
-            index,
-            file_descriptor,
-            is_extension=True,
-        )
-        extension_desc.containing_type = self._GetTypeFromScope(
-            file_descriptor.package, extension_proto.extendee, scope
-        )
-        self._SetFieldType(
-            extension_proto, extension_desc, file_descriptor.package, scope
-        )
-        file_descriptor.extensions_by_name[extension_desc.name] = extension_desc
+    file_descriptor = descriptor.FileDescriptor(
+        pool=self,
+        name=file_proto.name,
+        package=file_proto.package,
+        syntax=file_proto.syntax,
+        edition=descriptor_pb2.Edition.Name(file_proto.edition),
+        options=_OptionsOrNone(file_proto),
+        serialized_pb=file_proto.SerializeToString(),
+        dependencies=direct_deps,
+        public_dependencies=public_deps,
+        # pylint: disable=protected-access
+        create_key=descriptor._internal_create_key,
+    )
+    scope = {}
 
-      for desc_proto in file_proto.message_type:
-        self._SetAllFieldTypes(file_proto.package, desc_proto, scope)
+    # This loop extracts all the message and enum types from all the
+    # dependencies of the file_proto. This is necessary to create the
+    # scope of available message types when defining the passed in
+    # file proto.
+    for dependency in built_deps:
+      scope.update(
+          self._ExtractSymbols(dependency.message_types_by_name.values())
+      )
+      scope.update(
+          (_PrefixWithDot(enum.full_name), enum)
+          for enum in dependency.enum_types_by_name.values()
+      )
 
-      if file_proto.package:
-        desc_proto_prefix = _PrefixWithDot(file_proto.package)
-      else:
-        desc_proto_prefix = ''
+    for message_type in file_proto.message_type:
+      message_desc = self._ConvertMessageDescriptor(
+          message_type,
+          file_proto.package,
+          file_descriptor,
+          scope,
+          file_proto.syntax,
+      )
+      file_descriptor.message_types_by_name[message_desc.name] = message_desc
 
-      for desc_proto in file_proto.message_type:
-        desc = self._GetTypeFromScope(desc_proto_prefix, desc_proto.name, scope)
-        file_descriptor.message_types_by_name[desc_proto.name] = desc
+    for enum_type in file_proto.enum_type:
+      file_descriptor.enum_types_by_name[enum_type.name] = (
+          self._ConvertEnumDescriptor(
+              enum_type,
+              file_proto.package,
+              file_descriptor,
+              None,
+              scope,
+              True,
+          )
+      )
 
-      for index, service_proto in enumerate(file_proto.service):
-        file_descriptor.services_by_name[service_proto.name] = (
-            self._MakeServiceDescriptor(
-                service_proto, index, scope, file_proto.package, file_descriptor
-            )
-        )
+    for index, extension_proto in enumerate(file_proto.extension):
+      extension_desc = self._MakeFieldDescriptor(
+          extension_proto,
+          file_proto.package,
+          index,
+          file_descriptor,
+          is_extension=True,
+      )
+      extension_desc.containing_type = self._GetTypeFromScope(
+          file_descriptor.package, extension_proto.extendee, scope
+      )
+      self._SetFieldType(
+          extension_proto, extension_desc, file_descriptor.package, scope
+      )
+      file_descriptor.extensions_by_name[extension_desc.name] = extension_desc
 
-      self._file_descriptors[file_proto.name] = file_descriptor
+    for desc_proto in file_proto.message_type:
+      self._SetAllFieldTypes(file_proto.package, desc_proto, scope)
+
+    for index, service_proto in enumerate(file_proto.service):
+      file_descriptor.services_by_name[service_proto.name] = (
+          self._MakeServiceDescriptor(
+              service_proto, index, scope, file_proto.package, file_descriptor
+          )
+      )
+
+    self._file_descriptors[file_proto.name] = file_descriptor
 
     # Add extensions to the pool
     def AddExtensionForNested(message_type):
@@ -1409,7 +1485,7 @@ class DescriptorPool(object):
         yield (_PrefixWithDot(enum.full_name), enum)
 
   def _GetDeps(self, dependencies, visited=None):
-    """Recursively finds dependencies for file protos.
+    """Finds direct and public dependencies for file protos.
 
     Args:
       dependencies: The names of the files being depended on.
@@ -1420,13 +1496,14 @@ class DescriptorPool(object):
     """
 
     visited = visited or set()
-    for dependency in dependencies:
+    stack = list(reversed(dependencies))
+    while stack:
+      dependency = stack.pop()
       if dependency not in visited:
         visited.add(dependency)
         dep_desc = self.FindFileByName(dependency)
         yield dep_desc
-        public_files = [d.name for d in dep_desc.public_dependencies]
-        yield from self._GetDeps(public_files, visited)
+        stack.extend(d.name for d in reversed(dep_desc.public_dependencies))
 
   def _GetTypeFromScope(self, package, type_name, scope):
     """Finds a given type name in the current scope.

@@ -51,6 +51,7 @@ struct GeneratorOptions {
   bool annotate_pyi = false;
   bool bootstrap = false;
   bool strip_nonfunctional_codegen = false;
+  bool allow_legacy_generic_services = false;
 };
 
 class PROTOC_EXPORT Generator : public CodeGenerator {
@@ -70,7 +71,8 @@ class PROTOC_EXPORT Generator : public CodeGenerator {
            Feature::FEATURE_SUPPORTS_EDITIONS;
   }
   Edition GetMinimumEdition() const override { return Edition::EDITION_PROTO2; }
-  Edition GetMaximumEdition() const override { return Edition::EDITION_2024; }
+  Edition GetMaximumEdition() const override { return Edition::EDITION_2026; }
+  bool StripDefaultJsonName() const override { return true; }
   std::vector<const FieldDescriptor*> GetFeatureExtensions() const override {
     return {};
   }
@@ -82,7 +84,7 @@ class PROTOC_EXPORT Generator : public CodeGenerator {
  private:
   GeneratorOptions ParseParameter(absl::string_view parameter,
                                   std::string* error) const;
-  std::string ImportModuleName(absl::string_view filename) const;
+  std::string ImportModuleName(const FileDescriptor* file) const;
   void PrintImports() const;
   template <typename DescriptorT>
   std::string GetResolvedFeatures(const DescriptorT& descriptor) const;

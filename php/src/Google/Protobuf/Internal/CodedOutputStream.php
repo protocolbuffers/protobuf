@@ -12,24 +12,29 @@ namespace Google\Protobuf\Internal;
 class CodedOutputStream
 {
 
-    private $buffer;
+    private $chunks;
     private $buffer_size;
-    private $current;
     private $options;
 
     const MAX_VARINT64_BYTES = 10;
 
     public function __construct($size, $options = 0)
     {
-        $this->current = 0;
         $this->buffer_size = $size;
-        $this->buffer = str_repeat(chr(0), $this->buffer_size);
+        $this->chunks = [];
         $this->options = $options;
     }
 
     public function getData()
     {
-        return $this->buffer;
+        if (count($this->chunks) > 1) {
+            $this->chunks = [implode('', $this->chunks)];
+        }
+        $data = $this->chunks[0] ?? '';
+        if ($this->buffer_size > 0) {
+            $data .= str_repeat(chr(0), $this->buffer_size);
+        }
+        return $data;
     }
 
     public function getOptions()
@@ -77,11 +82,19 @@ class CodedOutputStream
             return false;
         }
 
-        for ($i = 0; $i < $size; $i++) {
-            $this->buffer[$this->current] = $data[$i];
-            $this->current++;
-            $this->buffer_size--;
+        if ($size <= 0) {
+            return true;
         }
+
+        $len = strlen($data);
+        if ($len > $size) {
+            $this->chunks[] = substr($data, 0, $size);
+        } elseif ($len < $size) {
+            $this->chunks[] = str_pad($data, $size, chr(0));
+        } else {
+            $this->chunks[] = $data;
+        }
+        $this->buffer_size -= $size;
         return true;
     }
 

@@ -20,7 +20,6 @@
 #include <utility>
 #include <vector>
 
-#include "google/protobuf/descriptor.pb.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
@@ -28,8 +27,10 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "google/protobuf/descriptor.h"
+#include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/dynamic_message.h"
 #include "google/protobuf/generated_enum_reflection.h"
+#include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/printer.h"
 #include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl.h"
@@ -108,6 +109,31 @@ class NumDiffsReporter : public google::protobuf::util::MessageDifferencer::Repo
   int32_t num_diffs_;
 };
 
+class MessageDifferencer::RecursionBudgetScope {
+ public:
+  explicit RecursionBudgetScope(MessageDifferencer* differencer,
+                                bool decrement = true)
+      : differencer_(differencer),
+        saved_budget_(differencer->current_recursion_budget_) {
+    if (differencer_->compare_depth_ == 0) {
+      differencer_->current_recursion_budget_ = differencer_->recursion_limit_;
+    } else if (decrement) {
+      differencer_->current_recursion_budget_ = std::max(0, saved_budget_ - 1);
+    }
+    ++differencer_->compare_depth_;
+  }
+  RecursionBudgetScope(const RecursionBudgetScope&) = delete;
+  RecursionBudgetScope& operator=(const RecursionBudgetScope&) = delete;
+  ~RecursionBudgetScope() {
+    --differencer_->compare_depth_;
+    differencer_->current_recursion_budget_ = saved_budget_;
+  }
+
+ private:
+  MessageDifferencer* differencer_;
+  int saved_budget_;
+};
+
 // When comparing a repeated field as map, MultipleFieldMapKeyComparator can
 // be used to specify multiple fields as key for key comparison.
 // Two elements of a repeated field will be regarded as having the same key
@@ -155,6 +181,9 @@ class MessageDifferencer::MultipleFieldsMapKeyComparator
       const std::vector<SpecificField>& parent_fields,
       const std::vector<const FieldDescriptor*>& key_field_path,
       int path_index) const {
+    RecursionBudgetScope budget_scope(
+        message_differencer_,
+        /*decrement=*/!message1.GetDescriptor()->options().map_entry());
     const FieldDescriptor* field = key_field_path[path_index];
     std::vector<SpecificField> current_parent_fields(parent_fields);
     if (path_index == static_cast<int64_t>(key_field_path.size() - 1)) {
@@ -587,6 +616,9 @@ bool MessageDifferencer::CompareWithFields(
   std::sort(message1_fields.begin(), message1_fields.end(), FieldBefore);
   std::sort(message2_fields.begin(), message2_fields.end(), FieldBefore);
 
+  RecursionBudgetScope budget_scope(
+      this, /*decrement=*/!message1.GetDescriptor()->options().map_entry());
+
   // Setup the internal reporter if need be.
   if (output_string_) {
     io::StringOutputStream output_stream(output_string_);
@@ -608,18 +640,27 @@ bool MessageDifferencer::CompareWithFields(
 bool MessageDifferencer::Compare(const Message& message1,
                                  const Message& message2, int unpacked_any,
                                  std::vector<SpecificField>* parent_fields) {
+  RecursionBudgetScope budget_scope(
+      this, /*decrement=*/!message1.GetDescriptor()->options().map_entry());
+
   // Expand google.protobuf.Any payload if possible.
-  if (message1.GetDescriptor()->full_name() == internal::kAnyFullTypeName) {
+  if (unpack_any_ &&
+      message1.GetDescriptor()->full_name() == internal::kAnyFullTypeName) {
+    const int payload_recursion_limit =
+        std::min(current_recursion_budget_ - 1,
+                 io::CodedInputStream::GetDefaultRecursionLimit());
     std::unique_ptr<Message> data1;
     std::unique_ptr<Message> data2;
-    if (unpack_any_field_.UnpackAny(message1, &data1) &&
-        unpack_any_field_.UnpackAny(message2, &data2) &&
+    if (unpack_any_field_.UnpackAny(message1, &data1,
+                                    payload_recursion_limit) &&
+        unpack_any_field_.UnpackAny(message2, &data2,
+                                    payload_recursion_limit) &&
         data1->GetDescriptor() == data2->GetDescriptor()) {
       return Compare(*data1, *data2, unpacked_any + 1, parent_fields);
     }
-    // If the Any payload is unparsable, or the payload types are different
-    // between message1 and message2, fall through and treat Any as a regular
-    // proto.
+    // If the Any payload is unparsable (including exceeding the recursion
+    // limit), or the payload types are different between message1 and
+    // message2, fall through and treat Any as a regular proto.
   }
 
   bool unknown_compare_result = true;
@@ -1081,21 +1122,19 @@ bool MessageDifferencer::CompareMapFieldByMapReflection(
   ABSL_DCHECK_EQ(repeated_field_comparison_, AS_LIST);
   const Reflection* reflection1 = message1.GetReflection();
   const Reflection* reflection2 = message2.GetReflection();
-  const int count1 = reflection1->MapSize(message1, map_field);
-  const int count2 = reflection2->MapSize(message2, map_field);
+  GenericConstMapRef map1 = *reflection1->GetMap(message1, map_field);
+  GenericConstMapRef map2 = *reflection2->GetMap(message2, map_field);
   const bool treated_as_subset = IsTreatedAsSubset(map_field);
-  if (count1 != count2 && !treated_as_subset) {
+  if (map1.size() != map2.size() && !treated_as_subset) {
     return false;
   }
-  if (count1 > count2) {
+  if (map1.size() > map2.size()) {
     return false;
   }
 
   // First pass: check whether the same keys are present.
-  for (ConstMapIterator it = reflection1->ConstMapBegin(&message1, map_field),
-                        it_end = reflection1->ConstMapEnd(&message1, map_field);
-       it != it_end; ++it) {
-    if (!reflection2->ContainsMapKey(message2, map_field, it.GetKey())) {
+  for (auto entry1 : map1) {
+    if (!map2.contains(entry1.key())) {
       return false;
     }
   }
@@ -1103,21 +1142,16 @@ bool MessageDifferencer::CompareMapFieldByMapReflection(
   // Second pass: compare values for matching keys.
   const FieldDescriptor* val_des = map_field->message_type()->map_value();
   switch (val_des->cpp_type()) {
-#define HANDLE_TYPE(CPPTYPE, METHOD, COMPAREMETHOD)                           \
-  case FieldDescriptor::CPPTYPE_##CPPTYPE: {                                  \
-    for (ConstMapIterator                                                     \
-             it = reflection1->ConstMapBegin(&message1, map_field),           \
-             it_end = reflection1->ConstMapEnd(&message1, map_field);         \
-         it != it_end; ++it) {                                                \
-      MapValueConstRef value2;                                                \
-      reflection2->LookupMapValue(message2, map_field, it.GetKey(), &value2); \
-      if (!comparator->Compare##COMPAREMETHOD(*val_des,                       \
-                                              it.GetValueRef().Get##METHOD(), \
-                                              value2.Get##METHOD())) {        \
-        return false;                                                         \
-      }                                                                       \
-    }                                                                         \
-    break;                                                                    \
+#define HANDLE_TYPE(CPPTYPE, METHOD, COMPAREMETHOD)                            \
+  case FieldDescriptor::CPPTYPE_##CPPTYPE: {                                   \
+    for (auto entry1 : map1) {                                                 \
+      MapValueConstRef value2 = map2.find(entry1.key())->value();              \
+      if (!comparator->Compare##COMPAREMETHOD(                                 \
+              *val_des, entry1.value().Get##METHOD(), value2.Get##METHOD())) { \
+        return false;                                                          \
+      }                                                                        \
+    }                                                                          \
+    break;                                                                     \
   }
     HANDLE_TYPE(INT32, Int32Value, Int32);
     HANDLE_TYPE(INT64, Int64Value, Int64);
@@ -1130,15 +1164,12 @@ bool MessageDifferencer::CompareMapFieldByMapReflection(
     HANDLE_TYPE(ENUM, EnumValue, Int32);
 #undef HANDLE_TYPE
     case FieldDescriptor::CPPTYPE_MESSAGE: {
-      for (ConstMapIterator it =
-               reflection1->ConstMapBegin(&message1, map_field);
-           it != reflection1->ConstMapEnd(&message1, map_field); ++it) {
-        if (!reflection2->ContainsMapKey(message2, map_field, it.GetKey())) {
+      for (auto entry1 : map1) {
+        auto it2 = map2.find(entry1.key());
+        if (it2 == map2.end()) {
           return false;
         }
         bool compare_result;
-        MapValueConstRef value2;
-        reflection2->LookupMapValue(message2, map_field, it.GetKey(), &value2);
         // Append currently compared field to the end of parent_fields.
         SpecificField specific_value_field;
         specific_value_field.message1 = &message1;
@@ -1147,8 +1178,8 @@ bool MessageDifferencer::CompareMapFieldByMapReflection(
         specific_value_field.field = val_des;
         parent_fields->push_back(specific_value_field);
         compare_result =
-            Compare(it.GetValueRef().GetMessageValue(),
-                    value2.GetMessageValue(), false, parent_fields);
+            Compare(entry1.value().GetMessageValue(),
+                    it2->value().GetMessageValue(), false, parent_fields);
         parent_fields->pop_back();
         if (!compare_result) {
           return false;
@@ -1521,7 +1552,7 @@ struct UnknownFieldOrdering {
 }  // namespace
 
 bool MessageDifferencer::UnpackAnyField::UnpackAny(
-    const Message& any, std::unique_ptr<Message>* data) {
+    const Message& any, std::unique_ptr<Message>* data, int recursion_limit) {
   const Reflection* reflection = any.GetReflection();
   const FieldDescriptor* type_url_field;
   const FieldDescriptor* value_field;
@@ -1541,12 +1572,27 @@ bool MessageDifferencer::UnpackAnyField::UnpackAny(
     return false;
   }
 
+  if (recursion_limit < 0) {
+    ABSL_DLOG(ERROR) << "Failed to parse value for " << full_type_name;
+    return false;
+  }
+
   if (dynamic_message_factory_ == nullptr) {
     dynamic_message_factory_ = std::make_unique<DynamicMessageFactory>();
   }
   data->reset(dynamic_message_factory_->GetPrototype(desc)->New());
   std::string serialized_value = reflection->GetString(any, value_field);
-  if (!(*data)->ParsePartialFromString(serialized_value)) {
+  if (serialized_value.size() >
+      static_cast<size_t>(std::numeric_limits<int>::max())) {
+    ABSL_DLOG(ERROR) << "Failed to parse value for " << full_type_name;
+    return false;
+  }
+  io::CodedInputStream input(
+      reinterpret_cast<const uint8_t*>(serialized_value.data()),
+      static_cast<int>(serialized_value.size()));
+  input.SetRecursionLimit(recursion_limit);
+  if (!(*data)->ParsePartialFromCodedStream(&input) ||
+      !input.ConsumedEntireMessage()) {
     ABSL_DLOG(ERROR) << "Failed to parse value for " << full_type_name;
     return false;
   }

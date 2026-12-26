@@ -16,8 +16,8 @@ jobs:
         branch: [25.x, 29.x, 33.x, 34.x]
       fail-fast: false
       matrix:
-        branch: [25.x, 29.x, 33.x, 34.x, 35.x]
-    runs-on: ubuntu-latest
+        branch: [25.x, 33.x, 37.x, 38.x]
+    runs-on: ubuntu-26.04
     permissions:
       actions: write
     env:

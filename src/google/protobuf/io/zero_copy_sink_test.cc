@@ -195,6 +195,51 @@ TEST_F(ZeroCopyStreamByteSinkTest, WriteLong) {
     ASSERT_EQ(output_view_, "0123456789");
   } while (output_chunks_.NextPattern());
 }
+
+// Returns `empty_calls` zero-sized buffers, then a single buffer of
+// `final_size` bytes (which may be negative to simulate a broken stream).
+class ScriptedOutputStream final : public io::ZeroCopyOutputStream {
+ public:
+  ScriptedOutputStream(int empty_calls, int final_size)
+      : empty_calls_(empty_calls), final_size_(final_size) {}
+
+  bool Next(void** buffer, int* length) override {
+    if (empty_calls_ > 0) {
+      --empty_calls_;
+      *buffer = nullptr;
+      *length = 0;
+      return true;
+    }
+    *buffer = out_;
+    *length = final_size_;
+    return true;
+  }
+  void BackUp(int count) override {}
+  int64_t ByteCount() const override { return 0; }
+
+  char out_[10] = {};
+
+ private:
+  int empty_calls_;
+  int final_size_;
+};
+
+TEST(ZeroCopyStreamByteSinkEdgeCaseTest, SkipsZeroSizedBuffers) {
+  ScriptedOutputStream stream(/*empty_calls=*/3, /*final_size=*/10);
+  ZeroCopyStreamByteSink sink(&stream);
+  sink.Append("012345", 6);
+  EXPECT_FALSE(sink.failed());
+  EXPECT_EQ(absl::string_view(stream.out_, 6), "012345");
+}
+
+TEST(ZeroCopyStreamByteSinkEdgeCaseTest, FailsOnNegativeBufferSize) {
+  ScriptedOutputStream stream(/*empty_calls=*/0, /*final_size=*/-1);
+  ZeroCopyStreamByteSink sink(&stream);
+  sink.Append("0123456789", 10);
+  EXPECT_TRUE(sink.failed());
+  EXPECT_EQ(sink.bytes_written(), 0);
+}
+
 }  // namespace
 }  // namespace zc_sink_internal
 }  // namespace io

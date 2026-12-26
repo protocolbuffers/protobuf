@@ -7,8 +7,15 @@
 
 package com.google.protobuf;
 
+import static com.google.common.truth.Truth.assertThat;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertThrows;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.Iterator;
@@ -219,7 +226,7 @@ public class ProtobufArrayListTest extends TestCase {
     assertEquals(4, list.size());
   }
 
-  private void assertImmutable(List<Integer> list) {
+  private void assertImmutable(ProtobufArrayList<Integer> list) {
     if (list.contains(1)) {
       throw new RuntimeException("Cannot test the immutability of lists that contain 1.");
     }
@@ -356,6 +363,34 @@ public class ProtobufArrayListTest extends TestCase {
     } catch (UnsupportedOperationException e) {
       // expected
     }
+
+    assertThrows(UnsupportedOperationException.class, () -> list.ensureCapacity(100));
+  }
+
+  public void testEnsureCapacityPreservesElements() {
+    list.add(1);
+    list.ensureCapacity(-1);
+    list.ensureCapacity(100);
+    list.add(2);
+    assertEquals(asList(1, 2), list);
+  }
+
+  public void testEnsureCapacityLargeMinCapacityThrowsOutOfMemoryErrorWithoutHanging() {
+    list.add(1);
+    assertThrows(OutOfMemoryError.class, () -> list.ensureCapacity(Integer.MAX_VALUE));
+    assertEquals(asList(1), list);
+  }
+
+  public void testAddAllEmptyCollectionIntoImmutableListIsNoOp() {
+    AbstractMessageLite.Builder.addAll(Collections.emptyList(), ProtobufArrayList.emptyList());
+    assertTrue(ProtobufArrayList.emptyList().isEmpty());
+  }
+
+  public void testAddAllOverflowingSizeThrowsOutOfMemoryError() {
+    list.add(1);
+    List<Integer> hugeList = Collections.nCopies(Integer.MAX_VALUE, 0);
+    assertThrows(
+        OutOfMemoryError.class, () -> AbstractMessageLite.Builder.addAll(hugeList, list));
   }
 
   private static ProtobufArrayList<Integer> newImmutableProtoArrayList(int... elements) {

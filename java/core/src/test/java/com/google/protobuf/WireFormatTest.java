@@ -505,6 +505,42 @@ public class WireFormatTest {
         .isEqualTo(123);
   }
 
+  @Test
+  public void testParseMessageSetWithInvalidTypeId() throws Exception {
+    // type_id is a uint32 on the wire, so values above Integer.MAX_VALUE are read as negative ints.
+    // Like 0, they are not valid extension numbers, so such items are dropped.
+    ByteString.Output byteOutput = ByteString.newOutput();
+    CodedOutputStream output = CodedOutputStream.newInstance(byteOutput);
+    for (int typeId : new int[] {0, -1, Integer.MIN_VALUE}) {
+      // type_id before message.
+      output.writeRawMessageSetExtension(typeId, ByteString.copyFromUtf8("baz"));
+      // message before type_id.
+      output.writeTag(1, WireFormat.WIRETYPE_START_GROUP);
+      output.writeBytes(3, ByteString.copyFromUtf8("baz"));
+      output.writeUInt32(2, typeId);
+      output.writeTag(1, WireFormat.WIRETYPE_END_GROUP);
+    }
+    output.writeRawMessageSetExtension(UNKNOWN_TYPE_ID, ByteString.copyFromUtf8("bar"));
+    output.flush();
+    ByteString data = byteOutput.toByteString();
+
+    UnknownFieldSet expected =
+        UnknownFieldSet.newBuilder()
+            .addField(
+                UNKNOWN_TYPE_ID,
+                UnknownFieldSet.Field.newBuilder()
+                    .addLengthDelimited(ByteString.copyFromUtf8("bar"))
+                    .build())
+            .build();
+    ExtensionRegistry extensionRegistry = ExtensionRegistry.getEmptyRegistry();
+    assertThat(TestMessageSet.parseFrom(data, extensionRegistry).getUnknownFields())
+        .isEqualTo(expected);
+    assertThat(
+            DynamicMessage.parseFrom(TestMessageSet.getDescriptor(), data, extensionRegistry)
+                .getUnknownFields())
+        .isEqualTo(expected);
+  }
+
   // ================================================================
   // oneof
   @Test

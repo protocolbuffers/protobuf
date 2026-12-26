@@ -24,6 +24,7 @@
 #include "absl/synchronization/mutex.h"
 #include "google/protobuf/compiler/code_generator.h"
 #include "google/protobuf/compiler/python/helpers.h"
+#include "google/protobuf/compiler/python/names.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/io/printer.h"
@@ -45,7 +46,7 @@ std::string PyiGenerator::ModuleLevelName(const DescriptorT& descriptor) const {
     std::string module_alias;
     const absl::string_view filename = descriptor.file()->name();
     if (import_map_.find(filename) == import_map_.end()) {
-      std::string module_name = ModuleName(descriptor.file()->name());
+      std::string module_name = ModuleName(descriptor.file());
       std::vector<absl::string_view> tokens = absl::StrSplit(module_name, '.');
       module_alias = absl::StrCat("_", tokens.back());
     } else {
@@ -69,6 +70,7 @@ struct ImportModules {
   bool has_enums = false;       // _enum_type_wrapper
   bool has_extendable = false;  // _python_message
   bool has_mapping = false;     // collections.abc.Mapping
+  bool has_any = false;         // typing.Any
   bool has_optional = false;    // typing.Optional
   bool has_union = false;       // typing.Union
   bool has_callable = false;    // typing.Callable
@@ -85,7 +87,7 @@ bool IsWellKnownType(const absl::string_view name) {
           name == "google.protobuf.ListValue" ||
           name == "google.protobuf.Struct" ||
           name == "google.protobuf.Timestamp");
-  // LINT.ThenChange(//depot/google3/net/proto2/python/internal/well_known_types.py:wktbases)
+  // LINT.ThenChange(python/google/protobuf/internal/well_known_types.py:wktbases)
 }
 
 // Checks what modules should be imported for this message
@@ -131,6 +133,7 @@ void CheckImportModules(const Descriptor* descriptor,
       if (field->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
         import_modules->has_union = true;
         import_modules->has_mapping = true;
+        import_modules->has_any = true;
         const absl::string_view name = field->message_type()->full_name();
         if (name == "google.protobuf.Duration" ||
             name == "google.protobuf.Timestamp") {
@@ -143,6 +146,9 @@ void CheckImportModules(const Descriptor* descriptor,
     }
   }
   for (int i = 0; i < descriptor->nested_type_count(); ++i) {
+    if (descriptor->nested_type(i)->options().map_entry()) {
+      continue;
+    }
     CheckImportModules(descriptor->nested_type(i), import_modules);
   }
 }
@@ -151,7 +157,7 @@ void PyiGenerator::PrintImportForDescriptor(
     const FileDescriptor& desc, absl::flat_hash_set<std::string>* seen_aliases,
     bool* has_importlib) const {
   const absl::string_view filename = desc.name();
-  std::string module_name_owned = StrippedModuleName(filename);
+  std::string module_name_owned = StrippedModuleName(&desc);
   absl::string_view module_name(module_name_owned);
   size_t last_dot_pos = module_name.rfind('.');
   std::string alias = absl::StrCat("_", module_name.substr(last_dot_pos + 1));
@@ -249,7 +255,7 @@ void PyiGenerator::PrintImports() const {
                     "public_package", PublicPackage());
   }
   if (opensource_runtime_) {
-    if (HasGenericServices(file_)) {
+    if (HasGenericServices(file_, allow_legacy_generic_services_)) {
       printer_->Print("from $public_package$ import service as _service\n",
                       "public_package", PublicPackage());
     }
@@ -278,7 +284,8 @@ void PyiGenerator::PrintImports() const {
     printer_->Print("\n");
   }
   printer_->Print("from typing import ");
-  if (!opensource_runtime_ && file_->service_count() > 0) {
+  if (import_modules.has_any ||
+      (!opensource_runtime_ && file_->service_count() > 0)) {
     printer_->Print("Any as _Any, ");
   }
   if (import_modules.has_callable) {
@@ -296,7 +303,7 @@ void PyiGenerator::PrintImports() const {
   // Public imports
   for (int i = 0; i < file_->public_dependency_count(); ++i) {
     const FileDescriptor* public_dep = file_->public_dependency(i);
-    std::string module_name = StrippedModuleName(public_dep->name());
+    std::string module_name = StrippedModuleName(public_dep);
     // Top level messages in public imports
     for (int i = 0; i < public_dep->message_type_count(); ++i) {
       printer_->Print(
@@ -360,14 +367,21 @@ void PyiGenerator::PrintTopLevelEnums() const {
 }
 
 template <typename DescriptorT>
-void PyiGenerator::PrintExtensions(const DescriptorT& descriptor) const {
+void PyiGenerator::PrintExtensions(const DescriptorT& descriptor,
+                                   bool is_classvar) const {
   for (int i = 0; i < descriptor.extension_count(); ++i) {
     const FieldDescriptor* extension_field = descriptor.extension(i);
     std::string constant_name =
         absl::StrCat(extension_field->name(), "_FIELD_NUMBER");
     absl::AsciiStrToUpper(&constant_name);
-    printer_->Print("$constant_name$: _ClassVar[int]\n",
-                    "constant_name", constant_name);
+    // ClassVar is only a valid annotation inside a class body, so it is used
+    // for a message's nested extensions and not for a file's top-level ones.
+    if (is_classvar) {
+      printer_->Print("$constant_name$: _ClassVar[int]\n", "constant_name",
+                      constant_name);
+    } else {
+      printer_->Print("$constant_name$: int\n", "constant_name", constant_name);
+    }
     Annotate("constant_name", extension_field);
     printer_->Print("$name$: _descriptor.FieldDescriptor\n",
                     "name", extension_field->name());
@@ -404,7 +418,7 @@ std::string PyiGenerator::GetFieldType(
       std::string name = ModuleLevelName(*field_des.message_type());
       if ((containing_des.containing_type() != nullptr &&
            name == containing_des.name())) {
-        std::string module = ModuleName(field_des.file()->name());
+        std::string module = ModuleName(field_des.file());
         name = absl::StrCat(module, ".", name);
       }
       return name;
@@ -433,7 +447,7 @@ void PyiGenerator::PrintMessage(const Descriptor& message_descriptor,
   const absl::string_view class_name = message_descriptor.name();
   std::string extra_base;
   // A well-known type needs to inherit from its corresponding base class in
-  // net/proto2/python/internal/well_known_types.
+  // google.protobuf.internal.well_known_types.
   if (IsWellKnownType(message_descriptor.full_name())) {
     extra_base =
         absl::StrCat(", _well_known_types.", message_descriptor.name());
@@ -477,7 +491,7 @@ void PyiGenerator::PrintMessage(const Descriptor& message_descriptor,
     PrintMessage(*message_descriptor.nested_type(i), true);
   }
 
-  PrintExtensions(message_descriptor);
+  PrintExtensions(message_descriptor, /* is_classvar = */ true);
 
   // Prints field number
   for (int i = 0; i < message_descriptor.field_count(); ++i) {
@@ -557,9 +571,10 @@ void PyiGenerator::PrintMessage(const Descriptor& message_descriptor,
       if (field_des->cpp_type() == FieldDescriptor::CPPTYPE_MESSAGE) {
         const auto& extra_init_types =
             ExtraInitTypes(*field_des->message_type());
-        printer_->Print("_Union[$extra_init_types$$type_name$, _Mapping]",
-                        "extra_init_types", extra_init_types, "type_name",
-                        GetFieldType(*field_des, message_descriptor));
+        printer_->Print(
+            "_Union[$extra_init_types$$type_name$, _Mapping[_Any, _Any]]",
+            "extra_init_types", extra_init_types, "type_name",
+            GetFieldType(*field_des, message_descriptor));
       } else {
         if (field_des->cpp_type() == FieldDescriptor::CPPTYPE_ENUM) {
           printer_->Print("_Union[$type_name$, str]", "type_name",
@@ -606,7 +621,7 @@ bool PyiGenerator::Generate(const FileDescriptor* file,
                             const std::string& parameter,
                             GeneratorContext* context,
                             std::string* error) const {
-  absl::MutexLock lock(&mutex_);
+  absl::MutexLock lock(mutex_);
   import_map_.clear();
   // Calculate file name.
   file_ = file;
@@ -618,6 +633,7 @@ bool PyiGenerator::Generate(const FileDescriptor* file,
   std::string filename;
   bool annotate_code = false;
   strip_nonfunctional_codegen_ = false;
+  allow_legacy_generic_services_ = false;
   for (const std::pair<std::string, std::string>& option : options) {
     if (option.first == "annotate_code") {
       annotate_code = true;
@@ -625,6 +641,8 @@ bool PyiGenerator::Generate(const FileDescriptor* file,
       filename = option.first;
     } else if (option.first == "experimental_strip_nonfunctional_codegen") {
       strip_nonfunctional_codegen_ = true;
+    } else if (option.first == "allow_legacy_generic_services") {
+      allow_legacy_generic_services_ = true;
     } else {
       *error = absl::StrCat("Unknown generator option: ", option.first);
       return false;
@@ -668,7 +686,8 @@ bool PyiGenerator::Generate(const FileDescriptor* file,
   PrintExtensions(*file_);
   PrintMessages();
 
-  if (opensource_runtime_ && HasGenericServices(file)) {
+  if (opensource_runtime_ &&
+      HasGenericServices(file, allow_legacy_generic_services_)) {
     PrintServices();
   }
   return true;

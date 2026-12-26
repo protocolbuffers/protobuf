@@ -1,3 +1,10 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_python//python:proto.bzl", "py_proto_library")
@@ -66,15 +73,48 @@ cc_test(
 )
 
 cc_library(
+    name = "param_traits",
+    hdrs = ["internal/param_traits.h"],
+    copts = COPTS,
+    strip_include_prefix = "/src",
+)
+
+cc_library(
+    name = "status_macros",
+    hdrs = ["internal/status_macros.h"],
+    copts = COPTS,
+    strip_include_prefix = "/src",
+    deps = [
+        "//src/google/protobuf:port",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/status",
+    ],
+)
+
+cc_test(
+    name = "status_macros_test",
+    srcs = ["internal/status_macros_test.cc"],
+    copts = COPTS,
+    deps = [
+        ":status_macros",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/status:statusor",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "message_path",
     srcs = ["internal/message_path.cc"],
     hdrs = ["internal/message_path.h"],
     copts = COPTS,
     strip_include_prefix = "/src",
     deps = [
+        ":param_traits",
         "//src/google/protobuf",
         "//src/google/protobuf:port",
-        "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/strings",
     ],
 )
@@ -93,6 +133,9 @@ cc_library(
         "//src/google/protobuf/stubs",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/numeric:bits",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:charset",
         "@abseil-cpp//absl/strings:str_format",
@@ -111,7 +154,6 @@ cc_library(
         "//src/google/protobuf/stubs",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/log:absl_check",
-        "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
@@ -141,6 +183,7 @@ cc_library(
     strip_include_prefix = "/src",
     deps = [
         ":message_path",
+        ":status_macros",
         ":zero_copy_buffered_stream",
         "//src/google/protobuf",
         "//src/google/protobuf:port",
@@ -156,7 +199,6 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:optional",
     ],
 )
 
@@ -198,13 +240,14 @@ cc_library(
         "//src/google/protobuf/stubs",
         "//src/google/protobuf/util:type_resolver",
         "//third_party/utf8_range:utf8_validity",
+        "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/log:absl_log",
+        "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:optional",
         "@abseil-cpp//absl/types:span",
     ],
 )
@@ -216,12 +259,13 @@ cc_library(
     strip_include_prefix = "/src",
     deps = [
         ":lexer",
+        ":status_macros",
         ":untyped_message",
         "//:type_cc_proto",
+        "//:wrappers_cc_proto",
         "//src/google/protobuf",
         "//src/google/protobuf:json_enumvalue_options_cc_proto",
         "//src/google/protobuf:port",
-        "//src/google/protobuf/stubs",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log:absl_log",
@@ -229,7 +273,6 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:optional",
     ],
 )
 
@@ -247,6 +290,10 @@ cc_library(
     deps = [
         ":descriptor_traits",
         ":lexer",
+        ":message_path",
+        ":param_traits",
+        ":status_macros",
+        ":untyped_message",
         ":zero_copy_buffered_stream",
         "//:type_cc_proto",
         "//src/google/protobuf",
@@ -254,7 +301,6 @@ cc_library(
         "//src/google/protobuf:protobuf_lite",
         "//src/google/protobuf/io",
         "//src/google/protobuf/io:zero_copy_sink",
-        "//src/google/protobuf/stubs",
         "//src/google/protobuf/util:type_resolver",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",
@@ -266,7 +312,6 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:optional",
         "@abseil-cpp//absl/types:span",
     ],
 )
@@ -293,14 +338,13 @@ cc_library(
         "//src/google/protobuf/io:zero_copy_sink",
         "//src/google/protobuf/stubs",
         "//src/google/protobuf/util:type_resolver",
-        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:optional",
     ],
 )
 
@@ -316,6 +360,10 @@ proto_library(
     testonly = True,
     srcs = ["json_enumval_custom_string.proto"],
     strip_import_prefix = "/src",
+    visibility = [
+        "//src/google/protobuf:__subpackages__",
+        "//upb:__subpackages__",
+    ],
     deps = ["//src/google/protobuf:json_options_proto"],
 )
 
@@ -328,7 +376,7 @@ cc_proto_library(
 py_proto_library(
     name = "json_enumval_custom_string_py_proto",
     testonly = True,
-    visibility = ["//third_party/py/google/protobuf/internal:__pkg__"],
+    visibility = ["//python/google/protobuf/internal:__pkg__"],
     deps = [":json_enumval_custom_string_proto"],
 )
 
@@ -338,9 +386,11 @@ cc_test(
     deps = [
         ":json",
         ":json_enumval_custom_string_cc_proto",
+        "//src/google/protobuf",
         "//src/google/protobuf:arena",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

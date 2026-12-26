@@ -20,7 +20,6 @@ module Google
 
       # MapIterator
       attach_function :map_next,    :upb_MapIterator_Next,  [:Map, :pointer], :bool
-      attach_function :map_done,    :upb_MapIterator_Done,  [:Map, :size_t], :bool
       attach_function :map_key,     :upb_MapIterator_Key,   [:Map, :size_t], MessageValue.by_value
       attach_function :map_value,   :upb_MapIterator_Value, [:Map, :size_t], MessageValue.by_value
     end
@@ -221,19 +220,31 @@ module Google
         return true if object_id == other.object_id
         return false if key_type != other.send(:key_type) or value_type != other.send(:value_type) or descriptor != other.send(:descriptor) or length != other.length
         other_map_ptr = other.send(:map_ptr)
+        status = Google::Protobuf::FFI::Status.new
         each_msg_val do |key_message_value, value_message_value|
           other_value = Google::Protobuf::FFI::MessageValue.new
           return false unless Google::Protobuf::FFI.map_get(other_map_ptr, key_message_value, other_value)
-          return false unless Google::Protobuf::FFI.message_value_equal(value_message_value, other_value, value_type, descriptor)
+          is_equal = Google::Protobuf::FFI.message_value_equal(value_message_value, other_value, value_type, descriptor, status)
+          unless status[:ok]
+            raise RuntimeError.new Google::Protobuf::FFI.error_message(status)
+          end
+          return false unless is_equal
         end
         true
       end
 
       def hash
         return_value = 0
+        status = Google::Protobuf::FFI::Status.new
         each_msg_val do |key_message_value, value_message_value|
-          return_value += Google::Protobuf::FFI.message_value_hash(key_message_value, key_type, nil, 0)
-          return_value += Google::Protobuf::FFI.message_value_hash(value_message_value, value_type, descriptor, 0)
+          return_value += Google::Protobuf::FFI.message_value_hash(key_message_value, key_type, nil, 0, status)
+          unless status[:ok]
+            raise RuntimeError.new Google::Protobuf::FFI.error_message(status)
+          end
+          return_value += Google::Protobuf::FFI.message_value_hash(value_message_value, value_type, descriptor, 0, status)
+          unless status[:ok]
+            raise RuntimeError.new Google::Protobuf::FFI.error_message(status)
+          end
         end
         return_value
       end
@@ -328,6 +339,7 @@ module Google
         instance
       end
 
+      # @param other [Hash, Google::Protobuf::Map] Entries to merge into this map
       def internal_merge_into_self(other)
         case other
         when Hash
@@ -356,6 +368,14 @@ module Google
         internal_dup.internal_merge_into_self(other)
       end
 
+      # @param key_type [Symbol] Field type symbol for map keys
+      # @param value_type [Symbol] Field type symbol for map values
+      # @param value_type_class [Class, Module, nil] Message class or Enum module for :message/:enum values
+      # @param initial_values [Hash, Google::Protobuf::Map, nil] Initial entries for the map
+      # @param arena [Arena, nil] Arena that owns the map
+      # @param map [::FFI::Pointer, nil] Existing upb_Map pointer
+      # @param descriptor [Descriptor, EnumDescriptor, nil] Descriptor for :message/:enum values
+      # @param name [String, nil] Field name for error messages
       def initialize(key_type, value_type, value_type_class: nil, initial_values: nil, arena: nil, map: nil, descriptor: nil, name: nil)
         @name = name || 'Map'
 

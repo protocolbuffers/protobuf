@@ -1,3 +1,10 @@
+# Protocol Buffers - Google's data interchange format
+# Copyright 2026 Google LLC
+#
+# Use of this source code is governed by a BSD-style
+# license that can be found in the LICENSE file or at
+# https://developers.google.com/open-source/licenses/bsd
+
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("//bazel:proto_descriptor_set.bzl", "proto_descriptor_set")
@@ -34,6 +41,7 @@ bzl_library(
     srcs = ["proto_bzl_test_suite.bzl"],
     visibility = ["//visibility:private"],
     deps = [
+        "@proto_bazel_features//:features",
         "@rules_testing//lib:analysis_test_bzl",
         "@rules_testing//lib:util_bzl",
     ],

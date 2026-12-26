@@ -26,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <new>  // IWYU pragma: keep
+#include <optional>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -50,11 +51,9 @@
 #include "absl/hash/hash.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
-#include "absl/memory/memory.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/ascii.h"
-#include "absl/strings/charset.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
@@ -66,18 +65,20 @@
 #include "absl/strings/strip.h"
 #include "absl/strings/substitute.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/any.h"
 #include "google/protobuf/cpp_edition_defaults.h"
 #include "google/protobuf/cpp_features.pb.h"
+#include "google/protobuf/cpp_file_options.pb.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/descriptor_builder.h"
 #include "google/protobuf/descriptor_database.h"
 #include "google/protobuf/descriptor_lite.h"
 #include "google/protobuf/descriptor_visitor.h"
 #include "google/protobuf/dynamic_message.h"
+#include "google/protobuf/extension_set.h"
 #include "google/protobuf/feature_resolver.h"
+#include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/generated_message_util.h"
 #include "google/protobuf/internal_feature_helper.h"
 #include "google/protobuf/io/coded_stream.h"
@@ -85,11 +86,16 @@
 #include "google/protobuf/io/tokenizer.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/json_enumvalue_options.pb.h"
+#include "google/protobuf/memory_align.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/message_lite.h"
 #include "google/protobuf/naming_style.h"
+#include "google/protobuf/numeric.h"
+#include "google/protobuf/offset_ptr.h"
+#include "google/protobuf/option_interpreter.h"
 #include "google/protobuf/parse_context.h"
 #include "google/protobuf/port.h"
+#include "google/protobuf/private_access.h"
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/symbol.h"
 #include "google/protobuf/symbol_checker.h"
@@ -103,14 +109,19 @@
 namespace google {
 namespace protobuf {
 
+using ::google::protobuf::internal::CamelCaseSize;
 using ::google::protobuf::internal::DescriptorBuilder;
+using ::google::protobuf::internal::JsonNameSize;
 using ::google::protobuf::internal::OptionsToInterpret;
 using ::google::protobuf::internal::SourceCodePath;
 using ::google::protobuf::internal::Symbol;
+using ::google::protobuf::internal::ToCamelCase;
+using ::google::protobuf::internal::ToJsonName;
+using ::google::protobuf::internal::UInteger;
 
 namespace {
 
-constexpr int kPackageLimit = 100;
+constexpr int kPackageLimit = 64;
 
 #ifdef PROTOBUF_UNSAFE_DISABLE_MAX_FIELD_COUNT_CHECK
 constexpr int kMaxFieldsPerMessage = std::numeric_limits<int32_t>::max();
@@ -118,61 +129,6 @@ constexpr int kMaxFieldsPerMessage = std::numeric_limits<int32_t>::max();
 constexpr int kMaxFieldsPerMessage = 65535;
 #endif  // PROTOBUF_UNSAFE_DISABLE_MAX_FIELD_COUNT_CHECK
 
-
-size_t CamelCaseSize(const absl::string_view input) {
-  return input.size() - absl::c_count(input, '_');
-}
-
-std::string ToCamelCase(const absl::string_view input, bool lower_first) {
-  bool capitalize_next = !lower_first;
-  std::string result;
-  result.reserve(input.size());
-
-  for (char character : input) {
-    if (character == '_') {
-      capitalize_next = true;
-    } else if (capitalize_next) {
-      result.push_back(absl::ascii_toupper(character));
-      capitalize_next = false;
-    } else {
-      result.push_back(character);
-    }
-  }
-
-  // Lower-case the first letter.
-  if (lower_first && !result.empty()) {
-    result[0] = absl::ascii_tolower(result[0]);
-  }
-
-  ABSL_DCHECK_EQ(CamelCaseSize(input), result.size());
-
-  return result;
-}
-
-size_t JsonNameSize(const absl::string_view input) {
-  return input.size() - absl::c_count(input, '_');
-}
-
-std::string ToJsonName(const absl::string_view input) {
-  bool capitalize_next = false;
-  std::string result;
-  result.reserve(input.size());
-
-  for (char character : input) {
-    if (character == '_') {
-      capitalize_next = true;
-    } else if (capitalize_next) {
-      result.push_back(absl::ascii_toupper(character));
-      capitalize_next = false;
-    } else {
-      result.push_back(character);
-    }
-  }
-
-  ABSL_DCHECK_EQ(JsonNameSize(input), result.size());
-
-  return result;
-}
 
 template <typename OptionsT>
 bool IsLegacyJsonFieldConflictEnabled(const OptionsT& options) {
@@ -185,7 +141,7 @@ bool IsLegacyJsonFieldConflictEnabled(const OptionsT& options) {
 template <int R>
 constexpr size_t RoundUpTo(size_t n) {
   static_assert((R & (R - 1)) == 0, "Must be power of two");
-  return (n + (R - 1)) & ~(R - 1);
+  return internal::MemoryAlign{R}.Ceil(n);
 }
 
 constexpr size_t Max(size_t a, size_t b) { return a > b ? a : b; }
@@ -198,13 +154,12 @@ template <typename T>
 constexpr size_t EffectiveAlignof() {
   // `char` is special in that it gets aligned to 8. It is where we drop the
   // trivial structs.
-  return std::is_same<T, char>::value ? 8 : alignof(T);
+  return std::is_same_v<T, char> ? 8 : alignof(T);
 }
 
 template <int align, typename U, typename... T>
-using AppendIfAlign =
-    typename std::conditional<EffectiveAlignof<U>() == align, void (*)(T..., U),
-                              void (*)(T...)>::type;
+using AppendIfAlign = std::conditional_t<EffectiveAlignof<U>() == align,
+                                         void (*)(T..., U), void (*)(T...)>;
 
 // Metafunction to sort types in descending order of alignment.
 // Useful for the flat allocator to ensure proper alignment of all elements
@@ -250,7 +205,7 @@ constexpr int FindTypeIndex() {
 
 template <typename T, typename T1, typename... Ts>
 constexpr int FindTypeIndex() {
-  return std::is_same<T, T1>::value ? 0 : FindTypeIndex<T, Ts...>() + 1;
+  return std::is_same_v<T, T1> ? 0 : FindTypeIndex<T, Ts...>() + 1;
 }
 
 // A type to value map, where the possible keys as specified in `Keys...`.
@@ -280,6 +235,8 @@ class TypeMap {
 template <typename T>
 using IntT = int;
 template <typename T>
+using UIntegerT = UInteger;
+template <typename T>
 using PointerT = T*;
 
 // State that we gather during EstimatedMemoryUsed while on the lock, but we
@@ -301,9 +258,6 @@ class FlatAllocation {
   static constexpr size_t kMaxAlign = Max(alignof(T)...);
 
   explicit FlatAllocation(const TypeMap<IntT, T...>& ends) : ends_(ends) {
-    // The arrays start just after FlatAllocation, so adjust the ends.
-    ((ends_.template Get<T>() += RoundUpTo<kMaxAlign>(sizeof(FlatAllocation))),
-     ...);
     (Init<T>(), ...);
   }
 
@@ -318,7 +272,7 @@ class FlatAllocation {
   }
 
   template <int I>
-  using type = typename std::tuple_element<I, std::tuple<T...>>::type;
+  using type = std::tuple_element_t<I, std::tuple<T...>>;
 
   // Gets a tuple of the head pointers for the arrays
   TypeMap<PointerT, T...> Pointers() const {
@@ -332,8 +286,8 @@ class FlatAllocation {
   // Total number of bytes used by all arrays.
   int total_bytes() const {
     // Get the last end.
-    return ends_.template Get<typename std::tuple_element<
-        sizeof...(T) - 1, std::tuple<T...>>::type>();
+    return ends_.template Get<
+        std::tuple_element_t<sizeof...(T) - 1, std::tuple<T...>>>();
   }
 
 
@@ -342,8 +296,7 @@ class FlatAllocation {
     constexpr int type_index = FindTypeIndex<U, T...>();
     // Avoid a negative value here to keep it compiling when type_index == 0
     constexpr int prev_type_index = type_index == 0 ? 0 : type_index - 1;
-    using PrevType =
-        typename std::tuple_element<prev_type_index, std::tuple<T...>>::type;
+    using PrevType = std::tuple_element_t<prev_type_index, std::tuple<T...>>;
     // Ensure the types are properly aligned.
     static_assert(EffectiveAlignof<PrevType>() >= EffectiveAlignof<U>(), "");
     return type_index == 0 ? RoundUpTo<kMaxAlign>(sizeof(FlatAllocation))
@@ -376,7 +329,7 @@ class FlatAllocation {
   template <typename U>
   bool Init() {
     // Skip for the `char` block. No need to zero initialize it.
-    if (std::is_same<U, char>::value) return true;
+    if (std::is_same_v<U, char>) return true;
     for (char *p = data() + BeginOffset<U>(), *end = data() + EndOffset<U>();
          p != end; p += sizeof(U)) {
       ::new (p) U{};
@@ -386,7 +339,7 @@ class FlatAllocation {
 
   template <typename U>
   bool Destroy() {
-    if (std::is_trivially_destructible<U>::value) return true;
+    if (std::is_trivially_destructible_v<U>) return true;
     for (U *it = Begin<U>(), *end = End<U>(); it != end; ++it) {
       it->~U();
     }
@@ -401,10 +354,19 @@ class FlatAllocation {
 };
 
 template <typename... T>
-TypeMap<IntT, T...> CalculateEnds(const TypeMap<IntT, T...>& sizes) {
-  int total = 0;
+std::optional<TypeMap<IntT, T...>> CalculateEnds(
+    const TypeMap<UIntegerT, T...>& sizes, size_t header_size) {
+  UInteger total = header_size;
+  TypeMap<UIntegerT, T...> ends;
+  ((ends.template Get<T>() = total += sizeof(T) * sizes.template Get<T>()),
+   ...);
+  if (!total.FitsIn<int>()) return std::nullopt;
+  // Safe: `UInteger` rejects negative sizes, so `ends` is monotonically
+  // non-decreasing unless overflowed (which fails `FitsIn<int>()`).
   TypeMap<IntT, T...> out;
-  ((out.template Get<T>() = total += sizeof(T) * sizes.template Get<T>()), ...);
+  ((out.template Get<T>() =
+        ends.template Get<T>().template TryAs<int>().value()),
+   ...);
   return out;
 }
 
@@ -419,27 +381,27 @@ class FlatAllocatorImpl {
   absl::string_view buffer() const { return flat_alloc_->buffer(); }
 
   template <typename U>
-  void PlanArray(int array_size) {
+  void PlanArray(UInteger array_size) {
     // We can't call PlanArray after FinalizePlanning has been called.
     ABSL_CHECK(!has_allocated());
-    if (std::is_trivially_destructible<U>::value) {
+    if (std::is_trivially_destructible_v<U>) {
       // Trivial types are aligned to 8 bytes.
       static_assert(alignof(U) <= 8, "");
-      total_.template Get<char>() += RoundUpTo<8>(array_size * sizeof(U));
+      total_.template Get<char>() +=
+          internal::RoundUpTo(array_size * sizeof(U), 8);
     } else {
       // Since we can't use `if constexpr`, just make the expression compile
       // when this path is not taken.
       using TypeToUse =
-          typename std::conditional<std::is_trivially_destructible<U>::value,
-                                    char, U>::type;
+          std::conditional_t<std::is_trivially_destructible_v<U>, char, U>;
       total_.template Get<TypeToUse>() += array_size;
     }
   }
 
   template <typename U>
   U* AllocateArray(int array_size) {
-    constexpr bool trivial = std::is_trivially_destructible<U>::value;
-    using TypeToUse = typename std::conditional<trivial, char, U>::type;
+    constexpr bool trivial = std::is_trivially_destructible_v<U>;
+    using TypeToUse = std::conditional_t<trivial, char, U>;
 
     // We can only allocate after FinalizePlanning has been called.
     ABSL_CHECK(has_allocated());
@@ -448,61 +410,61 @@ class FlatAllocatorImpl {
     int& used = used_.template Get<TypeToUse>();
     U* res = reinterpret_cast<U*>(data + used);
     used += trivial ? RoundUpTo<8>(array_size * sizeof(U)) : array_size;
-    ABSL_CHECK_LE(used, total_.template Get<TypeToUse>());
+    ABSL_CHECK_LE(
+        used, total_.template Get<TypeToUse>().template TryAs<int>().value());
     return res;
   }
 
-  // TODO: Remove the NULL terminators to save memory and simplify
-  // the code.
-  absl::optional<internal::DescriptorNames> CreateDescriptorNames(
+  std::optional<internal::DescriptorNames::Input> CreateDescriptorNames(
       std::initializer_list<absl::string_view> bytes,
-      std::initializer_list<size_t> sizes) {
-    for (size_t size : sizes) {
+      std::initializer_list<UInteger> sizes) {
+    for (UInteger size : sizes) {
       // Name too long.
-      if (size != static_cast<uint16_t>(size)) {
-        return absl::nullopt;
+      if (!size.FitsIn<uint16_t>()) {
+        return std::nullopt;
       }
     }
 
-    size_t total_size = 0;
+    UInteger total_size;
     for (auto b : bytes) total_size += b.size();
-    total_size += sizes.size() * sizeof(uint16_t);
-    char* out = AllocateArray<char>(total_size);
+    total_size += UInteger(sizes.size()) * sizeof(uint16_t);
+    const std::optional<int> alloc_size = total_size.TryAs<int>();
+    if (!alloc_size.has_value()) {
+      return std::nullopt;
+    }
+    char* out = AllocateArray<char>(*alloc_size);
     for (absl::string_view b : bytes) {
       memcpy(out, b.data(), b.size());
       out += b.size();
     }
-    auto res = internal::DescriptorNames(out);
-    for (size_t size : sizes) {
-      uint16_t size16 = static_cast<uint16_t>(size);
+    auto res = internal::DescriptorNames::Input{out};
+    for (UInteger size : sizes) {
+      uint16_t size16 = size.TryAs<uint16_t>().value();
       memcpy(out, &size16, sizeof(size16));
       out += sizeof(size16);
     }
     return res;
   }
 
-  void PlanEntityNames(size_t full_name_size) {
+  void PlanEntityNames(UInteger full_name_size) {
     PlanArray<char>(internal::DescriptorNames::AllocationSizeForSimpleNames(
         full_name_size));
   }
-  absl::optional<internal::DescriptorNames> AllocateEntityNames(
+  std::optional<internal::DescriptorNames::Input> AllocateEntityNames(
       absl::string_view scope, absl::string_view name) {
-    static constexpr absl::string_view kNullChar("\0", 1);
     if (scope.empty()) {
-      return CreateDescriptorNames({name, kNullChar},
-                                   {name.size(), name.size()});
+      return CreateDescriptorNames({name}, {name.size(), name.size()});
     } else {
       return CreateDescriptorNames(
-          {scope, ".", name, kNullChar},
-          {name.size(), scope.size() + 1 + name.size()});
+          {scope, ".", name},
+          {name.size(), UInteger(scope.size()) + 1 + name.size()});
     }
   }
 
-  internal::DescriptorNames AllocatePlaceholderNames(
+  internal::DescriptorNames::Input AllocatePlaceholderNames(
       absl::string_view full_name, size_t name_size) {
-    static constexpr absl::string_view kNullChar("\0", 1);
-    auto out = CreateDescriptorNames({full_name, kNullChar},
-                                     {name_size, full_name.size()});
+    auto out =
+        CreateDescriptorNames({full_name}, {name_size, full_name.size()});
     if (out.has_value()) return *out;
     // Return any valid name for the caller to use and keep going.
     return AllocateEntityNames("", "unknown").value();
@@ -525,7 +487,7 @@ class FlatAllocatorImpl {
   // Allocate all 5 names of the field:
   // name, full name, lowercase, camelcase and json.
   // It will dedup the strings when following the naming style guide.
-  void PlanFieldNames(size_t parent_scope_size, const absl::string_view name,
+  void PlanFieldNames(UInteger parent_prefix_size, const absl::string_view name,
                       const std::string* opt_json_name) {
     ABSL_CHECK(!has_allocated());
 
@@ -533,11 +495,7 @@ class FlatAllocatorImpl {
     // camelcase (offset, size), json (offset, size),
     constexpr int kIndexSize = 8 * sizeof(uint16_t);
 
-    constexpr int kNullCharSize = 1;
-    size_t total_bytes = kIndexSize + name.size() + kNullCharSize;
-    if (parent_scope_size != 0) {
-      total_bytes += parent_scope_size + /* '.' */ 1;
-    }
+    UInteger total_bytes = parent_prefix_size + kIndexSize + name.size();
 
     // Fast path for snake_case names, which follow the style guide.
     if (opt_json_name == nullptr) {
@@ -545,36 +503,32 @@ class FlatAllocatorImpl {
         case FieldNameCase::kAllLower:
           // Case 1: they are all the same.
           return PlanArray<char>(total_bytes);
-        case FieldNameCase::kSnakeCase: {
+        case FieldNameCase::kSnakeCase:
           // Case 2: name==lower, camel==json
-          return PlanArray<char>(total_bytes + CamelCaseSize(name) +
-                                 kNullCharSize);
-        }
+          return PlanArray<char>(total_bytes + CamelCaseSize(name));
         default:
           break;
       }
     }
 
     // lowercase
-    total_bytes += name.size() + kNullCharSize;
+    total_bytes += name.size();
     // camelcase
-    total_bytes += CamelCaseSize(name) + kNullCharSize;
+    total_bytes += CamelCaseSize(name);
     // json_name
-    total_bytes += (opt_json_name != nullptr ? opt_json_name->size()
-                                             : JsonNameSize(name)) +
-                   kNullCharSize;
+    total_bytes +=
+        (opt_json_name != nullptr ? opt_json_name->size() : JsonNameSize(name));
     PlanArray<char>(total_bytes);
   }
 
-  absl::optional<internal::DescriptorNames> AllocateFieldNames(
+  std::optional<internal::DescriptorNames::Input> AllocateFieldNames(
       const absl::string_view name, const absl::string_view scope,
       const std::string* opt_json_name) {
     ABSL_CHECK(has_allocated());
 
     const absl::string_view scope_dot = scope.empty() ? "" : ".";
-    const size_t full_name_size = scope.size() + scope_dot.size() + name.size();
-
-    static constexpr absl::string_view kNullChar("\0", 1);
+    const UInteger full_name_size =
+        UInteger(scope.size()) + scope_dot.size() + name.size();
 
     if (opt_json_name == nullptr) {
       switch (GetFieldNameCase(name)) {
@@ -582,24 +536,24 @@ class FlatAllocatorImpl {
           PROTOBUF_DEBUG_COUNTER("AllocateFieldNames.AllLower").Inc();
           // Case 1: they are all the same.
           return CreateDescriptorNames(
-              {scope, scope_dot, name, kNullChar},
+              {scope, scope_dot, name},
               {name.size(), full_name_size,
-               /* lowercase */ name.size() + 1, name.size(),
-               /* camelcase */ name.size() + 1, name.size(),
-               /* json */ name.size() + 1, name.size()});
+               /* lowercase */ name.size(), name.size(),
+               /* camelcase */ name.size(), name.size(),
+               /* json */ name.size(), name.size()});
         case FieldNameCase::kSnakeCase: {
           PROTOBUF_DEBUG_COUNTER("AllocateFieldNames.SnakeCase").Inc();
           // Case 2: name==lower, camel==json
           std::string camelcase_name =
               ToCamelCase(name, /* lower_first = */ true);
-          const size_t camelcase_offset =
+          const UInteger camelcase_offset =
               full_name_size + camelcase_name.size();
           return CreateDescriptorNames(
-              {camelcase_name, kNullChar, scope, scope_dot, name, kNullChar},
+              {camelcase_name, scope, scope_dot, name},
               {name.size(), full_name_size,
-               /* lowercase */ name.size() + 1, name.size(),
-               /* camelcase */ camelcase_offset + 2, camelcase_name.size(),
-               /* json */ camelcase_offset + 2, camelcase_name.size()});
+               /* lowercase */ name.size(), name.size(),
+               /* camelcase */ camelcase_offset, camelcase_name.size(),
+               /* json */ camelcase_offset, camelcase_name.size()});
         }
         default:
           break;
@@ -614,24 +568,27 @@ class FlatAllocatorImpl {
     const std::string json_name =
         opt_json_name != nullptr ? *opt_json_name : ToJsonName(name);
 
-    size_t offset = full_name_size + 1;
+    UInteger offset = full_name_size;
     return CreateDescriptorNames(
-        {json_name, kNullChar, camelcase_name, kNullChar,  //
-         lowercase_name, kNullChar, scope, scope_dot, name, kNullChar},
+        {json_name, camelcase_name, lowercase_name, scope, scope_dot, name},
         {name.size(), full_name_size,  //
-         offset += lowercase_name.size() + 1, lowercase_name.size(),
-         offset += camelcase_name.size() + 1, camelcase_name.size(),
-         offset += json_name.size() + 1, json_name.size()});
+         offset += lowercase_name.size(), lowercase_name.size(),
+         offset += camelcase_name.size(), camelcase_name.size(),
+         offset += json_name.size(), json_name.size()});
   }
 
   template <typename Alloc>
-  void FinalizePlanning(Alloc& alloc) {
+  [[nodiscard]] bool FinalizePlanning(Alloc& alloc) {
     ABSL_CHECK(!has_allocated());
 
     flat_alloc_ = alloc->CreateFlatAlloc(total_);
+    if (flat_alloc_ == nullptr) {
+      return false;
+    }
     pointers_ = flat_alloc_->Pointers();
 
     ABSL_CHECK(has_allocated());
+    return true;
   }
 
   void ExpectConsumed() const {
@@ -663,13 +620,14 @@ class FlatAllocatorImpl {
 
   template <typename U>
   bool ExpectConsumed() const {
-    ABSL_CHECK_EQ(total_.template Get<U>(), used_.template Get<U>());
+    ABSL_CHECK_EQ(total_.template Get<U>().template TryAs<int>().value(),
+                  used_.template Get<U>());
     return true;
   }
 
   const FlatAllocation<T...>* flat_alloc_;
   TypeMap<PointerT, T...> pointers_;
-  TypeMap<IntT, T...> total_;
+  TypeMap<UIntegerT, T...> total_;
   TypeMap<IntT, T...> used_;
 };
 
@@ -717,6 +675,21 @@ Descriptor::WellKnownType FindWellKnownType(absl::string_view name) {
 
 }  // namespace
 
+FieldDescriptor::CppType FieldDescriptor::TypeToCppType(Type type) {
+  ABSL_CHECK(type >= 0 && type <= MAX_TYPE) << "Invalid input value.";
+  return kTypeToCppTypeMap[type];
+}
+
+absl::string_view FieldDescriptor::TypeName(Type type) {
+  ABSL_CHECK(type >= 0 && type <= MAX_TYPE) << "Invalid input value.";
+  return kTypeToName[type];
+}
+
+absl::string_view FieldDescriptor::CppTypeName(CppType cpp_type) {
+  ABSL_CHECK(cpp_type >= 0 && cpp_type <= MAX_CPPTYPE)
+      << "Invalid input value.";
+  return kCppTypeToName[cpp_type];
+}
 
 const FieldDescriptor::CppType
     FieldDescriptor::kTypeToCppTypeMap[MAX_TYPE + 1] = {
@@ -740,7 +713,7 @@ const FieldDescriptor::CppType
         CPPTYPE_INT64,    // TYPE_SFIXED64
         CPPTYPE_INT32,    // TYPE_SINT32
         CPPTYPE_INT64,    // TYPE_SINT64
-};
+    };
 
 const char* const FieldDescriptor::kTypeToName[MAX_TYPE + 1] = {
     "ERROR",  // 0 is reserved for errors
@@ -797,27 +770,6 @@ const int FieldDescriptor::kLastReservedNumber;
 #endif
 
 namespace {
-
-std::string EnumValueToPascalCase(const std::string& input) {
-  bool next_upper = true;
-  std::string result;
-  result.reserve(input.size());
-
-  for (char character : input) {
-    if (character == '_') {
-      next_upper = true;
-    } else {
-      if (next_upper) {
-        result.push_back(absl::ascii_toupper(character));
-      } else {
-        result.push_back(absl::ascii_tolower(character));
-      }
-      next_upper = false;
-    }
-  }
-
-  return result;
-}
 
 // Class to remove an enum prefix from enum values.
 class PrefixRemover {
@@ -889,38 +841,11 @@ struct ParentNameQueryBase {
   }
 };
 
-// A 32-bit "offset" based pointer used for hash tables below.
-// The base pointer is the base of the FlatAllocation, which is the same for
-// the objects in a single FileDescriptorTables (except the ones allocated later
-// on demand, like unknown_enum_values_by_number_).
-// This halves the size of the tables in 64-bit builds.
-template <typename T>
-struct OffsetT {
-  OffsetT(T* ptr, absl::string_view flat_buffer) {
-    ptrdiff_t diff = reinterpret_cast<const char*>(ptr) -
-                     reinterpret_cast<const char*>(flat_buffer.data());
-    // Verify the pointer is actually in bounds of the buffer.
-    ABSL_DCHECK(static_cast<const void*>(ptr) >= flat_buffer.data() &&
-                static_cast<const void*>(ptr) <
-                    flat_buffer.data() + flat_buffer.size());
-    ABSL_DCHECK_GE(diff, 0);
-    ABSL_DCHECK_LE(diff, std::numeric_limits<uint32_t>::max());
-    value = static_cast<uint32_t>(diff);
-  }
-
-  T* Resolve(const void* base_ptr) const {
-    return const_cast<T*>(reinterpret_cast<const T*>(
-        reinterpret_cast<const char*>(base_ptr) + value));
-  }
-
-  uint32_t value;
-};
-
 template <typename T>
 const T& ResolveSymbol(const T& v, const void*) {
   return v;
 }
-Symbol ResolveSymbol(OffsetT<const internal::SymbolBase> v,
+Symbol ResolveSymbol(internal::BasePointer<const internal::SymbolBase, false> v,
                      const void* base_ptr) {
   return Symbol(v.Resolve(base_ptr));
 }
@@ -949,7 +874,8 @@ struct SymbolByParentHash {
 
   const void* base_ptr;
 
-  size_t operator()(OffsetT<const internal::SymbolBase> v) const {
+  size_t operator()(
+      internal::BasePointer<const internal::SymbolBase, false> v) const {
     return (*this)(Symbol(v.Resolve(base_ptr)));
   }
 
@@ -963,8 +889,9 @@ struct SymbolByParentEq {
 
   const void* base_ptr;
 
-  bool operator()(OffsetT<const internal::SymbolBase> offset,
-                  const ParentNameFieldQuery& query) const {
+  bool operator()(
+      internal::BasePointer<const internal::SymbolBase, false> offset,
+      const ParentNameFieldQuery& query) const {
     Symbol symbol = ResolveSymbol(offset, base_ptr);
     const FieldDescriptor* field = symbol.field_descriptor();
     return field != nullptr && !field->is_extension() &&
@@ -978,47 +905,83 @@ struct SymbolByParentEq {
            ResolveSymbol(b, base_ptr).parent_name_key();
   }
 };
-using SymbolsByParentSet =
-    absl::flat_hash_set<OffsetT<const internal::SymbolBase>, SymbolByParentHash,
-                        SymbolByParentEq>;
+using SymbolsByParentSet = absl::flat_hash_set<
+    internal::BasePointer<const internal::SymbolBase, false>,
+    SymbolByParentHash, SymbolByParentEq>;
 
-template <typename DescriptorT>
-struct DescriptorsByNameHash {
+template <typename Projection>
+struct ProjectedHash {
   using is_transparent = void;
 
-  size_t operator()(absl::string_view name) const { return absl::HashOf(name); }
-
-  size_t operator()(const DescriptorT* file) const {
-    return absl::HashOf(file->name());
+  template <typename T>
+  size_t operator()(const T& value) const {
+    return absl::HashOf(Projection{}(value));
   }
 };
 
-template <typename DescriptorT>
-struct DescriptorsByNameEq {
+template <typename Projection>
+struct ProjectedEq {
   using is_transparent = void;
 
-  bool operator()(absl::string_view lhs, absl::string_view rhs) const {
-    return lhs == rhs;
+  template <typename T, typename U>
+  bool operator()(const T& lhs, const U& rhs) const {
+    return Projection{}(lhs) == Projection{}(rhs);
   }
-  bool operator()(absl::string_view lhs, const DescriptorT* rhs) const {
-    return lhs == rhs->name();
+};
+
+template <typename T, typename Projection>
+using ProjectedSet =
+    absl::flat_hash_set<T, ProjectedHash<Projection>, ProjectedEq<Projection>>;
+
+template <typename DescriptorT>
+struct DescriptorNameProjection {
+  absl::string_view operator()(const DescriptorT* descriptor) const {
+    return descriptor->name();
   }
-  bool operator()(const DescriptorT* lhs, absl::string_view rhs) const {
-    return lhs->name() == rhs;
-  }
-  bool operator()(const DescriptorT* lhs, const DescriptorT* rhs) const {
-    return lhs == rhs || lhs->name() == rhs->name();
-  }
+  absl::string_view operator()(absl::string_view name) const { return name; }
 };
 
 template <typename DescriptorT>
 using DescriptorsByNameSet =
-    absl::flat_hash_set<const DescriptorT*, DescriptorsByNameHash<DescriptorT>,
-                        DescriptorsByNameEq<DescriptorT>>;
+    ProjectedSet<const DescriptorT*, DescriptorNameProjection<DescriptorT>>;
 
-using FieldsByNameMap =
-    absl::flat_hash_map<std::pair<const void*, absl::string_view>,
-                        const FieldDescriptor*>;
+static const void* GetFieldParent(const FieldDescriptor* field) {
+  if (field->is_extension()) {
+    if (field->extension_scope() == nullptr) {
+      return field->file();
+    } else {
+      return field->extension_scope();
+    }
+  } else {
+    return field->containing_type();
+  }
+}
+
+struct LowercaseNameProjection {
+  std::pair<const void*, absl::string_view> operator()(
+      const FieldDescriptor* field) const {
+    return {GetFieldParent(field), field->lowercase_name()};
+  }
+  auto operator()(std::pair<const void*, absl::string_view> query) const {
+    return query;
+  }
+};
+
+using FieldsByLowercaseNameSet =
+    ProjectedSet<const FieldDescriptor*, LowercaseNameProjection>;
+
+struct CamelcaseNameProjection {
+  std::pair<const void*, absl::string_view> operator()(
+      const FieldDescriptor* field) const {
+    return {GetFieldParent(field), field->camelcase_name()};
+  }
+  auto operator()(std::pair<const void*, absl::string_view> query) const {
+    return query;
+  }
+};
+
+using FieldsByCamelcaseNameSet =
+    ProjectedSet<const FieldDescriptor*, CamelcaseNameProjection>;
 
 struct ParentNumberQuery {
   std::pair<const void*, int> query;
@@ -1034,30 +997,10 @@ std::pair<const void*, int> ObjectToParentNumber(ParentNumberQuery query,
                                                  const void* = nullptr) {
   return query.query;
 }
-struct ParentNumberHash {
-  using is_transparent = void;
-
-  template <typename T>
-  size_t operator()(const T& t) const {
-    return absl::HashOf(ObjectToParentNumber(t));
-  }
-};
-struct ParentNumberEq {
-  using is_transparent = void;
-
-  template <typename T, typename U>
-  bool operator()(const T& a, const U& b) const {
-    return ObjectToParentNumber(a) == ObjectToParentNumber(b);
-  }
-};
-
-using EnumValuesByNumberSet =
-    absl::flat_hash_set<const EnumValueDescriptor*, ParentNumberHash,
-                        ParentNumberEq>;
 
 template <typename T>
-std::pair<const void*, int> ObjectToParentNumber(OffsetT<T> offset,
-                                                 const void* base_ptr) {
+std::pair<const void*, int> ObjectToParentNumber(
+    internal::BasePointer<T, false> offset, const void* base_ptr) {
   return ObjectToParentNumber(offset.Resolve(base_ptr));
 }
 
@@ -1085,11 +1028,11 @@ struct ParentNumberEqOffsetPtr {
 };
 
 using EnumValuesByNumberSetOffsetPtr =
-    absl::flat_hash_set<OffsetT<const EnumValueDescriptor>,
+    absl::flat_hash_set<internal::BasePointer<const EnumValueDescriptor, false>,
                         ParentNumberHashOffsetPtr, ParentNumberEqOffsetPtr>;
 
 using FieldsByNumberSet =
-    absl::flat_hash_set<OffsetT<const FieldDescriptor>,
+    absl::flat_hash_set<internal::BasePointer<const FieldDescriptor, false>,
                         ParentNumberHashOffsetPtr, ParentNumberEqOffsetPtr>;
 
 // This is a map rather than a hash-map, since we use it to iterate
@@ -1272,11 +1215,6 @@ class FileDescriptorTables {
   bool AddFieldByNumber(FieldDescriptor* field);
   bool AddEnumValueByNumber(EnumValueDescriptor* value);
 
-  // Populates p->first->locations_by_path_ from p->second.
-  // Unusual signature dictated by absl::call_once.
-  static void BuildLocationsByPath(
-      std::pair<const FileDescriptorTables*, const SourceCodeInfo*>* p);
-
   // Returns the location denoted by the specified path through info,
   // or nullptr if not found.
   // The value of info must be that of the corresponding FileDescriptor.
@@ -1303,7 +1241,6 @@ class FileDescriptorTables {
   }
 
  private:
-  const void* FindParentForFieldsByMap(const FieldDescriptor* field) const;
   static void FieldsByLowercaseNamesLazyInitStatic(
       const FileDescriptorTables* tables);
   void FieldsByLowercaseNamesLazyInitInternal() const;
@@ -1311,27 +1248,65 @@ class FileDescriptorTables {
       const FileDescriptorTables* tables);
   void FieldsByCamelcaseNamesLazyInitInternal() const;
 
-  Symbol Resolve(OffsetT<const internal::SymbolBase> v) const {
+  Symbol Resolve(
+      internal::BasePointer<const internal::SymbolBase, false> v) const {
     return Symbol(v.Resolve(flat_buffer_.data()));
   }
+
+  class UnknownEnumValue {
+   public:
+    UnknownEnumValue(const EnumDescriptor* parent, int number) {
+      names_[0] =
+          absl::StrFormat("UNKNOWN_ENUM_VALUE_%s_%d", parent->name(), number);
+      names_[1] = absl::StrCat(parent->full_name(), ".", names_[0]);
+      desc_.all_names_ = names_;
+      desc_.number_ = number;
+      desc_.type_ = parent;
+      desc_.options_ = nullptr;
+    }
+
+    UnknownEnumValue(const UnknownEnumValue&) = delete;
+    UnknownEnumValue& operator=(const UnknownEnumValue&) = delete;
+
+    const EnumValueDescriptor* descriptor() const { return &desc_; }
+
+   private:
+    // `desc_.all_names_` is an OffsetPtr into `names_`, so both must share this
+    // allocation.
+    EnumValueDescriptor desc_;
+    std::string names_[2];
+  };
+
+  struct UnknownEnumValueProjection {
+    std::pair<const void*, int> operator()(
+        const std::unique_ptr<UnknownEnumValue>& v) const {
+      return {v->descriptor()->type(), v->descriptor()->number()};
+    }
+    std::pair<const void*, int> operator()(ParentNumberQuery q) const {
+      return q.query;
+    }
+  };
+  using UnknownEnumValuesByNumberSet =
+      ProjectedSet<std::unique_ptr<UnknownEnumValue>,
+                   UnknownEnumValueProjection>;
 
   absl::string_view flat_buffer_;
   SymbolsByParentSet symbols_by_parent_;
   mutable absl::once_flag fields_by_lowercase_name_once_;
   mutable absl::once_flag fields_by_camelcase_name_once_;
+  mutable absl::once_flag locations_by_path_once_;
   // Make these fields atomic to avoid race conditions with
   // GetEstimatedOwnedMemoryBytesSize. Once the pointer is set the map won't
   // change anymore.
-  mutable std::atomic<const FieldsByNameMap*> fields_by_lowercase_name_{};
-  mutable std::atomic<const FieldsByNameMap*> fields_by_camelcase_name_{};
+  mutable std::atomic<const FieldsByLowercaseNameSet*>
+      fields_by_lowercase_name_{};
+  mutable std::atomic<const FieldsByCamelcaseNameSet*>
+      fields_by_camelcase_name_{};
+  mutable std::atomic<const LocationsByPathMap*> locations_by_path_{};
   FieldsByNumberSet fields_by_number_;  // Not including extensions.
   EnumValuesByNumberSetOffsetPtr enum_values_by_number_;
-  mutable EnumValuesByNumberSet unknown_enum_values_by_number_
+  mutable UnknownEnumValuesByNumberSet unknown_enum_values_by_number_
       ABSL_GUARDED_BY(unknown_enum_values_mu_);
-
-  // Populated on first request to save space, hence constness games.
-  mutable absl::once_flag locations_by_path_once_;
-  mutable LocationsByPathMap locations_by_path_;
 
   // Mutex to protect the unknown-enum-value map due to dynamic
   // EnumValueDescriptor creation on unknown values.
@@ -1517,25 +1492,35 @@ class DescriptorPool::Tables {
 
   // Roll back the Tables to the state of the checkpoint at the top of the
   // stack, removing everything that was added after that point.
-  void RollbackToLastCheckpoint(DeferredValidation& deferred_validation);
+  void RollbackToLastCheckpoint();
 
-  // The stack of files which are currently being built.  Used to detect
-  // cyclic dependencies when loading files from a DescriptorDatabase.  Not
-  // used when fallback_database_ == nullptr.
-  std::vector<std::string> pending_files_;
+  class ScopedBuildState;
 
-  // A set of files which we have tried to load from the fallback database
-  // and encountered errors.  We will not attempt to load them again during
-  // execution of the current public API call, but for compatibility with
-  // legacy clients, this is cleared at the beginning of each public API call.
-  // Not used when fallback_database_ == nullptr.
-  absl::flat_hash_set<std::string> known_bad_files_;
-
-  // A set of symbols which we have tried to load from the fallback database
-  // and encountered errors. We will not attempt to load them again during
-  // execution of the current public API call, but for compatibility with
-  // legacy clients, this is cleared at the beginning of each public API call.
-  absl::flat_hash_set<std::string> known_bad_symbols_;
+  bool IsKnownBadFile(absl::string_view name) const {
+    return build_state().known_bad_files.contains(name);
+  }
+  void AddKnownBadFile(absl::string_view name) {
+    build_state().known_bad_files.emplace(name);
+  }
+  bool IsKnownBadSymbol(absl::string_view name) const {
+    return build_state().known_bad_symbols.contains(name);
+  }
+  void AddKnownBadSymbol(absl::string_view name) {
+    build_state().known_bad_symbols.emplace(name);
+  }
+  absl::Span<const std::string> pending_files() const {
+    return build_state().pending_files;
+  }
+  void PushPendingFile(absl::string_view name) {
+    build_state().pending_files.emplace_back(name);
+  }
+  void PopPendingFile() {
+    ABSL_DCHECK(!build_state().pending_files.empty());
+    build_state().pending_files.pop_back();
+  }
+  DeferredValidation& deferred_validation() {
+    return build_state().deferred_validation;
+  }
 
   // The set of descriptors for which we've already loaded the full
   // set of extensions numbers from fallback_database_.
@@ -1588,7 +1573,7 @@ class DescriptorPool::Tables {
 
   // Allocate some bytes which will be reclaimed when the pool is
   // destroyed. Memory is aligned to 8 bytes.
-  void* AllocateBytes(int size);
+  void* AllocateBytes(size_t size);
 
   // Create a FlatAllocation for the corresponding sizes.
   // All objects within it will be default constructed.
@@ -1596,18 +1581,28 @@ class DescriptorPool::Tables {
   // destroyed with the pool.
   template <typename... T>
   internal::FlatAllocator::Allocation* CreateFlatAlloc(
-      const TypeMap<IntT, T...>& sizes);
+      const TypeMap<UIntegerT, T...>& sizes);
 
 
  private:
+  friend class DescriptorPool;
+  // The mutex is placed here rather than directly in DescriptorPool to avoid
+  // false sharing: atomic lock operations do not invalidate the cache line of
+  // DescriptorPool containing read-only fields (e.g. tables_).
+  //
+  // It should be accessed via DescriptorPool::mutex().
+  mutable absl::Mutex mutex_dont_use_directly_;
+
   // All memory allocated in the pool.  Must be first as other objects can
   // point into these.
   struct MiscDeleter {
-    void operator()(int* p) const { internal::SizedDelete(p, *p + 8); }
+    void operator()(size_t* p) const { internal::SizedDelete(p, *p); }
   };
-  // Miscellaneous allocations are length prefixed. The paylaod is 8 bytes after
-  // the `int` that contains the size. This keeps the payload aligned.
-  std::vector<std::unique_ptr<int, MiscDeleter>> misc_allocs_;
+  static constexpr size_t kMiscAllocHeaderSize = RoundUpTo<8>(sizeof(size_t));
+  // Miscellaneous allocations are length prefixed with their total allocated
+  // size. The payload starts `kMiscAllocHeaderSize` bytes after the prefix to
+  // keep the payload aligned.
+  std::vector<std::unique_ptr<size_t, MiscDeleter>> misc_allocs_;
   struct FlatAllocDeleter {
     void operator()(internal::FlatAllocator::Allocation* p) const {
       p->Destroy();
@@ -1634,32 +1629,108 @@ class DescriptorPool::Tables {
           misc_allocations_before_checkpoint(
               static_cast<int>(tables->misc_allocs_.size())),
           pending_symbols_before_checkpoint(
-              tables->symbols_after_checkpoint_.size()),
+              tables->build_state().symbols_after_checkpoint.size()),
           pending_files_before_checkpoint(
-              tables->files_after_checkpoint_.size()),
+              tables->build_state().files_after_checkpoint.size()),
           pending_extensions_before_checkpoint(
-              tables->extensions_after_checkpoint_.size()) {}
+              tables->build_state().extensions_after_checkpoint.size()) {}
     int flat_allocations_before_checkpoint;
     int misc_allocations_before_checkpoint;
     int pending_symbols_before_checkpoint;
     int pending_files_before_checkpoint;
     int pending_extensions_before_checkpoint;
   };
-  std::vector<CheckPoint> checkpoints_;
-  std::vector<Symbol> symbols_after_checkpoint_;
-  std::vector<const FileDescriptor*> files_after_checkpoint_;
-  std::vector<std::pair<const Descriptor*, int>> extensions_after_checkpoint_;
+
+  struct BuildState {
+    explicit BuildState(DeferredValidation& deferred_validation)
+        : deferred_validation(deferred_validation) {}
+
+    DeferredValidation& deferred_validation;
+
+    std::vector<CheckPoint> checkpoints;
+    std::vector<Symbol> symbols_after_checkpoint;
+    std::vector<const FileDescriptor*> files_after_checkpoint;
+    std::vector<std::pair<const Descriptor*, int>> extensions_after_checkpoint;
+
+    // The stack of files which are currently being built.  Used to detect
+    // cyclic dependencies when loading files from a DescriptorDatabase.  Not
+    // used when fallback_database_ == nullptr.
+    std::vector<std::string> pending_files;
+
+    // A set of files which we have tried to load from the fallback database
+    // and encountered errors.  We will not attempt to load them again during
+    // execution of the current public API call.
+    // Not used when fallback_database_ == nullptr.
+    absl::flat_hash_set<std::string> known_bad_files;
+
+    // A set of symbols which we have tried to load from the fallback database
+    // and encountered errors. We will not attempt to load them again during
+    // execution of the current public API call.
+    absl::flat_hash_set<std::string> known_bad_symbols;
+  };
+  BuildState& build_state() {
+    ABSL_DCHECK(build_state_ != nullptr);
+    return *build_state_;
+  }
+  const BuildState& build_state() const {
+    ABSL_DCHECK(build_state_ != nullptr);
+    return *build_state_;
+  }
+
+  BuildState* build_state_ = nullptr;
 };
 
-DescriptorPool::Tables::Tables() {}
+class DescriptorPool::Tables::ScopedBuildState {
+ public:
+  explicit ScopedBuildState(Tables& tables,
+                            DeferredValidation& deferred_validation)
+      : tables_(tables), state_(deferred_validation) {
+    ABSL_DCHECK(tables_.build_state_ == nullptr);
+    tables_.build_state_ = &state_;
+  }
+  ScopedBuildState(const ScopedBuildState&) = delete;
+  ScopedBuildState& operator=(const ScopedBuildState&) = delete;
+  ~ScopedBuildState() {
+    ABSL_DCHECK(state_.checkpoints.empty());
+    ABSL_DCHECK(state_.symbols_after_checkpoint.empty());
+    ABSL_DCHECK(state_.files_after_checkpoint.empty());
+    ABSL_DCHECK(state_.extensions_after_checkpoint.empty());
+    ABSL_DCHECK(state_.pending_files.empty());
+    ABSL_DCHECK(tables_.build_state_ == &state_);
+    tables_.build_state_ = nullptr;
+  }
 
-DescriptorPool::Tables::~Tables() { ABSL_DCHECK(checkpoints_.empty()); }
+ private:
+  Tables& tables_;
+  BuildState state_;
+};
+
+DescriptorPool::Tables::Tables() = default;
+
+DescriptorPool::Tables::~Tables() { ABSL_DCHECK(build_state_ == nullptr); }
+
+absl::Mutex* DescriptorPool::mutex() const {
+  return thread_safe_ ? &tables_->mutex_dont_use_directly_ : nullptr;
+}
+
+void DescriptorPool::AssertHeld() const {
+  if (absl::Mutex* mu = mutex()) {
+    mu->AssertHeld();
+  }
+}
+
+void DescriptorPool::AssertReaderHeld() const {
+  if (absl::Mutex* mu = mutex()) {
+    mu->AssertReaderHeld();
+  }
+}
 
 FileDescriptorTables::FileDescriptorTables() = default;
 
 FileDescriptorTables::~FileDescriptorTables() {
   delete fields_by_lowercase_name_.load(std::memory_order_acquire);
   delete fields_by_camelcase_name_.load(std::memory_order_acquire);
+  delete locations_by_path_.load(std::memory_order_acquire);
 }
 
 inline const FileDescriptorTables& FileDescriptorTables::GetEmptyInstance() {
@@ -1669,49 +1740,57 @@ inline const FileDescriptorTables& FileDescriptorTables::GetEmptyInstance() {
 }
 
 void DescriptorPool::Tables::AddCheckpoint() {
-  checkpoints_.emplace_back(this);
+  BuildState& state = build_state();
+  if (state.checkpoints.empty()) {
+    ABSL_DCHECK(state.symbols_after_checkpoint.empty());
+    ABSL_DCHECK(state.files_after_checkpoint.empty());
+    ABSL_DCHECK(state.extensions_after_checkpoint.empty());
+  }
+  state.checkpoints.emplace_back(this);
 }
 
 void DescriptorPool::Tables::ClearLastCheckpoint() {
-  ABSL_DCHECK(!checkpoints_.empty());
-  checkpoints_.pop_back();
-  if (checkpoints_.empty()) {
+  BuildState& state = build_state();
+  ABSL_DCHECK(!state.checkpoints.empty());
+  state.checkpoints.pop_back();
+  if (state.checkpoints.empty()) {
     // All checkpoints have been cleared: we can now commit all of the pending
     // data.
-    symbols_after_checkpoint_.clear();
-    files_after_checkpoint_.clear();
-    extensions_after_checkpoint_.clear();
+    state.symbols_after_checkpoint.clear();
+    state.files_after_checkpoint.clear();
+    state.extensions_after_checkpoint.clear();
   }
 }
 
-void DescriptorPool::Tables::RollbackToLastCheckpoint(
-    DeferredValidation& deferred_validation) {
-  ABSL_DCHECK(!checkpoints_.empty());
-  const CheckPoint& checkpoint = checkpoints_.back();
+void DescriptorPool::Tables::RollbackToLastCheckpoint() {
+  BuildState& state = build_state();
+  ABSL_DCHECK(!state.checkpoints.empty());
+  const CheckPoint& checkpoint = state.checkpoints.back();
 
   for (size_t i = checkpoint.pending_symbols_before_checkpoint;
-       i < symbols_after_checkpoint_.size(); i++) {
-    symbols_by_name_.erase(symbols_after_checkpoint_[i]);
+       i < state.symbols_after_checkpoint.size(); i++) {
+    symbols_by_name_.erase(state.symbols_after_checkpoint[i]);
   }
   for (size_t i = checkpoint.pending_files_before_checkpoint;
-       i < files_after_checkpoint_.size(); i++) {
-    deferred_validation.RollbackFile(files_after_checkpoint_[i]);
-    files_by_name_.erase(files_after_checkpoint_[i]);
+       i < state.files_after_checkpoint.size(); i++) {
+    state.deferred_validation.RollbackFile(state.files_after_checkpoint[i]);
+    files_by_name_.erase(state.files_after_checkpoint[i]);
   }
   for (size_t i = checkpoint.pending_extensions_before_checkpoint;
-       i < extensions_after_checkpoint_.size(); i++) {
-    extensions_.erase(extensions_after_checkpoint_[i]);
+       i < state.extensions_after_checkpoint.size(); i++) {
+    extensions_.erase(state.extensions_after_checkpoint[i]);
   }
 
-  symbols_after_checkpoint_.resize(
+  state.symbols_after_checkpoint.resize(
       checkpoint.pending_symbols_before_checkpoint);
-  files_after_checkpoint_.resize(checkpoint.pending_files_before_checkpoint);
-  extensions_after_checkpoint_.resize(
+  state.files_after_checkpoint.resize(
+      checkpoint.pending_files_before_checkpoint);
+  state.extensions_after_checkpoint.resize(
       checkpoint.pending_extensions_before_checkpoint);
 
   flat_allocs_.resize(checkpoint.flat_allocations_before_checkpoint);
   misc_allocs_.resize(checkpoint.misc_allocations_before_checkpoint);
-  checkpoints_.pop_back();
+  ClearLastCheckpoint();
 }
 
 // -------------------------------------------------------------------
@@ -1729,44 +1808,83 @@ inline auto FileDescriptorTables::FindNestedSymbol(
                                         : K::IterToSymbol(it, flat_buffer_);
 }
 
-Symbol DescriptorPool::Tables::FindByNameHelper(const DescriptorPool* pool,
-                                                absl::string_view name) {
-  if (pool->mutex_ != nullptr) {
-    // Fast path: the Symbol is already cached.  This is just a hash lookup.
-    absl::ReaderMutexLock lock(pool->mutex_);
-    if (known_bad_symbols_.empty() && known_bad_files_.empty()) {
-      Symbol result = FindSymbol(name);
-      if (!result.IsNull()) return result;
-    }
+namespace {
+class ABSL_SCOPED_LOCKABLE ReaderMutexLockMaybe {
+ public:
+  explicit ReaderMutexLockMaybe(absl::Mutex* mu) ABSL_SHARED_LOCK_FUNCTION(mu)
+      : mu_(mu) {
+    if (mu_ != nullptr) mu_->lock_shared();
   }
-  DescriptorPool::DeferredValidation deferred_validation(pool);
-  Symbol result;
+  ReaderMutexLockMaybe(const ReaderMutexLockMaybe&) = delete;
+  ReaderMutexLockMaybe& operator=(const ReaderMutexLockMaybe&) = delete;
+  ~ReaderMutexLockMaybe() ABSL_UNLOCK_FUNCTION() {
+    if (mu_ != nullptr) mu_->unlock_shared();
+  }
+
+ private:
+  absl::Mutex* const mu_;
+};
+}  // namespace
+
+bool DescriptorPool::WithBuildTransaction(ErrorCollector* error_collector,
+                                          absl::FunctionRef<void()> fn) const {
+  DeferredValidation deferred_validation(this, error_collector);
   {
-    absl::MutexLockMaybe lock(pool->mutex_);
-    if (pool->fallback_database_ != nullptr) {
-      known_bad_symbols_.clear();
-      known_bad_files_.clear();
-    }
-    result = FindSymbol(name);
+    absl::MutexLockMaybe lock(mutex());
+    build_started_ = true;
+    Tables::ScopedBuildState build_state(*tables_, deferred_validation);
+    fn();
+  }
+  return deferred_validation.Validate();
+}
 
-    if (result.IsNull() && pool->underlay_ != nullptr) {
-      // Symbol not found; check the underlay.
-      result =
-          pool->underlay_->tables_->FindByNameHelper(pool->underlay_, name);
-    }
+template <typename FindInTable, typename FindInUnderlay,
+          typename TryFindInFallbackDb>
+auto DescriptorPool::LookupWithFallback(
+    FindInTable find_in_table, FindInUnderlay find_in_underlay,
+    TryFindInFallbackDb try_find_in_fallback_db) const {
+  using ResultT = decltype(find_in_table(*tables_));
 
-    if (result.IsNull()) {
-      // Symbol still not found, so check fallback database.
-      if (pool->TryFindSymbolInFallbackDatabase(name, deferred_validation)) {
-        result = FindSymbol(name);
-      }
-    }
+  // 1. Fast path: shared reader lock on cached tables.
+  {
+    ReaderMutexLockMaybe lock(mutex());
+    ResultT result = find_in_table(*tables_);
+    if (result != nullptr) return result;
   }
 
-  if (!deferred_validation.Validate()) {
-    return Symbol();
+  // 2. Check underlay outside this pool's mutex.
+  // The underlay handles its own internal synchronization.
+  if (underlay_ != nullptr) {
+    ResultT result = find_in_underlay(*underlay_);
+    if (result != nullptr) return result;
+  }
+
+  // If there is no fallback database, nothing can be loaded on-demand.
+  if (fallback_database_ == nullptr) {
+    return ResultT{};
+  }
+
+  // 3. Fallback database query under exclusive build transaction.
+  ResultT result{};
+  if (!WithBuildTransaction(default_error_collector_, [&] {
+        result = find_in_table(*tables_);
+        if (result == nullptr && try_find_in_fallback_db()) {
+          result = find_in_table(*tables_);
+        }
+      })) {
+    return ResultT{};
   }
   return result;
+}
+
+Symbol DescriptorPool::Tables::FindByNameHelper(const DescriptorPool* pool,
+                                                absl::string_view name) {
+  return pool->LookupWithFallback(
+      [&](const Tables& t) { return t.FindSymbol(name); },
+      [&](const DescriptorPool& u) {
+        return u.tables_->FindByNameHelper(&u, name);
+      },
+      [&] { return pool->TryFindSymbolInFallbackDatabase(name); });
 }
 
 inline const FileDescriptor* DescriptorPool::Tables::FindFile(
@@ -1790,32 +1908,26 @@ inline const FieldDescriptor* FileDescriptorTables::FindFieldByNumber(
                                        : it->Resolve(flat_buffer_.data());
 }
 
-const void* FileDescriptorTables::FindParentForFieldsByMap(
-    const FieldDescriptor* field) const {
-  if (field->is_extension()) {
-    if (field->extension_scope() == nullptr) {
-      return field->file();
-    } else {
-      return field->extension_scope();
-    }
-  } else {
-    return field->containing_type();
-  }
-}
-
 void FileDescriptorTables::FieldsByLowercaseNamesLazyInitStatic(
     const FileDescriptorTables* tables) {
   tables->FieldsByLowercaseNamesLazyInitInternal();
 }
 
 void FileDescriptorTables::FieldsByLowercaseNamesLazyInitInternal() const {
-  auto* map = new FieldsByNameMap;
+  auto* set = new FieldsByLowercaseNameSet;
   for (auto symbol : symbols_by_parent_) {
     const FieldDescriptor* field = Resolve(symbol).field_descriptor();
     if (!field) continue;
-    (*map)[{FindParentForFieldsByMap(field), field->lowercase_name()}] = field;
+    auto [it, inserted] = set->insert(field);
+    if (!inserted) {
+      // If we already have a field with this lowercase name, keep the last one.
+      // Since conflicts are rare, we resolve this inline by erasing and
+      // inserting.
+      set->erase(it);
+      set->insert(field);
+    }
   }
-  fields_by_lowercase_name_.store(map, std::memory_order_release);
+  fields_by_lowercase_name_.store(set, std::memory_order_release);
 }
 
 inline const FieldDescriptor* FileDescriptorTables::FindFieldByLowercaseName(
@@ -1825,9 +1937,10 @@ inline const FieldDescriptor* FileDescriptorTables::FindFieldByLowercaseName(
                   this);
   const auto* fields =
       fields_by_lowercase_name_.load(std::memory_order_acquire);
-  auto it = fields->find({parent, lowercase_name});
+  auto it = fields->find(
+      std::pair<const void*, absl::string_view>(parent, lowercase_name));
   if (it == fields->end()) return nullptr;
-  return it->second;
+  return *it;
 }
 
 void FileDescriptorTables::FieldsByCamelcaseNamesLazyInitStatic(
@@ -1836,19 +1949,20 @@ void FileDescriptorTables::FieldsByCamelcaseNamesLazyInitStatic(
 }
 
 void FileDescriptorTables::FieldsByCamelcaseNamesLazyInitInternal() const {
-  auto* map = new FieldsByNameMap;
+  auto* set = new FieldsByCamelcaseNameSet;
   for (auto symbol : symbols_by_parent_) {
     const FieldDescriptor* field = Resolve(symbol).field_descriptor();
     if (!field) continue;
-    const void* parent = FindParentForFieldsByMap(field);
-    // If we already have a field with this camelCase name, keep the field with
-    // the smallest field number. This way we get a deterministic mapping.
-    const FieldDescriptor*& found = (*map)[{parent, field->camelcase_name()}];
-    if (found == nullptr || found->number() > field->number()) {
-      found = field;
+    auto [it, inserted] = set->insert(field);
+    if (!inserted && (*it)->number() > field->number()) {
+      // If we already have a field with this camelCase name, keep the field
+      // with the smallest field number. This way we get a deterministic
+      // mapping.
+      set->erase(it);
+      set->insert(field);
     }
   }
-  fields_by_camelcase_name_.store(map, std::memory_order_release);
+  fields_by_camelcase_name_.store(set, std::memory_order_release);
 }
 
 inline const FieldDescriptor* FileDescriptorTables::FindFieldByCamelcaseName(
@@ -1857,9 +1971,10 @@ inline const FieldDescriptor* FileDescriptorTables::FindFieldByCamelcaseName(
                   FileDescriptorTables::FieldsByCamelcaseNamesLazyInitStatic,
                   this);
   auto* fields = fields_by_camelcase_name_.load(std::memory_order_acquire);
-  auto it = fields->find({parent, camelcase_name});
+  auto it = fields->find(
+      std::pair<const void*, absl::string_view>(parent, camelcase_name));
   if (it == fields->end()) return nullptr;
-  return it->second;
+  return *it;
 }
 
 inline const EnumValueDescriptor* FileDescriptorTables::FindEnumValueByNumber(
@@ -1888,50 +2003,33 @@ FileDescriptorTables::FindEnumValueByNumberCreatingIfUnknown(
     }
   }
 
+  ABSL_DCHECK_NE(this, &GetEmptyInstance());
   const ParentNumberQuery query{{parent, number}};
 
   // Second try, with reader lock held on unknown enum values: common case.
   {
-    absl::ReaderMutexLock l(&unknown_enum_values_mu_);
+    absl::ReaderMutexLock l(unknown_enum_values_mu_);
     auto it = unknown_enum_values_by_number_.find(query);
     if (it != unknown_enum_values_by_number_.end()) {
-      return *it;
+      return (*it)->descriptor();
     }
   }
   // If not found, try again with writer lock held, and create new descriptor if
   // necessary.
   {
-    absl::WriterMutexLock l(&unknown_enum_values_mu_);
+    absl::WriterMutexLock l(unknown_enum_values_mu_);
     auto it = unknown_enum_values_by_number_.find(query);
     if (it != unknown_enum_values_by_number_.end()) {
-      return *it;
+      return (*it)->descriptor();
     }
 
     // Create an EnumValueDescriptor dynamically. We don't insert it into the
     // EnumDescriptor (it's not a part of the enum as originally defined), but
-    // we do insert it into the table so that we can return the same pointer
-    // later.
-    std::string enum_value_name =
-        absl::StrFormat("UNKNOWN_ENUM_VALUE_%s_%d", parent->name(), number);
-    auto* pool = DescriptorPool::generated_pool();
-    auto* tables = const_cast<DescriptorPool::Tables*>(pool->tables_.get());
-    internal::FlatAllocator alloc;
-    alloc.PlanArray<EnumValueDescriptor>(1);
-    alloc.PlanArray<std::string>(2);
-
-    {
-      // Must lock the pool because we will do allocations in the shared arena.
-      absl::MutexLockMaybe l2(pool->mutex_);
-      alloc.FinalizePlanning(tables);
-    }
-    EnumValueDescriptor* result = alloc.AllocateArray<EnumValueDescriptor>(1);
-    result->all_names_ = alloc.AllocateStrings(
-        enum_value_name,
-        absl::StrCat(parent->full_name(), ".", enum_value_name));
-    result->number_ = number;
-    result->type_ = parent;
-    result->options_ = &EnumValueOptions::default_instance();
-    unknown_enum_values_by_number_.insert(result);
+    // we do own it in this table so its lifetime matches the owning
+    // DescriptorPool and we can return the same pointer later.
+    auto entry = std::make_unique<UnknownEnumValue>(parent, number);
+    const EnumValueDescriptor* result = entry->descriptor();
+    unknown_enum_values_by_number_.insert(std::move(entry));
     return result;
   }
 }
@@ -1959,7 +2057,7 @@ bool DescriptorPool::Tables::AddSymbol(absl::string_view full_name,
                                        Symbol symbol) {
   ABSL_DCHECK_EQ(full_name, symbol.full_name());
   if (symbols_by_name_.insert(symbol).second) {
-    symbols_after_checkpoint_.push_back(symbol);
+    build_state().symbols_after_checkpoint.push_back(symbol);
     return true;
   } else {
     return false;
@@ -1972,13 +2070,14 @@ bool FileDescriptorTables::AddAliasUnderParent(const void* parent,
   ABSL_DCHECK_EQ(name, symbol.parent_name_key().second);
   ABSL_DCHECK_EQ(parent, symbol.parent_name_key().first);
   return symbols_by_parent_
-      .insert(OffsetT<const internal::SymbolBase>(symbol.ptr(), flat_buffer_))
+      .insert(internal::BasePointer<const internal::SymbolBase, false>(
+          symbol.ptr(), flat_buffer_.data()))
       .second;
 }
 
 bool DescriptorPool::Tables::AddFile(const FileDescriptor* file) {
   if (files_by_name_.insert(file).second) {
-    files_after_checkpoint_.push_back(file);
+    build_state().files_after_checkpoint.push_back(file);
     return true;
   } else {
     return false;
@@ -2001,7 +2100,8 @@ bool FileDescriptorTables::AddFieldByNumber(FieldDescriptor* field) {
   }
 
   return fields_by_number_
-      .insert(OffsetT<const FieldDescriptor>(field, flat_buffer_))
+      .insert(internal::BasePointer<const FieldDescriptor, false>(
+          field, flat_buffer_.data()))
       .second;
 }
 
@@ -2013,7 +2113,8 @@ bool FileDescriptorTables::AddEnumValueByNumber(EnumValueDescriptor* value) {
           static_cast<int64_t>(base) + value->type()->sequential_value_limit_)
     return true;
   return enum_values_by_number_
-      .insert(OffsetT<const EnumValueDescriptor>(value, flat_buffer_))
+      .insert(internal::BasePointer<const EnumValueDescriptor, false>(
+          value, flat_buffer_.data()))
       .second;
 }
 
@@ -2021,7 +2122,8 @@ bool DescriptorPool::Tables::AddExtension(const FieldDescriptor* field) {
   auto it_inserted =
       extensions_.insert({{field->containing_type(), field->number()}, field});
   if (it_inserted.second) {
-    extensions_after_checkpoint_.push_back(it_inserted.first->first);
+    build_state().extensions_after_checkpoint.push_back(
+        it_inserted.first->first);
     return true;
   } else {
     return false;
@@ -2044,53 +2146,53 @@ const FeatureSet* DescriptorPool::Tables::InternFeatureSet(
 
 template <typename Type>
 Type* DescriptorPool::Tables::Allocate() {
-  static_assert(std::is_trivially_destructible<Type>::value, "");
+  static_assert(std::is_trivially_destructible_v<Type>, "");
   static_assert(alignof(Type) <= 8, "");
   return ::new (AllocateBytes(sizeof(Type))) Type{};
 }
 
-void* DescriptorPool::Tables::AllocateBytes(int size) {
+void* DescriptorPool::Tables::AllocateBytes(size_t size) {
   if (size == 0) return nullptr;
-  void* p = internal::Allocate(size + RoundUpTo<8>(sizeof(int)));
-  int* sizep = static_cast<int*>(p);
-  misc_allocs_.emplace_back(sizep);
-  *sizep = size;
-  return static_cast<char*>(p) + RoundUpTo<8>(sizeof(int));
+  ABSL_CHECK_LE(size,
+                std::numeric_limits<size_t>::max() - kMiscAllocHeaderSize);
+  const size_t total_size = size + kMiscAllocHeaderSize;
+  void* p = internal::Allocate(total_size);
+  size_t* sizep = ::new (p) size_t(total_size);
+  misc_allocs_.push_back(std::unique_ptr<size_t, MiscDeleter>(sizep));
+  return static_cast<char*>(p) + kMiscAllocHeaderSize;
 }
 
 template <typename... T>
 internal::FlatAllocator::Allocation* DescriptorPool::Tables::CreateFlatAlloc(
-    const TypeMap<IntT, T...>& sizes) {
-  auto ends = CalculateEnds(sizes);
+    const TypeMap<UIntegerT, T...>& sizes) {
   using FlatAlloc = internal::FlatAllocator::Allocation;
+  auto ends =
+      CalculateEnds(sizes, RoundUpTo<FlatAlloc::kMaxAlign>(sizeof(FlatAlloc)));
+  if (!ends.has_value()) return nullptr;
 
-  int last_end = ends.template Get<
-      typename std::tuple_element<sizeof...(T) - 1, std::tuple<T...>>::type>();
-  size_t total_size =
-      last_end + RoundUpTo<FlatAlloc::kMaxAlign>(sizeof(FlatAlloc));
+  int total_size = ends->template Get<
+      std::tuple_element_t<sizeof...(T) - 1, std::tuple<T...>>>();
   char* data = static_cast<char*>(internal::Allocate(total_size));
-  auto* res = ::new (data) FlatAlloc(ends);
+  auto* res = ::new (data) FlatAlloc(*ends);
   flat_allocs_.emplace_back(res);
 
   return res;
 }
 
-void FileDescriptorTables::BuildLocationsByPath(
-    std::pair<const FileDescriptorTables*, const SourceCodeInfo*>* p) {
-  for (int i = 0, len = p->second->location_size(); i < len; ++i) {
-    const SourceCodeInfo_Location* loc = &p->second->location().Get(i);
-    p->first->locations_by_path_[absl::StrJoin(loc->path(), ",")] = loc;
-  }
-}
-
 const SourceCodeInfo_Location* FileDescriptorTables::GetSourceLocation(
-    const std::vector<int>& path, const SourceCodeInfo* info) const {
-  std::pair<const FileDescriptorTables*, const SourceCodeInfo*> p(
-      std::make_pair(this, info));
-  absl::call_once(locations_by_path_once_,
-                  FileDescriptorTables::BuildLocationsByPath, &p);
-  auto it = locations_by_path_.find(absl::StrJoin(path, ","));
-  if (it == locations_by_path_.end()) return nullptr;
+    const SourceCodePath& path, const SourceCodeInfo* info) const {
+  if (info == nullptr || info->location().empty()) return nullptr;
+  absl::call_once(locations_by_path_once_, [this, info] {
+    auto map = std::make_unique<LocationsByPathMap>();
+    for (const SourceCodeInfo_Location& loc : info->location()) {
+      (*map)[absl::StrJoin(loc.path(), ",")] = &loc;
+    }
+    locations_by_path_.store(map.release(), std::memory_order_release);
+  });
+  const LocationsByPathMap* locations =
+      locations_by_path_.load(std::memory_order_acquire);
+  auto it = locations->find(absl::StrJoin(path, ","));
+  if (it == locations->end()) return nullptr;
   return it->second;
 }
 
@@ -2132,55 +2234,42 @@ absl::string_view DescriptorPool::ErrorCollector::ErrorLocationName(
   return "UNKNOWN";
 }
 
-DescriptorPool::DescriptorPool()
-    : mutex_(nullptr),
-      fallback_database_(nullptr),
-      default_error_collector_(nullptr),
-      underlay_(nullptr),
-      tables_(new Tables),
-      enforce_dependencies_(true),
-      lazily_build_dependencies_(false),
-      allow_unknown_(false),
-      enforce_weak_(false),
-      enforce_extension_declarations_(ExtDeclEnforcementLevel::kNoEnforcement),
-      disallow_enforce_utf8_(false),
-      deprecated_legacy_json_field_conflicts_(false),
-      enforce_naming_style_(false) {}
+DescriptorPool::DescriptorPool() : DescriptorPool(Options{}) {}
 
 DescriptorPool::DescriptorPool(DescriptorDatabase* fallback_database,
                                ErrorCollector* error_collector)
-    : mutex_(new absl::Mutex),
-      fallback_database_(fallback_database),
-      default_error_collector_(error_collector),
-      underlay_(nullptr),
-      tables_(new Tables),
-      enforce_dependencies_(true),
-      lazily_build_dependencies_(false),
-      allow_unknown_(false),
-      enforce_weak_(false),
-      enforce_extension_declarations_(ExtDeclEnforcementLevel::kNoEnforcement),
-      disallow_enforce_utf8_(false),
-      deprecated_legacy_json_field_conflicts_(false),
-      enforce_naming_style_(false) {}
+    : DescriptorPool([&] {
+        Options options;
+        options.fallback_database = fallback_database;
+        options.error_collector = error_collector;
+        return options;
+      }()) {}
 
 DescriptorPool::DescriptorPool(const DescriptorPool* underlay)
-    : mutex_(nullptr),
-      fallback_database_(nullptr),
-      default_error_collector_(nullptr),
-      underlay_(underlay),
-      tables_(new Tables),
-      enforce_dependencies_(true),
-      lazily_build_dependencies_(false),
-      allow_unknown_(false),
-      enforce_weak_(false),
-      enforce_extension_declarations_(ExtDeclEnforcementLevel::kNoEnforcement),
-      disallow_enforce_utf8_(false),
-      deprecated_legacy_json_field_conflicts_(false),
-      enforce_naming_style_(false) {}
+    : DescriptorPool([&] {
+        Options options;
+        options.underlay = underlay;
+        return options;
+      }()) {}
 
-DescriptorPool::~DescriptorPool() {
-  if (mutex_ != nullptr) delete mutex_;
+DescriptorPool::DescriptorPool(const Options& options)
+    : fallback_database_(options.fallback_database),
+      default_error_collector_(options.error_collector),
+      underlay_(options.underlay),
+      tables_(new Tables),
+      thread_safe_(options.thread_safe ||
+                   options.fallback_database != nullptr) {
+  if (options.thread_safe) {
+    for (const DescriptorPool* underlay = underlay_; underlay != nullptr;
+         underlay = underlay->underlay_) {
+      ABSL_CHECK(underlay->thread_safe_)
+          << "Cannot enable thread_safe on a DescriptorPool whose underlay is "
+             "not thread-safe.";
+    }
+  }
 }
+
+DescriptorPool::~DescriptorPool() = default;
 
 // DescriptorPool::BuildFile() defined later.
 // DescriptorPool::BuildFileCollectingErrors() defined later.
@@ -2214,7 +2303,7 @@ bool DescriptorPool::IsReadyForCheckingDescriptorExtDecl(
 void DescriptorPool::ClearDirectInputFiles() { direct_input_files_.clear(); }
 
 bool DescriptorPool::InternalIsFileLoaded(absl::string_view filename) const {
-  absl::MutexLockMaybe lock(mutex_);
+  absl::MutexLockMaybe lock(mutex());
   return tables_->FindFile(filename) != nullptr;
 }
 
@@ -2249,7 +2338,7 @@ DescriptorPool* DescriptorPool::internal_generated_pool() {
 
 const DescriptorPool* DescriptorPool::generated_pool() {
   const DescriptorPool* pool = internal_generated_pool();
-  // Ensure that descriptor.proto and cpp_features.proto get registered in the
+  // Ensure that lazily-initialized bootstrap protos get registered in the
   // generated pool. They're special cases because they're included in the full
   // runtime. We have to avoid registering it pre-main, because we need to
   // ensure that the linker --gc-sections step can strip out the full runtime if
@@ -2258,6 +2347,8 @@ const DescriptorPool* DescriptorPool::generated_pool() {
   (void)DescriptorProto::descriptor();
   // TODO: Remove this suppression.
   (void)pb::CppFeatures::descriptor();
+  (void)pb::file::CppFileOptions::descriptor();
+  (void)pb::enumvalue::JsonEnumValueOptions::descriptor();
   return pool;
 }
 
@@ -2286,68 +2377,32 @@ void DescriptorPool::InternalAddGeneratedFile(
   // Therefore, when we parse one, we have to be very careful to avoid using
   // any descriptor-based operations, since this might cause infinite recursion
   // or deadlock.
-  absl::MutexLockMaybe lock(internal_generated_pool()->mutex_);
+  absl::MutexLockMaybe lock(internal_generated_pool()->mutex());
   ABSL_CHECK(GeneratedDatabase()->Add(encoded_file_descriptor, size));
 }
 
 
 // Find*By* methods ==================================================
 
-// TODO:  There's a lot of repeated code here, but I'm not sure if
-//   there's any good way to factor it out.  Think about this some time when
-//   there's nothing more important to do (read: never).
-
 const FileDescriptor* DescriptorPool::FindFileByName(
     absl::string_view name) const {
-  DeferredValidation deferred_validation(this);
-  const FileDescriptor* result = nullptr;
-  {
-    absl::MutexLockMaybe lock(mutex_);
-    if (fallback_database_ != nullptr) {
-      tables_->known_bad_symbols_.clear();
-      tables_->known_bad_files_.clear();
-    }
-    result = tables_->FindFile(name);
-    if (result != nullptr) return result;
-    if (underlay_ != nullptr) {
-      result = underlay_->FindFileByName(name);
-      if (result != nullptr) return result;
-    }
-    if (TryFindFileInFallbackDatabase(name, deferred_validation)) {
-      result = tables_->FindFile(name);
-    }
-  }
-  if (!deferred_validation.Validate()) {
-    return nullptr;
-  }
-  return result;
+  return LookupWithFallback(
+      [&](const Tables& t) { return t.FindFile(name); },
+      [&](const DescriptorPool& u) { return u.FindFileByName(name); },
+      [&] { return TryFindFileInFallbackDatabase(name); });
 }
 
 const FileDescriptor* DescriptorPool::FindFileContainingSymbol(
     absl::string_view symbol_name) const {
-  const FileDescriptor* file_result = nullptr;
-  DeferredValidation deferred_validation(this);
-  {
-    absl::MutexLockMaybe lock(mutex_);
-    if (fallback_database_ != nullptr) {
-      tables_->known_bad_symbols_.clear();
-      tables_->known_bad_files_.clear();
-    }
-    Symbol result = tables_->FindSymbol(symbol_name);
-    if (!result.IsNull()) return result.GetFile();
-    if (underlay_ != nullptr) {
-      file_result = underlay_->FindFileContainingSymbol(symbol_name);
-      if (file_result != nullptr) return file_result;
-    }
-    if (TryFindSymbolInFallbackDatabase(symbol_name, deferred_validation)) {
-      result = tables_->FindSymbol(symbol_name);
-      if (!result.IsNull()) file_result = result.GetFile();
-    }
-  }
-  if (!deferred_validation.Validate()) {
-    return nullptr;
-  }
-  return file_result;
+  return LookupWithFallback(
+      [&](const Tables& t) {
+        Symbol s = t.FindSymbol(symbol_name);
+        return s.IsNull() ? nullptr : s.GetFile();
+      },
+      [&](const DescriptorPool& u) {
+        return u.FindFileContainingSymbol(symbol_name);
+      },
+      [&] { return TryFindSymbolInFallbackDatabase(symbol_name); });
 }
 
 const Descriptor* DescriptorPool::FindMessageTypeByName(
@@ -2405,44 +2460,17 @@ const MethodDescriptor* DescriptorPool::FindMethodByName(
 const FieldDescriptor* DescriptorPool::FindExtensionByNumber(
     const Descriptor* extendee, int number) const {
   if (extendee->extension_range_count() == 0) return nullptr;
-  // A faster path to reduce lock contention in finding extensions, assuming
-  // most extensions will be cache hit.
-  if (mutex_ != nullptr) {
-    absl::ReaderMutexLock lock(mutex_);
-    const FieldDescriptor* result = tables_->FindExtension(extendee, number);
-    if (result != nullptr) {
-      return result;
-    }
-  }
-  const FieldDescriptor* result = nullptr;
-  DeferredValidation deferred_validation(this);
-  {
-    absl::MutexLockMaybe lock(mutex_);
-    if (fallback_database_ != nullptr) {
-      tables_->known_bad_symbols_.clear();
-      tables_->known_bad_files_.clear();
-    }
-    result = tables_->FindExtension(extendee, number);
-    if (result != nullptr) {
-      return result;
-    }
-    if (underlay_ != nullptr) {
-      result = underlay_->FindExtensionByNumber(extendee, number);
-      if (result != nullptr) return result;
-    }
-    if (TryFindExtensionInFallbackDatabase(extendee, number,
-                                           deferred_validation)) {
-      result = tables_->FindExtension(extendee, number);
-    }
-  }
-  if (!deferred_validation.Validate()) {
-    return nullptr;
-  }
-  return result;
+  return LookupWithFallback(
+      [&](const Tables& t) { return t.FindExtension(extendee, number); },
+      [&](const DescriptorPool& u) {
+        return u.FindExtensionByNumber(extendee, number);
+      },
+      [&] { return TryFindExtensionInFallbackDatabase(extendee, number); });
 }
 
 const FieldDescriptor* DescriptorPool::InternalFindExtensionByNumberNoLock(
     const Descriptor* extendee, int number) const {
+  AssertReaderHeld();
   if (extendee->extension_range_count() == 0) return nullptr;
 
   const FieldDescriptor* result = tables_->FindExtension(extendee, number);
@@ -2451,6 +2479,7 @@ const FieldDescriptor* DescriptorPool::InternalFindExtensionByNumberNoLock(
   }
 
   if (underlay_ != nullptr) {
+    ReaderMutexLockMaybe lock(underlay_->mutex());
     result = underlay_->InternalFindExtensionByNumberNoLock(extendee, number);
     if (result != nullptr) return result;
   }
@@ -2489,14 +2518,28 @@ const FieldDescriptor* DescriptorPool::FindExtensionByPrintableName(
 void DescriptorPool::FindAllExtensions(
     const Descriptor* extendee,
     std::vector<const FieldDescriptor*>* out) const {
+  if (extendee->extension_range_count() == 0) return;
+
+  bool found = false;
+  {
+    ReaderMutexLockMaybe lock(mutex());
+    if (fallback_database_ == nullptr ||
+        tables_->extensions_loaded_from_db_.contains(extendee)) {
+      tables_->FindAllExtensions(extendee, out);
+      found = true;
+    }
+  }
+  if (found) {
+    if (underlay_ != nullptr) {
+      underlay_->FindAllExtensions(extendee, out);
+    }
+    return;
+  }
+
   DeferredValidation deferred_validation(this);
   std::vector<const FieldDescriptor*> extensions;
   {
-    absl::MutexLockMaybe lock(mutex_);
-    if (fallback_database_ != nullptr) {
-      tables_->known_bad_symbols_.clear();
-      tables_->known_bad_files_.clear();
-    }
+    absl::MutexLockMaybe lock(mutex());
 
     // Initialize tables_->extensions_ from the fallback database first
     // (but do this only once per descriptor).
@@ -2505,10 +2548,10 @@ void DescriptorPool::FindAllExtensions(
       std::vector<int> numbers;
       if (fallback_database_->FindAllExtensionNumbers(
               std::string(extendee->full_name()), &numbers)) {
+        Tables::ScopedBuildState build_state(*tables_, deferred_validation);
         for (int number : numbers) {
           if (tables_->FindExtension(extendee, number) == nullptr) {
-            TryFindExtensionInFallbackDatabase(extendee, number,
-                                               deferred_validation);
+            TryFindExtensionInFallbackDatabase(extendee, number);
           }
         }
         tables_->extensions_loaded_from_db_.insert(extendee);
@@ -2516,9 +2559,9 @@ void DescriptorPool::FindAllExtensions(
     }
 
     tables_->FindAllExtensions(extendee, &extensions);
-    if (underlay_ != nullptr) {
-      underlay_->FindAllExtensions(extendee, &extensions);
-    }
+  }
+  if (underlay_ != nullptr) {
+    underlay_->FindAllExtensions(extendee, &extensions);
   }
   if (deferred_validation.Validate()) {
     out->insert(out->end(), extensions.begin(), extensions.end());
@@ -2624,6 +2667,24 @@ const FieldDescriptor* Descriptor::map_value() const {
   if (!options().map_entry()) return nullptr;
   ABSL_DCHECK_EQ(field_count(), 2);
   return field(1);
+}
+
+static std::vector<uint32_t> MakeEnumValidatorData(const EnumDescriptor* desc) {
+  std::vector<int> numbers;
+  numbers.reserve(desc->value_count());
+  for (int i = 0; i < desc->value_count(); ++i) {
+    numbers.push_back(desc->value(i)->number());
+  }
+
+  absl::c_sort(numbers);
+  numbers.erase(std::unique(numbers.begin(), numbers.end()), numbers.end());
+  return internal::GenerateEnumData(numbers);
+}
+
+const uint32_t* EnumDescriptor::GetEnumValidationData() const {
+  return DescriptorPool::MemoizeProjection(
+             this, [](auto* e) { return MakeEnumValidatorData(e); })
+      .data();
 }
 
 const EnumValueDescriptor* EnumDescriptor::FindValueByName(
@@ -2741,10 +2802,10 @@ EnumDescriptor::FindReservedRangeContainingNumber(int number) const {
 // -------------------------------------------------------------------
 
 bool DescriptorPool::TryFindFileInFallbackDatabase(
-    absl::string_view name, DeferredValidation& deferred_validation) const {
+    absl::string_view name) const {
   if (fallback_database_ == nullptr) return false;
 
-  if (tables_->known_bad_files_.contains(name)) return false;
+  if (tables_->IsKnownBadFile(name)) return false;
 
   // NOINLINE to reduce the stack cost of the operation in the caller.
   const auto find_file = [](DescriptorDatabase& database,
@@ -2753,16 +2814,17 @@ bool DescriptorPool::TryFindFileInFallbackDatabase(
     return database.FindFileByName(std::string(filename), &output);
   };
 
-  auto& file_proto = deferred_validation.CreateProto();
+  auto& file_proto = tables_->deferred_validation().CreateProto();
   if (!find_file(*fallback_database_, name, file_proto) ||
-      BuildFileFromDatabase(file_proto, deferred_validation) == nullptr) {
-    tables_->known_bad_files_.emplace(name);
+      BuildFileFromDatabase(file_proto) == nullptr) {
+    tables_->AddKnownBadFile(name);
     return false;
   }
   return true;
 }
 
 bool DescriptorPool::IsSubSymbolOfBuiltType(absl::string_view name) const {
+  AssertReaderHeld();
   for (size_t pos = name.find('.'); pos != name.npos;
        pos = name.find('.', pos + 1)) {
     auto prefix = name.substr(0, pos);
@@ -2778,19 +2840,19 @@ bool DescriptorPool::IsSubSymbolOfBuiltType(absl::string_view name) const {
   }
   if (underlay_ != nullptr) {
     // Check to see if any prefix of this symbol exists in the underlay.
+    ReaderMutexLockMaybe lock(underlay_->mutex());
     return underlay_->IsSubSymbolOfBuiltType(name);
   }
   return false;
 }
 
 bool DescriptorPool::TryFindSymbolInFallbackDatabase(
-    absl::string_view name, DeferredValidation& deferred_validation) const {
+    absl::string_view name) const {
   if (fallback_database_ == nullptr) return false;
 
-  if (tables_->known_bad_symbols_.contains(name)) return false;
+  if (tables_->IsKnownBadSymbol(name)) return false;
 
-  std::string name_string(name);
-  auto& file_proto = deferred_validation.CreateProto();
+  auto& file_proto = tables_->deferred_validation().CreateProto();
   if (  // We skip looking in the fallback database if the name is a sub-symbol
         // of any descriptor that already exists in the descriptor pool (except
         // for package descriptors).  This is valid because all symbols except
@@ -2810,7 +2872,7 @@ bool DescriptorPool::TryFindSymbolInFallbackDatabase(
       IsSubSymbolOfBuiltType(name)
 
       // Look up file containing this symbol in fallback database.
-      || !fallback_database_->FindFileContainingSymbol(name_string, &file_proto)
+      || !fallback_database_->FindFileContainingSymbol(name, &file_proto)
 
       // Check if we've already built this file. If so, it apparently doesn't
       // contain the symbol we're looking for.  Some DescriptorDatabases
@@ -2818,8 +2880,8 @@ bool DescriptorPool::TryFindSymbolInFallbackDatabase(
       || tables_->FindFile(file_proto.name()) != nullptr
 
       // Build the file.
-      || BuildFileFromDatabase(file_proto, deferred_validation) == nullptr) {
-    tables_->known_bad_symbols_.insert(std::move(name_string));
+      || BuildFileFromDatabase(file_proto) == nullptr) {
+    tables_->AddKnownBadSymbol(name);
     return false;
   }
 
@@ -2827,11 +2889,10 @@ bool DescriptorPool::TryFindSymbolInFallbackDatabase(
 }
 
 bool DescriptorPool::TryFindExtensionInFallbackDatabase(
-    const Descriptor* containing_type, int field_number,
-    DeferredValidation& deferred_validation) const {
+    const Descriptor* containing_type, int field_number) const {
   if (fallback_database_ == nullptr) return false;
 
-  auto& file_proto = deferred_validation.CreateProto();
+  auto& file_proto = tables_->deferred_validation().CreateProto();
   if (!fallback_database_->FindFileContainingExtension(
           std::string(containing_type->full_name()), field_number,
           &file_proto)) {
@@ -2845,7 +2906,7 @@ bool DescriptorPool::TryFindExtensionInFallbackDatabase(
     return false;
   }
 
-  if (BuildFileFromDatabase(file_proto, deferred_validation) == nullptr) {
+  if (BuildFileFromDatabase(file_proto) == nullptr) {
     return false;
   }
 
@@ -2853,6 +2914,18 @@ bool DescriptorPool::TryFindExtensionInFallbackDatabase(
 }
 
 // ===================================================================
+
+#define PROTOBUF_DEFINE_OPTIONS_ACCESSOR(CLASS, TYPE) \
+  const TYPE& CLASS::options() const { return *options_; }
+
+PROTOBUF_DEFINE_OPTIONS_ACCESSOR(Descriptor, MessageOptions)
+PROTOBUF_DEFINE_OPTIONS_ACCESSOR(FieldDescriptor, FieldOptions)
+PROTOBUF_DEFINE_OPTIONS_ACCESSOR(OneofDescriptor, OneofOptions)
+PROTOBUF_DEFINE_OPTIONS_ACCESSOR(EnumDescriptor, EnumOptions)
+PROTOBUF_DEFINE_OPTIONS_ACCESSOR(EnumValueDescriptor, EnumValueOptions)
+PROTOBUF_DEFINE_OPTIONS_ACCESSOR(ServiceDescriptor, ServiceOptions)
+PROTOBUF_DEFINE_OPTIONS_ACCESSOR(MethodDescriptor, MethodOptions)
+PROTOBUF_DEFINE_OPTIONS_ACCESSOR(FileDescriptor, FileOptions)
 
 bool FieldDescriptor::is_map_message_type() const {
   return message_type()->options().map_entry();
@@ -3426,9 +3499,10 @@ std::string FileDescriptor::DebugStringWithOptions(
   comment_printer.AddPreComment(&contents);
 
   absl::flat_hash_set<int> public_dependencies(
-      public_dependencies_, public_dependencies_ + public_dependency_count_);
+      public_dependencies_.get(),
+      public_dependencies_ + public_dependency_count_);
   absl::flat_hash_set<int> weak_dependencies(
-      weak_dependencies_, weak_dependencies_ + weak_dependency_count_);
+      weak_dependencies_.get(), weak_dependencies_ + weak_dependency_count_);
 
   for (int i = 0; i < dependency_count(); i++) {
     if (public_dependencies.contains(i)) {
@@ -4227,8 +4301,6 @@ void MethodDescriptor::GetLocationPath(std::vector<int>* output) const {
 
 // ===================================================================
 
-
-
 const FileDescriptor* DescriptorPool::BuildFile(
     const FileDescriptorProto& proto) {
   return BuildFileCollectingErrors(proto, nullptr);
@@ -4240,35 +4312,29 @@ const FileDescriptor* DescriptorPool::BuildFileCollectingErrors(
       << "Cannot call BuildFile on a DescriptorPool that uses a "
          "DescriptorDatabase.  You must instead find a way to get your file "
          "into the underlying database.";
-  ABSL_CHECK(mutex_ == nullptr);  // Implied by the above ABSL_CHECK.
-  tables_->known_bad_symbols_.clear();
-  tables_->known_bad_files_.clear();
-  build_started_ = true;
-  DeferredValidation deferred_validation(this, error_collector);
-  const FileDescriptor* file =
-      internal::DescriptorBuilder::New(this, tables_.get(), deferred_validation,
-                                       error_collector)
-          ->BuildFile(proto);
-  if (deferred_validation.Validate()) {
-    return file;
+  const FileDescriptor* file = nullptr;
+  if (!WithBuildTransaction(error_collector, [&] {
+        file = internal::DescriptorBuilder::New(this, tables_.get(),
+                                                error_collector)
+                   ->BuildFile(proto);
+      })) {
+    return nullptr;
   }
-  return nullptr;
+  return file;
 }
 
 const FileDescriptor* DescriptorPool::BuildFileFromDatabase(
-    const FileDescriptorProto& proto,
-    DeferredValidation& deferred_validation) const {
-  mutex_->AssertHeld();
+    const FileDescriptorProto& proto) const {
+  AssertHeld();
   build_started_ = true;
-  if (tables_->known_bad_files_.contains(proto.name())) {
+  if (tables_->IsKnownBadFile(proto.name())) {
     return nullptr;
   }
   const FileDescriptor* result;
   const auto build_file = [&] {
-    result =
-        internal::DescriptorBuilder::New(
-            this, tables_.get(), deferred_validation, default_error_collector_)
-            ->BuildFile(proto);
+    result = internal::DescriptorBuilder::New(this, tables_.get(),
+                                              default_error_collector_)
+                 ->BuildFile(proto);
   };
   if (dispatcher_ != nullptr) {
     (*dispatcher_)(build_file);
@@ -4276,17 +4342,12 @@ const FileDescriptor* DescriptorPool::BuildFileFromDatabase(
     build_file();
   }
   if (result == nullptr) {
-    tables_->known_bad_files_.insert(proto.name());
+    tables_->AddKnownBadFile(proto.name());
   }
   return result;
 }
 
 absl::Status DescriptorPool::SetFeatureSetDefaults(FeatureSetDefaults spec) {
-  if (build_started_) {
-    return absl::FailedPreconditionError(
-        "Feature set defaults can't be changed once the pool has started "
-        "building.");
-  }
   if (spec.minimum_edition() > spec.maximum_edition()) {
     return absl::InvalidArgumentError(
         absl::StrCat("Invalid edition range ", spec.minimum_edition(), " to ",
@@ -4305,6 +4366,12 @@ absl::Status DescriptorPool::SetFeatureSetDefaults(FeatureSetDefaults spec) {
           edition_default.edition(), "."));
     }
     prev_edition = edition_default.edition();
+  }
+  absl::MutexLockMaybe lock(mutex());
+  if (build_started_) {
+    return absl::FailedPreconditionError(
+        "Feature set defaults can't be changed once the pool has started "
+        "building.");
   }
   feature_set_defaults_spec_ =
       std::make_unique<FeatureSetDefaults>(std::move(spec));
@@ -4342,14 +4409,14 @@ const FeatureSetDefaults& DescriptorPool::GetFeatureSetDefaults() const {
 }
 
 bool DescriptorPool::ResolvesFeaturesForImpl(int extension_number) const {
+  ReaderMutexLockMaybe lock(mutex());
   for (const auto& edition_default : GetFeatureSetDefaults().defaults()) {
-    std::vector<const FieldDescriptor*> fields;
-    auto features = edition_default.fixed_features();
-    features.MergeFrom(edition_default.overridable_features());
-    features.GetReflection()->ListFields(features, &fields);
-    if (absl::c_find_if(fields, [&](const FieldDescriptor* field) {
-          return field->number() == extension_number;
-        }) == fields.end()) {
+    if (!internal::PrivateAccess::GetExtensionSet(
+             edition_default.fixed_features())
+             .Has(extension_number) &&
+        !internal::PrivateAccess::GetExtensionSet(
+             edition_default.overridable_features())
+             .Has(extension_number)) {
       return false;
     }
   }
@@ -4358,13 +4425,10 @@ bool DescriptorPool::ResolvesFeaturesForImpl(int extension_number) const {
 
 internal::DescriptorBuilder::DescriptorBuilder(
     const DescriptorPool* pool, DescriptorPool::Tables* tables,
-    DescriptorPool::DeferredValidation& deferred_validation,
     DescriptorPool::ErrorCollector* error_collector)
     : pool_(pool),
       tables_(tables),
-      deferred_validation_(deferred_validation),
       error_collector_(error_collector),
-      had_errors_(false),
       possible_undeclared_dependency_(nullptr),
       undefine_resolved_name_("") {}
 
@@ -4374,9 +4438,12 @@ PROTOBUF_NOINLINE void internal::DescriptorBuilder::AddError(
     const absl::string_view element_name, const Message& descriptor,
     DescriptorPool::ErrorCollector::ErrorLocation location,
     absl::FunctionRef<std::string()> make_error) {
+  if (++error_count_ > kMaxNumErrors) {
+    return;
+  }
   std::string error = make_error();
   if (error_collector_ == nullptr) {
-    if (!had_errors_) {
+    if (error_count_ == 1) {
       ABSL_LOG(ERROR) << "Invalid proto descriptor for file \"" << filename_
                       << "\":";
     }
@@ -4385,7 +4452,6 @@ PROTOBUF_NOINLINE void internal::DescriptorBuilder::AddError(
     error_collector_->RecordError(filename_, element_name, &descriptor,
                                   location, error);
   }
-  had_errors_ = true;
 }
 
 PROTOBUF_NOINLINE void internal::DescriptorBuilder::AddError(
@@ -4434,6 +4500,9 @@ PROTOBUF_NOINLINE void internal::DescriptorBuilder::AddWarning(
     const absl::string_view element_name, const Message& descriptor,
     DescriptorPool::ErrorCollector::ErrorLocation location,
     absl::FunctionRef<std::string()> make_error) {
+  if (++warning_count_ > kMaxNumErrors) {
+    return;
+  }
   std::string error = make_error();
   if (error_collector_ == nullptr) {
     ABSL_LOG(WARNING) << filename_ << " " << element_name << ": " << error;
@@ -4457,27 +4526,37 @@ bool internal::DescriptorBuilder::IsInPackage(const FileDescriptor* file,
           file->package()[package_name.size()] == '.');
 }
 
+static void RecordAllPublicDepsInto(
+    const FileDescriptor* file,
+    absl::flat_hash_set<const FileDescriptor*>& out) {
+  std::vector<const FileDescriptor*> queue = {file};
+  while (!queue.empty()) {
+    file = queue.back();
+    queue.pop_back();
+
+    if (file == nullptr || !out.insert(file).second) continue;
+
+    for (int i = 0; i < file->public_dependency_count(); i++) {
+      queue.push_back(file->public_dependency(i));
+    }
+  }
+}
+
 void internal::DescriptorBuilder::RecordPublicDependencies(
     const FileDescriptor* file) {
-  if (file == nullptr || !dependencies_.insert(file).second) return;
-  for (int i = 0; file != nullptr && i < file->public_dependency_count(); i++) {
-    RecordPublicDependencies(file->public_dependency(i));
-  }
+  RecordAllPublicDepsInto(file, dependencies_);
 }
 
 void internal::DescriptorBuilder::RecordPublicOptionDependencies(
     const FileDescriptor* file) {
-  if (file == nullptr || !option_dependencies_.insert(file).second) return;
-  for (int i = 0; i < file->public_dependency_count(); i++) {
-    RecordPublicOptionDependencies(file->public_dependency(i));
-  }
+  RecordAllPublicDepsInto(file, option_dependencies_);
 }
 
 Symbol internal::DescriptorBuilder::FindSymbolNotEnforcingDepsHelper(
     const DescriptorPool* pool, const absl::string_view name, bool build_it) {
-  // If we are looking at an underlay, we must lock its mutex_, since we are
+  // If we are looking at an underlay, we must lock its mutex, since we are
   // accessing the underlay's tables_ directly.
-  absl::MutexLockMaybe lock((pool == pool_) ? nullptr : pool->mutex_);
+  absl::MutexLockMaybe lock((pool == pool_) ? nullptr : pool->mutex());
 
   Symbol result = pool->tables_->FindSymbol(name);
   if (result.IsNull() && pool->underlay_ != nullptr) {
@@ -4493,9 +4572,17 @@ Symbol internal::DescriptorBuilder::FindSymbolNotEnforcingDepsHelper(
     // to build the file containing the symbol, and build_it will be set.
     // Also, build_it will be true when !lazily_build_dependencies_, to provide
     // better error reporting of missing dependencies.
-    if (build_it &&
-        pool->TryFindSymbolInFallbackDatabase(name, deferred_validation_)) {
-      result = pool->tables_->FindSymbol(name);
+    if (build_it && pool->fallback_database_ != nullptr) {
+      std::unique_ptr<DescriptorPool::Tables::ScopedBuildState>
+          underlay_build_state;
+      if (pool != pool_) {
+        underlay_build_state =
+            std::make_unique<DescriptorPool::Tables::ScopedBuildState>(
+                *pool->tables_, tables_->deferred_validation());
+      }
+      if (pool->TryFindSymbolInFallbackDatabase(name)) {
+        result = pool->tables_->FindSymbol(name);
+      }
     }
   }
 
@@ -4670,15 +4757,13 @@ static bool ValidateQualifiedName(absl::string_view name) {
 
 Symbol DescriptorPool::NewPlaceholder(absl::string_view name,
                                       PlaceholderType placeholder_type) const {
-  absl::MutexLockMaybe lock(mutex_);
+  absl::MutexLockMaybe lock(mutex());
   return NewPlaceholderWithMutexHeld(name, placeholder_type);
 }
 
 Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
     absl::string_view name, PlaceholderType placeholder_type) const {
-  if (mutex_) {
-    mutex_->AssertHeld();
-  }
+  AssertHeld();
   // Compute names.
   absl::string_view placeholder_full_name;
   absl::string_view placeholder_name;
@@ -4699,6 +4784,7 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
   if (placeholder_type == PLACEHOLDER_ENUM) {
     alloc.PlanArray<EnumDescriptor>(1);
     alloc.PlanArray<EnumValueDescriptor>(1);
+    alloc.PlanArray<FileDescriptorTables>(1);
     // names for the descriptor.
     alloc.PlanEntityNames(placeholder_full_name.size());
     alloc.PlanArray<std::string>(2);  // names for the value.
@@ -4710,7 +4796,7 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
       alloc.PlanArray<Descriptor::ExtensionRange>(1);
     }
   }
-  alloc.FinalizePlanning(tables_);
+  ABSL_CHECK(alloc.FinalizePlanning(tables_));
 
   const std::string::size_type dotpos = placeholder_full_name.find_last_of('.');
   if (dotpos != std::string::npos) {
@@ -4727,16 +4813,20 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
   placeholder_file->package_ = placeholder_package;
 
   if (placeholder_type == PLACEHOLDER_ENUM) {
+    // Placeholder enums need their own tables to store unknown enum values.
+    FileDescriptorTables* tables = alloc.AllocateArray<FileDescriptorTables>(1);
+    tables->SetFlatBuffer(alloc.buffer());
+    placeholder_file->tables_ = tables;
     placeholder_file->enum_type_count_ = 1;
     placeholder_file->enum_types_ = alloc.AllocateArray<EnumDescriptor>(1);
 
     EnumDescriptor* placeholder_enum = &placeholder_file->enum_types_[0];
     memset(static_cast<void*>(placeholder_enum), 0, sizeof(*placeholder_enum));
 
-    placeholder_enum->all_names_ = alloc.AllocatePlaceholderNames(
-        placeholder_full_name, placeholder_name.size());
+    placeholder_enum->all_names_.SetPayload(alloc.AllocatePlaceholderNames(
+        placeholder_full_name, placeholder_name.size()));
     placeholder_enum->file_ = placeholder_file;
-    placeholder_enum->options_ = &EnumOptions::default_instance();
+    placeholder_enum->options_ = nullptr;
     placeholder_enum->proto_features_ = &FeatureSet::default_instance();
     placeholder_enum->merged_features_ = &FeatureSet::default_instance();
     placeholder_enum->is_placeholder_ = true;
@@ -4761,7 +4851,7 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
 
     placeholder_value->number_ = 0;
     placeholder_value->type_ = placeholder_enum;
-    placeholder_value->options_ = &EnumValueOptions::default_instance();
+    placeholder_value->options_ = nullptr;
 
     return Symbol(placeholder_enum);
   } else {
@@ -4772,10 +4862,10 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
     memset(static_cast<void*>(placeholder_message), 0,
            sizeof(*placeholder_message));
 
-    placeholder_message->all_names_ = alloc.AllocatePlaceholderNames(
-        placeholder_full_name, placeholder_name.size());
+    placeholder_message->all_names_.SetPayload(alloc.AllocatePlaceholderNames(
+        placeholder_full_name, placeholder_name.size()));
     placeholder_message->file_ = placeholder_file;
-    placeholder_message->options_ = &MessageOptions::default_instance();
+    placeholder_message->options_ = nullptr;
     placeholder_message->proto_features_ = &FeatureSet::default_instance();
     placeholder_message->merged_features_ = &FeatureSet::default_instance();
     placeholder_message->is_placeholder_ = true;
@@ -4789,7 +4879,8 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
       // kMaxNumber + 1 because ExtensionRange::end is exclusive.
       placeholder_message->extension_ranges_[0].end_ =
           FieldDescriptor::kMaxNumber + 1;
-      placeholder_message->extension_ranges_[0].options_ = nullptr;
+      placeholder_message->extension_ranges_[0].options_ =
+          &ExtensionRangeOptions::default_instance();
       placeholder_message->extension_ranges_[0].proto_features_ =
           &FeatureSet::default_instance();
       placeholder_message->extension_ranges_[0].merged_features_ =
@@ -4802,27 +4893,25 @@ Symbol DescriptorPool::NewPlaceholderWithMutexHeld(
 
 FileDescriptor* DescriptorPool::NewPlaceholderFile(
     const absl::string_view name) const {
-  absl::MutexLockMaybe lock(mutex_);
+  absl::MutexLockMaybe lock(mutex());
   internal::FlatAllocator alloc;
   alloc.PlanArray<FileDescriptor>(1);
   alloc.PlanArray<std::string>(1);
-  alloc.FinalizePlanning(tables_);
+  ABSL_CHECK(alloc.FinalizePlanning(tables_));
 
   return NewPlaceholderFileWithMutexHeld(name, alloc);
 }
 
 FileDescriptor* DescriptorPool::NewPlaceholderFileWithMutexHeld(
     const absl::string_view name, internal::FlatAllocator& alloc) const {
-  if (mutex_) {
-    mutex_->AssertHeld();
-  }
+  AssertHeld();
   FileDescriptor* placeholder = alloc.AllocateArray<FileDescriptor>(1);
   memset(static_cast<void*>(placeholder), 0, sizeof(*placeholder));
 
   placeholder->name_ = alloc.AllocateStrings(name);
   placeholder->package_ = &internal::GetEmptyString();
   placeholder->pool_ = this;
-  placeholder->options_ = &FileOptions::default_instance();
+  placeholder->options_ = nullptr;
   placeholder->proto_features_ = &FeatureSet::default_instance();
   placeholder->merged_features_ = &FeatureSet::default_instance();
   placeholder->tables_ = &FileDescriptorTables::GetEmptyInstance();
@@ -4853,7 +4942,7 @@ bool internal::DescriptorBuilder::AddSymbol(const absl::string_view full_name,
     if (!file_tables_->AddAliasUnderParent(parent, name, symbol)) {
       // This is only possible if there was already an error adding something of
       // the same name.
-      if (!had_errors_) {
+      if (!has_errors()) {
         ABSL_DLOG(FATAL) << "\"" << full_name
                          << "\" not previously defined in "
                             "symbols_by_name_, but was defined in "
@@ -5013,9 +5102,23 @@ internal::DescriptorBuilder::AllocateOptionsImpl(
     return &DescriptorT::OptionsType::default_instance();
   }
 
+  std::string serialized_options;
+  const bool serialized_success =
+      orig_options.SerializeToString(&serialized_options);
+  if (!serialized_success) {
+    AddError(element_name, orig_options, DescriptorPool::ErrorCollector::OTHER,
+             "Failed to serialize options.");
+    return &DescriptorT::OptionsType::default_instance();
+  }
+
   const bool parse_success =
-      internal::ParseNoReflection(orig_options.SerializeAsString(), *options);
-  ABSL_DCHECK(parse_success);
+      internal::ParseNoReflection(serialized_options, *options);
+  if (!parse_success) {
+    options->Clear();
+    AddError(element_name, orig_options, DescriptorPool::ErrorCollector::OTHER,
+             "Failed to parse options.");
+    return &DescriptorT::OptionsType::default_instance();
+  }
 
   // Don't add to options_to_interpret_ unless there were uninterpreted
   // options.  This not only avoids unnecessary work, but prevents a
@@ -5185,36 +5288,37 @@ void internal::DescriptorBuilder::PostProcessFieldFeatures(
   if (field.options_->has_ctype()) {
     field.legacy_proto_ctype_ = field.options_->ctype();
     const_cast<FieldOptions*>(  // NOLINT(google3-runtime-proto-const-cast)
-        field.options_)
+        field.options_.get())
         ->clear_ctype();
   }
 }
 
 // A common pattern:  We want to convert a repeated field in the descriptor
 // to an array of values, calling some method to build each value.
-#define BUILD_ARRAY(INPUT, OUTPUT, NAME, METHOD, PARENT)               \
-  OUTPUT->NAME##_count_ = INPUT.NAME##_size();                         \
-  OUTPUT->NAME##s_ = alloc.AllocateArray<                              \
-      typename std::remove_pointer<decltype(OUTPUT->NAME##s_)>::type>( \
-      INPUT.NAME##_size());                                            \
-  for (int i = 0; i < INPUT.NAME##_size(); i++) {                      \
-    METHOD(INPUT.NAME(i), PARENT, OUTPUT->NAME##s_ + i, alloc);        \
+#define BUILD_ARRAY(INPUT, OUTPUT, NAME, METHOD, PARENT)           \
+  OUTPUT->NAME##_count_ = INPUT.NAME##_size();                     \
+  OUTPUT->NAME##s_ =                                               \
+      alloc.AllocateArray<decltype(OUTPUT->NAME##s_)::value_type>( \
+          INPUT.NAME##_size());                                    \
+  for (int i = 0; i < INPUT.NAME##_size(); i++) {                  \
+    METHOD(INPUT.NAME(i), PARENT, OUTPUT->NAME##s_ + i, alloc);    \
   }
 
 PROTOBUF_NOINLINE void internal::DescriptorBuilder::AddRecursiveImportError(
     const FileDescriptorProto& proto, int from_here) {
+  absl::Span<const std::string> pending_files = tables_->pending_files();
   auto make_error = [&] {
     std::string error_message("File recursively imports itself: ");
-    for (size_t i = from_here; i < tables_->pending_files_.size(); i++) {
-      error_message.append(tables_->pending_files_[i]);
+    for (size_t i = from_here; i < pending_files.size(); i++) {
+      error_message.append(pending_files[i]);
       error_message.append(" -> ");
     }
     error_message.append(proto.name());
     return error_message;
   };
 
-  if (static_cast<size_t>(from_here) < tables_->pending_files_.size() - 1) {
-    AddError(tables_->pending_files_[from_here + 1], proto,
+  if (static_cast<size_t>(from_here) < pending_files.size() - 1) {
+    AddError(pending_files[from_here + 1], proto,
              DescriptorPool::ErrorCollector::IMPORT, make_error);
   } else {
     AddError(proto.name(), proto, DescriptorPool::ErrorCollector::IMPORT,
@@ -5276,7 +5380,8 @@ static void PlanAllocationSize(
     const RepeatedPtrField<EnumValueDescriptorProto>& values,
     internal::FlatAllocator& alloc) {
   alloc.PlanArray<EnumValueDescriptor>(values.size());
-  alloc.PlanArray<std::string>(2 * values.size());  // name + full_name
+  // name + full_name
+  alloc.PlanArray<std::string>(UInteger(values.size()) * 2);
   for (const auto& v : values) {
     if (v.has_options()) alloc.PlanArray<EnumValueOptions>(1);
   }
@@ -5284,12 +5389,10 @@ static void PlanAllocationSize(
 
 static void PlanAllocationSize(
     const RepeatedPtrField<EnumDescriptorProto>& enums,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<EnumDescriptor>(enums.size());
   for (const auto& e : enums) {
-    alloc.PlanEntityNames(parent_scope_size
-                              ? parent_scope_size + 1 + e.name().size()
-                              : e.name().size());
+    alloc.PlanEntityNames(parent_prefix_size + e.name().size());
     if (e.has_options()) alloc.PlanArray<EnumOptions>(1);
     PlanAllocationSize(e.value(), alloc);
     alloc.PlanArray<EnumDescriptor::ReservedRange>(e.reserved_range_size());
@@ -5300,23 +5403,21 @@ static void PlanAllocationSize(
 
 static void PlanAllocationSize(
     const RepeatedPtrField<OneofDescriptorProto>& oneofs,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<OneofDescriptor>(oneofs.size());
   for (const auto& oneof : oneofs) {
-    alloc.PlanEntityNames(parent_scope_size
-                              ? parent_scope_size + 1 + oneof.name().size()
-                              : oneof.name().size());
+    alloc.PlanEntityNames(parent_prefix_size + oneof.name().size());
     if (oneof.has_options()) alloc.PlanArray<OneofOptions>(1);
   }
 }
 
 static void PlanAllocationSize(
     const RepeatedPtrField<FieldDescriptorProto>& fields,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<FieldDescriptor>(fields.size());
   for (const auto& field : fields) {
     if (field.has_options()) alloc.PlanArray<FieldOptions>(1);
-    alloc.PlanFieldNames(parent_scope_size, field.name(),
+    alloc.PlanFieldNames(parent_prefix_size, field.name(),
                          field.has_json_name() ? &field.json_name() : nullptr);
     if (field.has_default_value() && field.has_type() &&
         (field.type() == FieldDescriptorProto::TYPE_STRING ||
@@ -5336,66 +5437,85 @@ static void PlanAllocationSize(
   }
 }
 
-static void PlanAllocationSize(
-    const RepeatedPtrField<DescriptorProto>& messages, size_t parent_scope_size,
-    internal::FlatAllocator& alloc) {
+// Plans allocations for `messages` and their nested declarations. Returns false
+// and appends the offending message path (innermost first) to `error_path` if
+// nesting reaches `MaxMessageDeclarationNestingDepth()`.
+[[nodiscard]] static bool PlanAllocationSize(
+    const RepeatedPtrField<DescriptorProto>& messages,
+    UInteger parent_prefix_size, int recursion_depth,
+    internal::FlatAllocator& alloc,
+    std::vector<const DescriptorProto*>& error_path) {
+  if (messages.empty()) return true;
+  if (recursion_depth <= 1) {
+    error_path.push_back(&messages[0]);
+    return false;
+  }
   alloc.PlanArray<Descriptor>(messages.size());
 
   for (const auto& message : messages) {
-    const size_t full_name_size =
-        parent_scope_size ? parent_scope_size + 1 + message.name().size()
-                          : message.name().size();
+    const UInteger full_name_size = parent_prefix_size + message.name().size();
     alloc.PlanEntityNames(full_name_size);
+    const UInteger prefix_size = full_name_size + 1;
 
     if (message.has_options()) alloc.PlanArray<MessageOptions>(1);
-    PlanAllocationSize(message.nested_type(), full_name_size, alloc);
-    PlanAllocationSize(message.field(), full_name_size, alloc);
-    PlanAllocationSize(message.extension(), full_name_size, alloc);
+    if (!PlanAllocationSize(message.nested_type(), prefix_size,
+                            recursion_depth - 1, alloc, error_path)) {
+      error_path.push_back(&message);
+      return false;
+    }
+    PlanAllocationSize(message.field(), prefix_size, alloc);
+    PlanAllocationSize(message.extension(), prefix_size, alloc);
     PlanAllocationSize(message.extension_range(), alloc);
     alloc.PlanArray<Descriptor::ReservedRange>(message.reserved_range_size());
     alloc.PlanArray<const std::string*>(message.reserved_name_size());
     alloc.PlanArray<std::string>(message.reserved_name_size());
-    PlanAllocationSize(message.enum_type(), full_name_size, alloc);
-    PlanAllocationSize(message.oneof_decl(), full_name_size, alloc);
+    PlanAllocationSize(message.enum_type(), prefix_size, alloc);
+    PlanAllocationSize(message.oneof_decl(), prefix_size, alloc);
   }
+  return true;
 }
 
 static void PlanAllocationSize(
     const RepeatedPtrField<MethodDescriptorProto>& methods,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<MethodDescriptor>(methods.size());
   for (const auto& m : methods) {
-    alloc.PlanEntityNames(parent_scope_size + 1 + m.name().size());
+    alloc.PlanEntityNames(parent_prefix_size + m.name().size());
     if (m.has_options()) alloc.PlanArray<MethodOptions>(1);
   }
 }
 
 static void PlanAllocationSize(
     const RepeatedPtrField<ServiceDescriptorProto>& services,
-    size_t parent_scope_size, internal::FlatAllocator& alloc) {
+    UInteger parent_prefix_size, internal::FlatAllocator& alloc) {
   alloc.PlanArray<ServiceDescriptor>(services.size());
   for (const auto& service : services) {
     if (service.has_options()) alloc.PlanArray<ServiceOptions>(1);
-    const size_t full_name_size =
-        parent_scope_size ? parent_scope_size + 1 + service.name().size()
-                          : service.name().size();
+    const UInteger full_name_size = parent_prefix_size + service.name().size();
     alloc.PlanEntityNames(full_name_size);
-    PlanAllocationSize(service.method(), full_name_size, alloc);
+    PlanAllocationSize(service.method(), full_name_size + 1, alloc);
   }
 }
 
-static void PlanAllocationSize(const FileDescriptorProto& proto,
-                               internal::FlatAllocator& alloc) {
+[[nodiscard]] static bool PlanAllocationSize(
+    const FileDescriptorProto& proto, internal::FlatAllocator& alloc,
+    std::vector<const DescriptorProto*>& error_path) {
   alloc.PlanArray<FileDescriptor>(1);
   alloc.PlanArray<FileDescriptorTables>(1);
   alloc.PlanArray<std::string>(2);  // name + package
   if (proto.has_options()) alloc.PlanArray<FileOptions>(1);
   if (proto.has_source_code_info()) alloc.PlanArray<SourceCodeInfo>(1);
 
-  PlanAllocationSize(proto.service(), proto.package().size(), alloc);
-  PlanAllocationSize(proto.message_type(), proto.package().size(), alloc);
-  PlanAllocationSize(proto.enum_type(), proto.package().size(), alloc);
-  PlanAllocationSize(proto.extension(), proto.package().size(), alloc);
+  const UInteger package_prefix_size =
+      proto.package().empty() ? 0 : UInteger(proto.package().size()) + 1;
+  PlanAllocationSize(proto.service(), package_prefix_size, alloc);
+  if (!PlanAllocationSize(proto.message_type(), package_prefix_size,
+                          internal::cpp::MaxMessageDeclarationNestingDepth(),
+                          alloc, error_path)) {
+    return false;
+  }
+  PlanAllocationSize(proto.enum_type(), package_prefix_size, alloc);
+  PlanAllocationSize(proto.extension(), package_prefix_size, alloc);
 
   alloc.PlanArray<int>(proto.weak_dependency_size());
   alloc.PlanArray<int>(proto.public_dependency_size());
@@ -5404,6 +5524,7 @@ static void PlanAllocationSize(const FileDescriptorProto& proto,
   for (int i = 0; i < proto.option_dependency_size(); i++) {
     alloc.PlanArray<char>(proto.option_dependency(i).size());
   }
+  return true;
 }
 
 template <typename OptionT>
@@ -5449,8 +5570,9 @@ const FileDescriptor* internal::DescriptorBuilder::BuildFile(
   //   mid-file, but that's pretty ugly, and I'm pretty sure there are
   //   some languages out there that do not allow recursive dependencies
   //   at all.
-  for (size_t i = 0; i < tables_->pending_files_.size(); i++) {
-    if (tables_->pending_files_[i] == proto.name()) {
+  absl::Span<const std::string> pending_files = tables_->pending_files();
+  for (size_t i = 0; i < pending_files.size(); i++) {
+    if (pending_files[i] == proto.name()) {
       AddRecursiveImportError(proto, i);
       return nullptr;
     }
@@ -5462,50 +5584,81 @@ const FileDescriptor* internal::DescriptorBuilder::BuildFile(
     return nullptr;
   }
 
-  // If we have a fallback_database_, and we aren't doing lazy import building,
-  // attempt to load all dependencies now, before checkpointing tables_.  This
-  // avoids confusion with recursive checkpoints.
+  // If we have a fallback_database_ and we aren't doing lazy import building,
+  // we must eagerly build all dependencies and populate tables_ before
+  // proceeding with BuildFile. This satisfies the following constraints:
+  // 1. BuildFileImpl receives a pre-planned internal::FlatAllocator.
+  //    Dynamically building dependencies from the fallback database mid-build
+  //    would disrupt these memory transaction boundaries, as the new files
+  //    would allocate into tables_ while the current file's layout is only
+  //    partially constructed.
+  // 2. We avoid creating nested tables_ checkpoints mid-build. This ensures
+  //    that if a file fails to build (e.g., size limits), it cleanly rolls back
+  //    its own state without corrupting or relying on a dynamically loaded
+  //    dependency's checkpoint.
   if (!pool_->lazily_build_dependencies_) {
     if (pool_->fallback_database_ != nullptr) {
-      tables_->pending_files_.push_back(proto.name());
+      tables_->PushPendingFile(proto.name());
       for (int i = 0;
            i < proto.dependency_size() + proto.option_dependency_size(); i++) {
         absl::string_view name =
             i >= proto.dependency_size()
                 ? proto.option_dependency(i - proto.dependency_size())
                 : proto.dependency(i);
-        if (tables_->FindFile(name) == nullptr &&
+        if (!absl::StrContains(name, '\0') &&
+            tables_->FindFile(name) == nullptr &&
             (pool_->underlay_ == nullptr ||
              pool_->underlay_->FindFileByName(name) == nullptr)) {
           // We don't care what this returns since we'll find out below anyway.
-          pool_->TryFindFileInFallbackDatabase(name, deferred_validation_);
+          internal::ScopedFallbackDatabaseErrorSuppressor suppressor;
+          pool_->TryFindFileInFallbackDatabase(name);
         }
       }
-      tables_->pending_files_.pop_back();
+      tables_->PopPendingFile();
     }
   }
 
+  PROTOBUF_MUSTTAIL return PlanAndBuildFile(proto);
+}
+
+PROTOBUF_NOINLINE const FileDescriptor*
+internal::DescriptorBuilder::PlanAndBuildFile(
+    const FileDescriptorProto& proto) {
   // Checkpoint the tables so that we can roll back if something goes wrong.
   tables_->AddCheckpoint();
 
   auto alloc = std::make_unique<internal::FlatAllocator>();
-  PlanAllocationSize(proto, *alloc);
-  alloc->FinalizePlanning(tables_);
-  FileDescriptor* result = BuildFileImpl(proto, *alloc);
+  std::vector<const DescriptorProto*> recursion_error_path;
+  FileDescriptor* result = nullptr;
+  if (!PlanAllocationSize(proto, *alloc, recursion_error_path)) {
+    absl::c_reverse(recursion_error_path);
+    std::string full_name = proto.package();
+    for (const DescriptorProto* msg : recursion_error_path) {
+      absl::StrAppend(&full_name, full_name.empty() ? "" : ".", msg->name());
+    }
+    AddError(full_name, *recursion_error_path.back(),
+             DescriptorPool::ErrorCollector::OTHER,
+             "Reached maximum recursion limit for nested messages.");
+  } else if (!alloc->FinalizePlanning(tables_)) {
+    AddError(proto.name(), proto, DescriptorPool::ErrorCollector::OTHER,
+             "The file is too large.");
+  } else {
+    result = BuildFileImpl(proto, *alloc);
+  }
 
-  file_tables_->FinalizeTables();
   if (result) {
+    file_tables_->FinalizeTables();
     tables_->ClearLastCheckpoint();
     result->finished_building_ = true;
     alloc->ExpectConsumed();
   } else {
-    tables_->RollbackToLastCheckpoint(deferred_validation_);
+    tables_->RollbackToLastCheckpoint();
   }
 
   return result;
 }
 
-FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
+PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
     const FileDescriptorProto& proto, internal::FlatAllocator& alloc) {
   FileDescriptor* result = alloc.AllocateArray<FileDescriptor>(1);
   file_ = result;
@@ -5622,6 +5775,12 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
     absl::string_view name =
         is_option_dep ? proto.option_dependency(i - proto.dependency_size())
                       : proto.dependency(i);
+    if (absl::StrContains(name, '\0')) {
+      AddError(name, proto, DescriptorPool::ErrorCollector::IMPORT, [&] {
+        return absl::StrCat("\"", name, "\" contains null character.");
+      });
+      return nullptr;
+    }
     if (!seen_dependencies.insert(name).second) {
       AddTwiceListedError(proto, name);
     }
@@ -5646,7 +5805,7 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
           internal::FlatAllocator lazy_dep_alloc;
           lazy_dep_alloc.PlanArray<FileDescriptor>(1);
           lazy_dep_alloc.PlanArray<std::string>(1);
-          lazy_dep_alloc.FinalizePlanning(tables_);
+          ABSL_CHECK(lazy_dep_alloc.FinalizePlanning(tables_));
           dependency =
               pool_->NewPlaceholderFileWithMutexHeld(name, lazy_dep_alloc);
           if (is_option_dep) {
@@ -5681,17 +5840,16 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
   if (need_lazy_deps) {
     // Options dependencies may be missing. They are no longer needed after
     // options interpretation and may be discarded by protoc.
-    int total_char_size = 0;
+    size_t total_size = sizeof(absl::once_flag);
     for (int i = 0; i < proto.dependency_size(); i++) {
       const FileDescriptor* result_dependency = result->dependencies_[i];
       if (result_dependency == nullptr) {
-        total_char_size += static_cast<int>(proto.dependency(i).size());
+        total_size += proto.dependency(i).size();
       }
-      ++total_char_size;  // For NUL char
+      ++total_size;  // For NUL char
     }
 
-    void* data = tables_->AllocateBytes(
-        static_cast<int>(sizeof(absl::once_flag)) + total_char_size);
+    void* data = tables_->AllocateBytes(total_size);
     result->dependencies_once_ = ::new (data) absl::once_flag{};
     char* name_data = reinterpret_cast<char*>(result->dependencies_once_ + 1);
     for (int i = 0; i < proto.dependency_size(); i++) {
@@ -5788,13 +5946,11 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
   // Interpret only the non-extension options first, including features and
   // their extensions.  This has to be done in two passes, since option
   // extensions defined in this file may have features attached to them.
-  if (!had_errors_) {
-    OptionInterpreter option_interpreter(this);
-    for (std::vector<OptionsToInterpret>::iterator iter =
-             options_to_interpret_.begin();
-         iter != options_to_interpret_.end(); ++iter) {
-      option_interpreter.InterpretNonExtensionOptions(&(*iter));
-    }
+  if (!has_errors()) {
+    OptionInterpreter option_interpreter(
+        this, /*update_source_code_info=*/info != nullptr);
+    option_interpreter.InterpretNonExtensionOptions(
+        absl::MakeSpan(options_to_interpret_));
 
     // Handle feature resolution.  This must occur after option interpretation,
     // but before validation.
@@ -5802,17 +5958,15 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
       auto cleanup = DisableTracking();
       internal::VisitDescriptors(
           *result, proto, [&](const auto& descriptor, const auto& proto) {
-            using OptionsT =
-                typename std::remove_const<typename std::remove_pointer<
-                    decltype(descriptor.options_)>::type>::type;
-            using DescriptorT =
-                typename std::remove_const<typename std::remove_reference<
-                    decltype(descriptor)>::type>::type;
+            using OptionsT = std::remove_const_t<
+                std::decay_t<decltype(*descriptor.options_)>>;
+            using DescriptorT = std::remove_const_t<
+                std::remove_reference_t<decltype(descriptor)>>;
 
             ResolveFeatures(
                 proto, const_cast<DescriptorT*>(&descriptor),
                 const_cast<  // NOLINT(google3-runtime-proto-const-cast)
-                    OptionsT*>(descriptor.options_),
+                    OptionsT*>(+descriptor.options_),
                 alloc);
           });
     }
@@ -5827,11 +5981,8 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
     // Interpret any remaining uninterpreted options gathered into
     // options_to_interpret_ during descriptor building.  Cross-linking has made
     // extension options known, so all interpretations should now succeed.
-    for (std::vector<OptionsToInterpret>::iterator iter =
-             options_to_interpret_.begin();
-         iter != options_to_interpret_.end(); ++iter) {
-      option_interpreter.InterpretOptionExtensions(&(*iter));
-    }
+    option_interpreter.InterpretOptionExtensions(
+        absl::MakeSpan(options_to_interpret_));
     options_to_interpret_.clear();
     if (info != nullptr) {
       option_interpreter.UpdateSourceCodeInfo(info);
@@ -5840,16 +5991,24 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
 
   // Validate options. See comments at InternalSetLazilyBuildDependencies about
   // error checking and lazy import building.
-  if (!had_errors_ && !pool_->lazily_build_dependencies_) {
+  if (!has_errors()) {
     internal::VisitDescriptors(
         *result, proto, [&](const auto& descriptor, const auto& desc_proto) {
-          ValidateOptions(&descriptor, desc_proto);
+          if (!pool_->lazily_build_dependencies_) {
+            ValidateOptions(&descriptor, desc_proto);
+          } else if constexpr (std::is_same_v<
+                                   std::decay_t<decltype(descriptor)>,
+                                   FieldDescriptor>) {
+            // Validating MessageSet extensions needs neither lazily resolved
+            // types nor imports, so do it for lazily built files too.
+            ValidateMessageSetField(&descriptor, desc_proto);
+          }
         });
   }
 
   // Additional naming conflict check for map entry types. Only need to check
   // this if there are already errors.
-  if (had_errors_) {
+  if (has_errors()) {
     for (int i = 0; i < proto.message_type_size(); ++i) {
       DetectMapConflicts(result->message_type(i), proto.message_type(i));
     }
@@ -5859,31 +6018,31 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
   // Again, see comments at InternalSetLazilyBuildDependencies about error
   // checking. Also, don't log unused dependencies if there were previous
   // errors, since the results might be inaccurate.
-  if (!had_errors_ && !unused_dependency_.empty() &&
+  if (!has_errors() && !unused_dependency_.empty() &&
       !pool_->lazily_build_dependencies_) {
     LogUnusedDependency(proto, result);
   }
 
   // Store feature information for deferred validation outside of the database
   // mutex.
-  if (!had_errors_ && !pool_->lazily_build_dependencies_) {
+  if (!has_errors() && !pool_->lazily_build_dependencies_) {
     internal::VisitDescriptors(
         *result, proto, [&](const auto& descriptor, const auto& desc_proto) {
           if (!IsDefaultInstance(*descriptor.proto_features_)) {
-            deferred_validation_.ValidateFeatureLifetimes(
+            tables_->deferred_validation().ValidateFeatureLifetimes(
                 GetFile(descriptor), {descriptor.proto_features_, &desc_proto,
                                       GetFullName(descriptor), proto.name()});
           }
           if (!IsDefaultInstance(*descriptor.options_) &&
               descriptor.options_->ByteSizeLong() != 0) {
-            deferred_validation_.ValidateFeatureLifetimes(
+            tables_->deferred_validation().ValidateFeatureLifetimes(
                 GetFile(descriptor), {descriptor.options_, &desc_proto,
                                       GetFullName(descriptor), proto.name()});
           }
         });
   }
 
-  if (!had_errors_ && pool_->enforce_naming_style_) {
+  if (!has_errors() && pool_->enforce_naming_style_) {
     internal::VisitDescriptors(
         *result, proto, [&](const auto& descriptor, const auto& desc_proto) {
           if (IsStyleOrGreater(&descriptor, FeatureSet::STYLE2024)) {
@@ -5892,7 +6051,7 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
         });
   }
 
-  if (!had_errors_ && pool_->enforce_proto_limits_) {
+  if (!has_errors() && pool_->enforce_proto_limits_) {
     internal::VisitDescriptors(
         *result, proto, [&](const auto& descriptor, const auto& desc_proto) {
           if (internal::InternalFeatureHelper::GetFeatures(descriptor)
@@ -5902,7 +6061,7 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
           }
         });
   }
-  if (!had_errors_ && pool_->enforce_symbol_visibility_) {
+  if (!has_errors() && pool_->enforce_symbol_visibility_) {
     SymbolChecker symbol_checker(result, proto);
     // Check Symbol Visibility and future co-location Rules.
     auto errors = symbol_checker.CheckSymbolVisibilityRules();
@@ -5915,7 +6074,7 @@ FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
     }
   }
 
-  if (had_errors_) {
+  if (has_errors()) {
     return nullptr;
   } else {
     return result;
@@ -5937,16 +6096,6 @@ auto internal::DescriptorBuilder::AllocateNameStrings(
 }
 
 namespace {
-
-// Helper for BuildMessage below.
-struct IncrementWhenDestroyed {
-  ~IncrementWhenDestroyed() { ++to_increment; }
-  int& to_increment;
-};
-
-}  // namespace
-
-namespace {
 bool IsNonMessageType(absl::string_view type) {
   static const auto* non_message_types =
       new absl::flat_hash_set<absl::string_view>(
@@ -5964,7 +6113,8 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
                                                internal::FlatAllocator& alloc) {
   const absl::string_view scope =
       (parent == nullptr) ? file_->package() : parent->full_name();
-  result->all_names_ = AllocateNameStrings(scope, proto.name(), proto, alloc);
+  result->all_names_.SetPayload(
+      AllocateNameStrings(scope, proto.name(), proto, alloc));
   ValidateSymbolName(proto.name(), result->full_name(), proto);
 
   result->file_ = file_;
@@ -6002,16 +6152,7 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
   AllocateOptions(proto, result, DescriptorProto::kOptionsFieldNumber,
                   "google.protobuf.MessageOptions", alloc);
 
-  // Before building submessages, check recursion limit.
-  --recursion_depth_;
-  IncrementWhenDestroyed revert{recursion_depth_};
-  if (recursion_depth_ <= 0) {
-    AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::OTHER,
-             "Reached maximum recursion limit for nested messages.");
-    result->nested_types_ = nullptr;
-    result->nested_type_count_ = 0;
-    return;
-  }
+  // Nesting depth is enforced earlier by PlanAllocationSize.
   BUILD_ARRAY(proto, result, nested_type, BuildMessage, result);
 
   // Copy reserved names.
@@ -6023,6 +6164,10 @@ void internal::DescriptorBuilder::BuildMessage(const DescriptorProto& proto,
     if (proto.reserved_name(i).size() > internal::NameLimits::kReservedName) {
       AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Reserved name too long.");
+    }
+    if (absl::StrContains(proto.reserved_name(i), '\0')) {
+      AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "Reserved name cannot have embedded null characters.");
     }
     result->reserved_names_[i] = alloc.AllocateStrings(proto.reserved_name(i));
   }
@@ -6249,12 +6394,13 @@ void internal::DescriptorBuilder::BuildFieldOrExtension(
   if (auto names = alloc.AllocateFieldNames(
           proto.name(), scope,
           proto.has_json_name() ? &proto.json_name() : nullptr)) {
-    result->all_names_ = *names;
+    result->all_names_.SetPayload(*names);
   } else {
     AddError(
         scope.empty() ? proto.name() : absl::StrCat(scope, ".", proto.name()),
         proto, DescriptorPool::ErrorCollector::NAME, "Name too long.");
-    result->all_names_ = alloc.AllocateEntityNames("", "unknown").value();
+    result->all_names_.SetPayload(
+        alloc.AllocateEntityNames("", "unknown").value());
   }
 
   ValidateSymbolName(proto.name(), result->full_name(), proto);
@@ -6406,7 +6552,7 @@ void internal::DescriptorBuilder::BuildFieldOrExtension(
                    DescriptorPool::ErrorCollector::DEFAULT_VALUE,
                    "Messages can't have default values.");
           result->has_default_value_ = false;
-          result->default_generated_instance_ = nullptr;
+          result->generated_class_data_ = nullptr;
           break;
       }
 
@@ -6454,7 +6600,7 @@ void internal::DescriptorBuilder::BuildFieldOrExtension(
           result->default_value_string_ = &internal::GetEmptyString();
           break;
         case FieldDescriptor::CPPTYPE_MESSAGE:
-          result->default_generated_instance_ = nullptr;
+          result->generated_class_data_ = nullptr;
           break;
       }
     }
@@ -6599,15 +6745,14 @@ void internal::DescriptorBuilder::BuildOneof(const OneofDescriptorProto& proto,
                                              Descriptor* parent,
                                              OneofDescriptor* result,
                                              internal::FlatAllocator& alloc) {
-  result->all_names_ =
-      AllocateNameStrings(parent->full_name(), proto.name(), proto, alloc);
+  result->all_names_.SetPayload(
+      AllocateNameStrings(parent->full_name(), proto.name(), proto, alloc));
   ValidateSymbolName(proto.name(), result->full_name(), proto);
 
   result->containing_type_ = parent;
 
   // We need to fill these in later.
   result->field_count_ = 0;
-  result->fields_ = nullptr;
 
   // Copy options.
   AllocateOptions(proto, result, OneofDescriptorProto::kOptionsFieldNumber,
@@ -6683,6 +6828,28 @@ void internal::DescriptorBuilder::CheckEnumValueUniqueness(
   }
 }
 
+namespace {
+
+// Returns the custom JSON string configured via `(pb.enumvalue.json).string`
+// on `ev`, or `std::nullopt` if unset. The returned view borrows from
+// `ev->options()` and remains valid for `ev`'s lifetime.
+std::optional<absl::string_view> GetCustomEnumJsonString(
+    const EnumValueDescriptor* ev) {
+  const EnumValueOptions& options = ev->options();
+  if (IsDefaultInstance(options) ||
+      !options.HasExtension(pb::enumvalue::json)) {
+    return std::nullopt;
+  }
+  const pb::enumvalue::JsonEnumValueOptions& ext =
+      options.GetExtension(pb::enumvalue::json);
+  if (!ext.has_string()) {
+    return std::nullopt;
+  }
+  return ext.string();
+}
+
+}  // namespace
+
 void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
     const EnumDescriptorProto& proto, const EnumDescriptor* result) {
   absl::flat_hash_map<absl::string_view, const EnumValueDescriptor*>
@@ -6691,26 +6858,18 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
 
   for (int i = 0; i < result->value_count(); ++i) {
     const EnumValueDescriptor* value = result->value(i);
+    std::optional<absl::string_view> current_custom =
+        GetCustomEnumJsonString(value);
 
     // If we allow aliases and custom json strings are used, we need to ensure
     // that the custom json strings are the same for all aliases.
     if (result->options().allow_alias()) {
-      auto insert_num_result =
+      auto [it, inserted] =
           first_value_by_number.try_emplace(value->number(), value);
-      if (!insert_num_result.second) {
-        const EnumValueDescriptor* primary = insert_num_result.first->second;
-
-        auto get_custom_string = [](const EnumValueDescriptor* ev)
-            -> absl::optional<absl::string_view> {
-          const auto& ext = ev->options().GetExtension(pb::enumvalue::json);
-          if (ext.has_string()) {
-            return ext.string();
-          }
-          return absl::nullopt;
-        };
-
-        auto primary_custom = get_custom_string(primary);
-        auto current_custom = get_custom_string(value);
+      if (!inserted) {
+        const EnumValueDescriptor* primary = it->second;
+        std::optional<absl::string_view> primary_custom =
+            GetCustomEnumJsonString(primary);
 
         if (primary_custom != current_custom) {
           AddError(result->full_name(), proto.value(i),
@@ -6760,10 +6919,8 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
     check_and_insert(value->name(), false);
 
     // Ensure that custom JSON strings cannot collide with themselves.
-    if (value->options().HasExtension(pb::enumvalue::json)) {
-      absl::string_view custom_string =
-          value->options().GetExtension(pb::enumvalue::json).string();
-      check_and_insert(custom_string, true);
+    if (current_custom.has_value()) {
+      check_and_insert(*current_custom, true);
     }
   }
 }
@@ -6775,7 +6932,8 @@ void internal::DescriptorBuilder::BuildEnum(const EnumDescriptorProto& proto,
   const absl::string_view scope =
       (parent == nullptr) ? file_->package() : parent->full_name();
 
-  result->all_names_ = AllocateNameStrings(scope, proto.name(), proto, alloc);
+  result->all_names_.SetPayload(
+      AllocateNameStrings(scope, proto.name(), proto, alloc));
   ValidateSymbolName(proto.name(), result->full_name(), proto);
   result->file_ = file_;
   result->containing_type_ = parent;
@@ -6817,6 +6975,10 @@ void internal::DescriptorBuilder::BuildEnum(const EnumDescriptorProto& proto,
     if (proto.reserved_name(i).size() > internal::NameLimits::kReservedName) {
       AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
                "Reserved name too long.");
+    }
+    if (absl::StrContains(proto.reserved_name(i), '\0')) {
+      AddError(result->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "Reserved name cannot have embedded null characters.");
     }
     result->reserved_names_[i] = alloc.AllocateStrings(proto.reserved_name(i));
   }
@@ -6957,8 +7119,8 @@ void internal::DescriptorBuilder::BuildEnumValue(
 void internal::DescriptorBuilder::BuildService(
     const ServiceDescriptorProto& proto, const void* /* dummy */,
     ServiceDescriptor* result, internal::FlatAllocator& alloc) {
-  result->all_names_ =
-      AllocateNameStrings(file_->package(), proto.name(), proto, alloc);
+  result->all_names_.SetPayload(
+      AllocateNameStrings(file_->package(), proto.name(), proto, alloc));
   result->file_ = file_;
   ValidateSymbolName(proto.name(), result->full_name(), proto);
 
@@ -6976,8 +7138,8 @@ void internal::DescriptorBuilder::BuildMethod(
     const MethodDescriptorProto& proto, const ServiceDescriptor* parent,
     MethodDescriptor* result, internal::FlatAllocator& alloc) {
   result->service_ = parent;
-  result->all_names_ =
-      AllocateNameStrings(parent->full_name(), proto.name(), proto, alloc);
+  result->all_names_.SetPayload(
+      AllocateNameStrings(parent->full_name(), proto.name(), proto, alloc));
 
   ValidateSymbolName(proto.name(), result->full_name(), proto);
 
@@ -7060,7 +7222,7 @@ void internal::DescriptorBuilder::CrossLinkMessage(
         out_oneof_decl.fields_ = message->field(i);
       }
 
-      if (!had_errors_) {
+      if (!has_errors()) {
         // Verify that they are contiguous.
         // This is assumed by OneofDescriptor::field(i).
         // But only if there are no errors.
@@ -7080,6 +7242,17 @@ void internal::DescriptorBuilder::CrossLinkMessage(
                proto.oneof_decl(i), DescriptorPool::ErrorCollector::NAME,
                "Oneof must have at least one field.");
     }
+  }
+
+  // Reject map_entry messages with fewer than 2 fields. This catches orphaned
+  // map_entry descriptors (not referenced by any parent field) that bypass
+  // ValidateMapEntry and would cause null dereferences in
+  // TextFormat::PrintMessage. We only check field_count < 2 here;
+  // extra fields (field_count > 2) are caught by ValidateMapEntry when a
+  // parent field references this message.
+  if (message->options().map_entry() && message->field_count() < 2) {
+    AddError(message->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+             "Messages with map_entry set must have at least 2 fields.");
   }
 
   for (int i = 0; i < message->field_count(); i++) {
@@ -7121,13 +7294,13 @@ void internal::DescriptorBuilder::CrossLinkMessage(
 void internal::DescriptorBuilder::CheckExtensionDeclarationFieldType(
     const FieldDescriptor& field, const FieldDescriptorProto& proto,
     absl::string_view type) {
-  if (had_errors_) return;
+  if (has_errors()) return;
   std::string actual_type(field.type_name());
   std::string expected_type(type);
   if (field.message_type() || field.enum_type()) {
     // Field message type descriptor can be in a partial state which will cause
     // segmentation fault if it is being accessed.
-    if (had_errors_) return;
+    if (has_errors()) return;
     absl::string_view full_name = field.message_type() != nullptr
                                       ? field.message_type()->full_name()
                                       : field.enum_type()->full_name();
@@ -7266,16 +7439,21 @@ void internal::DescriptorBuilder::CrossLinkField(
                    field->type_ == FieldDescriptor::TYPE_GROUP ||
                    field->type_ == FieldDescriptor::TYPE_ENUM)
             << proto;
+        // A malformed name can never be resolved, and InternalTypeOnceInit()
+        // relies on it being valid to create a placeholder.
+        if (!ValidateQualifiedName(proto.type_name())) {
+          AddNotDefinedError(field->full_name(), proto,
+                             DescriptorPool::ErrorCollector::TYPE,
+                             proto.type_name());
+          return;
+        }
         // Save the symbol names for later for lookup, and allocate the once
         // object needed for the accessors.
         const std::string& name = proto.type_name();
 
-        int name_sizes = static_cast<int>(name.size() + 1 +
-                                          proto.default_value().size() + 1);
-
         field->type_once_ = ::new (tables_->AllocateBytes(
-            static_cast<int>(sizeof(absl::once_flag)) + name_sizes))
-            absl::once_flag{};
+            sizeof(absl::once_flag) + name.size() + 1 +
+            proto.default_value().size() + 1)) absl::once_flag{};
         char* names = reinterpret_cast<char*>(field->type_once_ + 1);
 
         memcpy(names, name.c_str(), name.size() + 1);
@@ -7794,7 +7972,10 @@ void internal::DescriptorBuilder::MaybeAddError(
 
 void internal::DescriptorBuilder::ValidateOptions(
     const FieldDescriptor* field, const FieldDescriptorProto& proto) {
-  if (pool_->lazily_build_dependencies_ && (!field || !field->message_type())) {
+  // Only defer the checks for fields whose type will be resolved lazily, since
+  // they depend on the type, and calling message_type() or enum_type() here
+  // would try to resolve it before the file has finished building.
+  if (pool_->lazily_build_dependencies_ && field->type_once_ != nullptr) {
     return;
   }
   if (pool_->enforce_feature_support_validation_) {
@@ -7826,6 +8007,17 @@ void internal::DescriptorBuilder::ValidateOptions(
     }
   }
 
+  // Only optional message type fields may be weak.
+  PROTOBUF_IGNORE_DEPRECATION_START
+  if (field->options().weak() &&
+      (field->type() != FieldDescriptor::TYPE_MESSAGE ||
+       field->label_ != FieldDescriptor::LABEL_OPTIONAL)) {
+    AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::TYPE,
+             "[weak = true] can only be specified for optional submessage "
+             "fields.");
+  }
+  PROTOBUF_IGNORE_DEPRECATION_STOP
+
   // Only repeated primitive fields may be packed.
   if (field->options().packed() && !field->is_packable()) {
     AddError(
@@ -7833,24 +8025,7 @@ void internal::DescriptorBuilder::ValidateOptions(
         "[packed = true] can only be specified for repeated primitive fields.");
   }
 
-  // Note:  Default instance may not yet be initialized here, so we have to
-  //   avoid reading from it.
-  if (field->containing_type_ != nullptr &&
-      &field->containing_type()->options() !=
-          &MessageOptions::default_instance() &&
-      field->containing_type()->options().message_set_wire_format()) {
-    if (field->is_extension()) {
-      if ((field->is_required() || field->is_repeated()) ||
-          field->type() != FieldDescriptor::TYPE_MESSAGE) {
-        AddError(field->full_name(), proto,
-                 DescriptorPool::ErrorCollector::TYPE,
-                 "Extensions of MessageSets must be optional messages.");
-      }
-    } else {
-      AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
-               "MessageSets cannot have fields, only extensions.");
-    }
-  }
+  ValidateMessageSetField(field, proto);
 
   // Lite extensions can only be of Lite types.
   if (IsLite(field->file()) && field->containing_type_ != nullptr &&
@@ -8037,6 +8212,28 @@ void internal::DescriptorBuilder::ValidateFileFeatures(
   }
 }
 
+void internal::DescriptorBuilder::ValidateMessageSetField(
+    const FieldDescriptor* field, const FieldDescriptorProto& proto) {
+  // Note:  Default instance may not yet be initialized here, so we have to
+  //   avoid reading from it.
+  if (field->containing_type_ != nullptr &&
+      &field->containing_type()->options() !=
+          &MessageOptions::default_instance() &&
+      field->containing_type()->options().message_set_wire_format()) {
+    if (field->is_extension()) {
+      if ((field->is_required() || field->is_repeated()) ||
+          field->type() != FieldDescriptor::TYPE_MESSAGE) {
+        AddError(field->full_name(), proto,
+                 DescriptorPool::ErrorCollector::TYPE,
+                 "Extensions of MessageSets must be optional messages.");
+      }
+    } else {
+      AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "MessageSets cannot have fields, only extensions.");
+    }
+  }
+}
+
 void internal::DescriptorBuilder::ValidateFieldFeatures(
     const FieldDescriptor* field, const FieldDescriptorProto& proto) {
   // Rely on our legacy validation for proto2/proto3 files.
@@ -8199,11 +8396,10 @@ void internal::DescriptorBuilder::ValidateOptions(
                   DescriptorPool::ErrorCollector::OPTION_NAME);
   }
 
-  if (enum_value->options().HasExtension(pb::enumvalue::json)) {
-    absl::string_view custom_string =
-        enum_value->options().GetExtension(pb::enumvalue::json).string();
-
-    if (absl::StrContains(custom_string, '\0')) {
+  if (std::optional<absl::string_view> custom_string =
+          GetCustomEnumJsonString(enum_value);
+      custom_string.has_value()) {
+    if (absl::StrContains(*custom_string, '\0')) {
       AddError(enum_value->full_name(), proto,
                DescriptorPool::ErrorCollector::OPTION_VALUE,
                "Custom JSON strings cannot contain embedded null characters.");
@@ -8212,7 +8408,7 @@ void internal::DescriptorBuilder::ValidateOptions(
     // If the custom string is a number, it must match the enum value's number,
     // otherwise, there would be an ambiguity -- we'll block the possibility.
     int32_t parsed_val;
-    if (absl::SimpleAtoi(custom_string, &parsed_val)) {
+    if (absl::SimpleAtoi(*custom_string, &parsed_val)) {
       if (parsed_val != enum_value->number()) {
         AddError(enum_value->full_name(), proto,
                  DescriptorPool::ErrorCollector::OPTION_VALUE, [&] {
@@ -8220,7 +8416,7 @@ void internal::DescriptorBuilder::ValidateOptions(
                        "Custom JSON string \"%s\" parses as integer %d, which "
                        "does not match the "
                        "enum value's number %d.",
-                       custom_string, parsed_val, enum_value->number());
+                       *custom_string, parsed_val, enum_value->number());
                  });
       }
     }
@@ -8230,7 +8426,7 @@ void internal::DescriptorBuilder::ValidateOptions(
 namespace {
 // Validates that a fully-qualified symbol for extension declaration must
 // have a leading dot and valid identifiers.
-absl::optional<std::string> ValidateSymbolForDeclaration(
+std::optional<std::string> ValidateSymbolForDeclaration(
     absl::string_view symbol) {
   if (!absl::StartsWith(symbol, ".")) {
     return absl::StrCat("\"", symbol,
@@ -8240,7 +8436,7 @@ absl::optional<std::string> ValidateSymbolForDeclaration(
   if (!ValidateQualifiedName(symbol)) {
     return absl::StrCat("\"", symbol, "\" contains invalid identifiers.");
   }
-  return absl::nullopt;
+  return std::nullopt;
 }
 }  // namespace
 
@@ -8294,7 +8490,7 @@ void internal::DescriptorBuilder::ValidateExtensionDeclaration(
             });
         return;
       }
-      absl::optional<std::string> err =
+      std::optional<std::string> err =
           ValidateSymbolForDeclaration(declaration.full_name());
       if (err.has_value()) {
         AddError(full_name, proto, DescriptorPool::ErrorCollector::NAME,
@@ -8549,63 +8745,6 @@ void internal::DescriptorBuilder::ValidateJSType(
 
 namespace {
 
-template <typename DescriptorType>
-bool IsValidFieldNonCollisionName(const DescriptorType* descriptor,
-                                  std::string* error) {
-  ABSL_CHECK(descriptor != nullptr);
-  absl::string_view name = descriptor->name();
-  const Descriptor* message = descriptor->containing_type();
-
-  static const auto& kRestrictedFieldPrefixes =
-      *new absl::flat_hash_set<absl::string_view>({
-          "has_",
-          "get_",
-          "set_",
-          "clear_",
-      });
-  static const auto& kRestrictedFieldSuffixes =
-      *new absl::flat_hash_set<absl::string_view>({"_value"});
-
-  if (message != nullptr) {
-    for (absl::string_view prefix : kRestrictedFieldPrefixes) {
-      if (absl::StartsWith(name, prefix)) {
-        absl::string_view without_prefix = name;
-        without_prefix.remove_prefix(prefix.size());
-        if ((message->FindFieldByName(without_prefix) != nullptr ||
-             message->FindOneofByName(without_prefix) != nullptr)) {
-          *error = absl::StrCat("should not begin with ", prefix,
-                                " if a field named ", without_prefix,
-                                " exists. This can cause collisions in "
-                                "generated code.");
-          return false;
-        }
-      }
-    }
-    for (absl::string_view suffix : kRestrictedFieldSuffixes) {
-      if (absl::EndsWith(name, suffix)) {
-        absl::string_view without_suffix = name;
-        without_suffix.remove_suffix(suffix.size());
-        if ((message->FindFieldByName(without_suffix) != nullptr) ||
-            (message->FindOneofByName(without_suffix) != nullptr)) {
-          *error = absl::StrCat("should not end with ", suffix,
-                                " if a field named ", without_suffix,
-                                " exists. This can cause collisions in "
-                                "generated code.");
-          return false;
-        }
-      }
-    }
-  }
-
-  if (name == "descriptor") {
-    *error =
-        "should not be named descriptor. This can cause collisions in "
-        "generated code.";
-    return false;
-  }
-  return true;
-}
-
 constexpr absl::string_view kNamingStyleOptOutMessage =
     " (features.enforce_naming_style = STYLE_LEGACY can be used to opt out of "
     "this check)";
@@ -8614,11 +8753,11 @@ constexpr absl::string_view kProtoLimitsOptOutMessage =
     " (features.enforce_proto_limits = LEGACY_NO_EXPLICIT_LIMITS can be used "
     "to opt out of this check)";
 
-}  // namespace
-
 constexpr absl::string_view kNamingStyleCollisionsOptOutMessage =
     " (features.enforce_naming_style = STYLE2024 can be used to opt out of "
     "this check)";
+
+}  // namespace
 
 template <>
 void internal::DescriptorBuilder::ValidateNamingStyle(
@@ -8660,10 +8799,11 @@ void internal::DescriptorBuilder::ValidateNamingStyle(
     });
   }
   if (IsStyleOrGreater(oneof, FeatureSet::STYLE2026)) {
-    std::string error;
-    if (!IsValidFieldNonCollisionName(oneof, &error)) {
+    if (const absl::Status s = internal::IsValidFieldNonCollisionName(
+            oneof->name(), oneof->containing_type());
+        !s.ok()) {
       AddError(oneof->name(), proto, DescriptorPool::ErrorCollector::NAME, [&] {
-        return absl::StrCat("Oneof name ", oneof->name(), " ", error,
+        return absl::StrCat("Oneof name ", oneof->name(), " ", s.message(),
                             kNamingStyleCollisionsOptOutMessage);
       });
     }
@@ -8681,10 +8821,11 @@ void internal::DescriptorBuilder::ValidateNamingStyle(
     });
   }
   if (IsStyleOrGreater(field, FeatureSet::STYLE2026)) {
-    std::string error;
-    if (!IsValidFieldNonCollisionName(field, &error)) {
+    if (const absl::Status s = internal::IsValidFieldNonCollisionName(
+            field->name(), field->containing_type());
+        !s.ok()) {
       AddError(field->name(), proto, DescriptorPool::ErrorCollector::NAME, [&] {
-        return absl::StrCat("Field name ", field->name(), " ", error,
+        return absl::StrCat("Field name ", field->name(), " ", s.message(),
                             kNamingStyleCollisionsOptOutMessage);
       });
     }
@@ -8805,1022 +8946,6 @@ void internal::DescriptorBuilder::ValidateProtoLimits(
 
 // -------------------------------------------------------------------
 
-internal::DescriptorBuilder::OptionInterpreter::OptionInterpreter(
-    DescriptorBuilder* builder)
-    : builder_(builder) {
-  ABSL_CHECK(builder_);
-}
-
-internal::DescriptorBuilder::OptionInterpreter::~OptionInterpreter() = default;
-
-bool internal::DescriptorBuilder::OptionInterpreter::InterpretOptionExtensions(
-    OptionsToInterpret* options_to_interpret) {
-  return InterpretOptionsImpl(options_to_interpret, /*skip_extensions=*/false);
-}
-bool internal::DescriptorBuilder::OptionInterpreter::
-    InterpretNonExtensionOptions(OptionsToInterpret* options_to_interpret) {
-  return InterpretOptionsImpl(options_to_interpret, /*skip_extensions=*/true);
-}
-bool internal::DescriptorBuilder::OptionInterpreter::InterpretOptionsImpl(
-    OptionsToInterpret* options_to_interpret, bool skip_extensions) {
-  // Note that these may be in different pools, so we can't use the same
-  // descriptor and reflection objects on both.
-  Message* options = options_to_interpret->options;
-  const Message* original_options = options_to_interpret->original_options;
-
-  bool failed = false;
-  options_to_interpret_ = options_to_interpret;
-
-  // Find the uninterpreted_option field in the mutable copy of the options
-  // and clear them, since we're about to interpret them.
-  const FieldDescriptor* uninterpreted_options_field =
-      options->GetDescriptor()->FindFieldByName("uninterpreted_option");
-  ABSL_CHECK(uninterpreted_options_field != nullptr)
-      << "No field named \"uninterpreted_option\" in the Options proto.";
-  options->GetReflection()->ClearField(options, uninterpreted_options_field);
-
-  SourceCodePath src_path = options_to_interpret->element_path;
-  src_path.push_back(uninterpreted_options_field->number());
-
-  // Find the uninterpreted_option field in the original options.
-  const FieldDescriptor* original_uninterpreted_options_field =
-      original_options->GetDescriptor()->FindFieldByName(
-          "uninterpreted_option");
-  ABSL_CHECK(original_uninterpreted_options_field != nullptr)
-      << "No field named \"uninterpreted_option\" in the Options proto.";
-
-  const int num_uninterpreted_options =
-      original_options->GetReflection()->FieldSize(
-          *original_options, original_uninterpreted_options_field);
-  for (int i = 0; i < num_uninterpreted_options; ++i) {
-    src_path.push_back(i);
-    uninterpreted_option_ = DownCastMessage<UninterpretedOption>(
-        &original_options->GetReflection()->GetRepeatedMessage(
-            *original_options, original_uninterpreted_options_field, i));
-    if (!InterpretSingleOption(options, src_path,
-                               options_to_interpret->element_path,
-                               skip_extensions)) {
-      // Error already added by InterpretSingleOption().
-      failed = true;
-      break;
-    }
-    src_path.pop_back();
-  }
-  // Reset these, so we don't have any dangling pointers.
-  uninterpreted_option_ = nullptr;
-  options_to_interpret_ = nullptr;
-
-  if (!failed) {
-    // InterpretSingleOption() added the interpreted options in the
-    // UnknownFieldSet, in case the option isn't yet known to us.  Now we
-    // serialize the options message and deserialize it back.  That way, any
-    // option fields that we do happen to know about will get moved from the
-    // UnknownFieldSet into the real fields, and thus be available right away.
-    // If they are not known, that's OK too. They will get reparsed into the
-    // UnknownFieldSet and wait there until the message is parsed by something
-    // that does know about the options.
-
-    // Keep the unparsed options around in case the reparsing fails.
-    std::unique_ptr<Message> unparsed_options(options->New());
-    options->GetReflection()->Swap(unparsed_options.get(), options);
-
-    std::string buf;
-    if (!unparsed_options->AppendToString(&buf) ||
-        !options->ParseFromString(buf)) {
-      builder_->AddError(
-          options_to_interpret->element_name, *original_options,
-          DescriptorPool::ErrorCollector::OTHER, [&] {
-            return absl::StrCat(
-                "Some options could not be correctly parsed using the proto "
-                "descriptors compiled into this binary.\n"
-                "Unparsed options: ",
-                unparsed_options->ShortDebugString(),
-                "\n"
-                "Parsing attempt:  ",
-                options->ShortDebugString());
-          });
-      // Restore the unparsed options.
-      options->GetReflection()->Swap(unparsed_options.get(), options);
-    }
-  }
-
-  return !failed;
-}
-
-bool internal::DescriptorBuilder::OptionInterpreter::InterpretSingleOption(
-    Message* options, const SourceCodePath& src_path,
-    const SourceCodePath& options_path, bool skip_extensions) {
-  // First do some basic validation.
-  if (uninterpreted_option_->name_size() == 0) {
-    // This should never happen unless the parser has gone seriously awry or
-    // someone has manually created the uninterpreted option badly.
-    if (skip_extensions) {
-      // Come back to it later.
-      return true;
-    }
-    return AddNameError(
-        []() -> std::string { return "Option must have a name."; });
-  }
-  if (uninterpreted_option_->name(0).name_part() == "uninterpreted_option") {
-    if (skip_extensions) {
-      // Come back to it later.
-      return true;
-    }
-    return AddNameError([]() -> std::string {
-      return "Option must not use reserved name \"uninterpreted_option\".";
-    });
-  }
-
-  if (skip_extensions == uninterpreted_option_->name(0).is_extension()) {
-    // Allow feature and option interpretation to occur in two phases.  This is
-    // necessary because features *are* options and need to be interpreted
-    // before resolving them.  However, options can also *have* features
-    // attached to them.
-    return true;
-  }
-
-  const Descriptor* options_descriptor = nullptr;
-  // Get the options message's descriptor from the builder's pool, so that we
-  // get the version that knows about any extension options declared in the file
-  // we're currently building. The descriptor should be there as long as the
-  // file we're building imported descriptor.proto.
-
-  // Note that we use internal::DescriptorBuilder::FindSymbolNotEnforcingDeps(),
-  // not DescriptorPool::FindMessageTypeByName() because we're already holding
-  // the pool's mutex, and the latter method locks it again.  We don't use
-  // FindSymbol() because files that use custom options only need to depend on
-  // the file that defines the option, not descriptor.proto itself.
-  Symbol symbol = builder_->FindSymbolNotEnforcingDeps(
-      options->GetDescriptor()->full_name());
-  options_descriptor = symbol.descriptor();
-  if (options_descriptor == nullptr) {
-    // The options message's descriptor was not in the builder's pool, so use
-    // the standard version from the generated pool. We're not holding the
-    // generated pool's mutex, so we can search it the straightforward way.
-    options_descriptor = options->GetDescriptor();
-  }
-  ABSL_CHECK(options_descriptor);
-
-  // We iterate over the name parts to drill into the submessages until we find
-  // the leaf field for the option. As we drill down we remember the current
-  // submessage's descriptor in |descriptor| and the next field in that
-  // submessage in |field|. We also track the fields we're drilling down
-  // through in |intermediate_fields|. As we go, we reconstruct the full option
-  // name in |debug_msg_name|, for use in error messages.
-  const Descriptor* descriptor = options_descriptor;
-  const FieldDescriptor* field = nullptr;
-  std::vector<const FieldDescriptor*> intermediate_fields;
-  std::string debug_msg_name = "";
-
-  SourceCodePath dest_path = options_path;
-
-  for (int i = 0; i < uninterpreted_option_->name_size(); ++i) {
-    builder_->undefine_resolved_name_.clear();
-    const std::string& name_part = uninterpreted_option_->name(i).name_part();
-    if (!debug_msg_name.empty()) {
-      absl::StrAppend(&debug_msg_name, ".");
-    }
-    if (uninterpreted_option_->name(i).is_extension()) {
-      absl::StrAppend(&debug_msg_name, "(", name_part, ")");
-      // Search for the extension's descriptor as an extension in the builder's
-      // pool. Note that we use internal::DescriptorBuilder::LookupSymbol(), not
-      // DescriptorPool::FindExtensionByName(), for two reasons: 1) It allows
-      // relative lookups, and 2) because we're already holding the pool's
-      // mutex, and the latter method locks it again.
-      symbol =
-          builder_->LookupSymbol(name_part, options_to_interpret_->name_scope);
-      field = symbol.field_descriptor();
-      // If we don't find the field then the field's descriptor was not in the
-      // builder's pool, but there's no point in looking in the generated
-      // pool. We require that you import the file that defines any extensions
-      // you use, so they must be present in the builder's pool.
-    } else {
-      absl::StrAppend(&debug_msg_name, name_part);
-      // Search for the field's descriptor as a regular field.
-      field = descriptor->FindFieldByName(name_part);
-    }
-
-    if (field == nullptr) {
-      if (get_allow_unknown(builder_->pool_)) {
-        // We can't find the option, but AllowUnknownDependencies() is enabled,
-        // so we will just leave it as uninterpreted.
-        AddWithoutInterpreting(*uninterpreted_option_, options);
-        return true;
-      } else if (!(builder_->undefine_resolved_name_).empty()) {
-        // Option is resolved to a name which is not defined.
-        return AddNameError([&] {
-          return absl::StrCat(
-              "Option \"", debug_msg_name, "\" is resolved to \"(",
-              builder_->undefine_resolved_name_,
-              ")\", which is not defined. The innermost scope is searched "
-              "first "
-              "in name resolution. Consider using a leading '.'(i.e., \"(.",
-              debug_msg_name.substr(1),
-              "\") to start from the outermost scope.");
-        });
-      } else {
-        return AddNameError([&] {
-          return absl::StrCat("Option \"", debug_msg_name,
-                              "\" unknown. Ensure that your proto",
-                              " definition file imports the proto which "
-                              "defines the option (i.e. via import option "
-                              "after edition 2024).");
-        });
-      }
-    } else if (field->containing_type() != descriptor) {
-      if (get_is_placeholder(field->containing_type())) {
-        // The field is an extension of a placeholder type, so we can't
-        // reliably verify whether it is a valid extension to use here (e.g.
-        // we don't know if it is an extension of the correct *Options message,
-        // or if it has a valid field number, etc.).  Just leave it as
-        // uninterpreted instead.
-        AddWithoutInterpreting(*uninterpreted_option_, options);
-        return true;
-      } else {
-        // This can only happen if, due to some insane misconfiguration of the
-        // pools, we find the options message in one pool but the field in
-        // another. This would probably imply a hefty bug somewhere.
-        return AddNameError([&] {
-          return absl::StrCat("Option field \"", debug_msg_name,
-                              "\" is not a field or extension of message \"",
-                              descriptor->name(), "\".");
-        });
-      }
-    } else {
-      // accumulate field numbers to form path to interpreted option
-      dest_path.push_back(field->number());
-
-      // Special handling to prevent feature use in the same file as the
-      // definition.
-      // TODO Add proper support for cases where this can work.
-      if (field->file() == builder_->file_ &&
-          uninterpreted_option_->name(0).name_part() == "features" &&
-          !uninterpreted_option_->name(0).is_extension()) {
-        return AddNameError([&] {
-          return absl::StrCat(
-              "Feature \"", debug_msg_name,
-              "\" can't be used in the same file it's defined in.");
-        });
-      }
-
-      if (i < uninterpreted_option_->name_size() - 1) {
-        if (field->cpp_type() != FieldDescriptor::CPPTYPE_MESSAGE) {
-          return AddNameError([&] {
-            return absl::StrCat("Option \"", debug_msg_name,
-                                "\" is an atomic type, not a message.");
-          });
-        } else if (field->is_repeated()) {
-          return AddNameError([&] {
-            return absl::StrCat("Option field \"", debug_msg_name,
-                                "\" is a repeated message. Repeated message "
-                                "options must be initialized using an "
-                                "aggregate value.");
-          });
-        } else {
-          // Drill down into the submessage.
-          intermediate_fields.push_back(field);
-          descriptor = field->message_type();
-        }
-      }
-    }
-  }
-
-  // We've found the leaf field. Now we use UnknownFieldSets to set its value
-  // on the options message. We do so because the message may not yet know
-  // about its extension fields, so we may not be able to set the fields
-  // directly. But the UnknownFieldSets will serialize to the same wire-format
-  // message, so reading that message back in once the extension fields are
-  // known will populate them correctly.
-
-  // First see if the option is already set.
-  if (!field->is_repeated() &&
-      !ExamineIfOptionIsSet(
-          intermediate_fields.begin(), intermediate_fields.end(), field,
-          debug_msg_name,
-          options->GetReflection()->GetUnknownFields(*options))) {
-    return false;  // ExamineIfOptionIsSet() already added the error.
-  }
-
-  // First set the value on the UnknownFieldSet corresponding to the
-  // innermost message.
-  std::unique_ptr<UnknownFieldSet> unknown_fields =
-      std::make_unique<UnknownFieldSet>();
-  if (!SetOptionValue(field, unknown_fields.get(), options)) {
-    return false;  // SetOptionValue() already added the error.
-  }
-
-  // Now wrap the UnknownFieldSet with UnknownFieldSets corresponding to all
-  // the intermediate messages.
-  for (std::vector<const FieldDescriptor*>::reverse_iterator iter =
-           intermediate_fields.rbegin();
-       iter != intermediate_fields.rend(); ++iter) {
-    std::unique_ptr<UnknownFieldSet> parent_unknown_fields =
-        std::make_unique<UnknownFieldSet>();
-    switch ((*iter)->type()) {
-      case FieldDescriptor::TYPE_MESSAGE: {
-        std::string outstr;
-        ABSL_CHECK(unknown_fields->SerializeToString(&outstr))
-            << "Unexpected failure while serializing option submessage "
-            << debug_msg_name << "\".";
-        parent_unknown_fields->AddLengthDelimited((*iter)->number(),
-                                                  std::move(outstr));
-        break;
-      }
-
-      case FieldDescriptor::TYPE_GROUP: {
-        parent_unknown_fields->AddGroup((*iter)->number())
-            ->MergeFrom(*unknown_fields);
-        break;
-      }
-
-      default:
-        ABSL_LOG(FATAL) << "Invalid wire type for CPPTYPE_MESSAGE: "
-                        << (*iter)->type();
-        return false;
-    }
-    unknown_fields = std::move(parent_unknown_fields);
-  }
-
-  // Now merge the UnknownFieldSet corresponding to the top-level message into
-  // the options message.
-  options->GetReflection()->MutableUnknownFields(options)->MergeFrom(
-      *unknown_fields);
-
-  // record the element path of the interpreted option
-  if (field->is_repeated()) {
-    int index = repeated_option_counts_[dest_path]++;
-    dest_path.push_back(index);
-  }
-  interpreted_paths_[src_path] = dest_path;
-
-  return true;
-}
-
-void internal::DescriptorBuilder::OptionInterpreter::UpdateSourceCodeInfo(
-    SourceCodeInfo* info) {
-  if (interpreted_paths_.empty()) {
-    // nothing to do!
-    return;
-  }
-
-  // We find locations that match keys in interpreted_paths_ and
-  // 1) replace the path with the corresponding value in interpreted_paths_
-  // 2) remove any subsequent sub-locations (sub-location is one whose path
-  //    has the parent path as a prefix), except for direct children (like
-  //    option name and value) which are mapped to the interpreted path.
-  //
-  // To avoid quadratic behavior of removing interior rows as we go,
-  // we keep a copy. But we don't actually copy anything until we've
-  // found the first match (so if the source code info has no locations
-  // that need to be changed, there is zero copy overhead).
-
-  // The original repeated field of source code locations in the file.
-  RepeatedPtrField<SourceCodeInfo_Location>* locs = info->mutable_location();
-
-  // The new repeated field of source code locations being built to replace
-  // locs.
-  RepeatedPtrField<SourceCodeInfo_Location> new_locs;
-
-  // Indicates whether we have started copying locations to new_locs. To avoid
-  // unnecessary copying overhead when no locations need modification, copying
-  // remains false until the first matching uninterpreted option location is
-  // found.
-  bool copying = false;
-
-  // The uninterpreted option path (e.g., [options, index]) currently being
-  // matched and replaced.
-  SourceCodePath match_src;
-
-  // The interpreted option path (e.g., [options, custom_option_tag]) that
-  // replaces match_src.
-  SourceCodePath match_dest;
-
-  // Indicates whether we are currently traversing child locations of an
-  // uninterpreted option that was matched in a previous iteration. When true,
-  // child sub-locations are inspected and either remapped or removed.
-  bool matched = false;
-
-  for (RepeatedPtrField<SourceCodeInfo_Location>::iterator loc = locs->begin();
-       loc != locs->end(); loc++) {
-    if (matched) {
-      // see if this location is in the range to remove
-      bool loc_matches = true;
-      if (loc->path_size() < static_cast<int64_t>(match_src.size())) {
-        loc_matches = false;
-      } else {
-        for (size_t j = 0; j < match_src.size(); j++) {
-          if (loc->path(j) != match_src[j]) {
-            loc_matches = false;
-            break;
-          }
-        }
-      }
-
-      if (loc_matches) {
-        if (loc->path_size() == static_cast<int64_t>(match_src.size() + 1)) {
-          int uninterpreted_field = loc->path(match_src.size());
-
-          SourceCodeInfo_Location* mapped_loc = new_locs.Add();
-          *mapped_loc = *loc;
-          mapped_loc->mutable_path()->Assign(match_dest.begin(),
-                                             match_dest.end());
-          mapped_loc->add_path(uninterpreted_field);
-
-          // TODO: b/168903973 - recursively process options with aggregate
-          // values and add locations. Example: [(my_opt) = {a: 1, b: 2}]
-          // Locations of `a` and `b` are not added yet.
-        }
-        // don't copy this row since it is a sub-location that we're removing
-        // (or we already mapped it if it's a direct child)
-        continue;
-      }
-
-      matched = false;
-    }
-
-    SourceCodePath curr_path(loc->path().begin(), loc->path().end());
-    auto entry = interpreted_paths_.find(curr_path);
-
-    if (entry == interpreted_paths_.end()) {
-      // not a match
-      if (copying) {
-        *new_locs.Add() = *loc;
-      }
-      continue;
-    }
-
-    matched = true;
-    match_src = std::move(curr_path);
-    match_dest = entry->second;
-
-    if (!copying) {
-      // initialize the copy we are building
-      copying = true;
-      new_locs.Reserve(locs->size());
-      // Copy all the locations we've seen so far
-      new_locs.Add(locs->begin(), loc);
-    }
-
-    // add replacement and update its path
-    SourceCodeInfo_Location* replacement = new_locs.Add();
-    *replacement = *loc;
-    replacement->mutable_path()->Assign(entry->second.begin(),
-                                        entry->second.end());
-  }
-
-  // if we made a changed copy, put it in place
-  if (copying) {
-    *locs = std::move(new_locs);
-  }
-}
-
-void internal::DescriptorBuilder::OptionInterpreter::AddWithoutInterpreting(
-    const UninterpretedOption& uninterpreted_option, Message* options) {
-  const FieldDescriptor* field =
-      options->GetDescriptor()->FindFieldByName("uninterpreted_option");
-  ABSL_CHECK(field != nullptr);
-
-  options->GetReflection()
-      ->AddMessage(options, field)
-      ->CopyFrom(uninterpreted_option);
-}
-
-bool internal::DescriptorBuilder::OptionInterpreter::ExamineIfOptionIsSet(
-    std::vector<const FieldDescriptor*>::const_iterator
-        intermediate_fields_iter,
-    std::vector<const FieldDescriptor*>::const_iterator intermediate_fields_end,
-    const FieldDescriptor* innermost_field, const std::string& debug_msg_name,
-    const UnknownFieldSet& unknown_fields) {
-  // We do linear searches of the UnknownFieldSet and its sub-groups.  This
-  // should be fine since it's unlikely that any one options structure will
-  // contain more than a handful of options.
-
-  if (intermediate_fields_iter == intermediate_fields_end) {
-    // We're at the innermost submessage.
-    for (int i = 0; i < unknown_fields.field_count(); i++) {
-      if (unknown_fields.field(i).number() == innermost_field->number()) {
-        return AddNameError([&] {
-          return absl::StrCat("Option \"", debug_msg_name,
-                              "\" was already set.");
-        });
-      }
-    }
-    return true;
-  }
-
-  for (int i = 0; i < unknown_fields.field_count(); i++) {
-    if (unknown_fields.field(i).number() ==
-        (*intermediate_fields_iter)->number()) {
-      const UnknownField* unknown_field = &unknown_fields.field(i);
-      FieldDescriptor::Type type = (*intermediate_fields_iter)->type();
-      // Recurse into the next submessage.
-      switch (type) {
-        case FieldDescriptor::TYPE_MESSAGE:
-          if (unknown_field->type() == UnknownField::TYPE_LENGTH_DELIMITED) {
-            UnknownFieldSet intermediate_unknown_fields;
-            if (intermediate_unknown_fields.ParseFromString(
-                    unknown_field->length_delimited()) &&
-                !ExamineIfOptionIsSet(intermediate_fields_iter + 1,
-                                      intermediate_fields_end, innermost_field,
-                                      debug_msg_name,
-                                      intermediate_unknown_fields)) {
-              return false;  // Error already added.
-            }
-          }
-          break;
-
-        case FieldDescriptor::TYPE_GROUP:
-          if (unknown_field->type() == UnknownField::TYPE_GROUP) {
-            if (!ExamineIfOptionIsSet(intermediate_fields_iter + 1,
-                                      intermediate_fields_end, innermost_field,
-                                      debug_msg_name, unknown_field->group())) {
-              return false;  // Error already added.
-            }
-          }
-          break;
-
-        default:
-          ABSL_LOG(FATAL) << "Invalid wire type for CPPTYPE_MESSAGE: " << type;
-          return false;
-      }
-    }
-  }
-  return true;
-}
-
-namespace {
-// Helpers for method below
-
-template <typename T>
-std::string ValueOutOfRange(absl::string_view type_name,
-                            absl::string_view option_name) {
-  return absl::StrFormat("Value out of range, %d to %d, for %s option \"%s\".",
-                         std::numeric_limits<T>::min(),
-                         std::numeric_limits<T>::max(), type_name, option_name);
-}
-
-template <typename T>
-std::string ValueMustBeInt(absl::string_view type_name,
-                           absl::string_view option_name) {
-  return absl::StrFormat(
-      "Value must be integer, from %d to %d, for %s option \"%s\".",
-      std::numeric_limits<T>::min(), std::numeric_limits<T>::max(), type_name,
-      option_name);
-}
-
-}  // namespace
-
-bool internal::DescriptorBuilder::OptionInterpreter::SetOptionValue(
-    const FieldDescriptor* option_field, UnknownFieldSet* unknown_fields,
-    Message* options) {
-  // We switch on the CppType to validate.
-  switch (option_field->cpp_type()) {
-    case FieldDescriptor::CPPTYPE_INT32:
-      if (uninterpreted_option_->has_positive_int_value()) {
-        if (uninterpreted_option_->positive_int_value() >
-            static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) {
-          return AddValueError([&] {
-            return ValueOutOfRange<int32_t>("int32", option_field->full_name());
-          });
-        } else {
-          SetInt32(option_field->number(),
-                   uninterpreted_option_->positive_int_value(),
-                   option_field->type(), unknown_fields);
-        }
-      } else if (uninterpreted_option_->has_negative_int_value()) {
-        if (uninterpreted_option_->negative_int_value() <
-            static_cast<int64_t>(std::numeric_limits<int32_t>::min())) {
-          return AddValueError([&] {
-            return ValueOutOfRange<int32_t>("int32", option_field->full_name());
-          });
-        } else {
-          SetInt32(option_field->number(),
-                   uninterpreted_option_->negative_int_value(),
-                   option_field->type(), unknown_fields);
-        }
-      } else {
-        return AddValueError([&] {
-          return ValueMustBeInt<int32_t>("int32", option_field->full_name());
-        });
-      }
-      break;
-
-    case FieldDescriptor::CPPTYPE_INT64:
-      if (uninterpreted_option_->has_positive_int_value()) {
-        if (uninterpreted_option_->positive_int_value() >
-            static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-          return AddValueError([&] {
-            return ValueOutOfRange<int64_t>("int64", option_field->full_name());
-          });
-        } else {
-          SetInt64(option_field->number(),
-                   uninterpreted_option_->positive_int_value(),
-                   option_field->type(), unknown_fields);
-        }
-      } else if (uninterpreted_option_->has_negative_int_value()) {
-        SetInt64(option_field->number(),
-                 uninterpreted_option_->negative_int_value(),
-                 option_field->type(), unknown_fields);
-      } else {
-        return AddValueError([&] {
-          return ValueMustBeInt<int64_t>("int64", option_field->full_name());
-        });
-      }
-      break;
-
-    case FieldDescriptor::CPPTYPE_UINT32:
-      if (uninterpreted_option_->has_positive_int_value()) {
-        if (uninterpreted_option_->positive_int_value() >
-            std::numeric_limits<uint32_t>::max()) {
-          return AddValueError([&] {
-            return ValueOutOfRange<uint32_t>("uint32",
-                                             option_field->full_name());
-          });
-        } else {
-          SetUInt32(option_field->number(),
-                    uninterpreted_option_->positive_int_value(),
-                    option_field->type(), unknown_fields);
-        }
-      } else {
-        return AddValueError([&] {
-          return ValueMustBeInt<uint32_t>("uint32", option_field->full_name());
-        });
-      }
-      break;
-
-    case FieldDescriptor::CPPTYPE_UINT64:
-      if (uninterpreted_option_->has_positive_int_value()) {
-        SetUInt64(option_field->number(),
-                  uninterpreted_option_->positive_int_value(),
-                  option_field->type(), unknown_fields);
-      } else {
-        return AddValueError([&] {
-          return ValueMustBeInt<uint64_t>("uint64", option_field->full_name());
-        });
-      }
-      break;
-
-    case FieldDescriptor::CPPTYPE_FLOAT: {
-      float value;
-      if (uninterpreted_option_->has_double_value()) {
-        value = uninterpreted_option_->double_value();
-      } else if (uninterpreted_option_->has_positive_int_value()) {
-        value = uninterpreted_option_->positive_int_value();
-      } else if (uninterpreted_option_->has_negative_int_value()) {
-        value = uninterpreted_option_->negative_int_value();
-      } else if (uninterpreted_option_->identifier_value() == "inf") {
-        value = std::numeric_limits<float>::infinity();
-      } else if (uninterpreted_option_->identifier_value() == "nan") {
-        value = std::numeric_limits<float>::quiet_NaN();
-      } else {
-        return AddValueError([&] {
-          return absl::StrCat("Value must be number for float option \"",
-                              option_field->full_name(), "\".");
-        });
-      }
-      unknown_fields->AddFixed32(option_field->number(),
-                                 internal::WireFormatLite::EncodeFloat(value));
-      break;
-    }
-
-    case FieldDescriptor::CPPTYPE_DOUBLE: {
-      double value;
-      if (uninterpreted_option_->has_double_value()) {
-        value = uninterpreted_option_->double_value();
-      } else if (uninterpreted_option_->has_positive_int_value()) {
-        value = uninterpreted_option_->positive_int_value();
-      } else if (uninterpreted_option_->has_negative_int_value()) {
-        value = uninterpreted_option_->negative_int_value();
-      } else if (uninterpreted_option_->identifier_value() == "inf") {
-        value = std::numeric_limits<double>::infinity();
-      } else if (uninterpreted_option_->identifier_value() == "nan") {
-        value = std::numeric_limits<double>::quiet_NaN();
-      } else {
-        return AddValueError([&] {
-          return absl::StrCat("Value must be number for double option \"",
-                              option_field->full_name(), "\".");
-        });
-      }
-      unknown_fields->AddFixed64(option_field->number(),
-                                 internal::WireFormatLite::EncodeDouble(value));
-      break;
-    }
-
-    case FieldDescriptor::CPPTYPE_BOOL:
-      uint64_t value;
-      if (!uninterpreted_option_->has_identifier_value()) {
-        return AddValueError([&] {
-          return absl::StrCat("Value must be identifier for boolean option \"",
-                              option_field->full_name(), "\".");
-        });
-      }
-      if (uninterpreted_option_->identifier_value() == "true") {
-        value = 1;
-      } else if (uninterpreted_option_->identifier_value() == "false") {
-        value = 0;
-      } else {
-        return AddValueError([&] {
-          return absl::StrCat(
-              "Value must be \"true\" or \"false\" for boolean option \"",
-              option_field->full_name(), "\".");
-        });
-      }
-      unknown_fields->AddVarint(option_field->number(), value);
-      break;
-
-    case FieldDescriptor::CPPTYPE_ENUM: {
-      if (!uninterpreted_option_->has_identifier_value()) {
-        return AddValueError([&] {
-          return absl::StrCat(
-              "Value must be identifier for enum-valued option \"",
-              option_field->full_name(), "\".");
-        });
-      }
-      const EnumDescriptor* enum_type = option_field->enum_type();
-      const std::string& value_name = uninterpreted_option_->identifier_value();
-      const EnumValueDescriptor* enum_value = nullptr;
-
-      if (enum_type->file()->pool() != DescriptorPool::generated_pool()) {
-        // Note that the enum value's fully-qualified name is a sibling of the
-        // enum's name, not a child of it.
-        std::string fully_qualified_name = std::string(enum_type->full_name());
-        fully_qualified_name.resize(fully_qualified_name.size() -
-                                    enum_type->name().size());
-        fully_qualified_name += value_name;
-
-        // Search for the enum value's descriptor in the builder's pool. Note
-        // that we use
-        // internal::DescriptorBuilder::FindSymbolNotEnforcingDeps(), not
-        // DescriptorPool::FindEnumValueByName() because we're already holding
-        // the pool's mutex, and the latter method locks it again.
-        Symbol symbol =
-            builder_->FindSymbolNotEnforcingDeps(fully_qualified_name);
-        if (auto* candidate_descriptor = symbol.enum_value_descriptor()) {
-          if (candidate_descriptor->type() != enum_type) {
-            return AddValueError([&] {
-              return absl::StrCat(
-                  "Enum type \"", enum_type->full_name(),
-                  "\" has no value named \"", value_name, "\" for option \"",
-                  option_field->full_name(),
-                  "\". This appears to be a value from a sibling type.");
-            });
-          } else {
-            enum_value = candidate_descriptor;
-          }
-        }
-      } else {
-        // The enum type is in the generated pool, so we can search for the
-        // value there.
-        enum_value = enum_type->FindValueByName(value_name);
-      }
-
-      if (enum_value == nullptr) {
-        return AddValueError([&] {
-          return absl::StrCat(
-              "Enum type \"", option_field->enum_type()->full_name(),
-              "\" has no value named \"", value_name, "\" for option \"",
-              option_field->full_name(), "\".");
-        });
-      } else {
-        // Sign-extension is not a problem, since we cast directly from int32_t
-        // to uint64_t, without first going through uint32_t.
-        unknown_fields->AddVarint(
-            option_field->number(),
-            static_cast<uint64_t>(static_cast<int64_t>(enum_value->number())));
-      }
-      break;
-    }
-
-    case FieldDescriptor::CPPTYPE_STRING:
-      if (!uninterpreted_option_->has_string_value()) {
-        return AddValueError([&] {
-          return absl::StrCat(
-              "Value must be quoted string for string option \"",
-              option_field->full_name(), "\".");
-        });
-      }
-      // The string has already been unquoted and unescaped by the parser.
-      unknown_fields->AddLengthDelimited(option_field->number(),
-                                         uninterpreted_option_->string_value());
-      break;
-    case FieldDescriptor::CPPTYPE_MESSAGE:
-      if (!SetAggregateOption(option_field, unknown_fields, options)) {
-        return false;
-      }
-  }
-
-  return true;
-}
-
-class internal::DescriptorBuilder::OptionInterpreter::AggregateOptionFinder
-    : public TextFormat::Finder {
- public:
-  DescriptorBuilder* builder_;
-
-  const Descriptor* FindAnyType(const Message& /*message*/,
-                                const std::string& prefix,
-                                const std::string& name) const override {
-    if (prefix != internal::kTypeGoogleApisComPrefix &&
-        prefix != internal::kTypeGoogleProdComPrefix) {
-      return nullptr;
-    }
-    assert_mutex_held(builder_->pool_);
-    return builder_->FindSymbol(name).descriptor();
-  }
-
-  const FieldDescriptor* FindExtension(Message* message,
-                                       const std::string& name) const override {
-    assert_mutex_held(builder_->pool_);
-    const Descriptor* descriptor = message->GetDescriptor();
-    Symbol result =
-        builder_->LookupSymbolNoPlaceholder(name, descriptor->full_name());
-    if (auto* field = result.field_descriptor()) {
-      return field;
-    } else if (result.type() == Symbol::MESSAGE &&
-               descriptor->options().message_set_wire_format()) {
-      const Descriptor* foreign_type = result.descriptor();
-      // The text format allows MessageSet items to be specified using
-      // the type name, rather than the extension identifier. If the symbol
-      // lookup returned a Message, and the enclosing Message has
-      // message_set_wire_format = true, then return the message set
-      // extension, if one exists.
-      for (int i = 0; i < foreign_type->extension_count(); i++) {
-        const FieldDescriptor* extension = foreign_type->extension(i);
-        if (extension->containing_type() == descriptor &&
-            extension->type() == FieldDescriptor::TYPE_MESSAGE &&
-            extension->label_ == FieldDescriptor::LABEL_OPTIONAL &&
-            extension->message_type() == foreign_type) {
-          // Found it.
-          return extension;
-        }
-      }
-    }
-    return nullptr;
-  }
-};
-
-// A custom error collector to record any text-format parsing errors
-namespace {
-class AggregateErrorCollector : public io::ErrorCollector {
- public:
-  std::string error_;
-
-  void RecordError(int /* line */, int /* column */,
-                   const absl::string_view message) override {
-    if (!error_.empty()) {
-      absl::StrAppend(&error_, "; ");
-    }
-    absl::StrAppend(&error_, message);
-  }
-
-  void RecordWarning(int /* line */, int /* column */,
-                     const absl::string_view /* message */) override {
-    // Ignore warnings
-  }
-};
-}  // namespace
-
-// We construct a dynamic message of the type corresponding to
-// option_field, parse the supplied text-format string into this
-// message, and serialize the resulting message to produce the value.
-bool internal::DescriptorBuilder::OptionInterpreter::SetAggregateOption(
-    const FieldDescriptor* option_field, UnknownFieldSet* unknown_fields,
-    Message* options) {
-  if (!uninterpreted_option_->has_aggregate_value()) {
-    return AddValueError([&] {
-      return absl::StrCat("Option \"", option_field->full_name(),
-                          "\" is a message. "
-                          "To set the entire message, use syntax like \"",
-                          option_field->name(),
-                          " = { <proto text format> }\". "
-                          "To set fields within it, use syntax like \"",
-                          option_field->name(), ".foo = value\".");
-    });
-  }
-
-  const Descriptor* type = option_field->message_type();
-  std::unique_ptr<Message> dynamic(dynamic_factory_.GetPrototype(type)->New());
-  ABSL_CHECK(dynamic.get() != nullptr)
-      << "Could not create an instance of " << option_field->DebugString();
-
-  AggregateErrorCollector collector;
-  AggregateOptionFinder finder;
-  finder.builder_ = builder_;
-  TextFormat::Parser parser;
-  parser.RecordErrorsTo(&collector);
-  parser.SetFinder(&finder);
-  if (!parser.ParseFromString(uninterpreted_option_->aggregate_value(),
-                              dynamic.get())) {
-    if (get_allow_unknown(builder_->pool_)) {
-      // We can't interpret the option, but AllowUnknownDependencies() is
-      // enabled, so we will just leave it as uninterpreted.
-      AddWithoutInterpreting(*uninterpreted_option_, options);
-      return true;
-    } else {
-      AddValueError([&] {
-        return absl::StrCat("Error while parsing option value for \"",
-                            option_field->name(), "\": ", collector.error_);
-      });
-      return false;
-    }
-  } else {
-    std::string serial;
-    ABSL_CHECK(dynamic->SerializeToString(&serial));  // Never fails
-    if (option_field->type() == FieldDescriptor::TYPE_MESSAGE) {
-      unknown_fields->AddLengthDelimited(option_field->number(), serial);
-    } else {
-      ABSL_CHECK_EQ(option_field->type(), FieldDescriptor::TYPE_GROUP);
-      UnknownFieldSet* group = unknown_fields->AddGroup(option_field->number());
-      // TODO: Remove this suppression.
-      (void)group->ParseFromString(serial);
-    }
-    return true;
-  }
-}
-
-void internal::DescriptorBuilder::OptionInterpreter::SetInt32(
-    int number, int32_t value, FieldDescriptor::Type type,
-    UnknownFieldSet* unknown_fields) {
-  switch (type) {
-    case FieldDescriptor::TYPE_INT32:
-      unknown_fields->AddVarint(
-          number, static_cast<uint64_t>(static_cast<int64_t>(value)));
-      break;
-
-    case FieldDescriptor::TYPE_SFIXED32:
-      unknown_fields->AddFixed32(number, static_cast<uint32_t>(value));
-      break;
-
-    case FieldDescriptor::TYPE_SINT32:
-      unknown_fields->AddVarint(
-          number, internal::WireFormatLite::ZigZagEncode32(value));
-      break;
-
-    default:
-      ABSL_LOG(FATAL) << "Invalid wire type for CPPTYPE_INT32: " << type;
-      break;
-  }
-}
-
-void internal::DescriptorBuilder::OptionInterpreter::SetInt64(
-    int number, int64_t value, FieldDescriptor::Type type,
-    UnknownFieldSet* unknown_fields) {
-  switch (type) {
-    case FieldDescriptor::TYPE_INT64:
-      unknown_fields->AddVarint(number, static_cast<uint64_t>(value));
-      break;
-
-    case FieldDescriptor::TYPE_SFIXED64:
-      unknown_fields->AddFixed64(number, static_cast<uint64_t>(value));
-      break;
-
-    case FieldDescriptor::TYPE_SINT64:
-      unknown_fields->AddVarint(
-          number, internal::WireFormatLite::ZigZagEncode64(value));
-      break;
-
-    default:
-      ABSL_LOG(FATAL) << "Invalid wire type for CPPTYPE_INT64: " << type;
-      break;
-  }
-}
-
-void internal::DescriptorBuilder::OptionInterpreter::SetUInt32(
-    int number, uint32_t value, FieldDescriptor::Type type,
-    UnknownFieldSet* unknown_fields) {
-  switch (type) {
-    case FieldDescriptor::TYPE_UINT32:
-      unknown_fields->AddVarint(number, static_cast<uint64_t>(value));
-      break;
-
-    case FieldDescriptor::TYPE_FIXED32:
-      unknown_fields->AddFixed32(number, static_cast<uint32_t>(value));
-      break;
-
-    default:
-      ABSL_LOG(FATAL) << "Invalid wire type for CPPTYPE_UINT32: " << type;
-      break;
-  }
-}
-
-void internal::DescriptorBuilder::OptionInterpreter::SetUInt64(
-    int number, uint64_t value, FieldDescriptor::Type type,
-    UnknownFieldSet* unknown_fields) {
-  switch (type) {
-    case FieldDescriptor::TYPE_UINT64:
-      unknown_fields->AddVarint(number, value);
-      break;
-
-    case FieldDescriptor::TYPE_FIXED64:
-      unknown_fields->AddFixed64(number, value);
-      break;
-
-    default:
-      ABSL_LOG(FATAL) << "Invalid wire type for CPPTYPE_UINT64: " << type;
-      break;
-  }
-}
-
 void internal::DescriptorBuilder::LogUnusedDependency(
     const FileDescriptorProto& proto, const FileDescriptor* result) {
   (void)result;  // Parameter is used by Google-internal code.
@@ -9864,15 +8989,31 @@ void FieldDescriptor::InternalTypeOnceInit() const {
   const char* lazy_type_name = reinterpret_cast<const char*>(type_once_ + 1);
   const char* lazy_default_value_enum_name =
       lazy_type_name + strlen(lazy_type_name) + 1;
-  Symbol result = file()->pool()->CrossLinkOnDemandHelper(
-      lazy_type_name, type_ == FieldDescriptor::TYPE_ENUM);
-  if (result.type() == Symbol::MESSAGE) {
-    ABSL_CHECK(type_ == FieldDescriptor::TYPE_MESSAGE ||
-               type_ == FieldDescriptor::TYPE_GROUP);
-    type_descriptor_.message_type = result.descriptor();
-  } else if (result.type() == Symbol::ENUM) {
-    ABSL_CHECK(type_ == FieldDescriptor::TYPE_ENUM);
+  const bool is_enum = type_ == FieldDescriptor::TYPE_ENUM;
+  Symbol result =
+      file()->pool()->CrossLinkOnDemandHelper(lazy_type_name, is_enum);
+  // Lazily built files skip the cross-link checks. Similarly, a map entry is
+  // always nested in the same file as the map field, so it is resolved eagerly
+  // and can never be the target of a lazily resolved field.
+  //
+  // Fall back to a placeholder in all of these cases. Note that placeholders
+  // have no options.
+  const bool is_valid_type =
+      is_enum ? result.type() == Symbol::ENUM
+              : result.type() == Symbol::MESSAGE &&
+                    (result.descriptor()->is_placeholder() ||
+                     !result.descriptor()->options().map_entry());
+  if (!is_valid_type) {
+    result = file()->pool()->NewPlaceholder(
+        lazy_type_name, is_enum ? DescriptorPool::PLACEHOLDER_ENUM
+                                : DescriptorPool::PLACEHOLDER_MESSAGE);
+    // The type name was validated when the field was cross-linked.
+    ABSL_CHECK(!result.IsNull()) << lazy_type_name;
+  }
+  if (is_enum) {
     enum_type = type_descriptor_.enum_type = result.enum_descriptor();
+  } else {
+    type_descriptor_.message_type = result.descriptor();
   }
 
   if (enum_type) {
@@ -9890,6 +9031,12 @@ void FieldDescriptor::InternalTypeOnceInit() const {
       }
       Symbol result_enum = file()->pool()->CrossLinkOnDemandHelper(name, true);
       default_value_enum_ = result_enum.enum_value_descriptor();
+      // Enum values are siblings of their type, so the name may resolve to a
+      // value of a different enum in the same scope.
+      if (default_value_enum_ != nullptr &&
+          default_value_enum_->type() != enum_type) {
+        default_value_enum_ = nullptr;
+      }
     } else {
       default_value_enum_ = nullptr;
     }
@@ -9971,6 +9118,36 @@ const FileDescriptor* FileDescriptor::dependency(int index) const {
   return dependencies_[index];
 }
 
+std::vector<const FileDescriptor*> FileDescriptor::GetPublicImportClosure()
+    const {
+  if (public_dependency_count() == 0) {
+    return {this};
+  }
+
+  struct Frame {
+    const FileDescriptor* file;
+    int next_dep;
+  };
+  std::vector<const FileDescriptor*> closure;
+  closure.reserve(public_dependency_count() + 1);
+  absl::flat_hash_set<const FileDescriptor*> visited = {this};
+  std::vector<Frame> stack = {{this, 0}};
+  while (!stack.empty()) {
+    Frame& top = stack.back();
+    if (top.next_dep < top.file->public_dependency_count()) {
+      const FileDescriptor* dep = top.file->public_dependency(top.next_dep++);
+      ABSL_CHECK(dep != nullptr);
+      if (visited.insert(dep).second) {
+        stack.push_back({dep, 0});
+      }
+    } else {
+      closure.push_back(top.file);
+      stack.pop_back();
+    }
+  }
+  return closure;
+}
+
 absl::string_view FileDescriptor::option_dependency_name(int index) const {
   ABSL_DCHECK_LT(index, option_dependency_count());
   return option_dependencies_[index];
@@ -9998,8 +9175,8 @@ void LazyDescriptor::SetLazy(absl::string_view name,
   ABSL_CHECK(file && file->pool_);
   ABSL_CHECK(file->pool_->lazily_build_dependencies_);
   ABSL_CHECK(!file->finished_building_);
-  once_ = ::new (file->pool_->tables_->AllocateBytes(static_cast<int>(
-      sizeof(absl::once_flag) + name.size() + 1))) absl::once_flag{};
+  once_ = ::new (file->pool_->tables_->AllocateBytes(
+      sizeof(absl::once_flag) + name.size() + 1)) absl::once_flag{};
   char* lazy_name = reinterpret_cast<char*>(once_ + 1);
   memcpy(lazy_name, name.data(), name.size());
   lazy_name[name.size()] = 0;
@@ -10039,12 +9216,7 @@ bool HasPreservingUnknownEnumSemantics(const FieldDescriptor* field) {
 }
 
 HasbitMode GetFieldHasbitModeWithoutProfile(const FieldDescriptor* field) {
-  // Do not generate hasbits for "real-oneof", weak, or extension fields.
-  PROTOBUF_IGNORE_DEPRECATION_START
-  const bool field_is_weak = field->options().weak();
-  PROTOBUF_IGNORE_DEPRECATION_STOP
-  if (field->real_containing_oneof() || field_is_weak ||
-      field->is_extension()) {
+  if (field->real_containing_oneof() || field->is_extension()) {
     return HasbitMode::kNoHasbit;
   }
 
@@ -10116,6 +9288,16 @@ bool IsLazilyInitializedFile(absl::string_view filename) {
 }
 
 bool IsStringFieldWithPrivatizedAccessors(const FieldDescriptor& field) {
+  // Synthetic map-entry key/value string fields always use MapEntry's
+  // std::string (ArenaStringPtr) storage, regardless of the file/field-level
+  // string_type feature (CORD, VIEW, ...). Keep cpp_string_type() consistent
+  // with the physical storage.
+  if (field.cpp_type() == FieldDescriptor::CPPTYPE_STRING &&
+      field.containing_type() != nullptr &&
+      field.containing_type()->options().map_entry()) {
+    return true;
+  }
+
   // In open-source, protobuf CORD is only supported for singular bytes
   // fields.
   if (field.cpp_type() == FieldDescriptor::CPPTYPE_STRING &&
@@ -10127,6 +9309,7 @@ bool IsStringFieldWithPrivatizedAccessors(const FieldDescriptor& field) {
   ) {
     return true;
   }
+
 
   return false;
 }

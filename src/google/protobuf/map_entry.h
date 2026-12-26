@@ -89,9 +89,9 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MapEntry : public Message {
     // We don't want to instantiate the template with every unique derived type.
     // The assertion is in the destructor because we need `Value` to be
     // complete to test it.
-    static_assert(!std::is_base_of<Message, Value>::value ||
-                      std::is_same<Message, Value>::value,
-                  "");
+    static_assert(
+        !std::is_base_of_v<Message, Value> || std::is_same_v<Message, Value>,
+        "");
 
     if (GetArena() != nullptr) return;
     SharedDtor(*this);
@@ -99,8 +99,6 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MapEntry : public Message {
 
   using InternalArenaConstructable_ = void;
   using DestructorSkippable_ = void;
-
-  struct _Internal;
 
  protected:
   friend class google::protobuf::Arena;
@@ -121,13 +119,6 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED MapEntry : public Message {
     KeyOnMemory key_{KeyTypeHandler::Constinit()};
     ValueOnMemory value_{ValueTypeHandler::Constinit()};
   } _impl_;
-};
-
-template <typename Key, typename Value, WireFormatLite::FieldType kKeyFieldType,
-          WireFormatLite::FieldType kValueFieldType>
-struct MapEntry<Key, Value, kKeyFieldType, kValueFieldType>::_Internal {
-  static constexpr ::int32_t kHasBitsOffset =
-      8 * PROTOBUF_FIELD_OFFSET(MapEntry, _impl_._has_bits_);
 };
 
 }  // namespace internal

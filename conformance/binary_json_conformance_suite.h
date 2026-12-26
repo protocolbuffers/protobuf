@@ -16,12 +16,14 @@
 
 #include "absl/strings/string_view.h"
 #include "json/json.h"
-#include "conformance_test.h"
+#include "conformance/conformance.pb.h"
+#include "conformance/conformance_test.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/util/type_resolver.h"
 
 namespace google {
 namespace protobuf {
+namespace conformance {
 
 class BinaryAndJsonConformanceSuite : public ConformanceTestSuite {
  public:
@@ -29,9 +31,9 @@ class BinaryAndJsonConformanceSuite : public ConformanceTestSuite {
 
  private:
   void RunSuiteImpl() override;
-  bool ParseJsonResponse(const conformance::ConformanceResponse& response,
+  bool ParseJsonResponse(const ::conformance::ConformanceResponse& response,
                          Message* test_message);
-  bool ParseResponse(const conformance::ConformanceResponse& response,
+  bool ParseResponse(const ::conformance::ConformanceResponse& response,
                      const ConformanceRequestSetting& setting,
                      Message* test_message) override;
   void SetTypeUrl(absl::string_view type_url) {
@@ -60,9 +62,42 @@ class BinaryAndJsonConformanceSuite : public ConformanceTestSuite {
                                   const std::string& test_name,
                                   ConformanceLevel level);
 
+  template <typename MessageType>
+  void RunValidJsonTest(const std::string& test_name, ConformanceLevel level,
+                        const std::string& input_json,
+                        const std::string& equivalent_text_format);
+
+  void RunValidJsonTestWithMessage(const std::string& test_name,
+                                   ConformanceLevel level,
+                                   const std::string& input_json,
+                                   const std::string& equivalent_text_format,
+                                   const Message& prototype);
+
+  template <typename MessageType>
+  void ExpectParseFailureForJson(
+      const std::string& test_name, ConformanceLevel level,
+      const std::string& input_json,
+      ::conformance::TestCategory test_category = ::conformance::JSON_TEST);
+
+  typedef std::function<bool(const Json::Value&)> Validator;
+  void ValidateJsonResponse(const ConformanceRequestSetting& setting,
+                            const Validator& validator);
+  template <typename MessageType>
+  void RunValidJsonTestWithValidator(const std::string& test_name,
+                                     ConformanceLevel level,
+                                     const std::string& input_json,
+                                     const Validator& validator);
+  template <typename MessageType>
+  void RunValidJsonTestWithExpectedJson(const std::string& test_name,
+                                        ConformanceLevel level,
+                                        const std::string& input_json,
+                                        const std::string& expected_json);
+
   void RunDelimitedFieldTests();
 
   void RunUnstableTests();
+
+  void RunEdition2026Tests();
 
   void RunUtf8ValidationTests();
 
@@ -105,6 +140,7 @@ class BinaryAndJsonConformanceSuiteImpl {
   void RunJsonTestsForValue();
   void RunJsonTestsForAny();
   void RunJsonTestsForUnknownEnumStringValues();
+  void RunJsonTestsForOutOfRangeEnumValues();
   void RunJsonTestsForReservedFields();
   void RunValidJsonTest(const std::string& test_name, ConformanceLevel level,
                         const std::string& input_json,
@@ -144,9 +180,19 @@ class BinaryAndJsonConformanceSuiteImpl {
                                      ConformanceLevel level,
                                      const std::string& input_json,
                                      const Validator& validator);
+  void RunValidJsonTestWithProtobufInput(const std::string& test_name,
+                                         ConformanceLevel level,
+                                         const MessageType& input,
+                                         const Validator& validator);
   void ExpectParseFailureForJson(const std::string& test_name,
                                  ConformanceLevel level,
                                  const std::string& input_json);
+  void ExpectParseFailureForJsonIgnoreUnknown(const std::string& test_name,
+                                              ConformanceLevel level,
+                                              const std::string& input_json);
+  void RunValidJsonTestOrParseFailure(
+      const std::string& test_name, ConformanceLevel level,
+      const std::string& input_json, const std::string& equivalent_text_format);
   void ExpectSerializeFailureForJson(const std::string& test_name,
                                      ConformanceLevel level,
                                      const std::string& text_format);
@@ -161,6 +207,7 @@ class BinaryAndJsonConformanceSuiteImpl {
                                       ConformanceLevel level);
   void TestPrematureEOFForType(google::protobuf::FieldDescriptor::Type type);
   void TestIllegalTags();
+  void TestIllegalLengths();
   void TestUnmatchedGroup();
   void TestUnknownWireType();
   void TestInvalidUtf8String();
@@ -173,6 +220,10 @@ class BinaryAndJsonConformanceSuiteImpl {
   void TestValidDataForRepeatedScalarMessage();
   void TestValidDataForMapType(google::protobuf::FieldDescriptor::Type,
                                google::protobuf::FieldDescriptor::Type);
+  void TestMapEntryWireTypeMismatch(google::protobuf::FieldDescriptor::Type,
+                                    google::protobuf::FieldDescriptor::Type);
+  void RunMapEntryWireTypeMismatchTest(const std::string& test_name,
+                                       const std::string& proto);
   void TestValidDataForOneofType(google::protobuf::FieldDescriptor::Type);
   void TestMergeOneofMessage();
   void TestOverwriteMessageValueMap();
@@ -200,6 +251,7 @@ class BinaryAndJsonConformanceSuiteImpl {
   bool run_proto3_tests_;
 };
 
+}  // namespace conformance
 }  // namespace protobuf
 }  // namespace google
 

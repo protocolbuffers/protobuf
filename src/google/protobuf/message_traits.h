@@ -16,38 +16,22 @@
 
 #include <type_traits>
 
+#include "google/protobuf/private_access.h"
+
 namespace google {
 namespace protobuf {
 
+class Message;
 class MessageLite;
 
 namespace internal {
 
+struct MessageGlobalsBase;
 struct ClassData;
+struct ClassDataPrefix;
 
-// Returns the ClassData for the given message.
-//
-// A template to avoid depending on message_lite.h.
 template <typename MessageT>
-const ClassData* GetClassData(const MessageT& msg) {
-  if constexpr (std::is_same_v<MessageT, MessageLite>) {
-    return msg.GetClassData();
-  } else {
-    return GetClassData(static_cast<const MessageLite&>(msg));
-  }
-}
-
-template <typename T>
-struct FallbackMessageTraits {
-  static const void* default_instance() { return &T::default_instance(); }
-  static constexpr const auto* class_data() {
-    return GetClassData(T::default_instance());
-  }
-  static const auto* tc_table() { return class_data()->GetTcParseTable(); }
-  // We can't make a constexpr pointer to the default, so use a function pointer
-  // instead.
-  static constexpr auto StrongPointer() { return &T::default_instance; }
-};
+const ClassData* GetClassData(const MessageT& msg);
 
 // Traits for messages.
 // We use a class scope variable template, which can be specialized with a
@@ -56,11 +40,40 @@ struct FallbackMessageTraits {
 // same trait specification on each dependent coming from different .proto.h
 // files.
 struct MessageTraitsImpl {
+  struct Undefined;
+  // We use an incomplete type to cause a compiler error if something tries to
+  // instantiate `value<T>` with a `T` that had no specialization.
+  // The `enable_if` is there to workaround some compilers/tools that complain
+  // on the declaration even with no instantiations.
   template <typename T>
-  static FallbackMessageTraits<T> value;
+  static std::enable_if_t<std::is_void_v<T>, Undefined> value;
 };
 template <typename T>
-using MessageTraits = decltype(MessageTraitsImpl::value<T>);
+using MessageTraits = decltype(MessageTraitsImpl::value<std::remove_cv_t<T>>);
+
+// Returns the ClassData for the given message. If the concrete message type is
+// known, this returns a compile-time constant. Otherwise, `ClassData` is loaded
+// from `MessageLite::GetClassData()`.
+template <typename MessageT>
+const ClassData* GetClassData(const MessageT& msg) {
+  if constexpr (std::is_same_v<MessageT, MessageLite> ||
+                std::is_same_v<MessageT, Message>) {
+    return msg.GetClassData();
+  } else {
+    return MessageTraits<MessageT>::class_data();
+  }
+}
+
+template <typename MessageT>
+inline const ClassDataPrefix* PrivateAccess::GetClassDataPrefix(
+    const MessageT& msg) {
+  if constexpr (std::is_same_v<MessageT, MessageLite> ||
+                std::is_same_v<MessageT, Message>) {
+    return msg.GetClassDataPrefix();
+  } else {
+    return MessageTraits<MessageT>::class_data();
+  }
+}
 
 }  // namespace internal
 }  // namespace protobuf

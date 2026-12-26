@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -20,8 +21,8 @@
 #include "absl/log/absl_log.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/compiler/cpp/helpers.h"
 #include "google/protobuf/compiler/cpp/options.h"
@@ -82,7 +83,7 @@ ParseFunctionGenerator::BuildFieldOptions(
   for (size_t i = 0; i < ordered_fields.size(); ++i) {
     const auto* field = ordered_fields[i];
 
-    const absl::optional<int> hasbit_index = get_has_bit_index(field);
+    const std::optional<int> hasbit_index = get_has_bit_index(field);
 
     const auto str_options = [&]() -> FieldOptions::StrOptions {
       if (field->cpp_type() == FieldDescriptor::CPPTYPE_STRING) {
@@ -151,51 +152,6 @@ void ParseFunctionGenerator::GenerateAliasParseTableType(io::Printer* p) {
       )cc");
 }
 
-void ParseFunctionGenerator::GenerateDataDecls(io::Printer* p) {
-  auto v = p->WithVars(variables_);
-  p->Emit({{"SECTION",
-            [&] {
-              if (!IsProfileDriven(options_)) return;
-              std::string section_name;
-              // Since most (>80%) messages are never present, messages that are
-              // present are considered hot enough to be clustered together.
-              // When using weak descriptors we use unique sections for each
-              // table to allow for GC to work. pth/ptl names must be in sync
-              // with the linker script.
-              if (UsingImplicitWeakDescriptor(descriptor_->file(), options_)) {
-                section_name = WeakDescriptorDataSection(
-                    IsPresentMessage(descriptor_, options_) ? "pth" : "ptl",
-                    descriptor_, index_in_file_messages_, options_);
-              } else if (IsPresentMessage(descriptor_, options_)) {
-                section_name = "proto_parse_table_hot";
-              } else {
-                section_name = "proto_parse_table_lukewarm";
-              }
-              p->Emit({{"section_name", section_name}},
-                      "ABSL_ATTRIBUTE_SECTION_VARIABLE($section_name$)");
-            }}},
-          R"cc(
-            friend class $pbi$::TcParser;
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-            $SECTION$
-            static const ParseTableT_ _table_;
-#endif
-          )cc");
-}
-
-void ParseFunctionGenerator::GenerateDataDefinitions(io::Printer* p) {
-  auto v = p->WithVars(variables_);
-  p->Emit(
-      R"cc(
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-        PROTOBUF_CONSTINIT
-        PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const $Msg$::ParseTableT_
-            $Msg$::_table_ =
-                $Msg$::InternalGenerateParseTable_($Msg$_class_data_.base());
-#endif  // !PROTOBUF_MESSAGE_GLOBALS
-      )cc");
-}
-
 static std::string TcParseFunctionName(internal::TcParseFunction func) {
 #define PROTOBUF_TC_PARSE_FUNCTION_X(value) #value,
   static constexpr absl::string_view kNames[] = {
@@ -224,7 +180,7 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
     p->Emit(
         {{"has_bits_offset",
           [&] {
-            if (has_hasbits_ || IsMapEntryMessage(descriptor_)) {
+            if (has_hasbits_) {
               p->Emit("PROTOBUF_FIELD_OFFSET($Msg$, _impl_._has_bits_),\n");
             } else {
               // Just put something safe here. _cached_size_ is fine.
@@ -280,26 +236,7 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
               p->Emit("nullptr,  // post_loop_handler\n");
             }
           }},
-         {"fallback", TcParseFunctionName(tc_table_info_->fallback_function)},
-         {"to_prefetch",
-          [&] {
-            std::vector<const FieldDescriptor*> subtable_fields;
-            for (const auto& aux : tc_table_info_->aux_entries) {
-              if (aux.type == internal::TailCallTableInfo::kSubTable) {
-                subtable_fields.push_back(aux.field);
-              }
-            }
-            const auto* hottest = FindHottestField(subtable_fields, options_);
-            p->Emit(
-                {{"hot_type", QualifiedClassName(hottest == nullptr
-                                                     ? descriptor_
-                                                     : hottest->message_type(),
-                                                 options_)}},
-                R"cc(
-#ifdef PROTOBUF_PREFETCH_PARSE_TABLE
-                  ::_pbi::TcParser::GetTable<$hot_type$>(),  // to_prefetch
-#endif  // PROTOBUF_PREFETCH_PARSE_TABLE)cc");
-          }}},
+         {"fallback", TcParseFunctionName(tc_table_info_->fallback_function)}},
         // clang-format off
         R"cc(
         $has_bits_offset$,
@@ -311,10 +248,11 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
         $num_field_entries$,  // num_field_entries
         $num_aux_entries$,  // num_aux_entries
         $aux_offset$,
+        sizeof(ParseTableT_),
         class_data,
         $post_loop_handler$,
         $fallback$,  // fallback
-        $to_prefetch$)cc"
+        )cc"
         // clang-format on
     );
   };
@@ -331,14 +269,7 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
         case TailCallTableInfo::kSplitSizeof:
           p->Emit("{_fl::Offset{sizeof($Msg$::Impl_::Split)}},\n");
           break;
-        case TailCallTableInfo::kSubMessageGlobals:
-          p->Emit({{"name", QualifiedMsgGlobalsInstanceName(
-                                aux_entry.field->message_type(), options_)}},
-                  R"cc(
-                    {::_pbi::FieldAuxMessageGlobals{}, &$name$},
-                  )cc");
-          break;
-        case TailCallTableInfo::kSubTable:
+        case TailCallTableInfo::kClassData:
           p->Emit(
               {
                   {"sub_type", QualifiedClassName(
@@ -348,17 +279,13 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
                        aux_entry.field->message_type(), options_)},
               },
               R"cc(
-#ifndef PROTOBUF_MESSAGE_GLOBALS
-                {::_pbi::TcParser::GetTable<$sub_type$>()},
-#else
-                {::_pbi::FieldAuxMessageGlobals(), &$sub_globals$},
-#endif
+                {::_pbi::FieldAuxClassData(), &$sub_globals$},
               )cc");
           break;
-        case TailCallTableInfo::kSubMessageGlobalsWeak:
+        case TailCallTableInfo::kClassDataWeak:
           p->Emit({{"ptr", QualifiedMsgGlobalsInstancePtr(
                                aux_entry.field->message_type(), options_)}},
-                  "{::_pbi::FieldAuxMessageGlobals{}, &$ptr$},\n");
+                  "{&$ptr$},\n");
           break;
         case TailCallTableInfo::kMessageVerifyFunc:
           p->Emit({{"name", QualifiedClassName(aux_entry.field->message_type(),
@@ -455,7 +382,7 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
           // The last entry of the skipmap are all 1's.
           p->Emit("65535, 65535\n");
         }},
-       {"field_and_aux_entries",
+       {"field_entries",
         [&] {
           if (ordered_fields_.empty() &&
               !descriptor_->options().message_set_wire_format()) {
@@ -463,53 +390,29 @@ void ParseFunctionGenerator::GenerateParseTableHelperDefinition(
                 << "Invalid message: " << descriptor_->full_name() << " has "
                 << tc_table_info_->aux_entries.size()
                 << " auxiliary field entries, but no fields";
-            p->Emit("// no field_entries, or aux_entries\n");
+            p->Emit(R"cc(
+              // no field_entries
+            )cc");
             return;
           }
 
-          p->Emit(
-              {
-                  {"field_entries", [&] { GenerateFieldEntries(p); }},
-                  {"aux_entries",
-                   [&] {
-                     if (tc_table_info_->aux_entries.empty()) {
-                       p->Emit("// no aux_entries\n");
-                     } else {
-                       p->Emit(
-                           {
-                               {"aux_entries_list", GenerateAuxEntries},
-                           },
-                           // clang-format off
-                              R"cc(
-                                {{
-                                    $aux_entries_list$
-                                }},
-                              )cc"
-                           // clang-format on
-                       );
-                     }
-                   }},
-              },
-              // clang-format off
-                 R"cc(
-                 {{
-                   $field_entries$,
-                 }},
-                 $aux_entries$)cc"
-              // clang-format on
-          );
+          GenerateFieldEntries(p);
         }},
-       {"field_names",
+       {"aux_entries",
         [&] {
-          Formatter format(p, variables_);
-          GenerateFieldNames(format);
-        }}},
+          if (tc_table_info_->aux_entries.empty()) {
+            p->Emit("// no aux_entries\n");
+          } else {
+            GenerateAuxEntries();
+          }
+        }},
+       {"field_names", [&] { GenerateFieldNames(p); }}},
       // Disable clang-format, as we want to generate a denser table
       // representation than what clang-format typically wants. clang would
       // insert a newline at every brace, whereas we prefer {{ ... }} here.
       // clang-format off
 R"cc(
-constexpr $Msg$::ParseTableT_ $Msg$::InternalGenerateParseTable_(const ::_pbi::ClassData* class_data) {
+constexpr $Msg$::ParseTableT_ $Msg$::_Internal::GenerateParseTable(const ::_pbi::ClassData* class_data) {
   return ParseTableT_{
     {
       $table_base$
@@ -517,9 +420,12 @@ constexpr $Msg$::ParseTableT_ $Msg$::InternalGenerateParseTable_(const ::_pbi::C
       $fast_entries$
     }}, {{
       $field_lookup_table$
-    }}, $field_and_aux_entries$,
-    {{
-      $field_names$,
+    }}, {{
+      $field_entries$
+    }}, {{
+      $aux_entries$
+    }}, {{
+      $field_names$
     }},
   };
 }
@@ -539,16 +445,14 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
                 {$target$, {$coded_tag$, ::uint16_t{$nonfield_info$}}},
               )cc");
     } else if (auto* mp_field = info.AsMpField()) {
-      {
-        // TODO: refactor this to use Emit.
-        Formatter format(p, variables_);
-        PrintFieldComment(format, mp_field->field, options_);
-      }
-      p->Emit({{"target", TcParseFunctionName(mp_field->func)},
+      p->Emit({{"comment",
+                [&] { PrintFieldComment(p, mp_field->field, options_); }},
+               {"target", TcParseFunctionName(mp_field->func)},
                {"coded_tag", mp_field->coded_tag},
                {"function_index", mp_field->function_index},
                {"index", mp_field->field_index}},
               R"cc(
+                $comment$;
                 {$target$,
                  {$coded_tag$, ::uint8_t{$function_index$},
                   ::uint32_t{
@@ -556,11 +460,6 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
                       sizeof(_pbi::TcParseTableBase::FieldEntry) * $index$}}},
               )cc");
     } else if (auto* as_field = info.AsField()) {
-      {
-        // TODO: refactor this to use Emit.
-        Formatter format(p, variables_);
-        PrintFieldComment(format, as_field->field, options_);
-      }
       ABSL_CHECK(!ShouldSplit(as_field->field, options_));
 
       std::string func_name = TcParseFunctionName(as_field->func);
@@ -589,6 +488,8 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
 
       p->Emit(
           {
+              {"comment",
+               [&] { PrintFieldComment(p, as_field->field, options_); }},
               {"target", func_name},
               {"coded_tag", as_field->coded_tag},
               {"hasbit_idx", as_field->hasbit_idx},
@@ -596,6 +497,7 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
               {"field_name", FieldMemberName(as_field->field, /*split=*/false)},
           },
           R"cc(
+            $comment$;
             {$target$,
              {$coded_tag$, $hasbit_idx$, $aux_idx$,
               PROTOBUF_FIELD_OFFSET($Msg$, $field_name$)}},
@@ -612,9 +514,6 @@ void ParseFunctionGenerator::GenerateFastFieldEntries(io::Printer* p) {
 void ParseFunctionGenerator::GenerateFieldEntries(io::Printer* p) {
   for (const auto& entry : tc_table_info_->field_entries) {
     const FieldDescriptor* field = entry.field;
-    // TODO: refactor this to use Emit.
-    Formatter format(p, variables_);
-    PrintFieldComment(format, field, options_);
 
     bool weak = IsWeak(field, options_);
     bool split = ShouldSplit(field, options_);
@@ -624,7 +523,8 @@ void ParseFunctionGenerator::GenerateFieldEntries(io::Printer* p) {
         {{"field_name", FieldName(field)},
          {"field_member_name", FieldMemberName(field, /*split=*/false)}});
 
-    p->Emit({{"offset",
+    p->Emit({{"comment", [&] { PrintFieldComment(p, field, options_); }},
+             {"offset",
               [&] {
                 if (weak) {
                   p->Emit("/* weak */ 0,");
@@ -655,14 +555,17 @@ void ParseFunctionGenerator::GenerateFieldEntries(io::Printer* p) {
             // Use `0|` prefix to eagerly convert the enums to int to avoid
             // enum-enum operations. They are deprecated in C++20.
             R"cc(
+              $comment$;
               {$offset$, $has_idx$, $aux_idx$, (0 | $type_card$)},
             )cc");
   }
 }
 
-void ParseFunctionGenerator::GenerateFieldNames(Formatter& format) {
+void ParseFunctionGenerator::GenerateFieldNames(io::Printer* p) {
   if (tc_table_info_->field_name_data.empty()) {
-    // No names to output.
+    p->Emit(R"cc(
+      // no field_names
+    )cc");
     return;
   }
 
@@ -672,24 +575,31 @@ void ParseFunctionGenerator::GenerateFieldNames(Formatter& format) {
 
   const int total_sizes =
       static_cast<int>(((tc_table_info_->field_entries.size() + 1) + 7) & ~7u);
-  const uint8_t* p = tc_table_info_->field_name_data.data();
-  const uint8_t* sizes = p;
+  const uint8_t* data = tc_table_info_->field_name_data.data();
+  const uint8_t* sizes = data;
   const uint8_t* sizes_end = sizes + total_sizes;
 
   // First print all the sizes as octal
-  format("\"");
-  for (int i = 0; i < total_sizes; ++i) {
-    int size = *p++;
-    int octal_size = ((size >> 6) & 3) * 100 +  //
-                     ((size >> 3) & 7) * 10 +   //
-                     ((size >> 0) & 7);
-    format("\\$1$", octal_size);
-  }
-  format("\"\n");
+  p->Emit({{"octal_sizes",
+            [&] {
+              for (int i = 0; i < total_sizes; ++i) {
+                int size = *data++;
+                p->Emit({{"octal_size", absl::StrFormat("\\%o", size)}},
+                        R"cc($octal_size$)cc");
+              }
+            }}},
+          R"cc(
+            "$octal_sizes$"
+          )cc");
 
   // Then print each name in a line of its own
-  for (; sizes < sizes_end; p += *sizes++) {
-    if (*sizes != 0) format("\"$1$\"\n", std::string(p, p + *sizes));
+  for (; sizes < sizes_end; data += *sizes++) {
+    if (*sizes == 0) continue;
+    absl::string_view name(reinterpret_cast<const char*>(data),
+                           static_cast<size_t>(*sizes));
+    p->Emit({{"name", name}}, R"cc(
+      "$name$"
+    )cc");
   }
 }
 

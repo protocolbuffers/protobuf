@@ -15,6 +15,8 @@
 #ifndef GOOGLE_PROTOBUF_REFLECTION_OPS_H__
 #define GOOGLE_PROTOBUF_REFLECTION_OPS_H__
 
+#include <cstddef>
+
 #include "google/protobuf/message.h"
 #include "google/protobuf/port.h"
 
@@ -50,12 +52,18 @@ class PROTOBUF_EXPORT ReflectionOps {
                             bool check_descendants);
   static void DiscardUnknownFields(Message* message);
 
-  // Finds all unset required fields in the message and adds their full
-  // paths (e.g. "foo.bar[5].baz") to *names.  "prefix" will be attached to
-  // the front of each name.
+  // Finds unset required fields in the message and adds their full
+  // paths (e.g. "foo.bar[5].baz") to *errors, up to an internal size limit.
+  // "prefix" will be attached to the front of each name.
   static void FindInitializationErrors(const Message& message,
                                        const std::string& prefix,
                                        std::vector<std::string>* errors);
+
+ private:
+  static bool FindInitializationErrorsImpl(const Message& message,
+                                           std::string& prefix,
+                                           std::vector<std::string>& errors,
+                                           size_t& bytes_used);
 };
 
 }  // namespace internal

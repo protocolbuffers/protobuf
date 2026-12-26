@@ -7,6 +7,9 @@
 
 #include "protobuf.h"
 
+#include <limits.h>
+#include <stdarg.h>
+
 #include "defs.h"
 #include "map.h"
 #include "message.h"
@@ -35,54 +38,86 @@ struct StringBuilder {
   char* data;
 };
 
-typedef struct StringBuilder StringBuilder;
-
-static size_t StringBuilder_SizeOf(size_t cap) {
-  return sizeof(StringBuilder) + cap;
+static VALUE StringBuilder_ToRubyString(const StringBuilder* b) {
+  VALUE ret = rb_str_new(b->data, (long)b->size);
+  rb_enc_associate(ret, rb_utf8_encoding());
+  return ret;
 }
 
-StringBuilder* StringBuilder_New() {
-  const size_t cap = 128;
-  StringBuilder* builder = malloc(sizeof(*builder));
-  builder->size = 0;
-  builder->cap = cap;
-  builder->data = malloc(builder->cap);
-  return builder;
+typedef struct {
+  StringBuilder builder;
+  StringBuilder_Callback cb;
+  void* arg;
+} StringBuilder_EnsureArgs;
+
+static VALUE StringBuilder_EnsureBody(VALUE arg) {
+  StringBuilder_EnsureArgs* args = (StringBuilder_EnsureArgs*)arg;
+  const size_t initial_cap = 128;
+  args->builder.data = (char*)xmalloc(initial_cap);
+  args->builder.cap = initial_cap;
+  args->cb(&args->builder, args->arg);
+  return StringBuilder_ToRubyString(&args->builder);
 }
 
-void StringBuilder_Free(StringBuilder* b) {
-  free(b->data);
-  free(b);
+static VALUE StringBuilder_EnsureCleanup(VALUE arg) {
+  StringBuilder_EnsureArgs* args = (StringBuilder_EnsureArgs*)arg;
+  xfree(args->builder.data);
+  args->builder.data = NULL;
+  args->builder.size = 0;
+  args->builder.cap = 0;
+  return Qnil;
+}
+
+VALUE StringBuilder_BuildRubyString(StringBuilder_Callback cb, void* arg) {
+  StringBuilder_EnsureArgs args = {{0, 0, NULL}, cb, arg};
+  return rb_ensure(StringBuilder_EnsureBody, (VALUE)&args,
+                   StringBuilder_EnsureCleanup, (VALUE)&args);
 }
 
 void StringBuilder_Printf(StringBuilder* b, const char* fmt, ...) {
+  PBRUBY_ASSERT(b->cap > b->size);
   size_t have = b->cap - b->size;
-  size_t n;
   va_list args;
 
   va_start(args, fmt);
-  n = vsnprintf(&b->data[b->size], have, fmt, args);
+  int ret = vsnprintf(&b->data[b->size], have, fmt, args);
   va_end(args);
 
-  if (have <= n) {
-    while (have <= n) {
-      b->cap *= 2;
-      have = b->cap - b->size;
+  if (ret < 0) {
+    rb_raise(rb_eRuntimeError, "StringBuilder_Printf: vsnprintf failed");
+  }
+
+  size_t n = (size_t)ret;
+  if (n >= have) {
+    if (n >= (size_t)LONG_MAX - b->size) {
+      rb_raise(rb_eNoMemError, "StringBuilder buffer size overflow");
     }
-    b->data = realloc(b->data, StringBuilder_SizeOf(b->cap));
+    size_t needed = b->size + n + 1;
+    size_t new_cap = b->cap;
+    while (new_cap < needed) {
+      if (new_cap > (size_t)LONG_MAX / 2) {
+        new_cap = needed;
+        break;
+      }
+      new_cap *= 2;
+    }
+    char* new_data = (char*)xrealloc(b->data, new_cap);
+    b->data = new_data;
+    b->cap = new_cap;
+    have = b->cap - b->size;
+
     va_start(args, fmt);
-    n = vsnprintf(&b->data[b->size], have, fmt, args);
+    ret = vsnprintf(&b->data[b->size], have, fmt, args);
     va_end(args);
+
+    if (ret < 0) {
+      rb_raise(rb_eRuntimeError, "StringBuilder_Printf: vsnprintf failed");
+    }
+    n = (size_t)ret;
     PBRUBY_ASSERT(n < have);
   }
 
   b->size += n;
-}
-
-VALUE StringBuilder_ToRubyString(StringBuilder* b) {
-  VALUE ret = rb_str_new(b->data, b->size);
-  rb_enc_associate(ret, rb_utf8_encoding());
-  return ret;
 }
 
 static void StringBuilder_PrintEnum(StringBuilder* b, int32_t val,
@@ -104,11 +139,13 @@ void StringBuilder_PrintMsgval(StringBuilder* b, upb_MessageValue val,
     case kUpb_CType_Float: {
       VALUE str = rb_inspect(DBL2NUM(val.float_val));
       StringBuilder_Printf(b, "%s", RSTRING_PTR(str));
+      RB_GC_GUARD(str);
       break;
     }
     case kUpb_CType_Double: {
       VALUE str = rb_inspect(DBL2NUM(val.double_val));
       StringBuilder_Printf(b, "%s", RSTRING_PTR(str));
+      RB_GC_GUARD(str);
       break;
     }
     case kUpb_CType_Int32:
@@ -158,6 +195,7 @@ static void Arena_mark(void* data) {
 
 static void Arena_free(void* data) {
   Arena* arena = data;
+  upb_Arena_ExcludeFromFusedCount(arena->arena);
   upb_Arena_Free(arena->arena);
   xfree(arena);
 }
@@ -182,23 +220,59 @@ const rb_data_type_t Arena_type = {
     .flags = RUBY_TYPED_FREE_IMMEDIATELY | RUBY_TYPED_WB_PROTECTED,
 };
 
+struct ruby_upb_xrealloc_args {
+  void* ptr;
+  size_t size;
+};
+
+static VALUE safe_xrealloc_wrapper(VALUE arg) {
+  struct ruby_upb_xrealloc_args* args = (struct ruby_upb_xrealloc_args*)arg;
+
+  // If xrealloc fails, it will longjmp out of this function immediately.
+  // If it succeeds, we return the pointer cast as a VALUE.
+  void* new_ptr = xrealloc(args->ptr, args->size);
+  return (VALUE)new_ptr;
+}
+
 static void* ruby_upb_allocfunc(upb_alloc* alloc, void* ptr, size_t oldsize,
                                 size_t size, size_t* actual_size) {
   if (size == 0) {
     xfree(ptr);
     return NULL;
   } else {
-    return xrealloc(ptr, size);
+    struct ruby_upb_xrealloc_args args = {ptr, size};
+    int state = 0;
+
+    void* new_ptr =
+        (void*)rb_protect(safe_xrealloc_wrapper, (VALUE)&args, &state);
+
+    // Exception caught, but rb_errinfo still has the original error for
+    // consumption by the caller
+    return state ? NULL : new_ptr;
   }
 }
 
 upb_alloc ruby_upb_alloc = {&ruby_upb_allocfunc};
 
+void Arena_raise_oom() {
+  VALUE pending_err = rb_errinfo();
+  if (!NIL_P(pending_err)) {
+    rb_set_errinfo(Qnil);
+    rb_exc_raise(pending_err);
+  }
+  rb_raise(rb_eNoMemError, "Failed to allocate arena.");
+}
+
 static VALUE Arena_alloc(VALUE klass) {
-  Arena* arena = ALLOC(Arena);
-  arena->arena = upb_Arena_Init(NULL, 0, &ruby_upb_alloc);
-  arena->pinned_objs = Qnil;
-  return TypedData_Wrap_Struct(klass, &Arena_type, arena);
+  Arena* rb_arena = ALLOC(Arena);
+  upb_Arena* arena = upb_Arena_Init(NULL, 0, &ruby_upb_alloc);
+  if (!arena) {
+    xfree(rb_arena);
+    Arena_raise_oom();
+  }
+  rb_arena->arena = arena;
+  rb_arena->pinned_objs = Qnil;
+  return TypedData_Wrap_Struct(klass, &Arena_type, rb_arena);
 }
 
 upb_Arena* Arena_get(VALUE _arena) {
@@ -317,13 +391,33 @@ VALUE Google_Protobuf_deep_copy(VALUE self, VALUE obj) {
   }
 }
 
+static VALUE Google_Protobuf_Internal_allocation_count_is_available(
+    VALUE self) {
+  return upb_AllocationCount_IsAvailable() ? Qtrue : Qfalse;
+}
+
+static VALUE Google_Protobuf_Internal_allocation_count_get(VALUE self) {
+  return ULL2NUM(upb_AllocationCount_Get());
+}
+
+static VALUE Google_Protobuf_Internal_allocation_count_reset(VALUE self) {
+  upb_AllocationCount_Reset();
+  return Qnil;
+}
+
+static VALUE Google_Protobuf_Internal_allocation_count_fail_on(VALUE self,
+                                                               VALUE n) {
+  upb_AllocationCount_FailOn(NUM2ULL(n));
+  return Qnil;
+}
+
 // -----------------------------------------------------------------------------
 // Initialization/entry point.
 // -----------------------------------------------------------------------------
 
 // This must be named "Init_protobuf_c" because the Ruby module is named
 // "protobuf_c" -- the VM looks for this symbol in our .so.
-__attribute__((visibility("default"))) void Init_protobuf_c() {
+RUBY_FUNC_EXPORTED void Init_protobuf_c() {
   VALUE google = rb_define_module("Google");
   VALUE protobuf = rb_define_module_under(google, "Protobuf");
 
@@ -342,6 +436,19 @@ __attribute__((visibility("default"))) void Init_protobuf_c() {
   rb_define_singleton_method(protobuf, "discard_unknown",
                              Google_Protobuf_discard_unknown, 1);
   rb_define_singleton_method(protobuf, "deep_copy", Google_Protobuf_deep_copy,
+                             1);
+
+  VALUE internal = rb_const_get(protobuf, rb_intern("Internal"));
+  rb_define_singleton_method(
+      internal, "allocation_count_is_available",
+      Google_Protobuf_Internal_allocation_count_is_available, 0);
+  rb_define_singleton_method(internal, "allocation_count_get",
+                             Google_Protobuf_Internal_allocation_count_get, 0);
+  rb_define_singleton_method(internal, "allocation_count_reset",
+                             Google_Protobuf_Internal_allocation_count_reset,
+                             0);
+  rb_define_singleton_method(internal, "allocation_count_fail_on",
+                             Google_Protobuf_Internal_allocation_count_fail_on,
                              1);
 }
 

@@ -5,14 +5,15 @@
 // license that can be found in the LICENSE file or at
 // https://developers.google.com/open-source/licenses/bsd
 
-#include "failure_list_trie_node.h"
+#include "conformance/failure_list_trie_node.h"
+
+#include <optional>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
-#include "absl/types/optional.h"
 
 using ::testing::Eq;
 using ::testing::HasSubstr;
@@ -34,9 +35,10 @@ MATCHER_P2(StatusIs, status, message,
 
 namespace google {
 namespace protobuf {
+namespace conformance {
 
 TEST(FailureListTrieTest, WalkDownMatchWithoutWildcard) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
   ASSERT_OK(root_->Insert("Recommended.Proto2.ProtobufInput.World"));
 
   EXPECT_THAT(root_->WalkDownMatch("Recommended.Proto2.ProtobufInput.World"),
@@ -44,16 +46,16 @@ TEST(FailureListTrieTest, WalkDownMatchWithoutWildcard) {
 }
 
 TEST(FailureListTrieTest, WalkDownMatchWithoutWildcardNoMatch) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
 
   ASSERT_OK(root_->Insert("Recommended.Proto2.JsonInput.World"));
 
   EXPECT_EQ(root_->WalkDownMatch("Recommended.Proto2.TextFormatInput"),
-            absl::nullopt);
+            std::nullopt);
 }
 
 TEST(FailureListTrieTest, WalkDownMatchWithWildcard) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
   ASSERT_OK(root_->Insert("Recommended.*.ProtobufInput.World"));
 
   EXPECT_THAT(root_->WalkDownMatch("Recommended.Proto2.ProtobufInput.World"),
@@ -61,31 +63,30 @@ TEST(FailureListTrieTest, WalkDownMatchWithWildcard) {
 }
 
 TEST(FailureListTrieTest, WalkDownMatchWithWildcardNoMatch) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
   ASSERT_OK(root_->Insert("Recommended.*.ProtobufInput.World"));
 
   EXPECT_EQ(root_->WalkDownMatch("Recommended.Proto2.JsonInput.World"),
-            absl::nullopt);
+            std::nullopt);
 }
 
 TEST(FailureListTrieTest, WalkDownMatchTestLessNumberofSectionsNoMatch) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
   ASSERT_OK(root_->Insert("Recommended.*.*.*"));
 
-  EXPECT_EQ(root_->WalkDownMatch("Recommended.Proto2.JsonInput"),
-            absl::nullopt);
+  EXPECT_EQ(root_->WalkDownMatch("Recommended.Proto2.JsonInput"), std::nullopt);
 }
 
 TEST(FailureListTrieTest, WalkDownMatchTestMoreNumberOfSectionsNoMatch) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
   ASSERT_OK(root_->Insert("*"));
 
   EXPECT_EQ(root_->WalkDownMatch("Recommended.Proto2.JsonInput.World"),
-            absl::nullopt);
+            std::nullopt);
 }
 
 TEST(FailureListTrieTest, WalkDownMatchTakeMoreThanOneBranch) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
   ASSERT_OK(root_->Insert(
       "Recommended.*.JsonInput.TrailingCommaInAnObjectWithSpaceCommaSpace"));
   ASSERT_OK(root_->Insert(
@@ -99,7 +100,7 @@ TEST(FailureListTrieTest, WalkDownMatchTakeMoreThanOneBranch) {
 }
 
 TEST(FailureListTrieTest, InsertWilcardedAmbiguousMatchFails) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
   ASSERT_OK(root_->Insert(
       "Recommended.*.JsonInput.TrailingCommaInAnObjectWithSpaceCommaSpace"));
 
@@ -111,7 +112,7 @@ TEST(FailureListTrieTest, InsertWilcardedAmbiguousMatchFails) {
 }
 
 TEST(FailureListTrieTest, InsertWilcardedAmbiguousMatchMutlipleWildcardsFails) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
   ASSERT_OK(root_->Insert("Recommended.*.JsonInput.FieldMaskInvalidCharacter"));
 
   // Essentially a duplicated test name if inserted.
@@ -121,7 +122,7 @@ TEST(FailureListTrieTest, InsertWilcardedAmbiguousMatchMutlipleWildcardsFails) {
 }
 
 TEST(FailureListTrieTest, InsertInvalidWildcardFails) {
-  auto root_ = std::make_unique<google::protobuf::FailureListTrieNode>("dummy");
+  auto root_ = std::make_unique<FailureListTrieNode>("dummy");
   EXPECT_THAT(root_->Insert("This*Is.Not.A.Valid.Wildcard"),
               StatusIs(absl::StatusCode::kInvalidArgument,
                        HasSubstr("invalid wildcard")));
@@ -144,5 +145,6 @@ TEST(FailureListTrieTest, PrefixMarkedAsTestNameRecognizedWithWildcards) {
   EXPECT_THAT(root_->WalkDownMatch("Recommended.*.Hello"),
               Optional(Eq("Recommended.*.*")));
 }
+}  // namespace conformance
 }  // namespace protobuf
 }  // namespace google

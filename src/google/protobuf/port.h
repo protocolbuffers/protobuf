@@ -17,7 +17,9 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <new>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <typeinfo>
@@ -26,16 +28,15 @@
 #include <arm_acle.h>
 #endif
 
-#include "absl/base/optimization.h"
-
 
 #include "absl/base/attributes.h"
 #include "absl/base/config.h"
 #include "absl/base/dynamic_annotations.h"
+#include "absl/base/optimization.h"
+#include "absl/log/absl_check.h"
 #include "absl/numeric/bits.h"
 #include "absl/numeric/int128.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/optional.h"
 
 #if defined(ABSL_HAVE_ADDRESS_SANITIZER)
 #include <sanitizer/asan_interface.h>
@@ -79,8 +80,8 @@ PROTOBUF_ALWAYS_INLINE void StrongPointer() {
 
 template <typename T, typename TraitsImpl = MessageTraitsImpl>
 PROTOBUF_ALWAYS_INLINE void StrongReferenceToType() {
-  static constexpr auto ptr =
-      decltype(TraitsImpl::template value<T>)::StrongPointer();
+  static constexpr auto ptr = decltype(TraitsImpl::template value<
+                                       std::remove_cv_t<T>>)::StrongPointer();
   // This is identical to the implementation of StrongPointer() above, but it
   // has to be explicitly inlined here or else Clang 19 will raise an error in
   // some configurations.
@@ -96,8 +97,8 @@ PROTOBUF_ALWAYS_INLINE void StrongPointer() {
 
 template <typename T, typename TraitsImpl = MessageTraitsImpl>
 PROTOBUF_ALWAYS_INLINE void StrongReferenceToType() {
-  return StrongPointer(
-      decltype(TraitsImpl::template value<T>)::StrongPointer());
+  return StrongPointer(decltype(TraitsImpl::template value<
+                                std::remove_cv_t<T>>)::StrongPointer());
 }
 #endif  // .reloc
 
@@ -148,6 +149,15 @@ PROTOBUF_ALWAYS_INLINE PROTOBUF_MALLOC void* Allocate(size_t size) {
 #endif
 }
 
+PROTOBUF_ALWAYS_INLINE PROTOBUF_MALLOC void* AllocateAligned(
+    size_t size, std::align_val_t alignment) {
+#if ABSL_HAVE_BUILTIN(__builtin_operator_new)
+  return __builtin_operator_new(size, alignment);
+#else
+  return ::operator new(size, alignment);
+#endif
+}
+
 // Allocates at least `size` bytes. This function follows the c++ language
 // proposal from D0901R10 (http://wg21.link/D0901R10) and will be implemented
 // in terms of the new operator new semantics when available. The allocated
@@ -178,6 +188,17 @@ inline void SizedArrayDelete(void* p, size_t size) {
   // Avoid -Wunused-parameter
   (void)size;
   ::operator delete[](p);
+#endif
+}
+inline void SizedAlignedDelete(void* p, size_t size,
+                               std::align_val_t alignment) {
+#if ABSL_HAVE_BUILTIN(__builtin_operator_delete) && \
+    defined(__cpp_sized_deallocation)
+  __builtin_operator_delete(p, size, alignment);
+#else
+  // Avoid -Wunused-parameter
+  (void)size;
+  ::operator delete(p, alignment);
 #endif
 }
 
@@ -224,11 +245,11 @@ inline ToRef DownCast(From& f) {
 
 // Looks up the name of `T` via RTTI, if RTTI is available.
 template <typename T>
-inline absl::optional<absl::string_view> RttiTypeName() {
+inline std::optional<absl::string_view> RttiTypeName() {
 #if PROTOBUF_RTTI
   return typeid(T).name();
 #else
-  return absl::nullopt;
+  return std::nullopt;
 #endif
 }
 
@@ -272,7 +293,7 @@ enum { kCacheAlignment = alignof(max_align_t) };  // do the best we can
 // The maximum byte alignment we support.
 enum { kMaxMessageAlignment = 8 };
 
-inline constexpr bool EnableStableExperiments() {
+constexpr bool EnableStableExperiments() {
 #if defined(PROTOBUF_ENABLE_STABLE_EXPERIMENTS)
   return true;
 #else
@@ -280,22 +301,31 @@ inline constexpr bool EnableStableExperiments() {
 #endif
 }
 
-inline constexpr bool EnableExperimentalMicroString() {
+// In some cases we can generate extra compile time harderning in protoc just to
+// make sure our code generation is consistent. Since this can be noop code
+// bloat that we want to avoid in normal builds we only turn it on during
+// test-only builds.
+constexpr bool GenerateCompileTimeHardeningInProtoc() {
+  return EnableStableExperiments();
+}
+
+constexpr bool EnableExperimentalMicroString() {
 #if defined(PROTOBUF_ENABLE_EXPERIMENTAL_MICRO_STRING)
   return true;
 #endif
   return EnableStableExperiments();
 }
 
-inline constexpr bool ForceInlineStringInProtoc() {
+// Correctness-testing-only; do not benchmark or optimize for this mode.
+constexpr bool ForceInlineStringInProtoc() { return EnableStableExperiments(); }
+
+// Correctness-testing-only; do not benchmark or optimize for this mode.
+constexpr bool ForceEagerlyVerifiedLazyInProtoc() {
   return EnableStableExperiments();
 }
 
-inline constexpr bool ForceEagerlyVerifiedLazyInProtoc() {
-  return EnableStableExperiments();
-}
-
-inline constexpr bool ForceSplitFieldsInProtoc() {
+// Correctness-testing-only; do not benchmark or optimize for this mode.
+constexpr bool ForceSplitFieldsInProtoc() {
 #if defined(PROTOBUF_FORCE_SPLIT)
   return true;
 #else
@@ -305,7 +335,7 @@ inline constexpr bool ForceSplitFieldsInProtoc() {
 
 // Returns true if debug hardening for clearing oneof message on arenas is
 // enabled.
-inline constexpr bool DebugHardenClearOneofMessageOnArena() {
+constexpr bool DebugHardenClearOneofMessageOnArena() {
 #ifdef NDEBUG
   return false;
 #else
@@ -313,13 +343,45 @@ inline constexpr bool DebugHardenClearOneofMessageOnArena() {
 #endif
 }
 
+// Returns true if Clear() avoids retaining or reusing memory/objects.
+constexpr bool ClearDoesNotReuse() {
+#if defined(PROTOBUF_CLEAR_NO_REUSE)
+  return true;
+#else
+  return false;
+#endif
+}
+
 constexpr bool HasAnySanitizer() {
-#if defined(ABSL_HAVE_ADDRESS_SANITIZER) || \
+#if defined(ABSL_HAVE_ADDRESS_SANITIZER) ||   \
+    defined(ABSL_HAVE_HWADDRESS_SANITIZER) || \
     defined(ABSL_HAVE_MEMORY_SANITIZER) || defined(ABSL_HAVE_THREAD_SANITIZER)
   return true;
 #else
   return false;
 #endif
+}
+
+// TODO: b/595222554 - Remove this helper and all call sites once Linux aarch64
+// GitHub Actions jobs run on native ARM runners instead of QEMU emulation. Do
+// not add new callers; this is a temporary workaround to be burned down.
+constexpr bool SkipSlowTestsOnEmulatedAarch64() {
+#if defined(__aarch64__) && defined(__linux__)
+  return true;
+#else
+  return false;
+#endif
+}
+
+constexpr bool RunLargeMemoryTests() {
+  // For tests that need a lot of memory, we check that we have a 64-bit
+  // platform.
+  // And we also check we are not using sanitizers. They increase memory
+  // requirements and can be too slow for those tests.
+  // TODO: b/595222554 - Remove SkipSlowTestsOnEmulatedAarch64() once Linux
+  // aarch64 GHA jobs run on native ARM runners.
+  return sizeof(void*) == 8 && !HasAnySanitizer() &&
+         !SkipSlowTestsOnEmulatedAarch64();
 }
 
 constexpr bool PerformDebugChecks() {
@@ -357,12 +419,26 @@ constexpr bool DebugHardenFuzzMessageSpaceUsedLong() {
   return false;
 }
 
-inline constexpr bool DebugHardenCheckHasBitConsistency() {
+constexpr bool DebugHardenCheckHasBitConsistency() {
 #if !defined(NDEBUG) || defined(ABSL_HAVE_ADDRESS_SANITIZER) || \
     defined(ABSL_HAVE_MEMORY_SANITIZER) || defined(ABSL_HAVE_THREAD_SANITIZER)
   return true;
 #endif
   return false;
+}
+
+// Provides a compile-time check that the given pointer is aligned to
+// `alignment` for toolchains that support `__builtin_is_aligned`. Otherwise,
+// with C++20, this is an assertion only at runtime. For older C++ versions,
+// this is a no-op.
+constexpr void DebugAssertPtrIsAligned(const void* ptr, size_t alignment) {
+#if ABSL_HAVE_BUILTIN(__builtin_is_aligned)
+  ABSL_DCHECK(__builtin_is_aligned(ptr, alignment));
+#elif defined(__cpp_lib_is_constant_evaluated)
+  if (!std::is_constant_evaluated()) {
+    ABSL_DCHECK(reinterpret_cast<uintptr_t>(ptr) % alignment == 0);
+  }
+#endif
 }
 
 // Reads n bytes from p, if PerformDebugChecks() is true. This allows ASAN to
@@ -379,9 +455,9 @@ inline void AssertBytesAreReadable(const volatile char* p, int n) {
 
 // Returns true if pointers are 8B aligned, leaving least significant 3 bits
 // available.
-inline constexpr bool PtrIsAtLeast8BAligned() { return alignof(void*) >= 8; }
+constexpr bool PtrIsAtLeast8BAligned() { return alignof(void*) >= 8; }
 
-inline constexpr bool IsLazyParsingSupported() {
+constexpr bool IsLazyParsingSupported() {
   // We need 3 bits for pointer tagging in lazy parsing.
   return PtrIsAtLeast8BAligned();
 }
@@ -490,7 +566,7 @@ struct PrefetchOpts {
 
 // NOTE: Enable prefetching with Clang only: various problems with other
 // compilers, especially old ones.
-#if defined(__clang__) && ABSL_HAVE_BUILTIN(__builtin_prefetch)
+#if ABSL_HAVE_BUILTIN(__builtin_prefetch) && defined(__clang__)
 
 namespace detail {
 
@@ -601,7 +677,7 @@ inline void PrefetchToLocalCache(const void* ptr) {
   Prefetch<kOpts>(ptr);
 }
 
-#else  // defined(__clang__) || ABSL_HAVE_BUILTIN(__builtin_prefetch)
+#else  // ABSL_HAVE_BUILTIN(__builtin_prefetch) && defined(__clang__)
 
 template <const PrefetchOpts& kOpts, typename T, typename U>
 PROTOBUF_ALWAYS_INLINE void Prefetch(const void*) {}
@@ -609,9 +685,9 @@ PROTOBUF_ALWAYS_INLINE void Prefetch5LinesFrom7Lines(const void* ptr) {}
 PROTOBUF_ALWAYS_INLINE void Prefetch5LinesFrom1Line(const void* ptr) {}
 inline void PrefetchToLocalCache(const void* ptr) {}
 
-#endif  // defined(__clang__) && ABSL_HAVE_BUILTIN(__builtin_prefetch)
+#endif  // ABSL_HAVE_BUILTIN(__builtin_prefetch) && defined(__clang__)
 
-#if defined(NDEBUG) && ABSL_HAVE_BUILTIN(__builtin_unreachable)
+#if ABSL_HAVE_BUILTIN(__builtin_unreachable) && defined(NDEBUG)
 [[noreturn]] ABSL_ATTRIBUTE_COLD PROTOBUF_ALWAYS_INLINE void Unreachable() {
   __builtin_unreachable();
 }
@@ -652,7 +728,7 @@ inline void UnpoisonMemoryRegion([[maybe_unused]] const void* p,
     // There is no official API for this, so we just probe.
     alignas(8) char buf[8];
     ASAN_POISON_MEMORY_REGION(buf, sizeof(buf));
-    bool res = __asan_address_is_poisoned(buf);
+    bool res = __asan_address_is_poisoned(buf) != 0;
     ASAN_UNPOISON_MEMORY_REGION(buf, sizeof(buf));
     return res;
   }();
@@ -678,7 +754,7 @@ inline bool IsMemoryPoisoned([[maybe_unused]] const void* p) {
 #endif
 }
 
-inline constexpr bool ShouldBatchSingularString() {
+constexpr bool ShouldBatchSingularString() {
 #ifdef PROTOBUF_INTERNAL_BATCH_SINGULAR_STRING
   return true;
 #else
@@ -686,7 +762,7 @@ inline constexpr bool ShouldBatchSingularString() {
 #endif
 }
 
-inline constexpr bool ShouldBatchRepeatedString() {
+constexpr bool ShouldBatchRepeatedString() {
 #ifdef PROTOBUF_INTERNAL_BATCH_REPEATED_STRING
   return true;
 #else
@@ -694,7 +770,7 @@ inline constexpr bool ShouldBatchRepeatedString() {
 #endif
 }
 
-inline constexpr bool ShouldBatchRepeatedNumeric() {
+constexpr bool ShouldBatchRepeatedNumeric() {
 #ifdef PROTOBUF_INTERNAL_BATCH_REPEATED_NUMERIC
   return true;
 #else
@@ -702,7 +778,7 @@ inline constexpr bool ShouldBatchRepeatedNumeric() {
 #endif
 }
 
-inline constexpr bool UseBatchOffset() {
+constexpr bool UseBatchOffset() {
 #ifdef PROTOBUF_INTERNAL_USE_BATCH_OFFSET
   return true;
 #else
@@ -913,11 +989,11 @@ using GlobalEmptyString = std::conditional_t<
 
 PROTOBUF_EXPORT extern GlobalEmptyString fixed_address_empty_string;
 
-PROTOBUF_EXPORT ABSL_ATTRIBUTE_NORETURN PROTOBUF_NOINLINE void
-HandleAddOverflow(absl::int128 a, absl::int128 b);
+[[noreturn]] PROTOBUF_EXPORT PROTOBUF_NOINLINE void HandleAddOverflow(
+    absl::int128 a, absl::int128 b);
 
 template <typename T, typename U>
-ABSL_ATTRIBUTE_NORETURN PROTOBUF_NOINLINE void HandleAddOverflow(T a, U b) {
+[[noreturn]] PROTOBUF_NOINLINE void HandleAddOverflow(T a, U b) {
   HandleAddOverflow(absl::int128(a), absl::int128(b));
 }
 
@@ -957,38 +1033,46 @@ inline int CheckedAdd(ScalarType1 a, ScalarType2 b) {
 }
 #endif
 
+// Converts `value` to `T` if representable; otherwise returns `std::nullopt`.
+template <typename T, typename U>
+[[nodiscard]] inline std::optional<T> TryNarrow(U value) {
+  static_assert(std::is_integral_v<T> && std::is_integral_v<U>);
+  static_assert(!std::is_same_v<std::remove_cv_t<T>, bool> &&
+                !std::is_same_v<std::remove_cv_t<U>, bool>);
+  static_assert(sizeof(T) <= 8 && sizeof(U) <= 8);
+  if (ABSL_PREDICT_TRUE(
+          absl::int128(std::numeric_limits<T>::min()) <= absl::int128(value) &&
+          absl::int128(value) <= absl::int128(std::numeric_limits<T>::max()))) {
+    return static_cast<T>(value);
+  }
+  return std::nullopt;
+}
+
+[[noreturn]] PROTOBUF_EXPORT PROTOBUF_NOINLINE void HandleNarrowOverflow(
+    absl::int128 value, absl::int128 min, absl::int128 max);
+
+template <typename T, typename U>
+[[noreturn]] PROTOBUF_NOINLINE void HandleNarrowOverflow(U value) {
+  HandleNarrowOverflow(absl::int128(value),
+                       absl::int128(std::numeric_limits<T>::min()),
+                       absl::int128(std::numeric_limits<T>::max()));
+}
+
+template <typename T, typename U>
+inline T CheckedNarrow(U value) {
+  if (std::optional<T> result = TryNarrow<T>(value);
+      ABSL_PREDICT_TRUE(result.has_value())) {
+    return *result;
+  }
+  HandleNarrowOverflow<T>(value);
+}
+
 enum class BoundsCheckMode { kNoEnforcement, kReturnDefault, kAbort };
 
 PROTOBUF_EXPORT constexpr BoundsCheckMode GetBoundsCheckMode() {
-#if defined(PROTO2_OPENSOURCE) || \
-    defined(PROTOBUF_INTERNAL_BOUNDS_CHECK_MODE_ABORT)
   return BoundsCheckMode::kAbort;
-#elif defined(PROTOBUF_INTERNAL_BOUNDS_CHECK_MODE_RETURN_DEFAULT)
-  return BoundsCheckMode::kReturnDefault;
-#else
-  return BoundsCheckMode::kNoEnforcement;
-#endif
 }
 
-
-#if defined(__x86_64__) && defined(__SSE4_2__)
-
-constexpr bool HasCrc32() { return true; }
-inline uint32_t Crc32(uint32_t crc, uint64_t v) {
-  return __builtin_ia32_crc32di(crc, v);
-}
-
-#elif defined(__ARM_FEATURE_CRC32)
-
-constexpr bool HasCrc32() { return true; }
-inline uint32_t Crc32(uint32_t crc, uint64_t v) { return __crc32cd(crc, v); }
-
-#else
-
-constexpr bool HasCrc32() { return false; }
-inline uint32_t Crc32(uint32_t, uint64_t) { return 0; }
-
-#endif
 
 // Check minimum Protobuf support defined at:
 // https://github.com/google/oss-policies-info/blob/main/foundational-cxx-support-matrix.md
@@ -1004,8 +1088,8 @@ static_assert(PROTOBUF_MSC_VER_MIN(1910),
 #endif
 static_assert(PROTOBUF_CPLUSPLUS_MIN(201703L),
               "Protobuf only supports C++17 and newer.");
-static_assert(PROTOBUF_ABSL_MIN(20230125, 3),
-              "Protobuf only supports Abseil version 20230125.3 and newer.");
+static_assert(PROTOBUF_ABSL_MIN(20250814, 0),
+              "Protobuf only supports Abseil version 20250814.0 and newer.");
 
 }  // namespace internal
 }  // namespace protobuf
