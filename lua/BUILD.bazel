@@ -85,6 +85,17 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "lua_version_test",
+    srcs = ["lua_version_test.c"],
+    copts = UPB_DEFAULT_COPTS,
+    features = UPB_DEFAULT_FEATURES,
+    tags = ["no-cache"],
+    deps = [
+        "@lua//:liblua",
+    ],
+)
+
 proto_library(
     name = "test_proto",
     testonly = 1,

@@ -122,7 +122,10 @@ jobs:
           image: us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.2.0-4d8e80ef93b0219fb907af9dd4596b92946995d8
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazel-cache: "bazel-tests"
-          bazel: test //bazel/...
+          bazel: >-
+            test //bazel/... //src/google/protobuf/testing:cpp_version_test
+            --test_env=KOKORO_BAZEL_VERSION=9.2.0
+            --test_env=KOKORO_CPP_VERSION=clang:18.0.0
 
   bazel-tests-windows-macos:
     strategy:
@@ -145,5 +148,5 @@ jobs:
         with:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazel-cache: "bazel-tests-${{ matrix.runner }}"
-          bazel: test //bazel/...
+          bazel: test //bazel/... --test_env=KOKORO_BAZEL_VERSION=8.7.0
           version: 8.7.0

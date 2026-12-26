@@ -154,3 +154,33 @@ cc_test(
         "@googletest//:gtest",
     ],
 )
+
+config_setting(
+    name = "compilation_mode_dbg",
+    values = {"compilation_mode": "dbg"},
+)
+
+config_setting(
+    name = "compilation_mode_opt",
+    values = {"compilation_mode": "opt"},
+)
+
+cc_test(
+    name = "cpp_version_test",
+    srcs = ["cpp_version_test.cc"],
+    copts = COPTS,
+    linkopts = select({
+        "@platforms//os:linux": ["-ldl"],
+        "//conditions:default": [],
+    }),
+    local_defines = select({
+        ":compilation_mode_dbg": ["PROTOBUF_VERSION_TEST_COMPILATION_MODE_DBG=1"],
+        ":compilation_mode_opt": ["PROTOBUF_VERSION_TEST_COMPILATION_MODE_OPT=1"],
+        "//conditions:default": [],
+    }),
+    tags = ["no-cache"],
+    deps = [
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)

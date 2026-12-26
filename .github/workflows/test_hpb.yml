@@ -21,7 +21,7 @@ jobs:
           - { name: Optimized, flags: --config=opt }
 
         include:
-          - targets: "//hpb/... //hpb_generator/..."
+          - targets: "//hpb/... //hpb_generator/... //bazel/tests:bazel_version_test //src/google/protobuf/testing:cpp_version_test"
           - image: "us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.2.0-4d8e80ef93b0219fb907af9dd4596b92946995d8"
           - bazel_cmd: "test"
 
@@ -40,4 +40,8 @@ jobs:
           bazel-cache: hpb_linux
           bazel: >-
             ${{ matrix.bazel_cmd }}
+            --test_env=KOKORO_BAZEL_VERSION=9.2.0
+            --test_env=KOKORO_CPP_VERSION=clang:18.0.0
+            --test_env=KOKORO_CPP_STANDARD=17
+            --test_env=KOKORO_CPP_CONFIG=opt
             ${{ matrix.targets }} ${{ matrix.config.flags }}
