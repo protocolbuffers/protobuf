@@ -2378,8 +2378,15 @@ bool Generator::GenerateAll(const std::vector<const FileDescriptor*>& files,
   for (const auto& option : absl::StrSplit(parameter, ',', absl::SkipEmpty())) {
     const std::vector<std::string> option_pair =
         absl::StrSplit(option, '=', absl::SkipEmpty());
+    // An option consisting only of '=' (e.g. "--php_opt==") splits to an
+    // empty vector with SkipEmpty; indexing option_pair[0] would be invalid.
+    if (option_pair.empty()) continue;
     if (absl::StartsWith(option_pair[0], "aggregate_metadata")) {
       options.aggregate_metadata = true;
+      // A bare "aggregate_metadata" (or "aggregate_metadata=") has no value;
+      // keep the empty prefix set, which NeedsUnwrapping() treats as "all
+      // packages", instead of reading past the end of option_pair.
+      if (option_pair.size() < 2) continue;
       for (const auto& prefix :
            absl::StrSplit(option_pair[1], '#', absl::AllowEmpty())) {
         options.aggregate_metadata_prefixes.emplace(prefix);
