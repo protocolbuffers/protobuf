@@ -192,6 +192,18 @@ final class MessageSchema<T> implements Schema<T> {
    */
   private final int oneofFieldPositionsStart;
 
+  /**
+   * Bitmask of non-oneof fields that may hold mutable nested state requiring traversal in {@link
+   * #makeImmutable} (messages, groups, repeated lists, and maps). Bits 0..62 mark mutable fields at
+   * field indices 0..62; bit 63 ({@link Long#MIN_VALUE}) indicates that either {@link
+   * #hasMutableOneofs} or {@link #hasOverflowMutableFields} is true. Thus {@code makeImmutableMask
+   * == 0L} strictly guarantees zero mutable fields of any kind.
+   */
+  private final long makeImmutableMask;
+
+  private final boolean hasMutableOneofs;
+  private final boolean hasOverflowMutableFields;
+
   private final NewInstanceSchema newInstanceSchema;
   private final ListFieldSchema listFieldSchema;
   private final UnknownFieldSchema<?, ?> unknownFieldSchema;
@@ -225,6 +237,27 @@ final class MessageSchema<T> implements Schema<T> {
     this.intArray = intArray;
     this.checkInitializedCount = checkInitializedCount;
     this.oneofFieldPositionsStart = oneofFieldPositionsStart;
+
+    long mask = 0L;
+    boolean mutableOneofs = false;
+    boolean overflowMutable = false;
+    for (int pos = 0, fieldIndex = 0; pos < buffer.length; pos += INTS_PER_FIELD, fieldIndex++) {
+      final int fieldType = type(buffer[pos + 1]);
+      if (fieldType == 60 || fieldType == 68) {
+        mutableOneofs = true;
+        mask |= Long.MIN_VALUE;
+      } else if (needsNonOneofMakeImmutable(fieldType)) {
+        if (fieldIndex < 63) {
+          mask |= 1L << fieldIndex;
+        } else {
+          overflowMutable = true;
+          mask |= Long.MIN_VALUE;
+        }
+      }
+    }
+    this.makeImmutableMask = mask;
+    this.hasMutableOneofs = mutableOneofs;
+    this.hasOverflowMutableFields = overflowMutable;
 
     this.newInstanceSchema = newInstanceSchema;
     this.listFieldSchema = listFieldSchema;
@@ -3409,7 +3442,11 @@ final class MessageSchema<T> implements Schema<T> {
   }
 
   private Schema getMessageFieldSchema(int pos) {
-    final int index = pos / INTS_PER_FIELD * 2;
+    return getMessageFieldSchemaByIndex(pos / INTS_PER_FIELD);
+  }
+
+  private Schema getMessageFieldSchemaByIndex(int fieldIndex) {
+    final int index = fieldIndex << 1;
     Schema schema = (Schema) objects[index];
     if (schema != null) {
       return schema;
@@ -3812,85 +3849,119 @@ final class MessageSchema<T> implements Schema<T> {
     parseMessage(message, data, position, limit, 0, registers);
   }
 
+  private static boolean needsNonOneofMakeImmutable(int fieldType) {
+    // 9: MESSAGE, 17: GROUP, 18..49: repeated lists, 50: MAP
+    return (fieldType >= 18 && fieldType <= 50) || fieldType == 9 || fieldType == 17;
+  }
+
   @Override
   public void makeImmutable(T message) {
-    if (!isMutable(message)) {
-      return;
-    }
-
     // TODO decide if we're keeping support for Full in schema classes and handle this
     // better.
     if (message instanceof GeneratedMessageLite) {
       GeneratedMessageLite<?, ?> generatedMessage = ((GeneratedMessageLite<?, ?>) message);
+      if (!generatedMessage.isMutable()) {
+        return;
+      }
       generatedMessage.clearMemoizedSerializedSize();
       generatedMessage.clearMemoizedHashCode();
       generatedMessage.markImmutable();
+    } else if (message == null) {
+      return;
     }
 
-    final int bufferLength = buffer.length;
-    for (int pos = 0; pos < bufferLength; pos += INTS_PER_FIELD) {
-      final int typeAndOffset = typeAndOffsetAt(pos);
-      final long offset = offset(typeAndOffset);
-      switch (type(typeAndOffset)) {
-        case 17: // GROUP
-        case 9: // MESSAGE
-          if (isFieldPresent(message, pos)) {
-            getMessageFieldSchema(pos).makeImmutable(UNSAFE.getObject(message, offset));
-          }
-          break;
-        case 60: // ONEOF_MESSAGE
-        case 68: // ONEOF_GROUP
-          if (isOneofPresent(message, numberAt(pos), pos)) {
-            getMessageFieldSchema(pos).makeImmutable(UNSAFE.getObject(message, offset));
-          }
-          break;
-        case 18: // DOUBLE_LIST:
-        case 19: // FLOAT_LIST:
-        case 20: // INT64_LIST:
-        case 21: // UINT64_LIST:
-        case 22: // INT32_LIST:
-        case 23: // FIXED64_LIST:
-        case 24: // FIXED32_LIST:
-        case 25: // BOOL_LIST:
-        case 26: // STRING_LIST:
-        case 27: // MESSAGE_LIST:
-        case 28: // BYTES_LIST:
-        case 29: // UINT32_LIST:
-        case 30: // ENUM_LIST:
-        case 31: // SFIXED32_LIST:
-        case 32: // SFIXED64_LIST:
-        case 33: // SINT32_LIST:
-        case 34: // SINT64_LIST:
-        case 35: // DOUBLE_LIST_PACKED:
-        case 36: // FLOAT_LIST_PACKED:
-        case 37: // INT64_LIST_PACKED:
-        case 38: // UINT64_LIST_PACKED:
-        case 39: // INT32_LIST_PACKED:
-        case 40: // FIXED64_LIST_PACKED:
-        case 41: // FIXED32_LIST_PACKED:
-        case 42: // BOOL_LIST_PACKED:
-        case 43: // UINT32_LIST_PACKED:
-        case 44: // ENUM_LIST_PACKED:
-        case 45: // SFIXED32_LIST_PACKED:
-        case 46: // SFIXED64_LIST_PACKED:
-        case 47: // SINT32_LIST_PACKED:
-        case 48: // SINT64_LIST_PACKED:
-        case 49: // GROUP_LIST:
-          listFieldSchema.makeImmutableListAt(message, offset);
-          break;
-        case 50: // MAP:
-          {
-            Object mapField = UNSAFE.getObject(message, offset);
-            if (mapField != null) {
-              UNSAFE.putObject(message, offset, mapFieldSchema.toImmutable(mapField));
-            }
-          }
-          break;
+    long mask = makeImmutableMask;
+    if (mask < 0L) {
+      if (hasMutableOneofs) {
+        makeImmutableOneofs(message);
       }
+      if (hasOverflowMutableFields) {
+        makeImmutableOverflowFields(message);
+      }
+      mask &= ~Long.MIN_VALUE;
+    }
+    if (mask != 0L) {
+      final int[] buffer = this.buffer;
+      final sun.misc.Unsafe unsafe = UNSAFE;
+      do {
+        final int fieldIndex = Long.numberOfTrailingZeros(mask);
+        mask &= mask - 1;
+        final int typeAndOffset = buffer[fieldIndex * INTS_PER_FIELD + 1];
+        final int fieldType = type(typeAndOffset);
+        final long offset = offset(typeAndOffset);
+        if (fieldType <= 17) {
+          // MESSAGE (9) or GROUP (17)
+          final Object subMessage = unsafe.getObject(message, offset);
+          if (subMessage != null) {
+            getMessageFieldSchemaByIndex(fieldIndex).makeImmutable(subMessage);
+          }
+        } else if (fieldType <= 49) {
+          // Repeated list (18..49)
+          listFieldSchema.makeImmutableListAt(message, offset);
+        } else {
+          // MAP (50)
+          makeImmutableMap(message, offset);
+        }
+      } while (mask != 0L);
     }
     unknownFieldSchema.makeImmutable(message);
     if (hasExtensions) {
       extensionSchema.makeImmutable(message);
+    }
+  }
+
+  private void makeImmutableOneofs(T message) {
+    final int[] buffer = this.buffer;
+    final sun.misc.Unsafe unsafe = UNSAFE;
+    final int[] intArray = this.intArray;
+    for (int i = oneofFieldPositionsStart; i < intArray.length; i++) {
+      final int repPos = intArray[i];
+      final int activeFieldNumber = unsafe.getInt(message, offset(buffer[repPos + 2]));
+      if (activeFieldNumber == 0) {
+        continue;
+      }
+      final Object value = unsafe.getObject(message, offset(buffer[repPos + 1]));
+      if (!(value instanceof MessageLite)) {
+        continue;
+      }
+      final int pos = positionForFieldNumber(activeFieldNumber);
+      if (pos < 0) {
+        continue;
+      }
+      final int fieldType = type(buffer[pos + 1]);
+      // 60: ONEOF_MESSAGE, 68: ONEOF_GROUP
+      if (fieldType == 60 || fieldType == 68) {
+        getMessageFieldSchema(pos).makeImmutable(value);
+      }
+    }
+  }
+
+  private void makeImmutableOverflowFields(T message) {
+    final int[] buffer = this.buffer;
+    final sun.misc.Unsafe unsafe = UNSAFE;
+    for (int pos = 63 * INTS_PER_FIELD, fieldIndex = 63;
+        pos < buffer.length;
+        pos += INTS_PER_FIELD, fieldIndex++) {
+      final int typeAndOffset = buffer[pos + 1];
+      final int fieldType = type(typeAndOffset);
+      final long offset = offset(typeAndOffset);
+      if (fieldType == 9 || fieldType == 17) {
+        final Object subMessage = unsafe.getObject(message, offset);
+        if (subMessage != null) {
+          getMessageFieldSchemaByIndex(fieldIndex).makeImmutable(subMessage);
+        }
+      } else if (fieldType >= 18 && fieldType <= 49) {
+        listFieldSchema.makeImmutableListAt(message, offset);
+      } else if (fieldType == 50) {
+        makeImmutableMap(message, offset);
+      }
+    }
+  }
+
+  private void makeImmutableMap(T message, long offset) {
+    final Object mapField = UNSAFE.getObject(message, offset);
+    if (mapField != null) {
+      UNSAFE.putObject(message, offset, mapFieldSchema.toImmutable(mapField));
     }
   }
 
