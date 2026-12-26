@@ -735,6 +735,21 @@ void EpsCopyOutputStream::EnableAliasing(bool enabled) {
 }
 
 int64_t EpsCopyOutputStream::ByteCount(uint8_t* ptr) const {
+  if (stream_ == nullptr) {
+    // Array mode: there is no underlying stream, so the byte count is the
+    // distance from the start of the array to ptr. A null array holds nothing.
+    if (array_start_ == nullptr) return 0;
+    if (had_error_) {
+      // The cursor is the patch buffer after an error, so it no longer
+      // points into the array and must not be subtracted from it. Report
+      // the full size of the array: the stream can no longer advance, and
+      // this is exact when the error came from reaching the end of the
+      // array.
+      return array_end_ - array_start_;
+    }
+    ABSL_DCHECK(ptr >= array_start_ && ptr <= end_);  // NOLINT
+    return ptr - array_start_;
+  }
   // Calculate the current offset relative to the end of the stream buffer.
   int delta = (end_ - ptr) + (buffer_end_ ? 0 : kSlopBytes);
   return stream_->ByteCount() - delta;
