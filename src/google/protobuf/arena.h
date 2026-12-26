@@ -632,13 +632,6 @@ class PROTOBUF_EXPORT
     }
 
     template <typename... Args>
-    static T* PROTOBUF_NONNULL
-    ConstructOnArena(void* PROTOBUF_NONNULL ptr,
-                     internal::ArenaBundle arena_bundle, Args&&... args) {
-      return new (ptr) T(arena_bundle, static_cast<Args&&>(args)...);
-    }
-
-    template <typename... Args>
     static T* PROTOBUF_NONNULL Construct(void* PROTOBUF_NONNULL ptr,
                                          Arena* PROTOBUF_NULLABLE arena,
                                          Args&&... args) {
@@ -656,8 +649,6 @@ class PROTOBUF_EXPORT
       if constexpr (internal::FieldHasArenaOffset<T>() ||
                     internal::HasDeprecatedArenaConstructor<T>()) {
         return new T();
-      } else if constexpr (std::is_base_of_v<MessageLite, T>) {
-        return new T(internal::ArenaBundle::NoArena());
       } else {
         return new T(nullptr);
       }
@@ -741,9 +732,6 @@ class PROTOBUF_EXPORT
       if constexpr (internal::FieldHasArenaOffset<T>() ||
                     internal::HasDeprecatedArenaConstructor<T>()) {
         return new T(static_cast<Args&&>(args)...);
-      } else if constexpr (std::is_base_of_v<MessageLite, T>) {
-        return new T(internal::ArenaBundle::NoArena(),
-                     static_cast<Args&&>(args)...);
       } else {
         return new T(nullptr, static_cast<Args&&>(args)...);
       }
@@ -807,9 +795,8 @@ class PROTOBUF_EXPORT
   template <typename T, typename... Args>
   PROTOBUF_NDEBUG_INLINE T* PROTOBUF_NONNULL DoCreateMessage(Args&&... args) {
     auto res = AllocateMessage<T>();
-    return InternalHelper<T>::ConstructOnArena(
-        res.ptr, internal::ArenaBundle{this, res.encoded_arena_alignment},
-        std::forward<Args>(args)...);
+    return InternalHelper<T>::ConstructOnArena(res.ptr, *this,
+                                               std::forward<Args>(args)...);
   }
 
   template <typename T, typename... Args>
@@ -831,7 +818,6 @@ class PROTOBUF_EXPORT
   static void CreateInArenaStorage(T* PROTOBUF_NONNULL ptr,
                                    Arena* PROTOBUF_NULLABLE arena,
                                    Args&&... args) {
-    static_assert(!std::is_base_of_v<MessageLite, T>);
     if constexpr (is_arena_constructable<T>::value) {
       InternalHelper<T>::Construct(ptr, arena, std::forward<Args>(args)...);
     } else {
@@ -842,19 +828,6 @@ class PROTOBUF_EXPORT
       if (ABSL_PREDICT_TRUE(arena != nullptr)) {
         arena->OwnDestructor(ptr);
       }
-    }
-  }
-
-  template <typename T, typename... Args>
-  static void CreateInArenaStorage(T* PROTOBUF_NONNULL ptr,
-                                   internal::ArenaBundle arena_bundle,
-                                   Args&&... args) {
-    static_assert(std::is_base_of_v<MessageLite, T>);
-    if (arena_bundle.arena == nullptr) {
-      new (ptr) T(static_cast<Args&&>(args)...);
-    } else {
-      InternalHelper<T>::ConstructOnArena(ptr, arena_bundle,
-                                          std::forward<Args>(args)...);
     }
   }
 
@@ -1213,19 +1186,16 @@ Arena::DefaultConstruct(Arena* PROTOBUF_NULLABLE arena) {
   static_assert(is_destructor_skippable<T>::value);
   static_assert(alignof(T) <= internal::ArenaAlignDefault{}.align());
   void* mem;
-  auto arena_bundle =
-      internal::ArenaBundle{arena, internal::EncodedArenaAlignment::NoArena()};
   if (arena != nullptr) {
     auto res = arena->AllocateMessage<T>();
     mem = res.ptr;
-    arena_bundle.encoded_arena_alignment = res.encoded_arena_alignment;
   } else {
     mem = internal::Allocate(sizeof(T));
   }
   if constexpr (internal::HasDeprecatedArenaConstructor<T>()) {
-    return new (mem) T(internal::InternalVisibility(), arena_bundle);
+    return new (mem) T(internal::InternalVisibility(), arena);
   } else {
-    return new (mem) T(arena_bundle);
+    return new (mem) T(arena);
   }
 }
 
@@ -1250,16 +1220,13 @@ PROTOBUF_NOINLINE void* PROTOBUF_NONNULL Arena::CopyConstruct(
   }
   static_assert(is_destructor_skippable<T>::value, "");
   void* mem;
-  auto arena_bundle =
-      internal::ArenaBundle{arena, internal::EncodedArenaAlignment::NoArena()};
   if (arena != nullptr) {
     auto res = arena->AllocateMessage<T>();
     mem = res.ptr;
-    arena_bundle.encoded_arena_alignment = res.encoded_arena_alignment;
   } else {
     mem = internal::Allocate(sizeof(T));
   }
-  return new (mem) T(arena_bundle, *typed_from);
+  return new (mem) T(arena, *typed_from);
 }
 
 template <>

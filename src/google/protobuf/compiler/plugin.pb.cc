@@ -58,9 +58,9 @@ class Version::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL
-  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-               ::_pbi::ArenaBundle arena_bundle);
+  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
+                                      void* PROTOBUF_NONNULL mem,
+                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
   static constexpr auto NewImpl();
 };
 
@@ -134,8 +134,8 @@ constexpr Version::Version(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Version::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::_pbi::ArenaBundle arena_bundle) {
-  return ::new (mem) Version(arena_bundle);
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) Version(arena);
 }
 constexpr auto Version::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Version), alignof(Version));
@@ -186,9 +186,9 @@ class CodeGeneratorResponse_File::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL
-  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-               ::_pbi::ArenaBundle arena_bundle);
+  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
+                                      void* PROTOBUF_NONNULL mem,
+                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
   static constexpr auto NewImpl();
 };
 
@@ -266,8 +266,8 @@ constexpr CodeGeneratorResponse_File::CodeGeneratorResponse_File(::_pbi::Constan
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL CodeGeneratorResponse_File::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::_pbi::ArenaBundle arena_bundle) {
-  return ::new (mem) CodeGeneratorResponse_File(arena_bundle);
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) CodeGeneratorResponse_File(arena);
 }
 constexpr auto CodeGeneratorResponse_File::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(CodeGeneratorResponse_File), alignof(CodeGeneratorResponse_File));
@@ -318,9 +318,9 @@ class CodeGeneratorResponse::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL
-  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-               ::_pbi::ArenaBundle arena_bundle);
+  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
+                                      void* PROTOBUF_NONNULL mem,
+                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
   static constexpr auto NewImpl();
 };
 
@@ -408,8 +408,8 @@ constexpr CodeGeneratorResponse::CodeGeneratorResponse(::_pbi::ConstantInitializ
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL CodeGeneratorResponse::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::_pbi::ArenaBundle arena_bundle) {
-  return ::new (mem) CodeGeneratorResponse(arena_bundle);
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) CodeGeneratorResponse(arena);
 }
 constexpr auto CodeGeneratorResponse::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(CodeGeneratorResponse), alignof(CodeGeneratorResponse));
@@ -460,9 +460,9 @@ class CodeGeneratorRequest::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL
-  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-               ::_pbi::ArenaBundle arena_bundle);
+  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
+                                      void* PROTOBUF_NONNULL mem,
+                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
   static constexpr auto NewImpl();
 };
 
@@ -557,8 +557,8 @@ constexpr CodeGeneratorRequest::CodeGeneratorRequest(::_pbi::ConstantInitialized
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL CodeGeneratorRequest::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::_pbi::ArenaBundle arena_bundle) {
-  return ::new (mem) CodeGeneratorRequest(arena_bundle);
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) CodeGeneratorRequest(arena);
 }
 constexpr auto CodeGeneratorRequest::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(CodeGeneratorRequest), alignof(CodeGeneratorRequest));
@@ -732,9 +732,8 @@ PROTOBUF_CONSTINIT const uint32_t CodeGeneratorResponse_Feature_internal_data_[]
     196608u, 0u, };
 // ===================================================================
 
-Version::Version(::_pbi::ArenaBundle arena_bundle)
-    : Super_(arena_bundle, &Version_globals_.class_data) {
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
+Version::Version(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+    : Super_(arena, &Version_globals_.class_data) {
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.compiler.Version)
 }
@@ -746,11 +745,10 @@ PROTOBUF_NDEBUG_INLINE Version::Impl_::Impl_(
         suffix_(arena, from.suffix_) {}
 
 Version::Version(
-    ::_pbi::ArenaBundle arena_bundle,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
     const Version& from)
-    : Super_(arena_bundle, &Version_globals_.class_data) {
+    : Super_(arena, &Version_globals_.class_data) {
   Version& this_ [[maybe_unused]] = *this;
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -992,9 +990,8 @@ void CodeGeneratorRequest::clear_source_file_descriptors() {
   _impl_.source_file_descriptors_.Clear();
   ClearHasBit(_impl_._has_bits_[0], 0x00000010U);
 }
-CodeGeneratorRequest::CodeGeneratorRequest(::_pbi::ArenaBundle arena_bundle)
-    : Super_(arena_bundle, &CodeGeneratorRequest_globals_.class_data) {
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
+CodeGeneratorRequest::CodeGeneratorRequest(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+    : Super_(arena, &CodeGeneratorRequest_globals_.class_data) {
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.compiler.CodeGeneratorRequest)
 }
@@ -1027,11 +1024,10 @@ PROTOBUF_NDEBUG_INLINE CodeGeneratorRequest::Impl_::Impl_(
      {}
 
 CodeGeneratorRequest::CodeGeneratorRequest(
-    ::_pbi::ArenaBundle arena_bundle,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
     const CodeGeneratorRequest& from)
-    : Super_(arena_bundle, &CodeGeneratorRequest_globals_.class_data) {
+    : Super_(arena, &CodeGeneratorRequest_globals_.class_data) {
   CodeGeneratorRequest& this_ [[maybe_unused]] = *this;
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -1345,9 +1341,8 @@ void CodeGeneratorResponse_File::clear_generated_code_info() {
   if (auto* sub = _impl_.generated_code_info_) sub->Clear();
   ClearHasBit(_impl_._has_bits_[0], 0x00000008U);
 }
-CodeGeneratorResponse_File::CodeGeneratorResponse_File(::_pbi::ArenaBundle arena_bundle)
-    : Super_(arena_bundle, &CodeGeneratorResponse_File_globals_.class_data) {
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
+CodeGeneratorResponse_File::CodeGeneratorResponse_File(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+    : Super_(arena, &CodeGeneratorResponse_File_globals_.class_data) {
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.compiler.CodeGeneratorResponse.File)
 }
@@ -1361,11 +1356,10 @@ PROTOBUF_NDEBUG_INLINE CodeGeneratorResponse_File::Impl_::Impl_(
         content_(arena, from.content_) {}
 
 CodeGeneratorResponse_File::CodeGeneratorResponse_File(
-    ::_pbi::ArenaBundle arena_bundle,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
     const CodeGeneratorResponse_File& from)
-    : Super_(arena_bundle, &CodeGeneratorResponse_File_globals_.class_data) {
+    : Super_(arena, &CodeGeneratorResponse_File_globals_.class_data) {
   CodeGeneratorResponse_File& this_ [[maybe_unused]] = *this;
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -1609,9 +1603,8 @@ void CodeGeneratorResponse_File::InternalSwap(CodeGeneratorResponse_File* PROTOB
 }
 // ===================================================================
 
-CodeGeneratorResponse::CodeGeneratorResponse(::_pbi::ArenaBundle arena_bundle)
-    : Super_(arena_bundle, &CodeGeneratorResponse_globals_.class_data) {
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
+CodeGeneratorResponse::CodeGeneratorResponse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+    : Super_(arena, &CodeGeneratorResponse_globals_.class_data) {
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.compiler.CodeGeneratorResponse)
 }
@@ -1630,11 +1623,10 @@ PROTOBUF_NDEBUG_INLINE CodeGeneratorResponse::Impl_::Impl_(
         error_(arena, from.error_) {}
 
 CodeGeneratorResponse::CodeGeneratorResponse(
-    ::_pbi::ArenaBundle arena_bundle,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
     const CodeGeneratorResponse& from)
-    : Super_(arena_bundle, &CodeGeneratorResponse_globals_.class_data) {
+    : Super_(arena, &CodeGeneratorResponse_globals_.class_data) {
   CodeGeneratorResponse& this_ [[maybe_unused]] = *this;
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);

@@ -74,7 +74,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JsonEnumValueOption
   using Super_ = ::google::protobuf::Message;
 
  public:
-  JsonEnumValueOptions() : JsonEnumValueOptions(::google::protobuf::internal::ArenaBundle::NoArena()) {}
+  JsonEnumValueOptions() : JsonEnumValueOptions(nullptr) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~JsonEnumValueOptions() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -93,9 +93,8 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JsonEnumValueOption
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  JsonEnumValueOptions(const JsonEnumValueOptions& from) : JsonEnumValueOptions(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
-  JsonEnumValueOptions(JsonEnumValueOptions&& from) noexcept
-      : JsonEnumValueOptions(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
+  JsonEnumValueOptions(const JsonEnumValueOptions& from) : JsonEnumValueOptions(nullptr, from) {}
+  JsonEnumValueOptions(JsonEnumValueOptions&& from) noexcept : JsonEnumValueOptions(nullptr, ::std::move(from)) {}
   JsonEnumValueOptions& operator=(const JsonEnumValueOptions& from) {
     CopyFrom(from);
     return *this;
@@ -220,11 +219,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JsonEnumValueOption
 
   static ::absl::string_view FullMessageName() { return "pb.enumvalue.JsonEnumValueOptions"; }
 
-  explicit JsonEnumValueOptions(::google::protobuf::internal::ArenaBundle arena_bundle);
-  JsonEnumValueOptions(::google::protobuf::internal::ArenaBundle arena_bundle, const JsonEnumValueOptions& from);
+  explicit JsonEnumValueOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  JsonEnumValueOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const JsonEnumValueOptions& from);
   JsonEnumValueOptions(
-      ::google::protobuf::internal::ArenaBundle arena_bundle, JsonEnumValueOptions&& from) noexcept
-      : JsonEnumValueOptions(arena_bundle) {
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, JsonEnumValueOptions&& from) noexcept
+      : JsonEnumValueOptions(arena) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

@@ -51,9 +51,9 @@ class JsonEnumValueOptions::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL
-  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-               ::_pbi::ArenaBundle arena_bundle);
+  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
+                                      void* PROTOBUF_NONNULL mem,
+                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
   static constexpr auto NewImpl();
 };
 
@@ -108,8 +108,8 @@ constexpr JsonEnumValueOptions::JsonEnumValueOptions(::_pbi::ConstantInitialized
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL JsonEnumValueOptions::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::_pbi::ArenaBundle arena_bundle) {
-  return ::new (mem) JsonEnumValueOptions(arena_bundle);
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) JsonEnumValueOptions(arena);
 }
 constexpr auto JsonEnumValueOptions::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(JsonEnumValueOptions), alignof(JsonEnumValueOptions));
@@ -209,9 +209,8 @@ namespace pb {
 namespace enumvalue {
 // ===================================================================
 
-JsonEnumValueOptions::JsonEnumValueOptions(::_pbi::ArenaBundle arena_bundle)
-    : Super_(arena_bundle, &JsonEnumValueOptions_globals_.class_data) {
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
+JsonEnumValueOptions::JsonEnumValueOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+    : Super_(arena, &JsonEnumValueOptions_globals_.class_data) {
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:pb.enumvalue.JsonEnumValueOptions)
 }
@@ -223,11 +222,10 @@ PROTOBUF_NDEBUG_INLINE JsonEnumValueOptions::Impl_::Impl_(
         string_(arena, from.string_) {}
 
 JsonEnumValueOptions::JsonEnumValueOptions(
-    ::_pbi::ArenaBundle arena_bundle,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
     const JsonEnumValueOptions& from)
-    : Super_(arena_bundle, &JsonEnumValueOptions_globals_.class_data) {
+    : Super_(arena, &JsonEnumValueOptions_globals_.class_data) {
   JsonEnumValueOptions& this_ [[maybe_unused]] = *this;
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);

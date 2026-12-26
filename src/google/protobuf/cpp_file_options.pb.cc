@@ -51,9 +51,9 @@ class CppFileOptions::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL
-  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-               ::_pbi::ArenaBundle arena_bundle);
+  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
+                                      void* PROTOBUF_NONNULL mem,
+                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
   static constexpr auto NewImpl();
 };
 
@@ -108,8 +108,8 @@ constexpr CppFileOptions::CppFileOptions(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL CppFileOptions::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::_pbi::ArenaBundle arena_bundle) {
-  return ::new (mem) CppFileOptions(arena_bundle);
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) CppFileOptions(arena);
 }
 constexpr auto CppFileOptions::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(CppFileOptions), alignof(CppFileOptions));
@@ -207,9 +207,8 @@ namespace pb {
 namespace file {
 // ===================================================================
 
-CppFileOptions::CppFileOptions(::_pbi::ArenaBundle arena_bundle)
-    : Super_(arena_bundle, &CppFileOptions_globals_.class_data) {
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
+CppFileOptions::CppFileOptions(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+    : Super_(arena, &CppFileOptions_globals_.class_data) {
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:pb.file.CppFileOptions)
 }
@@ -221,11 +220,10 @@ PROTOBUF_NDEBUG_INLINE CppFileOptions::Impl_::Impl_(
         namespace__(arena, from.namespace__) {}
 
 CppFileOptions::CppFileOptions(
-    ::_pbi::ArenaBundle arena_bundle,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
     const CppFileOptions& from)
-    : Super_(arena_bundle, &CppFileOptions_globals_.class_data) {
+    : Super_(arena, &CppFileOptions_globals_.class_data) {
   CppFileOptions& this_ [[maybe_unused]] = *this;
-  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);

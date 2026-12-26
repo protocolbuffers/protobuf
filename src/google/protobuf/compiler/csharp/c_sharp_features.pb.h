@@ -78,7 +78,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CSharpFeatures final 
   using Super_ = ::google::protobuf::Message;
 
  public:
-  CSharpFeatures() : CSharpFeatures(::google::protobuf::internal::ArenaBundle::NoArena()) {}
+  CSharpFeatures() : CSharpFeatures(nullptr) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~CSharpFeatures() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -97,9 +97,8 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CSharpFeatures final 
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  CSharpFeatures(const CSharpFeatures& from) : CSharpFeatures(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
-  CSharpFeatures(CSharpFeatures&& from) noexcept
-      : CSharpFeatures(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
+  CSharpFeatures(const CSharpFeatures& from) : CSharpFeatures(nullptr, from) {}
+  CSharpFeatures(CSharpFeatures&& from) noexcept : CSharpFeatures(nullptr, ::std::move(from)) {}
   CSharpFeatures& operator=(const CSharpFeatures& from) {
     CopyFrom(from);
     return *this;
@@ -223,11 +222,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CSharpFeatures final 
 
   static ::absl::string_view FullMessageName() { return "pb.CSharpFeatures"; }
 
-  explicit CSharpFeatures(::google::protobuf::internal::ArenaBundle arena_bundle);
-  CSharpFeatures(::google::protobuf::internal::ArenaBundle arena_bundle, const CSharpFeatures& from);
+  explicit CSharpFeatures(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  CSharpFeatures(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const CSharpFeatures& from);
   CSharpFeatures(
-      ::google::protobuf::internal::ArenaBundle arena_bundle, CSharpFeatures&& from) noexcept
-      : CSharpFeatures(arena_bundle) {
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, CSharpFeatures&& from) noexcept
+      : CSharpFeatures(arena) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

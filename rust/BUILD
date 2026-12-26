@@ -293,8 +293,6 @@ cc_library(
         ":rust_alloc_for_cpp_api",  # buildcleaner: keep
         "//src/google/protobuf",
         "//src/google/protobuf:arena",
-        "//src/google/protobuf:arena_alloc_result",
-        "//src/google/protobuf:arena_seed",
         "//src/google/protobuf:message_traits",
         "//src/google/protobuf:protobuf_lite",
         "//src/google/protobuf/io",
