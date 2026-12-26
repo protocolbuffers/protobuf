@@ -3272,6 +3272,159 @@ public class LiteTest {
     assertThat(int1).isNotEqualTo(int2);
   }
 
+  // Matches ManifestSchemaFactory.newSchema for EDITIONS oneof messages (no packed fields).
+  private static <T extends MessageLite> Schema<T> newStructuralLiteSchema(
+      Class<T> messageClass, T defaultInstance, FieldInfo... fields) {
+    StructuralMessageInfo.Builder builder = StructuralMessageInfo.newBuilder(fields.length);
+    builder.withSyntax(ProtoSyntax.EDITIONS);
+    builder.withDefaultInstance(defaultInstance);
+    for (FieldInfo field : fields) {
+      builder.withField(field);
+    }
+    return MessageSchema.newSchema(
+        messageClass,
+        builder.build(),
+        NewInstanceSchemas.lite(),
+        ListFieldSchemas.lite(),
+        SchemaUtil.unknownFieldSetLiteSchema(),
+        ExtensionSchemas.lite(),
+        MapFieldSchemas.lite());
+  }
+
+  private static FieldInfo oneofField(
+      int fieldNumber, FieldType type, OneofInfo oneof, Class<?> storedType) {
+    return FieldInfo.forOneofMemberField(
+        fieldNumber, type, oneof, storedType, /* enforceUtf8= */ false, /* enumVerifier= */ null);
+  }
+
+  private static Schema<TestRecursiveOneof> newSingleFieldOneofStructuralSchema()
+      throws NoSuchFieldException {
+    OneofInfo oneof =
+        new OneofInfo(
+            0,
+            TestRecursiveOneof.class.getDeclaredField("fooCase_"),
+            TestRecursiveOneof.class.getDeclaredField("foo_"));
+    return newStructuralLiteSchema(
+        TestRecursiveOneof.class,
+        TestRecursiveOneof.getDefaultInstance(),
+        oneofField(1, FieldType.MESSAGE, oneof, TestRecursiveOneof.class));
+  }
+
+  @Test
+  public void testStructuralMessageInfoSingleFieldOneofEquals() throws Exception {
+    Schema<TestRecursiveOneof> schema = newSingleFieldOneofStructuralSchema();
+    TestRecursiveOneof unset = TestRecursiveOneof.getDefaultInstance();
+    TestRecursiveOneof depth1 = TestRecursiveOneof.newBuilder().setR(unset).build();
+    TestRecursiveOneof depth1Copy = TestRecursiveOneof.newBuilder().setR(unset).build();
+    TestRecursiveOneof depth2 = TestRecursiveOneof.newBuilder().setR(depth1).build();
+
+    assertThat(schema.equals(unset, unset)).isTrue();
+    assertThat(schema.equals(depth1, depth1Copy)).isTrue();
+    assertThat(schema.equals(depth1, depth2)).isFalse();
+    assertThat(schema.equals(unset, depth1)).isFalse();
+    assertThat(schema.equals(depth1, unset)).isFalse();
+  }
+
+  @Test
+  public void testStructuralMessageInfoSingleFieldOneofHashCode() throws Exception {
+    Schema<TestRecursiveOneof> schema = newSingleFieldOneofStructuralSchema();
+    Schema<TestRecursiveOneof> rawSchema =
+        Protobuf.getInstance().schemaFor(TestRecursiveOneof.class);
+    TestRecursiveOneof unset = TestRecursiveOneof.getDefaultInstance();
+    TestRecursiveOneof depth1 = TestRecursiveOneof.newBuilder().setR(unset).build();
+    TestRecursiveOneof depth2 = TestRecursiveOneof.newBuilder().setR(depth1).build();
+
+    assertThat(schema.hashCode(unset)).isEqualTo(rawSchema.hashCode(unset));
+    assertThat(schema.hashCode(depth1)).isEqualTo(rawSchema.hashCode(depth1));
+    assertThat(schema.hashCode(depth2)).isEqualTo(rawSchema.hashCode(depth2));
+    assertThat(schema.hashCode(depth1)).isNotEqualTo(schema.hashCode(unset));
+    assertThat(schema.hashCode(depth1)).isNotEqualTo(schema.hashCode(depth2));
+  }
+
+  @Test
+  public void testStructuralMessageInfoMultiFieldOneof() throws Exception {
+    OneofInfo oneof =
+        new OneofInfo(
+            0,
+            TestOneofWithMultipleVariants.class.getDeclaredField("valueTypeCase_"),
+            TestOneofWithMultipleVariants.class.getDeclaredField("valueType_"));
+    Schema<TestOneofWithMultipleVariants> schema =
+        newStructuralLiteSchema(
+            TestOneofWithMultipleVariants.class,
+            TestOneofWithMultipleVariants.getDefaultInstance(),
+            oneofField(1, FieldType.BOOL, oneof, Boolean.class),
+            oneofField(2, FieldType.INT64, oneof, Long.class),
+            oneofField(3, FieldType.DOUBLE, oneof, Double.class),
+            oneofField(4, FieldType.STRING, oneof, String.class),
+            oneofField(5, FieldType.BYTES, oneof, ByteString.class),
+            oneofField(6, FieldType.MESSAGE, oneof, NestedValue.class));
+    Schema<TestOneofWithMultipleVariants> rawSchema =
+        Protobuf.getInstance().schemaFor(TestOneofWithMultipleVariants.class);
+
+    TestOneofWithMultipleVariants unset = TestOneofWithMultipleVariants.getDefaultInstance();
+    TestOneofWithMultipleVariants boolFalse =
+        TestOneofWithMultipleVariants.newBuilder().setBooleanValue(false).build();
+    TestOneofWithMultipleVariants int42 =
+        TestOneofWithMultipleVariants.newBuilder().setIntegerValue(42).build();
+    TestOneofWithMultipleVariants int42Copy =
+        TestOneofWithMultipleVariants.newBuilder().setIntegerValue(42).build();
+    TestOneofWithMultipleVariants int43 =
+        TestOneofWithMultipleVariants.newBuilder().setIntegerValue(43).build();
+
+    assertThat(schema.equals(unset, boolFalse)).isFalse();
+    assertThat(schema.equals(int42, int42Copy)).isTrue();
+    assertThat(schema.equals(int42, int43)).isFalse();
+    assertThat(schema.equals(boolFalse, int42)).isFalse();
+    // Each oneof must be registered once so hashCode() matches RawMessageInfo instead of hashing
+    // the active member N - 1 times.
+    assertThat(schema.hashCode(unset)).isEqualTo(rawSchema.hashCode(unset));
+    assertThat(schema.hashCode(int42)).isEqualTo(rawSchema.hashCode(int42));
+    assertThat(schema.hashCode(boolFalse)).isEqualTo(rawSchema.hashCode(boolFalse));
+  }
+
+  @Test
+  public void testStructuralMessageInfoInterleavedOneofs() throws Exception {
+    // Compare interleaved foo (1, 30) / bar (12, 13) against non-interleaved foo (1, 2) /
+    // bar (12, 13) so both schemas stay decoupled from TestOneof2's other fields while verifying
+    // that each distinct oneof is registered at its first member in field-number order.
+    OneofInfo foo =
+        new OneofInfo(
+            0,
+            TestOneof2.class.getDeclaredField("fooCase_"),
+            TestOneof2.class.getDeclaredField("foo_"));
+    OneofInfo bar =
+        new OneofInfo(
+            1,
+            TestOneof2.class.getDeclaredField("barCase_"),
+            TestOneof2.class.getDeclaredField("bar_"));
+    Schema<TestOneof2> interleaved =
+        newStructuralLiteSchema(
+            TestOneof2.class,
+            TestOneof2.getDefaultInstance(),
+            oneofField(1, FieldType.INT32, foo, Integer.class),
+            oneofField(30, FieldType.BYTES, foo, ByteString.class),
+            oneofField(12, FieldType.INT32, bar, Integer.class),
+            oneofField(13, FieldType.STRING, bar, String.class));
+    Schema<TestOneof2> nonInterleaved =
+        newStructuralLiteSchema(
+            TestOneof2.class,
+            TestOneof2.getDefaultInstance(),
+            oneofField(1, FieldType.INT32, foo, Integer.class),
+            oneofField(2, FieldType.STRING, foo, String.class),
+            oneofField(12, FieldType.INT32, bar, Integer.class),
+            oneofField(13, FieldType.STRING, bar, String.class));
+
+    TestOneof2 foo7Bar11 = TestOneof2.newBuilder().setFooInt(7).setBarInt(11).build();
+    TestOneof2 foo7Bar11Copy = TestOneof2.newBuilder().setFooInt(7).setBarInt(11).build();
+    TestOneof2 foo8Bar11 = TestOneof2.newBuilder().setFooInt(8).setBarInt(11).build();
+    TestOneof2 foo7Bar12 = TestOneof2.newBuilder().setFooInt(7).setBarInt(12).build();
+
+    assertThat(interleaved.equals(foo7Bar11, foo7Bar11Copy)).isTrue();
+    assertThat(interleaved.equals(foo7Bar11, foo8Bar11)).isFalse();
+    assertThat(interleaved.equals(foo7Bar11, foo7Bar12)).isFalse();
+    assertThat(interleaved.hashCode(foo7Bar11)).isEqualTo(nonInterleaved.hashCode(foo7Bar11));
+  }
+
   @Test
   public void testLazyParserRegistration() throws Exception {
     // Force class initialization to trigger registration. Use a dedicated message type so earlier
