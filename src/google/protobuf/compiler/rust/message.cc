@@ -643,7 +643,7 @@ void GenerateRs(Context& ctx, const Descriptor& msg, const upb::DefPool& pool) {
           }
         }
 
-        impl<'msg> From<$pbr$::MessageViewInner<'msg, $Msg$>> for $Msg$View<'msg> {
+        impl<'msg> $std$::convert::From<$pbr$::MessageViewInner<'msg, $Msg$>> for $Msg$View<'msg> {
           fn from(inner: $pbr$::MessageViewInner<'msg, $Msg$>) -> Self {
             Self { inner }
           }
@@ -706,7 +706,7 @@ void GenerateRs(Context& ctx, const Descriptor& msg, const upb::DefPool& pool) {
           }
         }
 
-        impl<'msg> From<$pbr$::MessageMutInner<'msg, $Msg$>> for $Msg$Mut<'msg> {
+        impl<'msg> $std$::convert::From<$pbr$::MessageMutInner<'msg, $Msg$>> for $Msg$Mut<'msg> {
           fn from(inner: $pbr$::MessageMutInner<'msg, $Msg$>) -> Self {
             Self { inner }
           }
