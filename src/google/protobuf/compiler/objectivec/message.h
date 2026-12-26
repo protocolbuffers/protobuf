@@ -49,9 +49,6 @@ class MessageGenerator {
   void DetermineNeededFiles(
       absl::flat_hash_set<const FileDescriptor*>* deps) const;
 
-  // Checks if the message or a nested message includes a oneof definition.
-  bool IncludesOneOfDefinition() const { return !oneof_generators_.empty(); }
-
  private:
   const std::string file_description_name_;
   const Descriptor* descriptor_;

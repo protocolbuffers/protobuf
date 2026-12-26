@@ -51,7 +51,13 @@
  * @end
  * ```
  **/
+#if (defined(__cplusplus) && __cplusplus && __cplusplus < 201103L)
 #define GPB_ENUM_FWD_DECLARE(X) enum X : int32_t
+#elif defined(__has_attribute) && __has_attribute(enum_extensibility)
+#define GPB_ENUM_FWD_DECLARE(X) enum __attribute__((enum_extensibility(open))) X : int32_t
+#else
+#define GPB_ENUM_FWD_DECLARE(X) enum X : int32_t
+#endif
 
 /**
  * Based upon CF_INLINE. Forces inlining in non DEBUG builds.

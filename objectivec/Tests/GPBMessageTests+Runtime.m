@@ -19,6 +19,7 @@
 #import "objectivec/Tests/Unittest.pbobjc.h"
 #import "objectivec/Tests/UnittestCycle.pbobjc.h"
 #import "objectivec/Tests/UnittestMapAllTypes.pbobjc.h"
+#import "objectivec/Tests/UnittestObjc.pbobjc.h"
 #import "objectivec/Tests/UnittestObjcStartup.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto3.pbobjc.h"
@@ -2682,6 +2683,120 @@
 
   [subMsg release];
   [msg release];
+}
+
+- (void)testSetExtensionIndexOnUnsetRepeatedExtensionThrows {
+  TestAllExtensions *root = [TestAllExtensions message];
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *recursiveExt = Objc_Protobuf_Tests_extension_RecursiveExtension();
+  GPBExtensionDescriptor *repeatedExt = Objc_Protobuf_Tests_extension_RepeatedInt32Extension();
+#else
+  GPBExtensionDescriptor *recursiveExt = [UnittestObjcRoot recursiveExtension];
+  GPBExtensionDescriptor *repeatedExt = [UnittestRoot repeatedInt32Extension];
+#endif
+
+  // Autocreated submessage: calling setExtension:index:value: when unset must raise
+  // NSRangeException without promoting the autocreator or marking the extension set.
+  TestAllExtensions *child = [root getExtension:recursiveExt];
+  XCTAssertFalse([root hasExtension:recursiveExt]);
+  XCTAssertThrowsSpecificNamed([child setExtension:repeatedExt index:0 value:@42], NSException,
+                               NSRangeException);
+  XCTAssertFalse([child hasExtension:repeatedExt]);
+  XCTAssertFalse([root hasExtension:recursiveExt]);
+
+  // Once populated, replacing an in-bounds index succeeds and OOB still raises NSRangeException.
+  [child addExtension:repeatedExt value:@10];
+  XCTAssertTrue([root hasExtension:recursiveExt]);
+  [child setExtension:repeatedExt index:0 value:@20];
+  XCTAssertEqualObjects([child getExtension:repeatedExt], @[ @20 ]);
+  XCTAssertThrowsSpecificNamed([child setExtension:repeatedExt index:1 value:@30], NSException,
+                               NSRangeException);
+}
+
+- (void)testEmptiedLiveRepeatedExtensionArray {
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *repeatedExt = Objc_Protobuf_Tests_extension_RepeatedInt32Extension();
+  GPBExtensionDescriptor *packedExt = Objc_Protobuf_Tests_extension_PackedInt32Extension();
+  GPBExtensionDescriptor *packedOtherExt = Objc_Protobuf_Tests_extension_PackedInt64Extension();
+#else
+  GPBExtensionDescriptor *repeatedExt = [UnittestRoot repeatedInt32Extension];
+  GPBExtensionDescriptor *packedExt = [UnittestRoot packedInt32Extension];
+  GPBExtensionDescriptor *packedOtherExt = [UnittestRoot packedInt64Extension];
+#endif
+
+  // Unpacked repeated extension emptied via live NSMutableArray.
+  {
+    TestAllExtensions *msg = [TestAllExtensions message];
+    [msg addExtension:repeatedExt value:@1];
+    XCTAssertTrue([msg hasExtension:repeatedExt]);
+    XCTAssertEqual(msg.extensionsCurrentlySet.count, (NSUInteger)1);
+
+    NSMutableArray *liveArray = [msg getExtension:repeatedExt];
+    [liveArray removeAllObjects];
+
+    XCTAssertFalse([msg hasExtension:repeatedExt]);
+    XCTAssertEqual(msg.extensionsCurrentlySet.count, (NSUInteger)0);
+    XCTAssertEqual([msg serializedSize], (size_t)0);
+    XCTAssertEqual([msg data].length, (NSUInteger)0);
+    XCTAssertEqualObjects(msg, [TestAllExtensions message]);
+    XCTAssertEqualObjects([TestAllExtensions message], msg);
+    XCTAssertEqualObjects(GPBTextFormatForMessage(msg, nil), @"");
+
+    TestAllExtensions *copied = [[msg copy] autorelease];
+    XCTAssertFalse([copied hasExtension:repeatedExt]);
+    XCTAssertEqualObjects(copied, [TestAllExtensions message]);
+
+    // Re-adding to the live array restores presence and serialization.
+    [liveArray addObject:@7];
+    XCTAssertTrue([msg hasExtension:repeatedExt]);
+    XCTAssertGreaterThan([msg data].length, (NSUInteger)0);
+  }
+
+  // Packed repeated extension emptied via live NSMutableArray must not emit an empty packed record.
+  {
+    TestPackedExtensions *msg = [TestPackedExtensions message];
+    [msg addExtension:packedExt value:@1];
+    XCTAssertTrue([msg hasExtension:packedExt]);
+
+    NSMutableArray *liveArray = [msg getExtension:packedExt];
+    [liveArray removeAllObjects];
+
+    XCTAssertFalse([msg hasExtension:packedExt]);
+    XCTAssertEqual(msg.extensionsCurrentlySet.count, (NSUInteger)0);
+    XCTAssertEqual([msg serializedSize], (size_t)0);
+    XCTAssertEqual([msg data].length, (NSUInteger)0);
+    XCTAssertEqualObjects(msg, [TestPackedExtensions message]);
+
+    // Merging a message with an emptied repeated extension into an empty message keeps it unset.
+    TestPackedExtensions *merged = [TestPackedExtensions message];
+    [merged mergeFrom:msg];
+    XCTAssertFalse([merged hasExtension:packedExt]);
+    XCTAssertEqual([merged data].length, (NSUInteger)0);
+
+    // Merging into a destination that already has another extension exercises the non-empty
+    // extensionMap_ merge path and must not copy the emptied repeated extension over.
+    TestPackedExtensions *mergedIntoNonEmpty = [TestPackedExtensions message];
+    [mergedIntoNonEmpty addExtension:packedOtherExt value:@99];
+    [mergedIntoNonEmpty mergeFrom:msg];
+    XCTAssertNil([mergedIntoNonEmpty getExtension:packedExt]);
+    XCTAssertFalse([mergedIntoNonEmpty hasExtension:packedExt]);
+    XCTAssertEqualObjects([mergedIntoNonEmpty getExtension:packedOtherExt], @[ @99 ]);
+  }
+}
+
+- (void)testResolveInstanceMethodAlreadyBound {
+  // Resolve accessors first, then invoke +resolveInstanceMethod: directly again so
+  // class_addMethod returns NO and exercises the lost-race imp_removeBlock cleanup path.
+  TestAllTypes *msg = [TestAllTypes message];
+  msg.optionalInt32 = 123;
+  XCTAssertEqual(msg.optionalInt32, 123);
+  XCTAssertTrue(msg.hasOptionalInt32);
+
+  XCTAssertTrue([TestAllTypes resolveInstanceMethod:@selector(optionalInt32)]);
+  XCTAssertTrue([TestAllTypes resolveInstanceMethod:@selector(setOptionalInt32:)]);
+  XCTAssertTrue([TestAllTypes resolveInstanceMethod:@selector(hasOptionalInt32)]);
+  XCTAssertEqual(msg.optionalInt32, 123);
+  XCTAssertTrue(msg.hasOptionalInt32);
 }
 
 @end

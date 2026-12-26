@@ -19,6 +19,7 @@
 #include "absl/functional/overload.h"
 #include "absl/log/absl_check.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/field_with_arena.h"
 #include "google/protobuf/memory_align.h"
 #include "google/protobuf/message_lite.h"
@@ -44,7 +45,9 @@ void UntypedMapBase::UntypedMergeFrom(Arena* arena,
   ABSL_CHECK(type_info_ == other.type_info_)
       << "Merging maps with different layouts.";
   MergeFromImpl(arena, other, [&](void* out, const MessageLite& in) {
-    GetClassData(in)->PlacementNew(out, arena)->CheckTypeAndMergeFrom(in);
+    GetClassData(in)
+        ->PlacementNew(out, {arena, EncodedArenaAlignment::NoArena()})
+        ->CheckTypeAndMergeFrom(in);
   });
 }
 

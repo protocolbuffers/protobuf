@@ -174,7 +174,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JavaFeatures_NestInFi
   using Super_ = ::google::protobuf::internal::ZeroFieldsBase;
 
  public:
-  JavaFeatures_NestInFileClassFeature() : JavaFeatures_NestInFileClassFeature(nullptr) {}
+  JavaFeatures_NestInFileClassFeature() : JavaFeatures_NestInFileClassFeature(::google::protobuf::internal::ArenaBundle::NoArena()) {}
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(JavaFeatures_NestInFileClassFeature* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -188,8 +188,9 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JavaFeatures_NestInFi
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  JavaFeatures_NestInFileClassFeature(const JavaFeatures_NestInFileClassFeature& from) : JavaFeatures_NestInFileClassFeature(nullptr, from) {}
-  JavaFeatures_NestInFileClassFeature(JavaFeatures_NestInFileClassFeature&& from) noexcept : JavaFeatures_NestInFileClassFeature(nullptr, ::std::move(from)) {}
+  JavaFeatures_NestInFileClassFeature(const JavaFeatures_NestInFileClassFeature& from) : JavaFeatures_NestInFileClassFeature(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  JavaFeatures_NestInFileClassFeature(JavaFeatures_NestInFileClassFeature&& from) noexcept
+      : JavaFeatures_NestInFileClassFeature(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   JavaFeatures_NestInFileClassFeature& operator=(const JavaFeatures_NestInFileClassFeature& from) {
     CopyFrom(from);
     return *this;
@@ -302,11 +303,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JavaFeatures_NestInFi
 
   static ::absl::string_view FullMessageName() { return "pb.JavaFeatures.NestInFileClassFeature"; }
 
-  explicit JavaFeatures_NestInFileClassFeature(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  JavaFeatures_NestInFileClassFeature(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const JavaFeatures_NestInFileClassFeature& from);
+  explicit JavaFeatures_NestInFileClassFeature(::google::protobuf::internal::ArenaBundle arena_bundle);
+  JavaFeatures_NestInFileClassFeature(::google::protobuf::internal::ArenaBundle arena_bundle, const JavaFeatures_NestInFileClassFeature& from);
   JavaFeatures_NestInFileClassFeature(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, JavaFeatures_NestInFileClassFeature&& from) noexcept
-      : JavaFeatures_NestInFileClassFeature(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, JavaFeatures_NestInFileClassFeature&& from) noexcept
+      : JavaFeatures_NestInFileClassFeature(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -322,7 +323,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JavaFeatures final : 
   using Super_ = ::google::protobuf::Message;
 
  public:
-  JavaFeatures() : JavaFeatures(nullptr) {}
+  JavaFeatures() : JavaFeatures(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~JavaFeatures() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -341,8 +342,9 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JavaFeatures final : 
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  JavaFeatures(const JavaFeatures& from) : JavaFeatures(nullptr, from) {}
-  JavaFeatures(JavaFeatures&& from) noexcept : JavaFeatures(nullptr, ::std::move(from)) {}
+  JavaFeatures(const JavaFeatures& from) : JavaFeatures(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  JavaFeatures(JavaFeatures&& from) noexcept
+      : JavaFeatures(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   JavaFeatures& operator=(const JavaFeatures& from) {
     CopyFrom(from);
     return *this;
@@ -512,11 +514,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED JavaFeatures final : 
 
   static ::absl::string_view FullMessageName() { return "pb.JavaFeatures"; }
 
-  explicit JavaFeatures(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  JavaFeatures(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const JavaFeatures& from);
+  explicit JavaFeatures(::google::protobuf::internal::ArenaBundle arena_bundle);
+  JavaFeatures(::google::protobuf::internal::ArenaBundle arena_bundle, const JavaFeatures& from);
   JavaFeatures(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, JavaFeatures&& from) noexcept
-      : JavaFeatures(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, JavaFeatures&& from) noexcept
+      : JavaFeatures(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

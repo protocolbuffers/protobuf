@@ -32,6 +32,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
 #include "google/protobuf/generated_message_tctable_impl.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream.h"
@@ -94,8 +95,9 @@ MessageLite* MessageLite::New(Arena* arena) const {
   // instead of the prototype for the inner function call.
   // Certain custom instances have special per-instance state that needs to be
   // copied.
-  return data->message_creator.PlacementNew(this, data->default_instance(),
-                                            res.ptr, arena);
+  return data->message_creator.PlacementNew(
+      this, data->default_instance(), res.ptr,
+      internal::ArenaBundle{arena, res.encoded_arena_alignment});
 }
 
 bool MessageLite::IsInitialized() const {
@@ -267,7 +269,7 @@ bool MergeFromImpl(BoundedZCIS input, MessageLite* msg,
                    MessageLite::ParseFlags parse_flags) {
   const char* ptr;
   internal::ParseContext ctx(io::CodedInputStream::GetDefaultRecursionLimit(),
-                             aliasing, &ptr, input.zcis, input.limit);
+                             aliasing, &ptr, input);
   ptr = internal::TcParser::ParseLoop(msg, ptr, &ctx, tc_table);
   if (ABSL_PREDICT_FALSE(!ptr)) return false;
   if (ABSL_PREDICT_FALSE(!ctx.EndedAtLimit())) return false;
@@ -401,21 +403,25 @@ bool MessageLite::ParsePartialFromIstream(std::istream* input) {
 
 bool MessageLite::MergePartialFromBoundedZeroCopyStream(
     io::ZeroCopyInputStream* input, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kMergePartial>(internal::BoundedZCIS{input, size});
 }
 
 bool MessageLite::MergeFromBoundedZeroCopyStream(io::ZeroCopyInputStream* input,
                                                  int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kMerge>(internal::BoundedZCIS{input, size});
 }
 
 bool MessageLite::ParseFromBoundedZeroCopyStream(io::ZeroCopyInputStream* input,
                                                  int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParse>(internal::BoundedZCIS{input, size});
 }
 
 bool MessageLite::ParsePartialFromBoundedZeroCopyStream(
     io::ZeroCopyInputStream* input, int size) {
+  if (ABSL_PREDICT_FALSE(size < 0)) return false;
   return ParseFrom<kParsePartial>(internal::BoundedZCIS{input, size});
 }
 
@@ -457,8 +463,11 @@ struct SourceWrapper<absl::Cord> {
     if (flat && flat->size() <= ParseContext::kMaxCordBytesToCopy) {
       return MergeFromImpl<alias>(*flat, msg, tc_table, parse_flags);
     } else {
+      ABSL_CHECK_LE(cord->size(), static_cast<size_t>(INT_MAX));
       io::CordInputStream input(cord);
-      return MergeFromImpl<alias>(&input, msg, tc_table, parse_flags);
+      return MergeFromImpl<alias>(
+          BoundedZCIS{&input, static_cast<int>(cord->size())}, msg, tc_table,
+          parse_flags);
     }
   }
 

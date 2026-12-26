@@ -88,10 +88,3 @@ xcode_config(
         ":version14_1_0_14B47b",
     ],
 )
-
-# https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md
-xcode_config(
-    name = "host_xcodes_macos15",
-    default = ":version16_4_16F6",
-    versions = [":version16_4_16F6"],
-)

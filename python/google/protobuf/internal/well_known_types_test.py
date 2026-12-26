@@ -982,6 +982,18 @@ class StructTest(unittest.TestCase):
     for item in struct_list:
       self.assertIn(item, struct_list)
 
+  def testListValueInOperatorPropagatesError(self):
+    lv = struct_pb2.ListValue()
+    lv.extend([1])
+
+    class Boom:
+
+      def __eq__(self, other):
+        raise RuntimeError('boom')
+
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      _ = Boom() in lv
+
   def testStructAssignment(self):
     # Tests struct assignment from another struct
     s1 = struct_pb2.Struct()

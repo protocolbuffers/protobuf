@@ -59,6 +59,9 @@ filegroup(
         exclude = [
             # Exclude generated files.
             "src/*/obj/**/*",
+            # Written by generate_protos.sh. Bazel builds these from
+            # //csharp/protos/unittest_deep_dependencies instead.
+            "src/Google.Protobuf.Test.TestProtos/UnittestDeepDependencies*/**",
         ],
     ) + [
         "google/protobuf/c_sharp_features.proto",
@@ -92,14 +95,21 @@ filegroup(
 
 inline_sh_test(
     name = "tests",
+    testonly = True,
     srcs = [
         "src/Google.Protobuf.sln",
         ":srcs",
         "//conformance:conformance_csharp_proto",
+        "//csharp/protos/unittest_deep_dependencies:cached_csharp_gen",
+        "//csharp/protos/unittest_deep_dependencies:notcached_csharp_gen",
         "//csharp/src/Google.Protobuf.Conformance:srcs",
     ],
     cmd = """
         cp $(rootpath //conformance:conformance_csharp_proto) `dirname $(location src/Google.Protobuf.sln)`/Google.Protobuf.Conformance/
+        TEST_PROTOS=`dirname $(location src/Google.Protobuf.sln)`/Google.Protobuf.Test.TestProtos
+        mkdir -p $$TEST_PROTOS/UnittestDeepDependenciesCached $$TEST_PROTOS/UnittestDeepDependenciesNotCached
+        cp $(rootpaths //csharp/protos/unittest_deep_dependencies:cached_csharp_gen) $$TEST_PROTOS/UnittestDeepDependenciesCached/
+        cp $(rootpaths //csharp/protos/unittest_deep_dependencies:notcached_csharp_gen) $$TEST_PROTOS/UnittestDeepDependenciesNotCached/
         pushd `dirname $(location src/Google.Protobuf.sln)`/..
         dotnet restore src/Google.Protobuf.sln
         dotnet build -c Release src/Google.Protobuf.sln

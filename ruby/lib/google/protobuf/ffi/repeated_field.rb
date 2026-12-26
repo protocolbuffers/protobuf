@@ -312,6 +312,11 @@ module Google
       attr :name, :arena, :array, :type, :descriptor
 
       def internal_push(*elements)
+        internal_push_elements(elements)
+      end
+
+      # @param elements [Enumerable] Elements to convert and append
+      def internal_push_elements(elements)
         elements.each do |element|
           msgval = convert_ruby_to_upb(element, arena, type, descriptor)
           # The conversion can run Ruby code that freezes the field; do not
@@ -368,6 +373,13 @@ module Google
         end
       end
 
+      # @param type [Symbol] Field type symbol for repeated elements
+      # @param type_class [Class, Module, nil] Message class or Enum module for :message/:enum elements
+      # @param initial_values [Enumerable, nil] Initial elements for the repeated field
+      # @param name [String, nil] Field name for error messages
+      # @param arena [Arena, nil] Arena that owns the repeated field
+      # @param array [::FFI::Pointer, nil] Existing upb_Array pointer
+      # @param descriptor [Descriptor, EnumDescriptor, nil] Descriptor for :message/:enum elements
       def initialize(type, type_class: nil, initial_values: nil, name: nil, arena: nil, array: nil, descriptor: nil)
         @name = name || 'RepeatedField'
         raise ArgumentError.new "Expected argument type to be a Symbol" unless type.is_a? Symbol
@@ -391,7 +403,7 @@ module Google
           unless initial_values.is_a? Enumerable
             raise ArgumentError.new "Expected array as initializer value for repeated field '#{name}' (given #{initial_values.class})."
           end
-          internal_push(*initial_values)
+          internal_push_elements(initial_values)
         end
 
         # Should always be the last expression of the initializer to avoid

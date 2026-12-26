@@ -124,6 +124,7 @@ internal_gen_well_known_protos_java(
     deps = [
         "//:any_proto",
         "//:api_proto",
+        "//:compiler_plugin_proto",
         "//:descriptor_proto",
         "//:duration_proto",
         "//:empty_proto",
@@ -169,9 +170,7 @@ protobuf_java_export(
     maven_coordinates = "com.google.protobuf:protobuf-javalite:%s" % PROTOBUF_JAVA_VERSION,
     pom_template = "//java/lite:pom_template.xml",
     resources = [
-        "//:java_features_proto",
-        "//:lite_well_known_protos",
-        "//src/google/protobuf:descriptor_proto_srcs",
+        ":release_proto_srcs",
     ],
     tags = ["manual"],
     runtime_deps = [":lite_bundle"],
@@ -214,6 +213,19 @@ filegroup(
     visibility = [
         "//python:__pkg__",
         "//src/google/protobuf:__pkg__",
+    ],
+)
+
+filegroup(
+    name = "release_proto_srcs",
+    srcs = [
+        ":java_features_proto_srcs",
+        "//:well_known_type_protos",
+        "//src/google/protobuf:descriptor_proto_srcs",
+        "//src/google/protobuf/compiler:plugin.proto",
+    ],
+    visibility = [
+        "//java:__subpackages__",
     ],
 )
 
@@ -293,9 +305,7 @@ protobuf_java_export(
     maven_coordinates = "com.google.protobuf:protobuf-java:%s" % PROTOBUF_JAVA_VERSION,
     pom_template = "pom_template.xml",
     resources = [
-        ":java_features_proto_srcs",
-        "//:well_known_type_protos",
-        "//src/google/protobuf:descriptor_proto_srcs",
+        ":release_proto_srcs",
     ],
     tags = ["manual"],
     runtime_deps = [":core_bundle"],
@@ -621,7 +631,6 @@ LITE_TEST_EXCLUSIONS = [
     "src/test/java/com/google/protobuf/UnknownFieldSetPerformanceTest.java",
     "src/test/java/com/google/protobuf/UnknownFieldSetTest.java",
     "src/test/java/com/google/protobuf/UnredactedDebugFormatForTestTest.java",
-    "src/test/java/com/google/protobuf/WellKnownTypesTest.java",
     "src/test/java/com/google/protobuf/WireFormatTest.java",
 ]
 

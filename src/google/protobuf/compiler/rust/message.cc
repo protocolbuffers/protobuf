@@ -270,12 +270,10 @@ void UpbGeneratedMessageTraitImpls(Context& ctx, const Descriptor& msg,
         fn mini_table() -> $pbr$::MiniTablePtr {
           static ONCE_LOCK: $std$::sync::OnceLock<$pbr$::MiniTableInitPtr> =
               $std$::sync::OnceLock::new();
-          unsafe {
-            ONCE_LOCK.get_or_init(|| {
-              $mini_table_impl$
-              $pbr$::MiniTableInitPtr($minitable_symbol_name$.0)
-            }).0
-          }
+          $pbr$::get_or_init_mini_table(&ONCE_LOCK, || unsafe {
+            $mini_table_impl$
+            $minitable_symbol_name$.0
+          })
         }
       }
     )rs");

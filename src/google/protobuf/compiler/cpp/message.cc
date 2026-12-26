@@ -425,16 +425,6 @@ bool IsCrossFileMaybeMap(const FieldDescriptor* field) {
   return IsCrossFileMessage(field);
 }
 
-bool HasNonSplitOptionalString(const Descriptor* desc, const Options& options) {
-  for (const auto* field : internal::FieldRange(desc)) {
-    if (IsString(field) && !field->is_repeated() &&
-        !field->real_containing_oneof() && !ShouldSplit(field, options)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 
 using Sub = ::google::protobuf::io::Printer::Sub;
 std::vector<Sub> ClassVars(const Descriptor* desc, Options opts) {
@@ -1283,7 +1273,7 @@ void MessageGenerator::GenerateMapEntryClassDefinition(io::Printer* p) {
           explicit constexpr $Msg$($pbi$::ConstantInitialized,
                                    const $pbi$::ClassData* $nonnull$
                                        class_data);
-          explicit $Msg$($pb$::Arena* $nullable$ arena);
+          explicit $Msg$(::_pbi::ArenaBundle arena_bundle);
 
           $decl_verify_func$;
 
@@ -1323,7 +1313,7 @@ void MessageGenerator::GenerateMapEntryClassDefinition(io::Printer* p) {
 
           static void* $nonnull$ PlacementNew(const void* $nonnull$,
                                               void* $nonnull$ mem,
-                                              $pb$::Arena* $nullable$ arena);
+                                              ::_pbi::ArenaBundle arena_bundle);
           static constexpr auto NewImpl();
         };
       )cc");
@@ -2049,7 +2039,7 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
           using Super_ = $superclass$;
 
          public:
-          $Msg$() : $Msg$(nullptr) {}
+          $Msg$() : $Msg$($pbi$::ArenaBundle::NoArena()) {}
           $decl_dtor$;
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
@@ -2068,8 +2058,9 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
                                    const $pbi$::ClassData* $nonnull$
                                        class_data);
 
-          $Msg$(const $Msg$& from) : $Msg$(nullptr, from) {}
-          $Msg$($Msg$&& from) noexcept : $Msg$(nullptr, ::std::move(from)) {}
+          $Msg$(const $Msg$& from) : $Msg$($pbi$::ArenaBundle::NoArena(), from) {}
+          $Msg$($Msg$&& from) noexcept
+              : $Msg$($pbi$::ArenaBundle::NoArena(), ::std::move(from)) {}
           $Msg$& operator=(const $Msg$& from) {
             CopyFrom(from);
             return *this;
@@ -2163,12 +2154,12 @@ void MessageGenerator::GenerateClassDefinition(io::Printer* p) {
           static ::absl::string_view FullMessageName() { return "$full_name$"; }
           $decl_annotate$;
 
-          explicit $Msg$($pb$::Arena* $nullable$ arena);
-          $Msg$($pb$::Arena* $nullable$ arena, const $Msg$& from);
+          explicit $Msg$($pbi$::ArenaBundle arena_bundle);
+          $Msg$($pbi$::ArenaBundle arena_bundle, const $Msg$& from);
           $Msg$(
               //~
-              $pb$::Arena* $nullable$ arena, $Msg$&& from) noexcept
-              : $Msg$(arena) {
+              $pbi$::ArenaBundle arena_bundle, $Msg$&& from) noexcept
+              : $Msg$(arena_bundle) {
             *this = ::std::move(from);
           }
           $arena_dtor$;
@@ -2247,8 +2238,8 @@ void MessageGenerator::GenerateClassMethods(io::Printer* p) {
              {"class_data", [&] { GenerateClassData(p); }}},
             R"cc(
               $Msg$::$Msg$() : Super_(&$globals$.class_data) {}
-              $Msg$::$Msg$($pb$::Arena* $nullable$ arena)
-                  : Super_(arena, &$globals$.class_data) {}
+              $Msg$::$Msg$(::_pbi::ArenaBundle arena_bundle)
+                  : Super_(arena_bundle, &$globals$.class_data) {}
               $annotate_accessors$;
               $verify$;
               $class_data$;
@@ -2413,8 +2404,7 @@ size_t MessageGenerator::GenerateOffsets(io::Printer* p) {
     return absl::StrCat("0x", absl::Hex(res, absl::kZeroPad3));
   };
 
-  const bool has_has_bits =
-      field_layout_.HasHasbits() || IsMapEntryMessage(descriptor_);
+  const bool has_has_bits = field_layout_.HasHasbits();
   const bool has_extensions = descriptor_->extension_range_count() > 0;
   const bool has_oneofs = descriptor_->real_oneof_decl_count() > 0;
   // NOTE: We can cleanup three bits from old logic.
@@ -2494,12 +2484,7 @@ size_t MessageGenerator::GenerateOffsets(io::Printer* p) {
   }
   ABSL_CHECK_EQ(count, descriptor_->real_oneof_decl_count());
 
-  if (IsMapEntryMessage(descriptor_)) {
-    entries += 2;
-    format(
-        "0,\n"
-        "1,\n");
-  } else if (field_layout_.HasHasbits()) {
+  if (field_layout_.HasHasbits()) {
     field_layout_.PrintHasBitIndicesForSchema(p, entries);
   }
 
@@ -3085,11 +3070,12 @@ void MessageGenerator::GenerateArenaEnabledCopyConstructor(io::Printer* p) {
           R"cc(
             $Msg$::$Msg$(
                 //~ force alignment
-                $pb$::Arena* $nullable$ arena,
+                ::_pbi::ArenaBundle arena_bundle,
                 //~ force alignment
                 const $Msg$& from)
-                : Super_(arena, &$globals$.class_data) {
+                : Super_(arena_bundle, &$globals$.class_data) {
               $Msg$& this_ [[maybe_unused]] = *this;
+              [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
               _internal_metadata_.MergeFrom<$unknown_fields_type$>(
                   from._internal_metadata_);
               $copy_construct_impl$;
@@ -3124,8 +3110,9 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
            }},
       },
       R"cc(
-        $Msg$::$Msg$($pb$::Arena* $nullable$ arena)
-            : Super_(arena, &$globals$.class_data) {
+        $Msg$::$Msg$(::_pbi::ArenaBundle arena_bundle)
+            : Super_(arena_bundle, &$globals$.class_data) {
+          [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
           $ctor_body$;
           // @@protoc_insertion_point(arena_constructor:$full_name$)
         }
@@ -3140,8 +3127,8 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
     p->Emit(R"cc(
       $Msg$::$Msg$(
           //~ Force alignment
-          $pb$::Arena* $nullable$ arena, const $Msg$& from)
-          : $Msg$(arena) {
+          ::_pbi::ArenaBundle arena_bundle, const $Msg$& from)
+          : $Msg$(arena_bundle) {
         MergeFrom(from);
       }
     )cc");
@@ -3149,8 +3136,8 @@ void MessageGenerator::GenerateStructors(io::Printer* p) {
     p->Emit(R"cc(
       $Msg$::$Msg$(
           //~ Force alignment
-          $pb$::Arena* $nullable$ arena, const $Msg$& from)
-          : Super_(arena, &$globals$.class_data), _impl_(from._impl_) {
+          ::_pbi::ArenaBundle arena_bundle, const $Msg$& from)
+          : Super_(arena_bundle, &$globals$.class_data), _impl_(from._impl_) {
         _internal_metadata_.MergeFrom<$unknown_fields_type$>(
             from._internal_metadata_);
       }
@@ -3329,7 +3316,7 @@ void MessageGenerator::GenerateClear(io::Printer* p) {
           {"maybe_clear_extensions",
            [&] {
              if (descriptor_->extension_range_count() > 0) {
-               p->Emit(R"cc(this_.$extensions$.Clear();)cc");
+               p->Emit(R"cc(this_.$extensions$.Clear(this_);)cc");
              }
            }},
           {"clear_fields",
@@ -3429,100 +3416,112 @@ void MessageGenerator::GenerateOneofClear(io::Printer* p) {
 
 void MessageGenerator::GenerateSwap(io::Printer* p) {
   if (HasSimpleBaseClass(descriptor_, options_)) return;
-  Formatter format(p);
-
-  format(
-      "void $Msg$::InternalSwap($Msg$* PROTOBUF_RESTRICT "
-      "$nonnull$ other) {\n");
-  format.Indent();
-  format("using ::std::swap;\n");
-  format("$WeakDescriptorSelfPin$");
-
-  if (HasGeneratedMethods(descriptor_->file(), options_)) {
-    if (descriptor_->extension_range_count() > 0) {
-      format(
-          "$extensions$.InternalSwap(&other->$extensions$);"
-          "\n");
-    }
-
-    if (HasNonSplitOptionalString(descriptor_, options_)) {
-      p->Emit(R"cc(
-        auto* arena = GetArena();
-        ABSL_DCHECK_EQ(arena, other->GetArena());
-      )cc");
-    }
-    format("_internal_metadata_.InternalSwap(&other->_internal_metadata_);\n");
-
-    if (field_layout_.HasHasbits()) {
-      for (size_t i = 0; i < static_cast<size_t>(field_layout_.HasBitsSize());
-           ++i) {
-        format("swap($has_bits$[$1$], other->$has_bits$[$1$]);\n", i);
+  if (!HasGeneratedMethods(descriptor_->file(), options_)) {
+    p->Emit(R"cc(
+      void $Msg$::InternalSwap($Msg$* PROTOBUF_RESTRICT $nonnull$ other) {
+        $WeakDescriptorSelfPin$;
+        GetReflection()->Swap(this, other);
       }
-    }
-
-    // If possible, we swap several fields at once, including padding.
-    const RunMap runs = FindRuns(
-        field_layout_.optimized_order(), [this](const FieldDescriptor* field) {
-          return !ShouldSplit(field, options_) &&
-                 HasTrivialSwap(field, options_);
-        });
-
-    const auto optimized_order = field_layout_.optimized_order();
-    for (size_t i = 0; i < optimized_order.size(); ++i) {
-      const FieldDescriptor* field = optimized_order[i];
-      if (ShouldSplit(field, options_)) {
-        continue;
-      }
-      const auto it = runs.find(field);
-
-      // We only apply the memswap technique to runs of more than one field, as
-      // `swap(field_, other.field_)` is better than
-      // `memswap<...>(&field_, &other.field_)` for generated code readability.
-      if (it != runs.end() && it->second > 1) {
-        // Use a memswap, then skip run_length fields.
-        const size_t run_length = it->second;
-        const std::string first_field_name =
-            FieldMemberName(field, /*split=*/false);
-        const std::string last_field_name = FieldMemberName(
-            optimized_order[i + run_length - 1], /*split=*/false);
-
-        auto v = p->WithVars({
-            {"first", first_field_name},
-            {"last", last_field_name},
-        });
-
-        format(
-            "$pbi$::memswap<\n"
-            "    PROTOBUF_FIELD_OFFSET($Msg$, $last$)\n"
-            "    + sizeof($Msg$::$last$)\n"
-            "    - PROTOBUF_FIELD_OFFSET($Msg$, $first$)>(\n"
-            "        reinterpret_cast<char*>(&$first$),\n"
-            "        reinterpret_cast<char*>(&other->$first$));\n");
-
-        i += run_length - 1;
-        // ++i at the top of the loop.
-      } else {
-        field_generators_.get(field).GenerateSwappingCode(p);
-      }
-    }
-    if (ShouldSplit(descriptor_, options_)) {
-      format("swap($split$, other->$split$);\n");
-    }
-
-    for (auto oneof : OneOfRange(descriptor_)) {
-      format("swap(_impl_.$1$_, other->_impl_.$1$_);\n", oneof->name());
-    }
-
-    for (int i = 0; i < descriptor_->real_oneof_decl_count(); ++i) {
-      format("swap($oneof_case$[$1$], other->$oneof_case$[$1$]);\n", i);
-    }
-
-  } else {
-    format("GetReflection()->Swap(this, other);");
+    )cc");
+    return;
   }
 
-  format.Outdent();
-  format("}\n");
+  // If possible, we swap several fields at once, including padding.
+  const RunMap runs = FindRuns(
+      field_layout_.optimized_order(), [this](const FieldDescriptor* field) {
+        return !ShouldSplit(field, options_) && HasTrivialSwap(field, options_);
+      });
+
+  p->Emit(
+      {{"swap_extensions",
+        [&] {
+          if (descriptor_->extension_range_count() == 0) return;
+          p->Emit(R"cc(
+            $extensions$.InternalSwap(&other->$extensions$);
+          )cc");
+        }},
+       {"swap_hasbits",
+        [&] {
+          if (field_layout_.HasHasbits()) {
+            for (size_t i = 0;
+                 i < static_cast<size_t>(field_layout_.HasBitsSize()); ++i) {
+              p->Emit({{"index", i}}, R"cc(
+                swap($has_bits$[$index$], (*other).$has_bits$[$index$]);
+              )cc");
+            }
+          }
+        }},
+       {"swap_fields",
+        [&] {
+          const auto optimized_order = field_layout_.optimized_order();
+          for (size_t i = 0; i < optimized_order.size(); ++i) {
+            const FieldDescriptor* field = optimized_order[i];
+            if (ShouldSplit(field, options_)) {
+              continue;
+            }
+            const auto it = runs.find(field);
+
+            // We only apply the memswap technique to runs of more than one
+            // field, as `swap(field_, other.field_)` is better than
+            // `memswap<...>(&field_, &other.field_)` for generated code
+            // readability.
+            if (it != runs.end() && it->second > 1) {
+              // Use a memswap, then skip run_length fields.
+              const size_t run_length = it->second;
+              const std::string first_field_name =
+                  FieldMemberName(field, /*split=*/false);
+              const std::string last_field_name = FieldMemberName(
+                  optimized_order[i + run_length - 1], /*split=*/false);
+
+              auto v = p->WithVars({
+                  {"first", first_field_name},
+                  {"last", last_field_name},
+              });
+
+              p->Emit(R"cc(
+                $pbi$::memswap<PROTOBUF_FIELD_OFFSET($Msg$, $last$) +
+                               sizeof($Msg$::$last$) -
+                               PROTOBUF_FIELD_OFFSET($Msg$, $first$)>(
+                    reinterpret_cast<char*>(&$first$),
+                    reinterpret_cast<char*>(&other->$first$));
+              )cc");
+
+              i += run_length - 1;
+              // ++i at the top of the loop.
+            } else {
+              field_generators_.get(field).GenerateSwappingCode(p);
+            }
+          }
+          if (ShouldSplit(descriptor_, options_)) {
+            p->Emit(R"cc(
+              swap($split$, other->$split$);
+            )cc");
+          }
+
+          for (auto oneof : OneOfRange(descriptor_)) {
+            p->Emit({{"name", oneof->name()}}, R"cc(
+              swap(_impl_.$name$_, other->_impl_.$name$_);
+            )cc");
+          }
+
+          for (int i = 0; i < descriptor_->real_oneof_decl_count(); ++i) {
+            p->Emit({{"index", i}}, R"cc(
+              swap($oneof_case$[$index$], (*other).$oneof_case$[$index$]);
+            )cc");
+          }
+        }}},
+      R"cc(
+        void $Msg$::InternalSwap($Msg$* PROTOBUF_RESTRICT $nonnull$ other) {
+          using ::std::swap;
+          $WeakDescriptorSelfPin$;
+          auto* arena = GetArena();
+          $CHK$_EQ(arena, other->GetArena());
+          $swap_extensions$;
+          _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+          $swap_hasbits$;
+          $swap_fields$;
+        }
+      )cc");
 }
 
 MessageGenerator::NewOpRequirements MessageGenerator::GetNewOp() const {
@@ -5227,9 +5226,9 @@ void MessageGenerator::GenerateSourceDefaultInstance(io::Printer* p) {
                 const $pbi$::ClassData* $nonnull$ class_data);
             static constexpr auto GenerateClassData();
 
-            static void* $nonnull$ PlacementNew(const void* $nonnull$,
-                                                void* $nonnull$ mem,
-                                                $pb$::Arena* $nullable$ arena);
+            static void* $nonnull$
+            PlacementNew(const void* $nonnull$, void* $nonnull$ mem,
+                         ::_pbi::ArenaBundle arena_bundle);
             static constexpr auto NewImpl();
           };
         )cc");
@@ -5279,8 +5278,8 @@ void MessageGenerator::GenerateSourceDefaultInstance(io::Printer* p) {
     inline void* $nonnull$ $Msg$::_Internal::PlacementNew(
         //~
         const void* $nonnull$, void* $nonnull$ mem,
-        $pb$::Arena* $nullable$ arena) {
-      return ::new (mem) $Msg$(arena);
+        ::_pbi::ArenaBundle arena_bundle) {
+      return ::new (mem) $Msg$(arena_bundle);
     }
   )cc");
 

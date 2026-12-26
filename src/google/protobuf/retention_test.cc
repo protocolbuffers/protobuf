@@ -7,9 +7,7 @@
 
 #include "google/protobuf/compiler/retention.h"
 
-#include <memory>
 #include <string>
-#include <vector>
 
 #include "google/protobuf/descriptor.pb.h"
 #include <gtest/gtest.h>

@@ -69,7 +69,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldMask final : p
   using Super_ = ::google::protobuf::Message;
 
  public:
-  FieldMask() : FieldMask(nullptr) {}
+  FieldMask() : FieldMask(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~FieldMask() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -88,8 +88,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldMask final : p
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  FieldMask(const FieldMask& from) : FieldMask(nullptr, from) {}
-  FieldMask(FieldMask&& from) noexcept : FieldMask(nullptr, ::std::move(from)) {}
+  FieldMask(const FieldMask& from) : FieldMask(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  FieldMask(FieldMask&& from) noexcept
+      : FieldMask(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   FieldMask& operator=(const FieldMask& from) {
     CopyFrom(from);
     return *this;
@@ -224,11 +225,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED FieldMask final : p
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.FieldMask"; }
 
-  explicit FieldMask(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  FieldMask(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const FieldMask& from);
+  explicit FieldMask(::google::protobuf::internal::ArenaBundle arena_bundle);
+  FieldMask(::google::protobuf::internal::ArenaBundle arena_bundle, const FieldMask& from);
   FieldMask(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, FieldMask&& from) noexcept
-      : FieldMask(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, FieldMask&& from) noexcept
+      : FieldMask(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

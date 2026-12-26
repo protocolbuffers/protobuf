@@ -111,11 +111,19 @@ final class ArrayDecoders {
 
   static int decodeLengthPrefixVarint(byte[] data, int position, int limit, Registers registers)
       throws InvalidProtocolBufferException {
+    final int startPosition = position;
     position = decodeVarint32(data, position, registers);
-    final int length = registers.int1;
-    if (length < 0) {
-      throw InvalidProtocolBufferException.negativeSize();
-    } else if (length > limit - position) {
+    final int decodedLength = registers.int1;
+    final int numBytes = position - startPosition;
+    if (position > limit) {
+      throw InvalidProtocolBufferException.truncatedMessage();
+    }
+    if (numBytes > 5 || (numBytes == 5 && (data[position - 1] & ~0x07) != 0)) {
+      throw decodedLength < 0
+          ? InvalidProtocolBufferException.negativeSize()
+          : InvalidProtocolBufferException.malformedVarint();
+    }
+    if (decodedLength > limit - position) {
       throw InvalidProtocolBufferException.truncatedMessage();
     }
     return position;

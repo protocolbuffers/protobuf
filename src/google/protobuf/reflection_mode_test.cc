@@ -13,8 +13,6 @@ namespace google {
 namespace protobuf {
 namespace internal {
 
-#ifndef PROTOBUF_NO_THREADLOCAL
-
 TEST(ReflectionModeTest, SimpleScopedReflection) {
   ASSERT_EQ(ScopedReflectionMode::current_reflection_mode(),
             ReflectionMode::kDefault);
@@ -63,29 +61,6 @@ TEST(ReflectionModeTest, DebugStringModeDoesNotReplaceDiagnosticsMode) {
               ReflectionMode::kDiagnostics);
   }
 }
-
-#else
-
-TEST(ReflectionModeTest, AlwaysReturnDefaultWhenNoThreadLocal) {
-  ASSERT_EQ(ScopedReflectionMode::current_reflection_mode(),
-            ReflectionMode::kDefault);
-  {
-    ScopedReflectionMode scope1(ReflectionMode::kDebugString);
-    EXPECT_EQ(ScopedReflectionMode::current_reflection_mode(),
-              ReflectionMode::kDefault);
-    {
-      ScopedReflectionMode scope2(ReflectionMode::kDiagnostics);
-      EXPECT_EQ(ScopedReflectionMode::current_reflection_mode(),
-                ReflectionMode::kDefault);
-    }
-    EXPECT_EQ(ScopedReflectionMode::current_reflection_mode(),
-              ReflectionMode::kDefault);
-  }
-  EXPECT_EQ(ScopedReflectionMode::current_reflection_mode(),
-            ReflectionMode::kDefault);
-}
-
-#endif
 
 }  // namespace internal
 }  // namespace protobuf

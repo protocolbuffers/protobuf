@@ -576,6 +576,7 @@ void ImmutablePrimitiveOneofFieldGenerator::GenerateBuilderSetMethod(
                                context_->options(),
                                /* builder */ true);
   printer->Print(variables_,
+                 "@SuppressWarnings(\"fallthrough\")\n"
                  "$deprecation$public Builder "
                  "${$set$capitalized_name$$}$($type$ value) {\n"
                  "  $null_check$\n"
@@ -643,6 +644,7 @@ void ImmutablePrimitiveOneofFieldGenerator::GenerateMergingCode(
 void ImmutablePrimitiveOneofFieldGenerator::GenerateBuilderParseMethod(
     io::Printer* printer) const {
   printer->Print(variables_,
+                 "@SuppressWarnings(\"fallthrough\")\n"
                  "private void parse$capitalized_name$(\n"
                  "    com.google.protobuf.CodedInputStream input)\n"
                  "    throws java.io.IOException {\n"
@@ -1032,7 +1034,7 @@ void RepeatedImmutablePrimitiveFieldGenerator::
   if (FixedSize(GetType(descriptor_)) != -1) {
     // 4K limit on pre-allocations to prevent OOM from malformed input.
     printer->Print(variables_,
-                   "int length = input.readRawVarint32();\n"
+                   "int length = input.readSize();\n"
                    "int limit = input.pushLimit(length);\n"
                    "int alloc = length > 4096 ? 4096 : length;\n"
                    "ensure$capitalized_name$IsMutable(alloc / $fixed_size$);\n"
@@ -1042,7 +1044,7 @@ void RepeatedImmutablePrimitiveFieldGenerator::
                    "input.popLimit(limit);\n");
   } else {
     printer->Print(variables_,
-                   "int length = input.readRawVarint32();\n"
+                   "int length = input.readSize();\n"
                    "int limit = input.pushLimit(length);\n"
                    "int count = input.countPackedVarints(length);\n"
                    "ensure$capitalized_name$IsMutable(count);\n"

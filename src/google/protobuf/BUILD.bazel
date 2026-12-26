@@ -524,6 +524,37 @@ cc_test(
     ],
 )
 
+cc_library(
+    name = "numeric",
+    srcs = ["numeric.cc"],
+    hdrs = ["numeric.h"],
+    copts = COPTS,
+    strip_include_prefix = "/src",
+    visibility = [
+        "//:__subpackages__",
+        "//src/google/protobuf:__subpackages__",
+    ],
+    deps = [
+        ":port",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/log:absl_log",
+        "@abseil-cpp//absl/numeric:bits",
+        "@abseil-cpp//absl/numeric:int128",
+    ],
+)
+
+cc_test(
+    name = "numeric_test",
+    srcs = ["numeric_test.cc"],
+    deps = [
+        ":numeric",
+        ":port",
+        "@abseil-cpp//absl/numeric:int128",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_test(
     name = "port_test",
     srcs = ["port_test.cc"],
@@ -561,8 +592,13 @@ cc_library(
     name = "arena_alloc_result",
     hdrs = ["arena_alloc_result.h"],
     strip_include_prefix = "/src",
+    visibility = [
+        "//rust:__pkg__",
+    ],
     deps = [
+        ":arena_seed",
         ":port",
+        "@abseil-cpp//absl/base:core_headers",
     ],
 )
 
@@ -570,8 +606,14 @@ cc_library(
     name = "arena_seed",
     hdrs = ["arena_seed.h"],
     strip_include_prefix = "/src",
+    visibility = [
+        "//rust:__pkg__",
+    ],
     deps = [
+        ":memory_align",
         ":port",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/numeric:bits",
     ],
 )
 
@@ -840,6 +882,7 @@ cc_library(
         ":internal_visibility",
         ":memory_align",
         ":message_traits",
+        ":numeric",
         ":port",
         ":string_block",
         ":type_id",
@@ -952,11 +995,14 @@ cc_library(
         "//:__subpackages__",
     ],
     deps = [
+        ":arena_alloc_result",
+        ":arena_seed",
         ":class_data",
         ":internal_visibility",
         ":memory_align",
         ":message_traits",
         ":micro_string",
+        ":numeric",
         ":port",
         ":protobuf_lite",
         ":repeated_field_proxy",
@@ -1108,6 +1154,7 @@ cc_library(
     strip_include_prefix = "/src",
     deps = [
         ":arena_alloc_result",
+        ":memory_align",
         ":port",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/strings:string_view",
@@ -1901,11 +1948,14 @@ cc_library(
     visibility = ["//:__subpackages__"],
     deps = [
         ":arena",
+        ":arena_alloc_result",
+        ":arena_seed",
         ":cc_lite_test_protos",
         ":port",
         "//src/google/protobuf/io",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/numeric:bits",
         "@abseil-cpp//absl/strings",
         "@googletest//:gtest",
     ],
@@ -2022,6 +2072,7 @@ cc_test(
         ":arena_alloc_result",
         ":arena_allocation_policy",
         ":arena_cleanup",
+        ":arena_seed",
         ":cc_test_protos",
         ":lite_test_util",
         ":memory_align",
@@ -2030,6 +2081,7 @@ cc_test(
         ":protobuf_lite",
         ":test_util",
         "//src/google/protobuf/io",
+        "//src/google/protobuf/testing:protobuf_test",
         "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:flat_hash_set",
@@ -2068,6 +2120,7 @@ cc_test(
     deps = [
         ":arena",
         ":arena_allocation_policy",
+        ":arena_seed",
         ":port",
         ":protobuf",
         "//src/google/protobuf/stubs",
@@ -2204,15 +2257,19 @@ cc_test(
     copts = COPTS,
     deps = [
         ":any_cc_proto",
+        ":arena",
         ":cc_test_protos",
+        ":class_data",
         ":descriptor_legacy",
         ":port",
+        ":private_access",
         ":protobuf",
         ":test_textproto",
         ":unittest_proto3_arena_cc_proto",
         "//src/google/protobuf/io",
         "//src/google/protobuf/io:tokenizer",
         "//src/google/protobuf/stubs",
+        "//src/google/protobuf/test_protos:test_cc_protos",
         "//src/google/protobuf/testing",
         "//src/google/protobuf/testing:file",
         "@abseil-cpp//absl/strings",
@@ -2566,6 +2623,7 @@ cc_test(
     data = [":testdata"],
     deps = [
         ":arena",
+        ":arena_alloc_result",
         ":cc_test_protos",
         ":internal_visibility_for_testing",
         ":lite_test_util",
@@ -2613,6 +2671,7 @@ cc_test(
     shard_count = 8,
     deps = [
         ":arena",
+        ":arena_alloc_result",
         ":cc_lite_test_protos",
         ":cc_test_protos",
         ":class_data",
@@ -2623,6 +2682,7 @@ cc_test(
         ":protobuf_lite",
         ":test_util",
         ":test_util2",
+        ":type_id",
         "//src/google/protobuf/io",
         "//src/google/protobuf/io:io_win32",
         "//src/google/protobuf/io:test_zero_copy_stream",
@@ -2655,6 +2715,7 @@ cc_test(
     shard_count = 8,
     deps = [
         ":arena",
+        ":arena_alloc_result",
         ":cc_test_protos",
         ":class_data",
         ":internal_visibility",
@@ -3081,6 +3142,7 @@ cc_test(
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/flags:marshalling",
         "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/types:span",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

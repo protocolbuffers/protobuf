@@ -55,9 +55,9 @@ class Mixin::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -122,8 +122,8 @@ constexpr Mixin::Mixin(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Mixin::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Mixin(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Mixin(arena_bundle);
 }
 constexpr auto Mixin::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Mixin), alignof(Mixin));
@@ -174,9 +174,9 @@ class Method::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -293,8 +293,8 @@ constexpr Method::Method(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Method::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Method(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Method(arena_bundle);
 }
 constexpr auto Method::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Method), alignof(Method));
@@ -345,9 +345,9 @@ class Api::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -472,8 +472,8 @@ constexpr Api::Api(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Api::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Api(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Api(arena_bundle);
 }
 constexpr auto Api::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(Api), alignof(Api));
@@ -640,8 +640,9 @@ void Api::clear_source_context() {
   if (auto* sub = _impl_.source_context_) sub->Clear();
   ClearHasBit(_impl_._has_bits_[0], 0x00000040U);
 }
-Api::Api(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Api_globals_.class_data) {
+Api::Api(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Api_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Api)
 }
@@ -676,10 +677,11 @@ PROTOBUF_NDEBUG_INLINE Api::Impl_::Impl_(
         edition_(arena, from.edition_) {}
 
 Api::Api(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Api& from)
-    : Super_(arena, &Api_globals_.class_data) {
+    : Super_(arena_bundle, &Api_globals_.class_data) {
   Api& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -1060,21 +1062,20 @@ void Api::CopyFrom(const Api& from) {
 void Api::InternalSwap(Api* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
-  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.methods_.InternalSwap(&other->_impl_.methods_);
   _impl_.options_.InternalSwap(&other->_impl_.options_);
   _impl_.mixins_.InternalSwap(&other->_impl_.mixins_);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.version_, &other->_impl_.version_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.edition_, &other->_impl_.edition_, arena);
-  ::google::protobuf::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(Api, _impl_.syntax_)
-      + sizeof(Api::_impl_.syntax_)
-      - PROTOBUF_FIELD_OFFSET(Api, _impl_.source_context_)>(
-          reinterpret_cast<char*>(&_impl_.source_context_),
-          reinterpret_cast<char*>(&other->_impl_.source_context_));
+  ::google::protobuf::internal::memswap<PROTOBUF_FIELD_OFFSET(Api, _impl_.syntax_) +
+                 sizeof(Api::_impl_.syntax_) -
+                 PROTOBUF_FIELD_OFFSET(Api, _impl_.source_context_)>(
+      reinterpret_cast<char*>(&_impl_.source_context_),
+      reinterpret_cast<char*>(&other->_impl_.source_context_));
 }
 
 ::google::protobuf::Metadata Api::GetMetadata() const {
@@ -1087,8 +1088,9 @@ void Method::clear_options() {
   _impl_.options_.Clear();
   ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
 }
-Method::Method(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Method_globals_.class_data) {
+Method::Method(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Method_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Method)
 }
@@ -1110,10 +1112,11 @@ PROTOBUF_NDEBUG_INLINE Method::Impl_::Impl_(
         edition_(arena, from.edition_) {}
 
 Method::Method(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Method& from)
-    : Super_(arena, &Method_globals_.class_data) {
+    : Super_(arena_bundle, &Method_globals_.class_data) {
   Method& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -1476,20 +1479,19 @@ void Method::CopyFrom(const Method& from) {
 void Method::InternalSwap(Method* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
-  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   _impl_.options_.InternalSwap(&other->_impl_.options_);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.request_type_url_, &other->_impl_.request_type_url_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.response_type_url_, &other->_impl_.response_type_url_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.edition_, &other->_impl_.edition_, arena);
-  ::google::protobuf::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(Method, _impl_.syntax_)
-      + sizeof(Method::_impl_.syntax_)
-      - PROTOBUF_FIELD_OFFSET(Method, _impl_.request_streaming_)>(
-          reinterpret_cast<char*>(&_impl_.request_streaming_),
-          reinterpret_cast<char*>(&other->_impl_.request_streaming_));
+  ::google::protobuf::internal::memswap<PROTOBUF_FIELD_OFFSET(Method, _impl_.syntax_) +
+                 sizeof(Method::_impl_.syntax_) -
+                 PROTOBUF_FIELD_OFFSET(Method, _impl_.request_streaming_)>(
+      reinterpret_cast<char*>(&_impl_.request_streaming_),
+      reinterpret_cast<char*>(&other->_impl_.request_streaming_));
 }
 
 ::google::protobuf::Metadata Method::GetMetadata() const {
@@ -1497,8 +1499,9 @@ void Method::InternalSwap(Method* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
 }
 // ===================================================================
 
-Mixin::Mixin(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Mixin_globals_.class_data) {
+Mixin::Mixin(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Mixin_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Mixin)
 }
@@ -1511,10 +1514,11 @@ PROTOBUF_NDEBUG_INLINE Mixin::Impl_::Impl_(
         root_(arena, from.root_) {}
 
 Mixin::Mixin(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    ::_pbi::ArenaBundle arena_bundle,
     const Mixin& from)
-    : Super_(arena, &Mixin_globals_.class_data) {
+    : Super_(arena_bundle, &Mixin_globals_.class_data) {
   Mixin& this_ [[maybe_unused]] = *this;
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
   new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
@@ -1709,9 +1713,9 @@ void Mixin::CopyFrom(const Mixin& from) {
 void Mixin::InternalSwap(Mixin* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
   auto* arena = GetArena();
-  ABSL_DCHECK_EQ(arena, other->GetArena());
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
-  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.name_, &other->_impl_.name_, arena);
   ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.root_, &other->_impl_.root_, arena);
 }

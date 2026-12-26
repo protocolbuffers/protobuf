@@ -813,6 +813,52 @@ TEST(EncodeTest, EncodeMessageSetNullItemAtZeroRemainingDepth) {
   upb_Arena_Free(arena);
 }
 
+TEST(EncodeTest, EncodeOutOfMemoryOnExhaustedFixedSizeArena) {
+  upb_Arena* msg_arena = upb_Arena_New();
+  ASSERT_NE(msg_arena, nullptr);
+  upb_wire_test_TestRecursive* msg = MakeRecursiveChain(msg_arena, 20);
+
+  char buf[256];
+  upb_Arena* oom_arena = upb_Arena_Init(buf, sizeof(buf), nullptr);
+  ASSERT_NE(oom_arena, nullptr);
+  while (upb_Arena_Malloc(oom_arena, 1) != nullptr) {
+  }
+
+  char* out = nullptr;
+  size_t out_size = 0;
+  EXPECT_EQ(
+      upb_Encode(UPB_UPCAST(msg), &upb_0wire_0test__TestRecursive_msg_init,
+                 /*options=*/0, oom_arena, &out, &out_size),
+      kUpb_EncodeStatus_OutOfMemory);
+
+  upb_Arena_Free(oom_arena);
+  upb_Arena_Free(msg_arena);
+}
+
+TEST(EncodeTest, EncodeOutOfMemoryOnFixedSizeArenaPartialSteal) {
+  upb_Arena* msg_arena = upb_Arena_New();
+  ASSERT_NE(msg_arena, nullptr);
+  // Encoded size (> 600 bytes) exceeds the 512-byte fixed-size arena, so the
+  // encoder steals the initial block tail and then fails when growing.
+  upb_wire_test_TestRecursive* msg = MakeRecursiveChain(msg_arena, 300);
+
+  char buf[512];
+  upb_Arena* small_arena = upb_Arena_Init(buf, sizeof(buf), nullptr);
+  ASSERT_NE(small_arena, nullptr);
+
+  char* out = nullptr;
+  size_t out_size = 0;
+  EXPECT_EQ(
+      upb_Encode(UPB_UPCAST(msg), &upb_0wire_0test__TestRecursive_msg_init,
+                 upb_EncodeOptions_MaxDepth(350), small_arena, &out, &out_size),
+      kUpb_EncodeStatus_OutOfMemory);
+  // Aborting the encode restores the stolen tail back to the arena.
+  EXPECT_NE(upb_Arena_Malloc(small_arena, 16), nullptr);
+
+  upb_Arena_Free(small_arena);
+  upb_Arena_Free(msg_arena);
+}
+
 }  // namespace
 }  // namespace upb
 

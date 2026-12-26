@@ -44,6 +44,17 @@ TEST_VERSION=3.0.0
 # latest version against other versions.
 OLD_VERSION=$1
 OLD_VERSION_PROTOC=https://repo1.maven.org/maven2/com/google/protobuf/protoc/$OLD_VERSION/protoc-$OLD_VERSION-linux-x86_64.exe
+# SHA-256 of protoc-$OLD_VERSION-linux-x86_64.exe. To test against another
+# version, add its checksum here.
+case "$OLD_VERSION" in
+  3.0.0)
+    OLD_VERSION_PROTOC_SHA256=98e235228b70e747ac850f1411d1d5de351c2dc3227a4086b1d940b5e099257f
+    ;;
+  *)
+    echo "[ERROR]: No SHA-256 pinned for protoc $OLD_VERSION."
+    exit 1
+    ;;
+esac
 
 echo "Running compatibility tests with $OLD_VERSION"
 
@@ -55,6 +66,7 @@ echo "Running compatibility tests with $OLD_VERSION"
 
 # Download old version protoc compiler (for linux).
 wget $OLD_VERSION_PROTOC -O old_protoc
+echo "$OLD_VERSION_PROTOC_SHA256  old_protoc" | sha256sum -c -
 chmod +x old_protoc
 
 # Test source compatibility. In these tests we recompile everything against

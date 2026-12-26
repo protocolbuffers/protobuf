@@ -54,6 +54,9 @@ typedef struct GPBCodedInputStreamState {
     extensionRegistry:(id<GPBExtensionRegistry>)extensionRegistry
                 field:(GPBFieldDescriptor *)field
         parentMessage:(GPBMessage *)parentMessage;
+
+// Reads a length-delimited size varint (value <= INT32_MAX).
+- (size_t)readLengthDelimitedSize __attribute__((objc_direct));
 @end
 
 CF_EXTERN_C_BEGIN

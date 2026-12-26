@@ -572,10 +572,7 @@ std::pair<const char*, int32_t> ReadSizeFallback(const char* p, uint32_t res) {
   std::uint32_t byte = static_cast<uint8_t>(p[4]);
   if (ABSL_PREDICT_FALSE(byte >= 8)) return {nullptr, 0};  // size >= 2gb
   res += (byte - 1) << 28;
-  // Protect against sign integer overflow in PushLimit. Limits are relative
-  // to buffer ends and ptr could potential be kSlopBytes beyond a buffer end.
-  // To protect against overflow we reject limits absurdly close to INT_MAX.
-  if (ABSL_PREDICT_FALSE(res > INT_MAX - ParseContext::kSlopBytes)) {
+  if (ABSL_PREDICT_FALSE(!ParseContext::IsValidLengthDelimitedSize(res))) {
     return {nullptr, 0};
   }
   return {p + 5, res};

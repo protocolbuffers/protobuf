@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -34,9 +35,6 @@
 
 // Must include last.
 #include "google/protobuf/port_def.inc"
-
-#define PyString_AsString(ob) \
-  (PyUnicode_Check(ob) ? PyUnicode_AsUTF8(ob) : PyBytes_AsString(ob))
 
 namespace google {
 namespace protobuf {
@@ -715,11 +713,7 @@ static int AssignItem(PyObject* pself, Py_ssize_t index_zd, PyObject* arg) {
             reflection->SetRepeatedEnum(message, field_descriptor, index,
                                         enum_value);
           } else {
-            ScopedPyObjectPtr s(PyObject_Str(arg));
-            if (s != nullptr) {
-              PyErr_Format(PyExc_ValueError, "Unknown enum value: %s",
-                           PyString_AsString(s.get()));
-            }
+            PyErr_Format(PyExc_ValueError, "Unknown enum value: %S", arg);
             return -1;
           }
         }
@@ -960,11 +954,7 @@ PyObject* Append(RepeatedScalarContainer* self, PyObject* item) {
           if (enum_value != nullptr) {
             reflection->AddEnum(message, field_descriptor, enum_value);
           } else {
-            ScopedPyObjectPtr s(PyObject_Str(item));
-            if (s != nullptr) {
-              PyErr_Format(PyExc_ValueError, "Unknown enum value: %s",
-                           PyString_AsString(s.get()));
-            }
+            PyErr_Format(PyExc_ValueError, "Unknown enum value: %S", item);
             return nullptr;
           }
         }
@@ -1309,7 +1299,7 @@ const char* GetDefaultDTypeStr(FieldDescriptor::CppType cpp_type) {
 }
 
 PyObject* CreateArrayFromView(PyObject* pself, PyObject* np_module,
-                              const ReadAccess& r) {
+                              const ReadAccess& r, bool copy) {
   RepeatedScalarContainer* self =
       reinterpret_cast<RepeatedScalarContainer*>(pself);
   const Message* message = self->TargetMessage(r);
@@ -1318,19 +1308,20 @@ PyObject* CreateArrayFromView(PyObject* pself, PyObject* np_module,
   const Reflection* reflection = message->GetReflection();
   const char* out_dtype = GetDefaultDTypeStr(field_descriptor->cpp_type());
   const void* out_ptr;
+  Py_ssize_t out_count;
   Py_ssize_t out_buffer_size_bytes;
 
   switch (field_descriptor->cpp_type()) {
-#define HANDLE_TYPE(TYPE, type)                                         \
-  case FieldDescriptor::CPPTYPE_##TYPE: {                               \
-    PROTOBUF_IGNORE_DEPRECATION_START                                   \
-    const auto& rf =                                                    \
-        reflection->GetRepeatedField<type>(*message, field_descriptor); \
-    PROTOBUF_IGNORE_DEPRECATION_STOP                                    \
-    out_ptr = reinterpret_cast<const void*>(rf.data());                 \
-    out_buffer_size_bytes = static_cast<Py_ssize_t>(sizeof(type)) *     \
-                            static_cast<Py_ssize_t>(rf.size());         \
-    break;                                                              \
+#define HANDLE_TYPE(TYPE, type)                                                \
+  case FieldDescriptor::CPPTYPE_##TYPE: {                                      \
+    PROTOBUF_IGNORE_DEPRECATION_START                                          \
+    const auto& rf =                                                           \
+        reflection->GetRepeatedField<type>(*message, field_descriptor);        \
+    PROTOBUF_IGNORE_DEPRECATION_STOP                                           \
+    out_ptr = reinterpret_cast<const void*>(rf.data());                        \
+    out_count = static_cast<Py_ssize_t>(rf.size());                            \
+    out_buffer_size_bytes = static_cast<Py_ssize_t>(sizeof(type)) * out_count; \
+    break;                                                                     \
   }
     HANDLE_TYPE(FLOAT, float)
     HANDLE_TYPE(INT32, int)
@@ -1349,8 +1340,25 @@ PyObject* CreateArrayFromView(PyObject* pself, PyObject* np_module,
       return nullptr;
     }
   }
-  if (out_buffer_size_bytes == 0) {
-    return PyObject_CallMethod(np_module, "empty", "is", 0, out_dtype);
+  if (copy || out_buffer_size_bytes == 0) {
+    ScopedPyObjectPtr nparray(
+        PyObject_CallMethod(np_module, "empty", "ns", out_count, out_dtype));
+    if (nparray.get() == nullptr || out_buffer_size_bytes == 0) {
+      return nparray.release();
+    }
+    Py_buffer view;
+    if (PyObject_GetBuffer(nparray.get(), &view, PyBUF_WRITABLE) != 0) {
+      return nullptr;
+    }
+    RaiiPyBuffer view_raii(&view);
+    if (view.len != out_buffer_size_bytes) {
+      PyErr_Format(PyExc_SystemError,
+                   "Unexpected numpy buffer size: got %zd, expected %zd.",
+                   view.len, out_buffer_size_bytes);
+      return nullptr;
+    }
+    std::memcpy(view.buf, out_ptr, out_buffer_size_bytes);
+    return nparray.release();
   }
   ScopedPyObjectPtr view(PyMemoryView_FromMemory(
       const_cast<char*>(reinterpret_cast<const char*>(out_ptr)),
@@ -1400,22 +1408,16 @@ PyObject* AsNpArray(PyObject* pself, PyObject* args, PyObject* kwargs) {
   // For non string repeated scalar.
   // Hold the read lock while reading the view and copying into a new np array.
   return self->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
-    ScopedPyObjectPtr nparray_nocopy(
-        CreateArrayFromView(pself, np_module.get(), r));
-    if (nparray_nocopy.get() == nullptr) {
+    ScopedPyObjectPtr nparray(CreateArrayFromView(
+        pself, np_module.get(), r, /*copy=*/dtype_requested == nullptr));
+    if (nparray.get() == nullptr) {
       return nullptr;
     }
     if (dtype_requested == nullptr) {
-      const Message* message = self->TargetMessage(r);
-      if (message->GetReflection()->FieldSize(*message, field_descriptor) ==
-          0) {
-        return nparray_nocopy.release();
-      }
-      return PyObject_CallMethod(nparray_nocopy.get(), "copy", nullptr);
-    } else {
-      return NpArrayAsType(nparray_nocopy.as_pyobject(), dtype_requested,
-                           /*copy=*/true);
+      return nparray.release();
     }
+    return NpArrayAsType(nparray.as_pyobject(), dtype_requested,
+                         /*copy=*/true);
   });
 }
 

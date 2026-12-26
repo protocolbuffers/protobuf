@@ -70,7 +70,7 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Empty final : publi
   using Super_ = ::google::protobuf::internal::ZeroFieldsBase;
 
  public:
-  Empty() : Empty(nullptr) {}
+  Empty() : Empty(::google::protobuf::internal::ArenaBundle::NoArena()) {}
 
 #if defined(PROTOBUF_CUSTOM_VTABLE)
   void operator delete(Empty* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
@@ -84,8 +84,9 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Empty final : publi
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  Empty(const Empty& from) : Empty(nullptr, from) {}
-  Empty(Empty&& from) noexcept : Empty(nullptr, ::std::move(from)) {}
+  Empty(const Empty& from) : Empty(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  Empty(Empty&& from) noexcept
+      : Empty(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   Empty& operator=(const Empty& from) {
     CopyFrom(from);
     return *this;
@@ -176,11 +177,11 @@ class PROTOBUF_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Empty final : publi
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.Empty"; }
 
-  explicit Empty(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  Empty(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Empty& from);
+  explicit Empty(::google::protobuf::internal::ArenaBundle arena_bundle);
+  Empty(::google::protobuf::internal::ArenaBundle arena_bundle, const Empty& from);
   Empty(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, Empty&& from) noexcept
-      : Empty(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, Empty&& from) noexcept
+      : Empty(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

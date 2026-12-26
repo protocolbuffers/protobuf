@@ -339,6 +339,7 @@ module Google
         instance
       end
 
+      # @param other [Hash, Google::Protobuf::Map] Entries to merge into this map
       def internal_merge_into_self(other)
         case other
         when Hash
@@ -367,6 +368,14 @@ module Google
         internal_dup.internal_merge_into_self(other)
       end
 
+      # @param key_type [Symbol] Field type symbol for map keys
+      # @param value_type [Symbol] Field type symbol for map values
+      # @param value_type_class [Class, Module, nil] Message class or Enum module for :message/:enum values
+      # @param initial_values [Hash, Google::Protobuf::Map, nil] Initial entries for the map
+      # @param arena [Arena, nil] Arena that owns the map
+      # @param map [::FFI::Pointer, nil] Existing upb_Map pointer
+      # @param descriptor [Descriptor, EnumDescriptor, nil] Descriptor for :message/:enum values
+      # @param name [String, nil] Field name for error messages
       def initialize(key_type, value_type, value_type_class: nil, initial_values: nil, arena: nil, map: nil, descriptor: nil, name: nil)
         @name = name || 'Map'
 

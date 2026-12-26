@@ -39,6 +39,8 @@
 #include "absl/numeric/bits.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/arena.h"
+#include "google/protobuf/arena_alloc_result.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/field_with_arena.h"
 #include "google/protobuf/generated_enum_util.h"
@@ -1835,8 +1837,16 @@ class PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Map
     this->InitializeKey(const_cast<Key*>(&node->kv.first), std::forward<K>(k),
                         arena);
     // Note: if `T` is arena constructible, `Args` needs to be empty.
-    Arena::CreateInArenaStorage(&node->kv.second, arena,
-                                std::forward<Args>(args)...);
+    if constexpr (std::is_base_of_v<MessageLite, T>) {
+      Arena::CreateInArenaStorage(
+          &node->kv.second,
+          internal::ArenaBundle{arena,
+                                internal::EncodedArenaAlignment::NoArena()},
+          std::forward<Args>(args)...);
+    } else {
+      Arena::CreateInArenaStorage(&node->kv.second, arena,
+                                  std::forward<Args>(args)...);
+    }
     return node;
   }
 

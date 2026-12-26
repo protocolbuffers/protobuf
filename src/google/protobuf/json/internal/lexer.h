@@ -105,10 +105,8 @@ class JsonLexer {
   MessagePath& path() { return *path_; }
 
   // Creates an absl::InvalidArgumentError with line/column information.
-  absl::Status Invalid(absl::string_view message,
-                       SourceLocation sl = SourceLocation::current()) {
-    return json_loc_.Invalid(message, sl);
-  }
+  PROTOBUF_NOINLINE absl::Status Invalid(
+      absl::string_view message, SourceLocation sl = SourceLocation::current());
 
   // Expects the next bytes to be parsed (after consuming whitespace) to be
   // exactly `literal`. If they are, consumes them; otherwise returns an error.

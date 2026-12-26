@@ -88,6 +88,9 @@ static size_t ComputeSerializedSizeIncludingTagOfArray(GPBExtensionDescription *
                                                        NSArray *values) {
   GPBDataType dataType = description->dataType;
   NSUInteger count = values.count;
+  if (count == 0) {
+    return 0;
+  }
   size_t dataSize = 0;
   size_t typeSize = DataTypeSize(dataType);
   if (typeSize != 0) {
@@ -182,6 +185,9 @@ static void WriteObjectNoTagToCodedOutputStream(id object, GPBExtensionDescripti
 static void WriteArrayIncludingTagsToCodedOutputStream(NSArray *values,
                                                        GPBExtensionDescription *description,
                                                        GPBCodedOutputStream *output) {
+  if (values.count == 0) {
+    return;
+  }
   if (GPBExtensionIsPacked(description)) {
     [output writeTag:description->fieldNumber format:GPBWireFormatLengthDelimited];
     size_t dataSize = 0;

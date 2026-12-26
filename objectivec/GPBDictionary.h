@@ -820,10 +820,9 @@ __attribute__((objc_subclassing_restricted))
  **/
 - (void)addRawEntriesFromDictionary:(GPBUInt32EnumDictionary *)otherDictionary;
 
-// If value is not a valid enumerator as defined by validationFunc, these
-// methods will assert in debug, and will log in release and assign the value
-// to the default value. Use the rawValue methods below to assign non enumerator
-// values.
+// If value is not a valid enumerator as defined by validationFunc, this method
+// will raise NSInvalidArgumentException. Use setRawValue:forKey: below to
+// assign non-enumerator values.
 
 /**
  * Sets the value for the given key.
@@ -1751,10 +1750,9 @@ __attribute__((objc_subclassing_restricted))
  **/
 - (void)addRawEntriesFromDictionary:(GPBInt32EnumDictionary *)otherDictionary;
 
-// If value is not a valid enumerator as defined by validationFunc, these
-// methods will assert in debug, and will log in release and assign the value
-// to the default value. Use the rawValue methods below to assign non enumerator
-// values.
+// If value is not a valid enumerator as defined by validationFunc, this method
+// will raise NSInvalidArgumentException. Use setRawValue:forKey: below to
+// assign non-enumerator values.
 
 /**
  * Sets the value for the given key.
@@ -2682,10 +2680,9 @@ __attribute__((objc_subclassing_restricted))
  **/
 - (void)addRawEntriesFromDictionary:(GPBUInt64EnumDictionary *)otherDictionary;
 
-// If value is not a valid enumerator as defined by validationFunc, these
-// methods will assert in debug, and will log in release and assign the value
-// to the default value. Use the rawValue methods below to assign non enumerator
-// values.
+// If value is not a valid enumerator as defined by validationFunc, this method
+// will raise NSInvalidArgumentException. Use setRawValue:forKey: below to
+// assign non-enumerator values.
 
 /**
  * Sets the value for the given key.
@@ -3613,10 +3610,9 @@ __attribute__((objc_subclassing_restricted))
  **/
 - (void)addRawEntriesFromDictionary:(GPBInt64EnumDictionary *)otherDictionary;
 
-// If value is not a valid enumerator as defined by validationFunc, these
-// methods will assert in debug, and will log in release and assign the value
-// to the default value. Use the rawValue methods below to assign non enumerator
-// values.
+// If value is not a valid enumerator as defined by validationFunc, this method
+// will raise NSInvalidArgumentException. Use setRawValue:forKey: below to
+// assign non-enumerator values.
 
 /**
  * Sets the value for the given key.
@@ -4544,10 +4540,9 @@ __attribute__((objc_subclassing_restricted))
  **/
 - (void)addRawEntriesFromDictionary:(GPBBoolEnumDictionary *)otherDictionary;
 
-// If value is not a valid enumerator as defined by validationFunc, these
-// methods will assert in debug, and will log in release and assign the value
-// to the default value. Use the rawValue methods below to assign non enumerator
-// values.
+// If value is not a valid enumerator as defined by validationFunc, this method
+// will raise NSInvalidArgumentException. Use setRawValue:forKey: below to
+// assign non-enumerator values.
 
 /**
  * Sets the value for the given key.
@@ -5476,10 +5471,9 @@ __attribute__((objc_subclassing_restricted))
  **/
 - (void)addRawEntriesFromDictionary:(GPBStringEnumDictionary *)otherDictionary;
 
-// If value is not a valid enumerator as defined by validationFunc, these
-// methods will assert in debug, and will log in release and assign the value
-// to the default value. Use the rawValue methods below to assign non enumerator
-// values.
+// If value is not a valid enumerator as defined by validationFunc, this method
+// will raise NSInvalidArgumentException. Use setRawValue:forKey: below to
+// assign non-enumerator values.
 
 /**
  * Sets the value for the given key.

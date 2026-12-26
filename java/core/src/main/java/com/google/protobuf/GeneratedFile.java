@@ -26,9 +26,10 @@ public abstract class GeneratedFile {
   protected static void addOptionalExtension(
       ExtensionRegistry registry, final String className, final String fieldName) {
     try {
+      Class<?> extClass =
+          Class.forName(className);
       GeneratedMessage.GeneratedExtension<?, ?> ext =
-          (GeneratedMessage.GeneratedExtension<?, ?>)
-              Class.forName(className).getField(fieldName).get(null);
+          (GeneratedMessage.GeneratedExtension<?, ?>) extClass.getField(fieldName).get(null);
       registry.add(ext);
     } catch (ClassNotFoundException e) {
       // ignore missing class if it's not in the classpath.

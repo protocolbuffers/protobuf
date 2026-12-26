@@ -265,6 +265,7 @@ module Google
       # @param value [Object] Value to be set
       # @param msg [::FFI::Pointer] Pointer the the upb_Message
       # @param arena [Arena] Arena of the message that owns msg
+      # @param wrap [Boolean] Whether to wrap a primitive value in its well-known wrapper message
       def set_value_on_message(value, msg, arena, wrap: false)
         message_to_alter = msg
         field_def_to_set = self

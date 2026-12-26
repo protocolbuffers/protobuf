@@ -18,6 +18,7 @@
 #include "upb/test/test.upb.h"
 #include "upb/test/test.upb_minitable.h"
 #include "upb/text/debug_string.h"
+#include "upb/wire/decode.h"
 
 std::string GetDebugString(const upb_Message* input,
                            const upb_MiniTable* mt_main) {
@@ -70,4 +71,60 @@ TEST(TextNoReflection, ExtensionsInt) {
 }
 )";
   ASSERT_EQ(buf, golden);
+}
+
+namespace {
+
+// Serializes `overlay` and parses it as an empty message, so that every field
+// becomes an unknown field, then returns its debug string.
+std::string GetUnknownDebugString(const upb_test_UnknownFieldsOverlay* overlay,
+                                  upb_Arena* arena) {
+  size_t len;
+  char* data = upb_test_UnknownFieldsOverlay_serialize(overlay, arena, &len);
+  EXPECT_NE(data, nullptr);
+  const upb_MiniTable* mt = &upb_0test__EmptyMessageWithExtensions_msg_init;
+  upb_test_EmptyMessageWithExtensions* msg =
+      upb_test_EmptyMessageWithExtensions_new(arena);
+  EXPECT_EQ(upb_Decode(data, len, UPB_UPCAST(msg), mt, nullptr, 0, arena),
+            kUpb_DecodeStatus_Ok);
+  size_t size = upb_DebugString(UPB_UPCAST(msg), mt, 0, nullptr, 0);
+  std::string buf(size + 1, '\0');
+  upb_DebugString(UPB_UPCAST(msg), mt, 0, buf.data(), buf.size());
+  buf.resize(size);
+  return buf;
+}
+
+}  // namespace
+
+TEST(TextNoReflection, UnknownDelimitedRecursionLimit) {
+  upb_Arena* arena = upb_Arena_New();
+  upb_test_UnknownFieldsOverlay* overlay =
+      upb_test_UnknownFieldsOverlay_new(arena);
+  upb_test_UnknownFieldsOverlay* leaf = overlay;
+  for (int i = 0; i < 20; ++i) {
+    leaf = upb_test_UnknownFieldsOverlay_mutable_child(leaf, arena);
+  }
+  upb_test_UnknownFieldsOverlay_set_value(leaf, 42);
+
+  // Nesting beyond the recursion limit is printed as raw bytes.
+  std::string out = GetUnknownDebugString(overlay, arena);
+  EXPECT_NE(out.find("1: \""), std::string::npos);
+  EXPECT_EQ(out.find("3: 42"), std::string::npos);
+  upb_Arena_Free(arena);
+}
+
+TEST(TextNoReflection, UnknownGroupsInDelimitedRecursionLimit) {
+  upb_Arena* arena = upb_Arena_New();
+  upb_test_UnknownFieldsOverlay* overlay =
+      upb_test_UnknownFieldsOverlay_new(arena);
+  // Deeply nested groups inside a delimited field, followed by a sibling.
+  std::string groups = std::string(10000, '\x0b') + std::string(10000, '\x0c');
+  upb_test_UnknownFieldsOverlay_set_payload(
+      overlay, upb_StringView_FromDataAndSize(groups.data(), groups.size()));
+  upb_test_UnknownFieldsOverlay_set_value(overlay, 42);
+
+  std::string out = GetUnknownDebugString(overlay, arena);
+  EXPECT_EQ(out.rfind("2: \"\\013\\013", 0), 0);
+  EXPECT_NE(out.find("\\014\"\n3: 42\n"), std::string::npos);
+  upb_Arena_Free(arena);
 }

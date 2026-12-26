@@ -51,9 +51,9 @@ class Duration::_Internal {
       const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL class_data);
   static constexpr auto GenerateClassData();
 
-  static void* PROTOBUF_NONNULL PlacementNew(const void* PROTOBUF_NONNULL,
-                                      void* PROTOBUF_NONNULL mem,
-                                      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void* PROTOBUF_NONNULL
+  PlacementNew(const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+               ::_pbi::ArenaBundle arena_bundle);
   static constexpr auto NewImpl();
 };
 
@@ -111,8 +111,8 @@ constexpr Duration::Duration(::_pbi::ConstantInitialized,
       _impl_(internal_visibility(), ::_pbi::ConstantInitialized()) {}
 inline void* PROTOBUF_NONNULL Duration::_Internal::PlacementNew(
     const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
-  return ::new (mem) Duration(arena);
+    ::_pbi::ArenaBundle arena_bundle) {
+  return ::new (mem) Duration(arena_bundle);
 }
 constexpr auto Duration::_Internal::NewImpl() {
   return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(Duration), alignof(Duration));
@@ -208,14 +208,15 @@ namespace google {
 namespace protobuf {
 // ===================================================================
 
-Duration::Duration(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
-    : Super_(arena, &Duration_globals_.class_data) {
+Duration::Duration(::_pbi::ArenaBundle arena_bundle)
+    : Super_(arena_bundle, &Duration_globals_.class_data) {
+  [[maybe_unused]] ::_pb::Arena* arena = arena_bundle.arena;
   SharedCtor(arena);
   // @@protoc_insertion_point(arena_constructor:google.protobuf.Duration)
 }
 Duration::Duration(
-    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Duration& from)
-    : Super_(arena, &Duration_globals_.class_data), _impl_(from._impl_) {
+    ::_pbi::ArenaBundle arena_bundle, const Duration& from)
+    : Super_(arena_bundle, &Duration_globals_.class_data), _impl_(from._impl_) {
   _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
       from._internal_metadata_);
 }
@@ -398,14 +399,15 @@ void Duration::CopyFrom(const Duration& from) {
 
 void Duration::InternalSwap(Duration* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
   using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_CHECK_EQ(arena, other->GetArena());
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
-  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
-  ::google::protobuf::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(Duration, _impl_.nanos_)
-      + sizeof(Duration::_impl_.nanos_)
-      - PROTOBUF_FIELD_OFFSET(Duration, _impl_.seconds_)>(
-          reinterpret_cast<char*>(&_impl_.seconds_),
-          reinterpret_cast<char*>(&other->_impl_.seconds_));
+  swap(_impl_._has_bits_[0], (*other)._impl_._has_bits_[0]);
+  ::google::protobuf::internal::memswap<PROTOBUF_FIELD_OFFSET(Duration, _impl_.nanos_) +
+                 sizeof(Duration::_impl_.nanos_) -
+                 PROTOBUF_FIELD_OFFSET(Duration, _impl_.seconds_)>(
+      reinterpret_cast<char*>(&_impl_.seconds_),
+      reinterpret_cast<char*>(&other->_impl_.seconds_));
 }
 
 ::google::protobuf::Metadata Duration::GetMetadata() const {

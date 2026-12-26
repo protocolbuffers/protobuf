@@ -22,6 +22,7 @@ import proto2_unittest.UnittestProto.TestAllTypes;
 import proto2_unittest.UnittestProto.TestRecursiveMessage;
 import com.google.testing.junit.testparameterinjector.TestParameter;
 import com.google.testing.junit.testparameterinjector.TestParameterInjector;
+import com.google.testing.junit.testparameterinjector.TestParameterValuesProvider;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.FilterInputStream;
@@ -330,6 +331,75 @@ public class CodedInputStreamTest {
         InvalidProtocolBufferException.malformedVarint(),
         bytes(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x81, 0x00));
     assertReadVarintFailure(InvalidProtocolBufferException.truncatedMessage(), bytes(0x80));
+  }
+
+  private static final class BadReadSizeProvider extends TestParameterValuesProvider {
+    @Override
+    protected List<byte[]> provideValues(TestParameterValuesProvider.Context context) {
+      return Arrays.asList(
+          // 5-byte > Integer.MAX_VALUE
+          new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x10},
+          // 6-byte > Integer.MAX_VALUE
+          new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x01},
+          // 6-byte overlong
+          new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x00},
+          // truncated
+          new byte[] {(byte) 0x80, (byte) 0x80},
+          // 5th byte continuation at EOF
+          new byte[] {(byte) 0x83, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80});
+    }
+  }
+
+  @Test
+  public void testReadSize_rejectsInvalidLength(
+      @TestParameter InputType inputType,
+      @TestParameter({"1", "16"}) int blockSize,
+      @TestParameter(valuesProvider = BadReadSizeProvider.class) byte[] data)
+      throws Exception {
+    CodedInputStream input = inputType.newDecoder(data, blockSize);
+    assertThrows(InvalidProtocolBufferException.class, input::readSize);
+  }
+
+  @Test
+  public void testReadSize_maxIntAndErrorMessages() throws Exception {
+    for (InputType inputType : InputType.values()) {
+      for (int blockSize : new int[] {1, 16}) {
+        CodedInputStream valid =
+            inputType.newDecoder(bytes(0xFF, 0xFF, 0xFF, 0xFF, 0x07), blockSize);
+        assertThat(valid.readSize()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(valid.isAtEnd()).isTrue();
+
+        CodedInputStream limited =
+            inputType.newDecoder(bytes(0x83, 0x80, 0x80, 0x80, 0x10), blockSize);
+        limited.pushLimit(3);
+        InvalidProtocolBufferException truncated =
+            assertThrows(InvalidProtocolBufferException.class, limited::readSize);
+        assertThat(truncated)
+            .hasMessageThat()
+            .isEqualTo(InvalidProtocolBufferException.truncatedMessage().getMessage());
+        CodedInputStream negative =
+            inputType.newDecoder(bytes(0x80, 0x80, 0x80, 0x80, 0x08), blockSize);
+        InvalidProtocolBufferException e =
+            assertThrows(InvalidProtocolBufferException.class, negative::readSize);
+        assertThat(e)
+            .hasMessageThat()
+            .isEqualTo(InvalidProtocolBufferException.negativeSize().getMessage());
+      }
+    }
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () ->
+            CodedInputStream.readSize(
+                0x83,
+                new ByteArrayInputStreamMatchingZeroLengthReadSemantics(
+                    bytes(0x80, 0x80, 0x80, 0x10))));
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () ->
+            CodedInputStream.readSize(
+                0x83,
+                new ByteArrayInputStreamMatchingZeroLengthReadSemantics(
+                    bytes(0x80, 0x80, 0x80, 0x80, 0x00))));
   }
 
   /**

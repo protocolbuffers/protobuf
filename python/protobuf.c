@@ -16,6 +16,7 @@
 #include "python/descriptor_containers.h"
 #include "python/descriptor_pool.h"
 #include "python/extension_dict.h"
+#include "python/free_threading/access_guard.h"
 #include "python/free_threading/weak_map.h"
 #include "python/map.h"
 #include "python/message.h"
@@ -24,6 +25,7 @@
 #include "python/unknown_fields.h"
 #include "upb/mem/alloc.h"
 #include "upb/mem/arena.h"
+#include "upb/port/atomic.h"
 
 // Must be last.
 #include "upb/port/def.inc"
@@ -43,7 +45,8 @@ PyObject* PyUpb_SetAllowOversizeProtos(PyObject* m, PyObject* arg) {
     return NULL;
   }
   PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(m);
-  state->allow_oversize_protos = PyObject_IsTrue(arg);
+  upb_Atomic_Store(&state->allow_oversize_protos, PyObject_IsTrue(arg) ? 1 : 0,
+                   memory_order_relaxed);
   Py_INCREF(arg);
   return arg;
 }
@@ -78,9 +81,24 @@ PyObject* PyUpb_AllocationCount_FailOn(PyObject* self, PyObject* arg) {
   Py_RETURN_NONE;
 }
 
+void PyUpb_AccessGuard_ReportConcurrentAccess(void) {
+  PyErr_SetString(PyExc_RuntimeError, "Concurrent message access detected");
+}
+
+static PyObject* PyUpb_InternalForceEnableAccessGuard(PyObject* self,
+                                                      PyObject* unused) {
+  (void)self;
+  (void)unused;
+  PyUpb_AccessGuard_SetEnabledInTsanForTesting(true);
+  Py_RETURN_NONE;
+}
+
 static PyMethodDef PyUpb_ModuleMethods[] = {
     {"SetAllowOversizeProtos", PyUpb_SetAllowOversizeProtos, METH_O,
      "Enable/disable oversize proto parsing."},
+    {"_InternalForceEnableAccessGuard", PyUpb_InternalForceEnableAccessGuard,
+     METH_NOARGS,
+     "Internal-only: Force-enable AccessGuard in TSan builds for testing."},
     {"_AllocationCount_IsAvailable", PyUpb_AllocationCount_IsAvailable,
      METH_NOARGS, "Returns whether allocation count debugging is available."},
     {"_AllocationCount_Get", PyUpb_AllocationCount_Get, METH_NOARGS,
@@ -360,8 +378,9 @@ const char* PyUpb_VerifyStrData(PyObject* obj) {
   return NULL;
 }
 
-PyObject* PyUpb_Forbidden_New(PyObject* cls, PyObject* args, PyObject* kwds) {
-  PyObject* name = PyObject_GetAttrString(cls, "__name__");
+PyObject* PyUpb_Forbidden_New(PyTypeObject* cls, PyObject* args,
+                              PyObject* kwds) {
+  PyObject* name = PyObject_GetAttrString((PyObject*)cls, "__name__");
   PyErr_Format(PyExc_RuntimeError,
                "Objects of type %U may not be created directly.", name);
   Py_XDECREF(name);
@@ -421,7 +440,7 @@ PyMODINIT_FUNC PyInit__message(void) {
 
   PyUpb_ModuleState* state = PyUpb_ModuleState_GetFromModule(m);
 
-  state->allow_oversize_protos = false;
+  upb_Atomic_Init(&state->allow_oversize_protos, 0);
   state->wkt_bases = NULL;
   state->c_descriptor_symtab = NULL;
 

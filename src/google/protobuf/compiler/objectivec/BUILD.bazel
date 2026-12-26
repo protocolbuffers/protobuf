@@ -148,6 +148,7 @@ cc_test(
     srcs = ["names_unittest.cc"],
     deps = [
         ":names",
+        "//src/google/protobuf",
         "//src/google/protobuf/io",
         "@googletest//:gtest",
         "@googletest//:gtest_main",

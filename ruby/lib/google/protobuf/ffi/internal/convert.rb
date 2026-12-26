@@ -12,11 +12,13 @@ module Google
   module Protobuf
     module Internal
       module Convert
-
         # Arena should be the
         # @param value [Object] Value to convert
         # @param arena [Arena] Arena that owns the Message where the MessageValue
         #   will be set
+        # @param c_type [Symbol] Field CType symbol
+        # @param msg_or_enum_def [Descriptor, EnumDescriptor, nil] Submessage or
+        #   enum descriptor
         # @return [Google::Protobuf::FFI::MessageValue]
         def convert_ruby_to_upb(value, arena, c_type, msg_or_enum_def)
           raise ArgumentError.new "Expected Descriptor or EnumDescriptor, instead got #{msg_or_enum_def.class}" unless [NilClass, Descriptor, EnumDescriptor].include? msg_or_enum_def.class
@@ -61,9 +63,10 @@ module Google
             raise TypeError.new "nil message not allowed here." if value.nil?
             if value.is_a? Hash
               raise RuntimeError.new "Attempted to initialize message from Hash for field #{name} but have no definition" if msg_or_enum_def.nil?
-              new_message = msg_or_enum_def.msgclass.
-                send(:private_constructor, arena, initial_value: value)
-              return_value[:msg_val] = new_message.instance_variable_get(:@msg)
+              new_msg = Google::Protobuf::FFI.new_message_from_def(Google::Protobuf::FFI.get_mini_table(msg_or_enum_def), arena)
+              raise NoMemoryError.new "Cannot allocate message on Arena" if new_msg.nil? || new_msg.null?
+              Google::Protobuf::Internal::Convert.populate_message_from_hash(new_msg, msg_or_enum_def, arena, value, 1)
+              return_value[:msg_val] = new_msg
               return return_value
             end
 
@@ -308,6 +311,169 @@ module Google
           end
           new_message_value
         end
+
+        # Populates +root_msg+ and any nested Hash-initialized submessages
+        # iteratively so nesting up to DEFAULT_RECURSION_LIMIT uses O(1) call
+        # stack frames across CRuby and JRuby.
+        #
+        # @param root_msg [::FFI::Pointer] Target upb_Message pointer
+        # @param root_descriptor [Descriptor] Descriptor for +root_msg+
+        # @param arena [Arena] Arena that owns +root_msg+
+        # @param initial_value [Object] Hash or Enumerable of initial field values
+        # @param initial_depth [Integer] Nesting depth of +root_msg+
+        def self.populate_message_from_hash(root_msg, root_descriptor, arena, initial_value, initial_depth = 0)
+          if initial_depth > Google::Protobuf::Internal::DEFAULT_RECURSION_LIMIT
+            raise ArgumentError.new "Maximum recursion depth exceeded"
+          end
+
+          field_def_ptr = ::FFI::MemoryPointer.new :pointer
+          oneof_def_ptr = ::FFI::MemoryPointer.new :pointer
+          work = [[root_msg, root_descriptor, initial_value, initial_depth]]
+
+          while (frame = work.pop)
+            msg, descriptor, hash_value, depth = frame
+            unless hash_value.respond_to? :each
+              raise ArgumentError.new "Expected hash arguments or message, not #{hash_value.class}"
+            end
+
+            child_start = work.length
+            hash_value.each do |key, value|
+              unless [String, Symbol].include? key.class
+                raise ArgumentError.new "Expected string or symbols as hash keys when initializing proto from hash."
+              end
+
+              key_str = key.to_s
+              unless Google::Protobuf::FFI.find_msg_def_by_name descriptor, key_str, key_str.bytesize, field_def_ptr, oneof_def_ptr
+                raise ArgumentError.new "Unknown field name '#{key}' in initialization map entry."
+              end
+              raise NotImplementedError.new "Haven't added oneofsupport yet" unless oneof_def_ptr.get_pointer(0).null?
+              raise NotImplementedError.new "Expected a field def" if field_def_ptr.get_pointer(0).null?
+
+              field_descriptor = FieldDescriptor.from_native field_def_ptr.get_pointer(0)
+              next if value.nil?
+
+              if field_descriptor.map?
+                populate_map_field(msg, field_descriptor, value, depth, arena, work)
+              elsif field_descriptor.repeated?
+                populate_repeated_field(msg, field_descriptor, value, depth, arena, work)
+              else
+                field_c_type = field_descriptor.send(:c_type)
+                field_msg_val = convert_or_enqueue(field_descriptor, value, field_c_type, field_descriptor.subtype, depth, arena, work)
+                unless Google::Protobuf::FFI.set_message_field(msg, field_descriptor, field_msg_val, arena)
+                  raise RuntimeError.new "allocation failed"
+                end
+              end
+            end
+
+            # Reverse newly queued children so work.pop visits child Hashes left-to-right.
+            i = child_start
+            j = work.length - 1
+            while i < j
+              work[i], work[j] = work[j], work[i]
+              i += 1
+              j -= 1
+            end
+          end
+        end
+
+        # Populates a map field on +msg+ from +value+, enqueueing any
+        # Hash-initialized submessage values onto +work+.
+        #
+        # @param msg [::FFI::Pointer] Owning upb_Message pointer
+        # @param field_descriptor [FieldDescriptor] Map field descriptor
+        # @param value [Hash] Ruby Hash of initial map entries
+        # @param depth [Integer] Nesting depth of +msg+
+        # @param arena [Arena] Arena that owns +msg+
+        # @param work [Array] Worklist stack of pending [msg, descriptor, hash, depth] frames
+        def self.populate_map_field(msg, field_descriptor, value, depth, arena, work)
+          unless value.is_a? Hash
+            raise ArgumentError.new "Expected Hash object as initializer value for map field '#{field_descriptor.name}' (given #{value.class})."
+          end
+          message_descriptor = field_descriptor.subtype
+          key_field_def = Google::Protobuf::FFI.get_field_by_number(message_descriptor, 1)
+          key_c_type = key_field_def.send(:c_type)
+          value_field_def = Google::Protobuf::FFI.get_field_by_number(message_descriptor, 2)
+          value_c_type = value_field_def.send(:c_type)
+          value_subtype = value_field_def.subtype
+
+          map_ptr = Google::Protobuf::FFI.create_map(arena, key_c_type, value_c_type)
+          raise NoMemoryError.new "Cannot allocate map on Arena" if map_ptr.nil? || map_ptr.null?
+          value.each do |map_key, map_val|
+            key_msg_val = field_descriptor.send(:convert_ruby_to_upb, map_key, arena, key_c_type, nil)
+            val_msg_val = convert_or_enqueue(field_descriptor, map_val, value_c_type, value_subtype, depth, arena, work)
+            unless Google::Protobuf::FFI.map_set(map_ptr, key_msg_val, val_msg_val, arena)
+              raise NoMemoryError.new "Could not allocate room in Map on Arena"
+            end
+          end
+          field_msg_val = Google::Protobuf::FFI::MessageValue.new
+          field_msg_val[:map_val] = map_ptr
+          unless Google::Protobuf::FFI.set_message_field(msg, field_descriptor, field_msg_val, arena)
+            raise RuntimeError.new "allocation failed"
+          end
+        end
+
+        # Populates a repeated field on +msg+ from +value+, enqueueing any
+        # Hash-initialized submessage elements onto +work+.
+        #
+        # @param msg [::FFI::Pointer] Owning upb_Message pointer
+        # @param field_descriptor [FieldDescriptor] Repeated field descriptor
+        # @param value [Enumerable] Initial repeated field elements
+        # @param depth [Integer] Nesting depth of +msg+
+        # @param arena [Arena] Arena that owns +msg+
+        # @param work [Array] Worklist stack of pending [msg, descriptor, hash, depth] frames
+        def self.populate_repeated_field(msg, field_descriptor, value, depth, arena, work)
+          unless value.is_a? Enumerable
+            raise ArgumentError.new "Expected array as initializer value for repeated field '#{field_descriptor.name}' (given #{value.class})."
+          end
+          elem_c_type = field_descriptor.send(:c_type)
+          elem_subtype = field_descriptor.subtype
+          array_ptr = Google::Protobuf::FFI.create_array(arena, elem_c_type)
+          raise NoMemoryError.new "Cannot allocate array on Arena" if array_ptr.nil? || array_ptr.null?
+          value.each do |element|
+            elem_msg_val = convert_or_enqueue(field_descriptor, element, elem_c_type, elem_subtype, depth, arena, work)
+            unless Google::Protobuf::FFI.append_array(array_ptr, elem_msg_val, arena)
+              raise NoMemoryError.new "Could not allocate room for #{elem_msg_val} in Arena"
+            end
+          end
+          field_msg_val = Google::Protobuf::FFI::MessageValue.new
+          field_msg_val[:array_val] = array_ptr
+          unless Google::Protobuf::FFI.set_message_field(msg, field_descriptor, field_msg_val, arena)
+            raise RuntimeError.new "allocation failed"
+          end
+        end
+
+        # Converts +value+ to a upb MessageValue, or allocates an empty child
+        # upb_Message and enqueues its Hash initializer onto +work+ when
+        # +c_type+ is :message and +value+ is a Hash.
+        #
+        # @param field_descriptor [FieldDescriptor] Target field descriptor (for error reporting)
+        # @param value [Object] Ruby value to convert or enqueue
+        # @param c_type [Symbol] Field or map-value CType symbol
+        # @param subtype [Descriptor, EnumDescriptor, nil] Submessage or enum descriptor
+        # @param parent_depth [Integer] Nesting depth of the owning message
+        # @param arena [Arena] Arena that owns the message tree
+        # @param work [Array] Worklist stack of pending [msg, descriptor, hash, depth] frames
+        # @return [Google::Protobuf::FFI::MessageValue]
+        def self.convert_or_enqueue(field_descriptor, value, c_type, subtype, parent_depth, arena, work)
+          if c_type == :message && value.is_a?(Hash)
+            if subtype.nil?
+              raise RuntimeError.new "Attempted to initialize message from Hash for field #{field_descriptor.name} but have no definition"
+            end
+            if parent_depth >= Google::Protobuf::Internal::DEFAULT_RECURSION_LIMIT
+              raise ArgumentError.new "Maximum recursion depth exceeded"
+            end
+            child_msg = Google::Protobuf::FFI.new_message_from_def(Google::Protobuf::FFI.get_mini_table(subtype), arena)
+            raise NoMemoryError.new "Cannot allocate message on Arena" if child_msg.nil? || child_msg.null?
+            work << [child_msg, subtype, value, parent_depth + 1]
+            msg_val = Google::Protobuf::FFI::MessageValue.new
+            msg_val[:msg_val] = child_msg
+            msg_val
+          else
+            field_descriptor.send(:convert_ruby_to_upb, value, arena, c_type, subtype)
+          end
+        end
+
+        private_class_method :populate_map_field, :populate_repeated_field, :convert_or_enqueue
       end
     end
   end

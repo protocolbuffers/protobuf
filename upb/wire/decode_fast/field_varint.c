@@ -7,13 +7,11 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
+#include <string.h>  // IWYU pragma: keep
 
 #include "upb/base/error_handler.h"
-#include "upb/message/internal/message.h"
 #include "upb/message/message.h"
 #include "upb/mini_table/enum.h"
-#include "upb/mini_table/internal/sub.h"
 #include "upb/mini_table/message.h"
 #include "upb/wire/decode.h"
 #include "upb/wire/decode_fast/cardinality.h"
@@ -183,10 +181,8 @@ void upb_DecodeFast_ClosedEnum(upb_Decoder* d, const char** ptr,
                                upb_DecodeFastNext* ret,
                                upb_DecodeFast_Cardinality card,
                                upb_DecodeFast_TagSize tagsize, uint64_t data2) {
-  uint32_t subenum_ofs = upb_DecodeFastData_GetSubofs(*data) * 8;
-  const upb_MiniTableSubInternal* sub = UPB_PTR_AT(
-      table->UPB_ONLYBITS(fields), subenum_ofs, upb_MiniTableSubInternal);
-  const upb_MiniTableEnum* enum_table = sub->UPB_PRIVATE(subenum);
+  const upb_MiniTableEnum* enum_table =
+      upb_DecodeFastData_GetSubEnum(table, *data);
 
   if (UPB_UNLIKELY(enum_table == NULL)) {
     UPB_DECODEFAST_EXIT(kUpb_DecodeFastNext_FallbackToMiniTable, ret);

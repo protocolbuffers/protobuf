@@ -32,6 +32,15 @@ namespace java {
 
 namespace {
 
+bool HasStringField(const OneofDescriptor* descriptor) {
+  for (int i = 0; i < descriptor->field_count(); i++) {
+    if (GetJavaType(descriptor->field(i)) == JAVATYPE_STRING) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void SetOneofVariables(
     const OneofDescriptor* descriptor, Context* context,
     absl::flat_hash_map<absl::string_view, std::string>* variables) {
@@ -194,8 +203,13 @@ void OneofGenerator::GenerateMembers(io::Printer* printer) const {
   // oneofCase_ and oneof_
   printer->Print(variables_,
                  "private int $oneof_name$Case_ = 0;\n"
-                 "@SuppressWarnings(\"serial\")\n"
-                 "private java.lang.Object $oneof_name$_;\n");
+                 "@SuppressWarnings(\"serial\")\n");
+  // String oneof getters lazily cache conversions in the oneof field, so it
+  // must be volatile when the oneof has a string field.
+  printer->Print(variables_, HasStringField(oneof)
+                                 ? "private volatile java.lang.Object "
+                                   "$oneof_name$_;\n"
+                                 : "private java.lang.Object $oneof_name$_;\n");
   // OneofCase enum
   printer->Print(
       variables_,

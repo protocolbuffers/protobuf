@@ -145,7 +145,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Version final : publi
   using Super_ = ::google::protobuf::Message;
 
  public:
-  Version() : Version(nullptr) {}
+  Version() : Version(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~Version() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -164,8 +164,9 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Version final : publi
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  Version(const Version& from) : Version(nullptr, from) {}
-  Version(Version&& from) noexcept : Version(nullptr, ::std::move(from)) {}
+  Version(const Version& from) : Version(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  Version(Version&& from) noexcept
+      : Version(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   Version& operator=(const Version& from) {
     CopyFrom(from);
     return *this;
@@ -311,11 +312,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED Version final : publi
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.compiler.Version"; }
 
-  explicit Version(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  Version(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Version& from);
+  explicit Version(::google::protobuf::internal::ArenaBundle arena_bundle);
+  Version(::google::protobuf::internal::ArenaBundle arena_bundle, const Version& from);
   Version(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, Version&& from) noexcept
-      : Version(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, Version&& from) noexcept
+      : Version(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -373,7 +374,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
   using Super_ = ::google::protobuf::Message;
 
  public:
-  CodeGeneratorResponse_File() : CodeGeneratorResponse_File(nullptr) {}
+  CodeGeneratorResponse_File() : CodeGeneratorResponse_File(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~CodeGeneratorResponse_File() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -392,8 +393,9 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  CodeGeneratorResponse_File(const CodeGeneratorResponse_File& from) : CodeGeneratorResponse_File(nullptr, from) {}
-  CodeGeneratorResponse_File(CodeGeneratorResponse_File&& from) noexcept : CodeGeneratorResponse_File(nullptr, ::std::move(from)) {}
+  CodeGeneratorResponse_File(const CodeGeneratorResponse_File& from) : CodeGeneratorResponse_File(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  CodeGeneratorResponse_File(CodeGeneratorResponse_File&& from) noexcept
+      : CodeGeneratorResponse_File(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   CodeGeneratorResponse_File& operator=(const CodeGeneratorResponse_File& from) {
     CopyFrom(from);
     return *this;
@@ -551,11 +553,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.compiler.CodeGeneratorResponse.File"; }
 
-  explicit CodeGeneratorResponse_File(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  CodeGeneratorResponse_File(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const CodeGeneratorResponse_File& from);
+  explicit CodeGeneratorResponse_File(::google::protobuf::internal::ArenaBundle arena_bundle);
+  CodeGeneratorResponse_File(::google::protobuf::internal::ArenaBundle arena_bundle, const CodeGeneratorResponse_File& from);
   CodeGeneratorResponse_File(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, CodeGeneratorResponse_File&& from) noexcept
-      : CodeGeneratorResponse_File(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, CodeGeneratorResponse_File&& from) noexcept
+      : CodeGeneratorResponse_File(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -615,7 +617,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
   using Super_ = ::google::protobuf::Message;
 
  public:
-  CodeGeneratorResponse() : CodeGeneratorResponse(nullptr) {}
+  CodeGeneratorResponse() : CodeGeneratorResponse(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~CodeGeneratorResponse() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -634,8 +636,9 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  CodeGeneratorResponse(const CodeGeneratorResponse& from) : CodeGeneratorResponse(nullptr, from) {}
-  CodeGeneratorResponse(CodeGeneratorResponse&& from) noexcept : CodeGeneratorResponse(nullptr, ::std::move(from)) {}
+  CodeGeneratorResponse(const CodeGeneratorResponse& from) : CodeGeneratorResponse(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  CodeGeneratorResponse(CodeGeneratorResponse&& from) noexcept
+      : CodeGeneratorResponse(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   CodeGeneratorResponse& operator=(const CodeGeneratorResponse& from) {
     CopyFrom(from);
     return *this;
@@ -814,11 +817,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorResponse
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.compiler.CodeGeneratorResponse"; }
 
-  explicit CodeGeneratorResponse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  CodeGeneratorResponse(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const CodeGeneratorResponse& from);
+  explicit CodeGeneratorResponse(::google::protobuf::internal::ArenaBundle arena_bundle);
+  CodeGeneratorResponse(::google::protobuf::internal::ArenaBundle arena_bundle, const CodeGeneratorResponse& from);
   CodeGeneratorResponse(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, CodeGeneratorResponse&& from) noexcept
-      : CodeGeneratorResponse(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, CodeGeneratorResponse&& from) noexcept
+      : CodeGeneratorResponse(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
@@ -881,7 +884,7 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorRequest 
   using Super_ = ::google::protobuf::Message;
 
  public:
-  CodeGeneratorRequest() : CodeGeneratorRequest(nullptr) {}
+  CodeGeneratorRequest() : CodeGeneratorRequest(::google::protobuf::internal::ArenaBundle::NoArena()) {}
   #if defined(PROTOBUF_CUSTOM_VTABLE)
   PROTOBUF_ALWAYS_INLINE ~CodeGeneratorRequest() { SharedDtor(*this); }
   #else   // PROTOBUF_CUSTOM_VTABLE
@@ -900,8 +903,9 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorRequest 
                            const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
                                class_data);
 
-  CodeGeneratorRequest(const CodeGeneratorRequest& from) : CodeGeneratorRequest(nullptr, from) {}
-  CodeGeneratorRequest(CodeGeneratorRequest&& from) noexcept : CodeGeneratorRequest(nullptr, ::std::move(from)) {}
+  CodeGeneratorRequest(const CodeGeneratorRequest& from) : CodeGeneratorRequest(::google::protobuf::internal::ArenaBundle::NoArena(), from) {}
+  CodeGeneratorRequest(CodeGeneratorRequest&& from) noexcept
+      : CodeGeneratorRequest(::google::protobuf::internal::ArenaBundle::NoArena(), ::std::move(from)) {}
   CodeGeneratorRequest& operator=(const CodeGeneratorRequest& from) {
     CopyFrom(from);
     return *this;
@@ -1078,11 +1082,11 @@ class PROTOC_EXPORT  PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED CodeGeneratorRequest 
 
   static ::absl::string_view FullMessageName() { return "google.protobuf.compiler.CodeGeneratorRequest"; }
 
-  explicit CodeGeneratorRequest(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
-  CodeGeneratorRequest(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const CodeGeneratorRequest& from);
+  explicit CodeGeneratorRequest(::google::protobuf::internal::ArenaBundle arena_bundle);
+  CodeGeneratorRequest(::google::protobuf::internal::ArenaBundle arena_bundle, const CodeGeneratorRequest& from);
   CodeGeneratorRequest(
-      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, CodeGeneratorRequest&& from) noexcept
-      : CodeGeneratorRequest(arena) {
+      ::google::protobuf::internal::ArenaBundle arena_bundle, CodeGeneratorRequest&& from) noexcept
+      : CodeGeneratorRequest(arena_bundle) {
     *this = ::std::move(from);
   }
   const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;

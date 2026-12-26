@@ -431,7 +431,7 @@ final class Utf8 {
 
     protected int encodeUtf8Naive(String in, byte[] out, int offset, int length) {
       byte[] bytes = in.getBytes(StandardCharsets.UTF_8);
-      if (bytes.length - offset > length) {
+      if (offset < 0 || bytes.length > length || bytes.length > out.length - offset) {
         throw new ArrayIndexOutOfBoundsException(
             "Not enough space in output buffer to encode UTF-8 string");
       }

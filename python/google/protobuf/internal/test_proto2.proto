@@ -36,6 +36,13 @@ message TestProto2 {
 
   repeated int32 repeated_int32 = 22;
   repeated NestedMessage repeated_nested_message = 23;
+
+  oneof oneof_field {
+    uint32 oneof_uint32 = 111;
+    NestedMessage oneof_nested_message = 112;
+    string oneof_string = 113;
+    NestedMessage oneof_other_nested_message = 114;
+  }
 }
 
 message MessageWithSelfField {

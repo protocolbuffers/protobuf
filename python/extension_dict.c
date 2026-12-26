@@ -92,8 +92,8 @@ static PyObject* PyUpb_ExtensionDict_FindExtensionByNumber(PyObject* _self,
   }
 }
 
-static void PyUpb_ExtensionDict_Dealloc(PyUpb_ExtensionDict* self) {
-  PyUpb_Message_ClearExtensionDict(self->msg, (PyObject*)self);
+static void PyUpb_ExtensionDict_Dealloc(PyObject* _self) {
+  PyUpb_ExtensionDict* self = (PyUpb_ExtensionDict*)_self;
   Py_DECREF(self->msg);
   PyUpb_Dealloc(self);
 }
@@ -218,7 +218,7 @@ static PyObject* PyUpb_ExtensionIterator_New(PyObject* _ext_dict) {
   return &iter->ob_base;
 }
 
-static void PyUpb_ExtensionIterator_Dealloc(void* _self) {
+static void PyUpb_ExtensionIterator_Dealloc(PyObject* _self) {
   PyUpb_ExtensionIterator* self = (PyUpb_ExtensionIterator*)_self;
   Py_DECREF(self->msg);
   PyUpb_Dealloc(_self);

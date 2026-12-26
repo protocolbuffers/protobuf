@@ -6,6 +6,7 @@
 # https://developers.google.com/open-source/licenses/bsd
 """Tests for `proto_library`."""
 
+load("@proto_bazel_features//:cc_shared_library_propagate_info.bzl", "CcSharedLibraryPropagateInfo")
 load("@proto_bazel_features//:features.bzl", "bazel_features")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
@@ -24,6 +25,7 @@ def bazel_proto_library_test_suite(name):
         _test_descriptor_sets_rule_without_srcs_writes_empty_file,
         _test_descriptor_sets_are_exposed_in_provider,
         _test_internal_do_not_use_fields,
+        _test_cross_config_virtual_imports_output_dir,
         _test_compile_from_descriptors,
         _test_proto_info_forwards_source_code_info,
         _test_proto_info_rejects_invalid_source_code_info,
@@ -50,6 +52,7 @@ def bazel_proto_library_test_suite(name):
         _test_proto_library_without_sources,
         _test_proto_library_with_generated_sources,
         _test_proto_library_with_mixed_sources,
+        _test_provides_cc_shared_library_propagate_info,
     ]
 
     # Flipping experimental flag in test requires Bazel 8
@@ -216,12 +219,20 @@ def _test_internal_do_not_use_fields(name):
         deps = [name + "_regular_dep"],
     )
 
+    util.helper_target(
+        proto_library,
+        name = name + "_stripped",
+        srcs = ["top.proto"],
+        strip_import_prefix = _STRIP_IMPORT_PREFIX,
+    )
+
     analysis_test(
         name = name,
         target = [
             name + "_top",
             name + "_opt_dep_dep",
             name + "_alias_empty",
+            name + "_stripped",
         ],
         impl = _test_internal_do_not_use_fields_impl,
     )
@@ -235,12 +246,14 @@ def _test_internal_do_not_use_fields_impl(env, targets):
     env.expect.that_bool(hasattr(provider, "source_code_info")).equals(False)
     env.expect.that_bool(hasattr(provider, "option_deps_descriptor_sets")).equals(False)
     env.expect.that_bool(hasattr(provider, "transitive_protoc_descriptor_set")).equals(False)
+    env.expect.that_bool(hasattr(provider, "root_relative_proto_source_root")).equals(False)
 
     internal = provider.internal_do_not_use
 
     env.expect.that_file(internal.source_code_info).basename().equals(
         name + "_top-source_code_info-set.proto.bin",
     )
+    env.expect.that_str(internal.root_relative_proto_source_root).equals(".")
     env.expect.that_depset_of_files(provider.transitive_descriptor_sets).contains_exactly([
         package + "/" + name + "_top-descriptor-set.proto.bin",
         package + "/" + name + "_regular_dep-descriptor-set.proto.bin",
@@ -258,6 +271,72 @@ def _test_internal_do_not_use_fields_impl(env, targets):
     env.expect.that_bool(alias_internal.source_code_info == None).equals(True)
     env.expect.that_depset_of_files(alias_internal.option_deps_descriptor_sets).contains_exactly([])
     env.expect.that_int(len(alias_empty.actions)).equals(1)
+
+    stripped = targets[3]
+    stripped_info = stripped[ProtoInfo]
+    expected_virtual_root = package + "/_virtual_imports/" + name + "_stripped"
+    env.expect.that_str(stripped_info.proto_source_root).equals(
+        env.ctx.bin_dir.path + "/" + expected_virtual_root,
+    )
+    env.expect.that_str(
+        stripped_info.internal_do_not_use.root_relative_proto_source_root,
+    ).equals(expected_virtual_root)
+
+def _cross_config_compile_rule_impl(ctx):
+    proto_info = ctx.attr.proto_dep[ProtoInfo]
+    if proto_info.proto_source_root.startswith(ctx.bin_dir.path + "/"):
+        fail("Expected proto_dep to be evaluated in a different configuration than consumer")
+    outfile = ctx.actions.declare_file(ctx.attr.name + ".out")
+    proto_common.compile(
+        ctx.actions,
+        proto_info,
+        ctx.attr.toolchain[proto_common.ProtoLangToolchainInfo],
+        [outfile],
+        plugin_output = proto_common.output_directory(proto_info, ctx.bin_dir),
+    )
+    return [DefaultInfo(files = depset([outfile]))]
+
+_cross_config_compile_rule = rule(
+    implementation = _cross_config_compile_rule_impl,
+    attrs = {
+        "proto_dep": attr.label(
+            providers = [ProtoInfo],
+            cfg = "exec",
+        ),
+        "toolchain": attr.label(
+            default = "//bazel/tests/testdata:toolchain",
+        ),
+    },
+)
+
+def _test_cross_config_virtual_imports_output_dir(name):
+    util.helper_target(
+        proto_library,
+        name = name + "_stripped",
+        srcs = ["top.proto"],
+        strip_import_prefix = _STRIP_IMPORT_PREFIX,
+    )
+    util.helper_target(
+        _cross_config_compile_rule,
+        name = name + "_compile",
+        proto_dep = name + "_stripped",
+    )
+
+    analysis_test(
+        name = name,
+        target = name + "_compile",
+        impl = _test_cross_config_virtual_imports_output_dir_impl,
+    )
+
+def _test_cross_config_virtual_imports_output_dir_impl(env, target):
+    package = target.label.package
+    name = target.label.name[:-len("_compile")]
+    action = env.expect.that_target(target).action_named("MyMnemonic")
+    expected_out = (
+        "--java_out=param1,param2:" +
+        env.ctx.bin_dir.path + "/" + package + "/_virtual_imports/" + name + "_stripped"
+    )
+    action.argv().contains(expected_out)
 
 def _compile_from_descriptors_rule_impl(ctx):
     outfile = ctx.actions.declare_file(ctx.attr.name + ".out")
@@ -1082,3 +1161,68 @@ def _test_proto_library_with_mixed_sources_impl(env, target):
         target.label.package + "/a.proto",
         target.label.package + "/generated2.proto",
     ])
+
+_PropagateAspectInfo = provider(fields = ["visited"])
+
+def _propagate_aspect_impl(target, ctx):
+    visited = [target.label.name]
+    for dep in getattr(ctx.rule.attr, "deps", []):
+        if _PropagateAspectInfo in dep:
+            visited.extend(dep[_PropagateAspectInfo].visited)
+    return [_PropagateAspectInfo(visited = visited)]
+
+_propagate_aspect = aspect(
+    implementation = _propagate_aspect_impl,
+    attr_aspects = ["deps"],
+    required_providers = [[CcSharedLibraryPropagateInfo]] if CcSharedLibraryPropagateInfo else [],
+)
+
+def _propagate_aspect_consumer_impl(ctx):
+    visited = ctx.attr.dep[_PropagateAspectInfo].visited if _PropagateAspectInfo in ctx.attr.dep else []
+    return [_PropagateAspectInfo(visited = visited)]
+
+_propagate_aspect_consumer = rule(
+    implementation = _propagate_aspect_consumer_impl,
+    attrs = {
+        "dep": attr.label(aspects = [_propagate_aspect]),
+    },
+)
+
+def _test_provides_cc_shared_library_propagate_info(name):
+    util.helper_target(
+        proto_library,
+        name = name + "_foo",
+        srcs = ["foo.proto"],
+    )
+    util.helper_target(
+        proto_library,
+        name = name + "_alias",
+        deps = [name + "_foo"],
+    )
+    util.helper_target(
+        _propagate_aspect_consumer,
+        name = name + "_consumer",
+        dep = name + "_alias",
+    )
+
+    analysis_test(
+        name = name,
+        target = [
+            name + "_foo",
+            name + "_alias",
+            name + "_consumer",
+        ],
+        impl = _test_provides_cc_shared_library_propagate_info_impl,
+    )
+
+def _test_provides_cc_shared_library_propagate_info_impl(env, targets):
+    if getattr(bazel_features.cc, "builtin_cc_shared_library", False):
+        env.expect.that_bool(CcSharedLibraryPropagateInfo == None).equals(True)
+    else:
+        env.expect.that_bool(CcSharedLibraryPropagateInfo != None).equals(True)
+        for target in targets[:2]:
+            env.expect.that_bool(CcSharedLibraryPropagateInfo in target).equals(True)
+        env.expect.that_collection(targets[2][_PropagateAspectInfo].visited).contains_exactly([
+            targets[1].label.name,
+            targets[0].label.name,
+        ])

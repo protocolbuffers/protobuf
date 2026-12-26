@@ -1039,7 +1039,8 @@ uint32_t GPBFieldAlternateTag(GPBFieldDescriptor *self) {
       if (i > 0 && c >= 'A' && c <= 'Z') {
         [worker appendString:@"_"];
       }
-      [worker appendFormat:@"%c", toupper((char)c)];
+      unichar upper = (c >= 'a' && c <= 'z') ? (unichar)(c - ('a' - 'A')) : c;
+      [worker appendFormat:@"%C", upper];
     }
     result = worker;
   }

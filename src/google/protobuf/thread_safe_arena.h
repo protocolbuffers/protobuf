@@ -81,6 +81,17 @@ class PROTOBUF_EXPORT ThreadSafeArena {
     }
   }
 
+  MessageAllocationResult AllocateWithInternalOffset(size_t n,
+                                                     uint32_t offset) {
+    SerialArena* arena;
+    if (ABSL_PREDICT_TRUE(GetSerialArenaFast(&arena))) {
+      return arena->AllocateMessageImpl<SerialArena::AllocationMode::kDefault>(
+          n, SerialArena::WithInternalOffset{offset});
+    } else {
+      return AllocateWithInternalOffsetFallback(n, offset);
+    }
+  }
+
   template <AllocationClient alloc_client = AllocationClient::kDefault>
   AllocationResult AllocateDefaultAligned(size_t n) {
     ABSL_DCHECK(internal::ArenaAlignDefault{}.IsAligned(n));
@@ -221,6 +232,9 @@ class PROTOBUF_EXPORT ThreadSafeArena {
 
   MessageAllocationResult AllocateMessageFallback(size_t n);
 
+  MessageAllocationResult AllocateWithInternalOffsetFallback(size_t n,
+                                                             uint32_t offset);
+
   template <AllocationClient alloc_client = AllocationClient::kDefault>
   AllocationResult AllocateDefaultAlignedFallback(size_t n);
 
@@ -279,11 +293,7 @@ class PROTOBUF_EXPORT ThreadSafeArena {
   using LifecycleId = uint64_t;
   alignas(kCacheAlignment) ABSL_CONST_INIT
       static std::atomic<LifecycleId> lifecycle_id_;
-#if defined(PROTOBUF_NO_THREADLOCAL)
-  // iOS does not support __thread keyword so we use a custom thread local
-  // storage class we implemented.
-  static ThreadCache& thread_cache();
-#elif defined(PROTOBUF_USE_DLLS) && defined(_WIN32)
+#if defined(PROTOBUF_USE_DLLS) && defined(_WIN32)
   // Thread local variables cannot be exposed through MSVC DLL interface but we
   // can wrap them in static functions.
   static ThreadCache& thread_cache();

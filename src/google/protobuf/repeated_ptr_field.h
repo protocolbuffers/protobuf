@@ -2247,11 +2247,12 @@ class RustRepeatedMessageHelper {
 
   static const MessageLite& At(const RepeatedPtrFieldBase& field,
                                size_t index) {
-    return field.at<GenericTypeHandler<MessageLite>>(static_cast<int>(index));
+    return field.Get<GenericTypeHandler<MessageLite>>(static_cast<int>(index));
   }
 
   static MessageLite& At(RepeatedPtrFieldBase& field, size_t index) {
-    return field.at<GenericTypeHandler<MessageLite>>(static_cast<int>(index));
+    return *field.Mutable<GenericTypeHandler<MessageLite>>(
+        static_cast<int>(index));
   }
 };
 

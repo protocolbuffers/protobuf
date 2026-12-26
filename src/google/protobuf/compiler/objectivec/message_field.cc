@@ -29,10 +29,7 @@ namespace {
 void SetMessageVariables(const FieldDescriptor* descriptor,
                          SubstitutionMap& variables) {
   const std::string& message_type = ClassName(descriptor->message_type());
-  const std::string& containing_class =
-      ClassName(descriptor->containing_type());
   variables.Set("msg_type", message_type);
-  variables.Set("containing_class", containing_class);
   variables.Set("dataTypeSpecific_value", ObjCClass(message_type));
 }
 

@@ -655,10 +655,12 @@ struct WireFormat::MessageSetParser {
             // Use Spawn to transfer all attributes for recursion.
             // However, use Spawn<1> to decrease depth an extra time to take
             // into account that `payload` came from a subfield.
-            ParseContext tmp_ctx(ParseContext::Spawn<1>{}, *ctx, &p, payload);
+            ParseContext::Spawned tmp_ctx(ParseContext::Spawn<1>{}, *ctx, &p,
+                                          payload);
             GOOGLE_PROTOBUF_PARSER_ASSERT(p);
-            GOOGLE_PROTOBUF_PARSER_ASSERT(value->_InternalParse(p, &tmp_ctx) &&
-                                           tmp_ctx.EndedAtLimit());
+            GOOGLE_PROTOBUF_PARSER_ASSERT(
+                value->_InternalParse(p, tmp_ctx.get()) &&
+                tmp_ctx->EndedAtLimit());
           }
           state = State::kDone;
         }
