@@ -955,6 +955,7 @@ static PyObject* PyUpb_DescriptorPool_FindExtensionByNumber(PyObject* _self,
 
   const upb_MessageDef* message_def =
       PyUpb_Descriptor_GetDef(message_descriptor);
+  if (!message_def) return NULL;
   const upb_FieldDef* f =
       upb_DefPool_FindExtensionByNumber(self->symtab, message_def, number);
   if (f == NULL && self->db) {
@@ -975,6 +976,7 @@ static PyObject* PyUpb_DescriptorPool_FindAllExtensions(PyObject* _self,
                                                         PyObject* msg_desc) {
   PyUpb_DescriptorPool* self = (PyUpb_DescriptorPool*)_self;
   const upb_MessageDef* m = PyUpb_Descriptor_GetDef(msg_desc);
+  if (!m) return NULL;
   if (self->db) {
     if (!PyUpb_DescriptorPool_TryLoadAllExtensions(self, m)) return NULL;
   }
