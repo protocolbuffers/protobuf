@@ -832,6 +832,7 @@ set(libupb_hdrs
   ${protobuf_SOURCE_DIR}/upb/mini_descriptor/build_enum.h
   ${protobuf_SOURCE_DIR}/upb/mini_descriptor/decode.h
   ${protobuf_SOURCE_DIR}/upb/mini_descriptor/internal/base92.h
+  ${protobuf_SOURCE_DIR}/upb/mini_descriptor/internal/cursor.h
   ${protobuf_SOURCE_DIR}/upb/mini_descriptor/internal/decoder.h
   ${protobuf_SOURCE_DIR}/upb/mini_descriptor/internal/encode.h
   ${protobuf_SOURCE_DIR}/upb/mini_descriptor/internal/encode.hpp
@@ -1283,6 +1284,7 @@ set(upb_test_files
   ${protobuf_SOURCE_DIR}/upb/message/unknown_fields_test.cc
   ${protobuf_SOURCE_DIR}/upb/message/utf8_test.cc
   ${protobuf_SOURCE_DIR}/upb/mini_descriptor/build_enum_test.cc
+  ${protobuf_SOURCE_DIR}/upb/mini_descriptor/cursor_test.cc
   ${protobuf_SOURCE_DIR}/upb/mini_descriptor/internal/encode_test.cc
   ${protobuf_SOURCE_DIR}/upb/mini_table/compat_test.cc
   ${protobuf_SOURCE_DIR}/upb/mini_table/generated_registry_empty_test.cc
