@@ -35,6 +35,7 @@
 #include "upb/message/accessors.h"
 #include "upb/message/accessors.hpp"
 #include "upb/message/array.h"
+#include "upb/message/copy.h"
 #include "upb/message/internal/accessors.h"
 #include "upb/message/internal/map.h"  // IWYU pragma: keep
 #include "upb/message/internal/message.h"
@@ -3766,6 +3767,230 @@ TEST(DecodeTest, DelimitedSizeInt32MaxOverflow) {
         EXPECT_EQ(upb_Message_GetMessage(sub2, field), nullptr);
       }
     }
+  }
+}
+
+TEST(DecodeTest, OptionalSubMessageDecodeOutOfMemory) {
+  Arena mt_arena;
+  auto [mt, field] = MiniTable::MakeSingleFieldTable<field_types::Message>(
+      1, kUpb_DecodeFast_Scalar, mt_arena.ptr());
+  const upb_MiniTable* subs[1] = {mt};
+  ASSERT_TRUE(
+      upb_MiniTable_Link(const_cast<upb_MiniTable*>(mt), subs, 1, nullptr, 0));
+
+  const std::string payload("\x0a\x00", 2);
+  for (int options : GetDecodeOptionsToTest()) {
+    SCOPED_TRACE(options);
+    bool saw_oom = false;
+    bool saw_ok = false;
+    for (size_t buf_size = 0; buf_size <= 4096; buf_size += 8) {
+      alignas(8) char buf[4096];
+      upb_Arena* oom_arena = upb_Arena_Init(buf, buf_size, nullptr);
+      if (!oom_arena) continue;
+      upb_Message* msg = upb_Message_New(mt, oom_arena);
+      if (!msg) {
+        upb_Arena_Free(oom_arena);
+        continue;
+      }
+
+      upb_DecodeStatus status = upb_Decode(
+          payload.data(), payload.size(), msg, mt, nullptr, options, oom_arena);
+      if (status == kUpb_DecodeStatus_OutOfMemory) {
+        saw_oom = true;
+        if (upb_Message_HasBaseField(msg, field)) {
+          EXPECT_NE(upb_Message_GetMessage(msg, field), nullptr)
+              << "buf_size=" << buf_size;
+        }
+      } else {
+        EXPECT_EQ(status, kUpb_DecodeStatus_Ok) << "buf_size=" << buf_size;
+        EXPECT_NE(upb_Message_GetMessage(msg, field), nullptr);
+        saw_ok = true;
+      }
+
+      upb_Arena_Free(oom_arena);
+      if (saw_ok) break;
+    }
+    EXPECT_TRUE(saw_oom);
+    EXPECT_TRUE(saw_ok);
+  }
+}
+
+TEST(DecodeTest, OneofSubMessageDecodeOutOfMemoryLeavesPreviousMember) {
+  Arena mt_arena;
+  upb_MiniTable* mt = const_cast<upb_MiniTable*>(
+      MakeOneofTable({kUpb_FieldType_Int64, kUpb_FieldType_Message},
+                     mt_arena.ptr()));
+  const upb_MiniTable* subs[1] = {mt};
+  ASSERT_TRUE(upb_MiniTable_Link(mt, subs, 1, nullptr, 0));
+
+  const upb_MiniTableField* int_field = upb_MiniTable_FindFieldByNumber(mt, 1);
+  const upb_MiniTableField* msg_field = upb_MiniTable_FindFieldByNumber(mt, 2);
+#if UPB_FASTTABLE
+  ASSERT_TRUE(MiniTable::HasFastTableEntry(mt, msg_field));
+#endif
+
+  // int_field = 123, then oneof submessage field 2 (empty).
+  const std::string payload("\x08\x7b\x12\x00", 4);
+  for (int options : GetDecodeOptionsToTest()) {
+    SCOPED_TRACE(options);
+    bool saw_oom = false;
+    bool saw_ok = false;
+    for (size_t buf_size = 0; buf_size <= 4096; buf_size += 8) {
+      alignas(8) char buf[4096];
+      upb_Arena* oom_arena = upb_Arena_Init(buf, buf_size, nullptr);
+      if (!oom_arena) continue;
+      upb_Message* msg = upb_Message_New(mt, oom_arena);
+      if (!msg) {
+        upb_Arena_Free(oom_arena);
+        continue;
+      }
+
+      upb_DecodeStatus status = upb_Decode(
+          payload.data(), payload.size(), msg, mt, nullptr, options, oom_arena);
+      if (status == kUpb_DecodeStatus_OutOfMemory) {
+        saw_oom = true;
+        EXPECT_EQ(upb_Message_WhichOneofFieldNumber(msg, int_field), 1u)
+            << "buf_size=" << buf_size;
+        EXPECT_EQ(upb_Message_GetInt64(msg, int_field, 0), 123)
+            << "buf_size=" << buf_size;
+      } else {
+        EXPECT_EQ(status, kUpb_DecodeStatus_Ok) << "buf_size=" << buf_size;
+        EXPECT_EQ(upb_Message_WhichOneofFieldNumber(msg, msg_field), 2u);
+        EXPECT_NE(upb_Message_GetMessage(msg, msg_field), nullptr);
+        saw_ok = true;
+      }
+
+      upb_Arena_Free(oom_arena);
+      if (saw_ok) break;
+    }
+    EXPECT_TRUE(saw_oom);
+    EXPECT_TRUE(saw_ok);
+  }
+}
+
+TEST(DecodeTest, ExtensionDecodeOutOfMemoryDoesNotLeaveNullValue) {
+  Arena mt_arena;
+  MtDataEncoder e;
+  e.StartMessage(kUpb_MessageModifier_IsExtendable);
+  e.PutField(kUpb_FieldType_Int32, 1, 0);
+  Status status;
+  const upb_MiniTable* mt = upb_MiniTable_Build(
+      e.data().data(), e.data().size(), mt_arena.ptr(), status.ptr());
+  ASSERT_NE(mt, nullptr) << upb_Status_ErrorMessage(status.ptr());
+
+  upb_ExtensionRegistry* reg = upb_ExtensionRegistry_New(mt_arena.ptr());
+  ASSERT_NE(reg, nullptr);
+
+  MtDataEncoder e_msg;
+  e_msg.EncodeExtension(kUpb_FieldType_Message, 10, 0);
+  const upb_MiniTableExtension* ext_msg = upb_MiniTableExtension_BuildMessage(
+      e_msg.data().data(), e_msg.data().size(), mt, mt, mt_arena.ptr(),
+      status.ptr());
+  ASSERT_NE(ext_msg, nullptr) << upb_Status_ErrorMessage(status.ptr());
+  ASSERT_EQ(upb_ExtensionRegistry_Add(reg, ext_msg),
+            kUpb_ExtensionRegistryStatus_Ok);
+
+  MtDataEncoder e_rep;
+  e_rep.EncodeExtension(kUpb_FieldType_Int32, 11,
+                        kUpb_FieldModifier_IsRepeated);
+  const upb_MiniTableExtension* ext_rep = upb_MiniTableExtension_Build(
+      e_rep.data().data(), e_rep.data().size(), mt, mt_arena.ptr(),
+      status.ptr());
+  ASSERT_NE(ext_rep, nullptr) << upb_Status_ErrorMessage(status.ptr());
+  ASSERT_EQ(upb_ExtensionRegistry_Add(reg, ext_rep),
+            kUpb_ExtensionRegistryStatus_Ok);
+
+  // Field 10 (submessage ext): 0x52 0x00; Field 11 (repeated int32 ext): 0x58 0x01.
+  const std::string payloads[] = {std::string("\x52\x00", 2),
+                                  std::string("\x58\x01", 2)};
+  for (int p_idx = 0; p_idx < 2; ++p_idx) {
+    const std::string& payload = payloads[p_idx];
+    for (int options : GetDecodeOptionsToTest()) {
+      SCOPED_TRACE(absl::StrCat("p_idx=", p_idx, " options=", options));
+      bool saw_oom = false;
+      bool saw_ok = false;
+      for (size_t buf_size = 0; buf_size <= 4096; buf_size += 8) {
+        alignas(8) char buf[4096];
+        upb_Arena* oom_arena = upb_Arena_Init(buf, buf_size, nullptr);
+        if (!oom_arena) continue;
+        upb_Message* msg = upb_Message_New(mt, oom_arena);
+        if (!msg) {
+          upb_Arena_Free(oom_arena);
+          continue;
+        }
+
+        upb_DecodeStatus dst = upb_Decode(payload.data(), payload.size(), msg,
+                                          mt, reg, options, oom_arena);
+        if (dst == kUpb_DecodeStatus_OutOfMemory) {
+          saw_oom = true;
+          if (p_idx == 0) {
+            if (upb_Message_HasExtension(msg, ext_msg)) {
+              EXPECT_NE(upb_Message_GetExtensionMessage(msg, ext_msg, nullptr),
+                        nullptr)
+                  << "buf_size=" << buf_size;
+            }
+          } else {
+            const upb_MiniTableExtension* ext = nullptr;
+            upb_MessageValue val;
+            uintptr_t iter = kUpb_Message_ExtensionBegin;
+            while (upb_Message_NextExtension(msg, &ext, &val, &iter)) {
+              EXPECT_NE(val.array_val, nullptr) << "buf_size=" << buf_size;
+            }
+          }
+          // Deep-cloning a partially-decoded message must never crash on a
+          // NULL extension submessage or array.
+          Arena clone_arena;
+          EXPECT_NE(upb_Message_DeepClone(msg, mt, clone_arena.ptr()), nullptr)
+              << "buf_size=" << buf_size;
+        } else {
+          EXPECT_EQ(dst, kUpb_DecodeStatus_Ok) << "buf_size=" << buf_size;
+          saw_ok = true;
+        }
+
+        upb_Arena_Free(oom_arena);
+        if (saw_ok) break;
+      }
+      EXPECT_TRUE(saw_oom);
+      EXPECT_TRUE(saw_ok);
+    }
+  }
+}
+
+TEST(DecodeTest, ExtensionBadUtf8DoesNotAttachExtension) {
+  Arena mt_arena;
+  MtDataEncoder e;
+  e.StartMessage(kUpb_MessageModifier_IsExtendable);
+  e.PutField(kUpb_FieldType_Int32, 1, 0);
+  Status status;
+  const upb_MiniTable* mt = upb_MiniTable_Build(
+      e.data().data(), e.data().size(), mt_arena.ptr(), status.ptr());
+  ASSERT_NE(mt, nullptr) << upb_Status_ErrorMessage(status.ptr());
+
+  upb_ExtensionRegistry* reg = upb_ExtensionRegistry_New(mt_arena.ptr());
+  ASSERT_NE(reg, nullptr);
+
+  MtDataEncoder e_str;
+  e_str.EncodeExtension(kUpb_FieldType_String, 12,
+                        kUpb_FieldModifier_ValidateUtf8);
+  const upb_MiniTableExtension* ext_str = upb_MiniTableExtension_Build(
+      e_str.data().data(), e_str.data().size(), mt, mt_arena.ptr(),
+      status.ptr());
+  ASSERT_NE(ext_str, nullptr) << upb_Status_ErrorMessage(status.ptr());
+  ASSERT_EQ(upb_ExtensionRegistry_Add(reg, ext_str),
+            kUpb_ExtensionRegistryStatus_Ok);
+
+  // Field 12 (string ext): tag (12<<3)|2 = 0x62, len 1, invalid UTF-8 0xff.
+  const std::string payload = "\x62\x01\xff";
+  for (int options : GetOneofDecodeOptionsToTest()) {
+    SCOPED_TRACE(options);
+    Arena msg_arena;
+    upb_Message* msg = upb_Message_New(mt, msg_arena.ptr());
+    EXPECT_EQ(
+        upb_Decode(payload.data(), payload.size(), msg, mt, reg,
+                   options | kUpb_DecodeOption_AlwaysValidateUtf8,
+                   msg_arena.ptr()),
+        kUpb_DecodeStatus_BadUtf8);
+    EXPECT_FALSE(upb_Message_HasExtension(msg, ext_str));
   }
 }
 }  // namespace
