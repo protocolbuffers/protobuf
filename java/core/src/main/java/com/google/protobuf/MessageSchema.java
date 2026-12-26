@@ -674,7 +674,7 @@ final class MessageSchema<T> implements Schema<T> {
       if (fi.getType() == FieldType.MAP) {
         mapFieldCount++;
       } else if ((oneof = fi.getOneof()) != null) {
-        if (!oneofsSeen.add(oneof.getId())) {
+        if (oneofsSeen.add(oneof.getId())) {
           oneofCount++;
         }
       }
@@ -710,7 +710,7 @@ final class MessageSchema<T> implements Schema<T> {
       if (fi.getType() == FieldType.MAP) {
         mapFieldPositions[mapFieldCount++] = bufferIndex;
       } else if ((oneof = fi.getOneof()) != null) {
-        if (!oneofsSeen.add(oneof.getId())) {
+        if (oneofsSeen.add(oneof.getId())) {
           oneofFieldPositions[oneofCount++] = bufferIndex;
         }
       }
