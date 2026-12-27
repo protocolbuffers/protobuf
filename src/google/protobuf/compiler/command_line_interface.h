@@ -391,7 +391,6 @@ class PROTOC_EXPORT CommandLineInterface {
       const TransitiveDependencyOptions& options,
       RepeatedPtrField<FileDescriptorProto>* output) const;
 
-
   // -----------------------------------------------------------------
 
   // The name of the executable as invoked (i.e. argv[0]).
