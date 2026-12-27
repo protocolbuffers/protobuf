@@ -46,6 +46,14 @@ import java.nio.charset.StandardCharsets;
 final class Utf8 {
 
   /**
+   * Whether Android/mobile-specific optimizations apply. Because {@link
+   * Android#isOnAndroidDevice()} can be constant-folded via ProGuard/R8 {@code -assumevalues},
+   * guarding static fast paths with {@code IS_MOBILE} allows tree shaking {@link ServerProcessor}
+   * and virtual dispatch on Android while letting ART inline the compact ASCII fast path.
+   */
+  private static final boolean IS_MOBILE = isMobile();
+
+  /**
    * UTF-8 is a runtime hot spot so we attempt to provide heavily optimized implementations
    * depending on what is available on the platform. The processor is the platform-optimized
    * delegate for which all methods are delegated directly to.
@@ -54,8 +62,15 @@ final class Utf8 {
 
   static final boolean ENCODES_VIA_INTERMEDIATE_ARRAY = processor.encodesViaIntermediateArray();
 
-  private static Processor createProcessor() {
+  private static boolean isMobile() {
     if (Android.isOnAndroidDevice()) {
+      return true;
+    }
+    return false;
+  }
+
+  private static Processor createProcessor() {
+    if (IS_MOBILE) {
       return new MobileProcessor();
     }
     if (ServerProcessorWithEncodedLength.isAvailable()) {
@@ -285,7 +300,21 @@ final class Utf8 {
     if (size == 0) {
       return "";
     }
+    if (IS_MOBILE) {
+      return MobileProcessor.decodeUtf8Static(bytes, index, size);
+    }
     return processor.decodeUtf8(bytes, index, size);
+  }
+
+  /**
+   * Decodes the given byte array slice into a {@link String} using lenient proto2 semantics
+   * (invalid UTF-8 sequences are replaced with U+FFFD).
+   */
+  static String decodeUtf8Lenient(byte[] bytes, int index, int size) {
+    if (IS_MOBILE) {
+      return MobileProcessor.decodeUtf8LenientStatic(bytes, index, size);
+    }
+    return new String(bytes, index, size, StandardCharsets.UTF_8);
   }
 
   /**
@@ -553,37 +582,91 @@ final class Utf8 {
   static final class MobileProcessor extends Processor {
     @Override
     String decodeUtf8(byte[] bytes, int index, int size) throws InvalidProtocolBufferException {
-      // Bitwise OR combines the sign bits so any negative value fails the check.
-      if ((index | size | bytes.length - index - size) < 0) {
-        throw new ArrayIndexOutOfBoundsException(
-            String.format("buffer length=%d, index=%d, size=%d", bytes.length, index, size));
+      return decodeUtf8Static(bytes, index, size);
+    }
+
+    // Uses ART's StringNewStringFromBytes intrinsic to avoid an intermediate char[] buffer (and
+    // allocate compressed single-byte String storage on Android O+) when all bytes are ASCII.
+    @SuppressWarnings("deprecation")
+    static String decodeUtf8Static(byte[] bytes, int index, int size)
+        throws InvalidProtocolBufferException {
+      if (isAscii(bytes, index, size)) {
+        return size == 0 ? "" : new String(bytes, 0, index, size);
+      }
+      return decodeUtf8NonAscii(bytes, index, size);
+    }
+
+    // Uses ART's StringNewStringFromBytes intrinsic on pure-ASCII inputs, falling back to
+    // StandardCharsets.UTF_8 decoding when any non-ASCII byte is encountered.
+    @SuppressWarnings("deprecation")
+    static String decodeUtf8LenientStatic(byte[] bytes, int index, int size) {
+      if (isAscii(bytes, index, size)) {
+        return size == 0 ? "" : new String(bytes, 0, index, size);
+      }
+      return new String(bytes, index, size, StandardCharsets.UTF_8);
+    }
+
+    private static boolean isAscii(byte[] bytes, int index, int size) {
+      // Explicitly check once here so that ART can perform bounds-check-elimination in the loops.
+      final int limit = index + size;
+      if (index < 0 || size < 0 || limit < 0 || limit > bytes.length) {
+        throw boundsException(bytes.length, index, size);
       }
 
-      int offset = index;
-      final int limit = offset + size;
+      int i = index;
+      final int limit4 = limit - 3;
+      for (; i < limit4; i += 4) {
+        if ((bytes[i] | bytes[i + 1] | bytes[i + 2] | bytes[i + 3]) < 0) {
+          return false;
+        }
+      }
+      for (; i < limit; i++) {
+        if (bytes[i] < 0) {
+          return false;
+        }
+      }
+      return true;
+    }
 
+    @DoNotInline
+    private static ArrayIndexOutOfBoundsException boundsException(
+        int bufferLength, int index, int size) {
+      return new ArrayIndexOutOfBoundsException(
+          String.format("buffer length=%d, index=%d, size=%d", bufferLength, index, size));
+    }
+
+    @DoNotInline
+    private static String decodeUtf8NonAscii(byte[] bytes, int index, int size)
+        throws InvalidProtocolBufferException {
       // The longest possible resulting String is the same as the number of input bytes, when it is
       // all ASCII. For other cases, this over-allocates and we will truncate in the end.
       char[] resultArr = new char[size];
+      int offset = index;
+      final int limit = index + size;
+      final int limit4 = limit - 3;
       int resultPos = 0;
-
-      // Optimize for 100% ASCII (Hotspot loves small simple top-level loops like this).
-      // This simple loop stops when we encounter a byte >= 0x80 (i.e. non-ASCII).
-      while (offset < limit) {
-        byte b = bytes[offset];
-        if (!DecodeUtil.isOneByte(b)) {
-          break;
-        }
-        offset++;
-        DecodeUtil.handleOneByte(b, resultArr, resultPos++);
-      }
 
       while (offset < limit) {
         byte byte1 = bytes[offset++];
         if (DecodeUtil.isOneByte(byte1)) {
           DecodeUtil.handleOneByte(byte1, resultArr, resultPos++);
-          // It's common for there to be multiple ASCII characters in a run mixed in, so add an
-          // extra optimized loop to take care of these runs.
+          // It's common for there to be multiple ASCII characters in a run mixed in, so unroll
+          // ASCII runs 4 bytes at a time before finishing any short tail.
+          while (offset < limit4) {
+            byte b0 = bytes[offset + 0];
+            byte b1 = bytes[offset + 1];
+            byte b2 = bytes[offset + 2];
+            byte b3 = bytes[offset + 3];
+            if ((b0 | b1 | b2 | b3) < 0) {
+              break;
+            }
+            resultArr[resultPos + 0] = (char) b0;
+            resultArr[resultPos + 1] = (char) b1;
+            resultArr[resultPos + 2] = (char) b2;
+            resultArr[resultPos + 3] = (char) b3;
+            offset += 4;
+            resultPos += 4;
+          }
           while (offset < limit) {
             byte b = bytes[offset];
             if (!DecodeUtil.isOneByte(b)) {
