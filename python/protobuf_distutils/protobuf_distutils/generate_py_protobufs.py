@@ -82,16 +82,29 @@ class generate_py_protobufs(Command):
     # error. (Implementation note: this is enforced in protoc's
     # DiskSourceTree class.)
 
+    def _is_within_directory(child_path, parent_path):
+      try:
+        return os.path.commonpath([child_path, parent_path]) == parent_path
+      except ValueError:
+        return False
+
+    real_source_dir = os.path.realpath(self.source_dir)
+
     if self.proto_root_path is None:
-      self.proto_root_path = os.path.normpath(self.source_dir)
+      best_root = os.path.normpath(self.source_dir)
+      real_best_root = real_source_dir
       for root_candidate in self.extra_proto_paths:
-        root_candidate = os.path.normpath(root_candidate)
-        if self.proto_root_path.startswith(root_candidate):
-          self.proto_root_path = root_candidate
+        cand_norm = os.path.normpath(root_candidate)
+        real_cand = os.path.realpath(cand_norm)
+        if _is_within_directory(real_best_root, real_cand):
+          best_root = cand_norm
+          real_best_root = real_cand
+      self.proto_root_path = best_root
       if self.proto_root_path != self.source_dir:
         self.announce('using computed proto_root_path: ' + self.proto_root_path, level=2)
 
-    if not self.source_dir.startswith(self.proto_root_path):
+    real_proto_root = os.path.realpath(self.proto_root_path)
+    if not _is_within_directory(real_source_dir, real_proto_root):
       raise OptionError(
           'source_dir '
           + self.source_dir
@@ -107,9 +120,22 @@ class generate_py_protobufs(Command):
                 os.path.join(self.source_dir, '**', '*.proto'), recursive=True
             )
         )
-      self.proto_files = [
-          f.partition(self.proto_root_path + os.path.sep)[-1] for f in files
-      ]
+      proto_files = []
+      seen = set()
+      for f in files:
+        real_f = os.path.realpath(f)
+        if not _is_within_directory(real_f, real_proto_root):
+          raise OptionError(
+              'proto file '
+              + f
+              + ' resolves outside proto_root_path '
+              + self.proto_root_path
+          )
+        rel_f = os.path.relpath(real_f, real_proto_root)
+        if rel_f not in seen:
+          seen.add(rel_f)
+          proto_files.append(rel_f)
+      self.proto_files = proto_files
       if not self.proto_files:
         raise OptionError('no .proto files were found under ' + self.source_dir)
 
