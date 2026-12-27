@@ -1399,8 +1399,8 @@ TEST_F(YieldsTest, UnlistedSkipPasses) {
 TEST_F(YieldsTest, ListedSkipFailsOnce) {
   // Deliberately stricter than the legacy runner, which passed this case: a
   // listed test the testee skips fails, but only here.  The entry counts as
-  // seen (a skip says nothing about whether it is still needed), so Finalize()
-  // doesn't report it a second time and --fix keeps it.
+  // seen, so Finalize() doesn't report it a second time, and --fix drops it
+  // like that of a test that passed.
   ASSERT_THAT(ledger_.LoadFailureList(WriteTempFile(
                   "failure_list.txt", absl::StrCat(kP0Foo, " # abc\n"))),
               IsOk());
@@ -1427,7 +1427,7 @@ TEST_F(YieldsTest, ListedSkipFailsOnce) {
 
   const std::string fixed = WriteTempFile("fixed.txt", "");
   ASSERT_THAT(ledger_.SaveFailureList(fixed), IsOk());
-  EXPECT_EQ(ReadFile(fixed), absl::StrCat(kP0Foo, " # abc\n"));
+  EXPECT_EQ(ReadFile(fixed), "");
 }
 
 TEST_F(YieldsTest, RuntimeErrorKeepsTheInnerMatchersFailureMessage) {

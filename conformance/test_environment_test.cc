@@ -855,6 +855,32 @@ TEST_F(ConformanceEnvironmentTest, FixReportsWriteFailures) {
       absl::StrCat("Failed to write updated failure list to ", not_a_file));
 }
 
+TEST_F(ConformanceEnvironmentTest, FixDropsListedSkips) {
+  std::string failure_list =
+      WriteFile("failures.txt", absl::StrCat(kFooTestName, " # listed\n"));
+  std::string fixed = TmpPath("fixed.txt");
+  MockTestRunner mock;
+  ConformanceEnvironmentOptions options;
+  options.runner = &mock;
+  options.failure_list_files = {failure_list};
+  options.fix = true;
+  options.fix_output_file = fixed;
+  internal::ScopedGlobalConformanceEnvironment env(std::move(options));
+  env->SetUp();
+
+  // Foo (listed) is skipped by the testee, which fails it (see matchers.h);
+  // the rewritten list no longer has its entry, so the fixed run passes.
+  EXPECT_CALL(mock, RunTest(kFooTestName, _))
+      .WillOnce(Return(SerializedResponse(R"pb(skipped: "not supported")pb")));
+  EXPECT_NONFATAL_FAILURE(
+      EXPECT_THAT(RunP0("Foo"), Yields(IsParseError())),
+      "is in the failure list but was skipped by the testee");
+  internal::ScopedPartialRunOverride full_run(false);
+  env->TearDown();
+
+  EXPECT_THAT(ReadFile(fixed), Not(HasSubstr(kFooTestName)));
+}
+
 TEST_F(ConformanceEnvironmentTest, StatisticsSnapshotAndDelta) {
   internal::ScopedGlobalConformanceEnvironment env({/*runner=*/&fake_runner_});
   env->SetUp();
