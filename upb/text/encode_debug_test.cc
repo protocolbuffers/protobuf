@@ -128,3 +128,20 @@ TEST(TextNoReflection, UnknownGroupsInDelimitedRecursionLimit) {
   EXPECT_NE(out.find("\\014\"\n3: 42\n"), std::string::npos);
   upb_Arena_Free(arena);
 }
+
+TEST(TextNoReflection, UnknownFixedFieldsArePrintedInHex) {
+  upb_Arena* arena = upb_Arena_New();
+  upb_test_UnknownFieldsOverlay* overlay =
+      upb_test_UnknownFieldsOverlay_new(arena);
+  // A fixed32 field 1 and a fixed64 field 2, inside a delimited field so that
+  // they reach the unknown field printer.
+  const char kFixed[] =
+      "\x0d\xef\xbe\xad\xde"
+      "\x11\xef\xcd\xab\x89\x67\x45\x23\x01";
+  upb_test_UnknownFieldsOverlay_set_payload(
+      overlay, upb_StringView_FromDataAndSize(kFixed, sizeof(kFixed) - 1));
+
+  std::string out = GetUnknownDebugString(overlay, arena);
+  EXPECT_EQ(out, "2: {\n  1: 0xdeadbeef\n  2: 0x0123456789abcdef\n}\n");
+  upb_Arena_Free(arena);
+}
