@@ -16,6 +16,9 @@
    static boolean assumeLiteRuntime return true;
 }
 
+# Keep instance fields (including transient) for MessageSchema reflection.
+# Pin DEFAULT_INSTANCE for <clinit> registration and Java deserialization.
 -keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
-  <fields>;
+  !static !synthetic <fields>;
+  static final ** DEFAULT_INSTANCE;
 }

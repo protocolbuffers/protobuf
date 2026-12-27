@@ -393,6 +393,7 @@ void ImmutableMessageLiteGenerator::Generate(io::Printer* printer) {
 
   // Carefully initialize the default instance in such a way that it doesn't
   // conflict with other initialization.
+  // Do not rename DEFAULT_INSTANCE without updating java/lite/proguard.pgcfg.
   printer->Print("private static final $classname$ DEFAULT_INSTANCE;\n",
                  "classname",
                  name_resolver_->GetImmutableClassName(descriptor_));
