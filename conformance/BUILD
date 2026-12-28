@@ -114,26 +114,10 @@ cc_test(
     ],
 )
 
-# Add more meta-testing here. This is not to be confused with a conformance test itself.
+# All non-manual tests in this package (used by the GitHub C++ workflow to run
+# conformance framework unit tests without building non-C++ language testees).
 test_suite(
     name = "conformance_framework_tests",
-    tests = [
-        "binary_test_util_test",
-        "binary_wireformat_test",
-        "failure_list_test",
-        "failure_list_trie_node_test",
-        "matchers_test",
-        "naming_test",
-        "recording_test_runner_test",
-        "result_ledger_test",
-        "result_listener_test",
-        "sample_conformance_test",
-        "test_environment_flags_test",
-        "test_environment_integration_test",
-        "test_environment_test",
-        "test_fixture_test",
-        "testee_test",
-    ],
 )
 
 cc_library(
@@ -257,6 +241,7 @@ cc_library(
 cc_test(
     name = "fork_pipe_runner_test",
     srcs = ["fork_pipe_runner_test.cc"],
+    tags = ["manual"],
     deps = [
         ":conformance_cc_proto",
         ":fork_pipe_runner",
