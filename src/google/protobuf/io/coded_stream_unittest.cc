@@ -1521,6 +1521,26 @@ TEST_F(CodedStreamTest, OverflowLimit) {
   coded_input.PopLimit(limit);
 }
 
+TEST_F(CodedStreamTest, ReadLengthAndPushLimitOversizedLength) {
+  // A length read from the wire that does not fit in an int must fail
+  // closed with a zero limit. It used to wrap to a negative limit,
+  // which PushLimit treats as "keep the previous limit", silently
+  // dropping the length-delimited boundary; a length of 2^32 + n
+  // truncated to n.
+  for (uint64_t length : {uint64_t{1} << 31, (uint64_t{1} << 32) + 5}) {
+    uint8_t buffer[16];
+    uint8_t* end = CodedOutputStream::WriteVarint64ToArray(length, buffer);
+    memcpy(end, "hello", 5);
+    end += 5;
+
+    ArrayInputStream input(buffer, static_cast<int>(end - buffer));
+    CodedInputStream coded_input(&input);
+    CodedInputStream::Limit limit = coded_input.ReadLengthAndPushLimit();
+    EXPECT_EQ(0, coded_input.BytesUntilLimit());
+    coded_input.PopLimit(limit);
+  }
+}
+
 TEST_F(CodedStreamTest, TotalBytesLimit) {
   ArrayInputStream input(buffer_, sizeof(buffer_));
   CodedInputStream coded_input(&input);

@@ -270,9 +270,9 @@ absl::Status UntypedMessage::Decode(io::CodedInputStream& stream,
           continue;
         }
         case WireFormatLite::WIRETYPE_LENGTH_DELIMITED: {
-          uint32_t x;
-          if (!stream.ReadVarint32(&x)) {
-            return MakeUnexpectedEofError();
+          int x;
+          if (!stream.ReadVarintSizeAsInt(&x)) {
+            return MakeMalformedLengthDelimError();
           }
           if (!stream.Skip(x)) {
             return MakeMalformedLengthDelimError();
@@ -477,10 +477,16 @@ absl::Status UntypedMessage::DecodeDelimited(io::CodedInputStream& stream,
   if (!stream.IncrementRecursionDepth()) {
     return MakeTooDeepError();
   }
-  auto limit = stream.ReadLengthAndPushLimit();
-  if (limit == 0) {
-    return MakeUnexpectedEofError();
+  // Read the length explicitly so that an oversized length is an error
+  // here, rather than a zero limit that would decode as an empty field.
+  // ReadVarintSizeAsInt() also rejects lengths that would truncate or
+  // wrap to a negative, unenforced limit.
+  int length;
+  if (!stream.ReadVarintSizeAsInt(&length)) {
+    stream.DecrementRecursionDepth();
+    return MakeMalformedLengthDelimError();
   }
+  auto limit = stream.PushLimit(length);
 
   switch (field.proto().kind()) {
     case Field::TYPE_STRING:
@@ -540,8 +546,14 @@ absl::Status UntypedMessage::DecodeDelimited(io::CodedInputStream& stream,
       break;
     }
   }
+  // The delimited payload must be consumed exactly; reaching EOF before
+  // the declared length is a truncated field, not an empty one.
+  bool consumed_entire_field = stream.BytesUntilLimit() == 0;
   // TODO: Remove this suppression.
   (void)stream.DecrementRecursionDepthAndPopLimit(limit);
+  if (!consumed_entire_field) {
+    return MakeUnexpectedEofError();
+  }
   return absl::OkStatus();
 }
 

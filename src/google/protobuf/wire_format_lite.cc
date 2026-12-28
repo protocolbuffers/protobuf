@@ -128,8 +128,8 @@ bool WireFormatLite::SkipField(io::CodedInputStream* input, uint32_t tag) {
       return true;
     }
     case WireFormatLite::WIRETYPE_LENGTH_DELIMITED: {
-      uint32_t length;
-      if (!input->ReadVarint32(&length)) return false;
+      int length;
+      if (!input->ReadVarintSizeAsInt(&length)) return false;
       if (!input->Skip(length)) return false;
       return true;
     }
@@ -179,10 +179,10 @@ bool WireFormatLite::SkipField(io::CodedInputStream* input, uint32_t tag,
       return true;
     }
     case WireFormatLite::WIRETYPE_LENGTH_DELIMITED: {
-      uint32_t length;
-      if (!input->ReadVarint32(&length)) return false;
+      int length;
+      if (!input->ReadVarintSizeAsInt(&length)) return false;
       output->WriteVarint32(tag);
-      output->WriteVarint32(length);
+      output->WriteVarint32(static_cast<uint32_t>(length));
       // TODO: Provide API to prevent extra string copying.
       std::string temp;
       if (!input->ReadString(&temp, length)) return false;
@@ -544,8 +544,9 @@ PROTOBUF_NDEBUG_INLINE static bool ReadBytesToString(
     io::CodedInputStream* input, std::string* value);
 inline static bool ReadBytesToString(io::CodedInputStream* input,
                                      std::string* value) {
-  uint32_t length;
-  return input->ReadVarint32(&length) && input->ReadString(value, length);
+  int length;
+  return input->ReadVarintSizeAsInt(&length) &&
+         input->ReadString(value, length);
 }
 
 bool WireFormatLite::ReadBytes(io::CodedInputStream* input,

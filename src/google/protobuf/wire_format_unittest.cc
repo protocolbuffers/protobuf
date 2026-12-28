@@ -295,6 +295,57 @@ TEST(WireFormatLiteTest, ReadPackedPrimitiveInvalidInputAllocatesHuge) {
   coded_input.PopLimit(limit);
 }
 
+TEST(WireFormatTest, OversizedLengthDelimitedLengthsAreRejected) {
+  // Lengths that do not fit in an int must be rejected rather than
+  // truncated (2^32 + n -> n) or wrapping to a negative, unenforced
+  // limit (2^31 + n). The packed case used to be accepted as an empty
+  // field with its payload reinterpreted as following fields.
+  auto encode = [](uint64_t value, std::string* out) {
+    uint8_t buffer[10];
+    uint8_t* end = io::CodedOutputStream::WriteVarint64ToArray(value, buffer);
+    out->append(reinterpret_cast<char*>(buffer), end - buffer);
+  };
+
+  for (uint64_t length : {(uint64_t{1} << 31) + 2, (uint64_t{1} << 32) + 2}) {
+    // WireFormatLite::SkipField on an unknown length-delimited field.
+    {
+      std::string data;
+      encode((100 << 3) | 2, &data);
+      encode(length, &data);
+      data += "hi";
+      io::ArrayInputStream array_input(data.data(),
+                                       static_cast<int>(data.size()));
+      io::CodedInputStream coded_input(&array_input);
+      uint32_t tag = coded_input.ReadTag();
+      EXPECT_FALSE(WireFormatLite::SkipField(&coded_input, tag));
+    }
+    // WireFormatLite::ReadBytes.
+    {
+      std::string data;
+      encode(length, &data);
+      data += "hi";
+      io::ArrayInputStream array_input(data.data(),
+                                       static_cast<int>(data.size()));
+      io::CodedInputStream coded_input(&array_input);
+      std::string value;
+      EXPECT_FALSE(WireFormatLite::ReadBytes(&coded_input, &value));
+    }
+    // Reflection-based parsing of a packed field (packed_int32 = 90).
+    {
+      std::string data;
+      encode((90 << 3) | 2, &data);
+      encode(length, &data);
+      data += "\x01\x02";
+      io::ArrayInputStream array_input(data.data(),
+                                       static_cast<int>(data.size()));
+      io::CodedInputStream coded_input(&array_input);
+      proto2_unittest::TestPackedTypes message;
+      EXPECT_FALSE(WireFormat::ParseAndMergePartial(&coded_input, &message));
+      EXPECT_EQ(0, message.packed_int32_size());
+    }
+  }
+}
+
 PB_TEST(WireFormatLiteDirectTest, InternalWriteMessageAndGroup) {
   // Test both full-buffer (HasSpace fast path) and block_size=1 (fallback).
   const int block_size =
