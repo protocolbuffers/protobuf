@@ -119,8 +119,9 @@ struct ConformanceEnvironmentOptions {
 
   // Where to write the fixed failure list.  Required when `fix` is set and
   // `failure_list_files` doesn't have exactly one entry.  Otherwise defaults
-  // to that single file under $BUILD_WORKSPACE_DIRECTORY, that is the source
-  // file under `bazel run`.
+  // to that single file.  Relative paths, here and in `failure_list_files`,
+  // are resolved under $BUILD_WORKSPACE_DIRECTORY when it is set.  Under
+  // `bazel run` that is the source file.
   std::string fix_output_file;
 
   // Whether TearDown() fails the run if some expected failures were never

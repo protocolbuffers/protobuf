@@ -28,7 +28,9 @@
 #include "google/protobuf/testing/googletest.h"
 #include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
+#include "absl/base/log_severity.h"
 #include "absl/log/absl_check.h"
+#include "absl/log/scoped_mock_log.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
@@ -134,11 +136,16 @@ class ScopedEnvironmentVariable {
 // Changes the working directory for the lifetime of this object.
 class ScopedWorkingDirectory {
  public:
-  explicit ScopedWorkingDirectory(const std::string& directory) {
+  static std::string CurrentWorkingDirectory() {
     char* cwd = CurrentDirectory();
     ABSL_CHECK(cwd != nullptr);
-    old_directory_ = cwd;
+    std::string result = cwd;
     std::free(cwd);
+    return result;
+  }
+
+  explicit ScopedWorkingDirectory(const std::string& directory)
+      : old_directory_(CurrentWorkingDirectory()) {
     ABSL_CHECK_EQ(ChangeDirectory(directory), 0) << directory;
   }
   ~ScopedWorkingDirectory() {
@@ -686,6 +693,16 @@ TEST_F(ConformanceEnvironmentTest, FixWritesToTheOutputFile) {
   options.failure_list_files = {failure_list};
   options.fix = true;
   options.fix_output_file = fixed;
+  ScopedEnvironmentVariable build_workspace_directory(
+      "BUILD_WORKSPACE_DIRECTORY", std::nullopt);
+  ScopedEnvironmentVariable test_tmpdir("TEST_TMPDIR", TmpPath(""));
+
+  absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+  EXPECT_CALL(log, Log(absl::LogSeverity::kWarning, _,
+                       HasSubstr("written inside the test sandbox")))
+      .Times(0);
+  log.StartCapturingLogs();
+
   internal::ScopedGlobalConformanceEnvironment env(std::move(options));
   env->SetUp();
 
@@ -782,6 +799,196 @@ TEST_F(ConformanceEnvironmentTest,
       env->TearDown(),
       "--fix needs either --fix_output_file or $BUILD_WORKSPACE_DIRECTORY");
   EXPECT_EQ(ReadFile(TmpPath("runfiles/failures.txt")), "");
+}
+
+TEST_F(ConformanceEnvironmentTest,
+       FixResolvesRelativeOutputFileUnderBuildWorkspaceDirectory) {
+  // conformance_test() passes a relative --fix_output_file (and no
+  // --failure_list) when the failure list doesn't exist yet; --fix must then
+  // create it in the source tree, not in the runfiles.
+  std::string runfiles = CreateTmpDir("runfiles");
+  std::string workspace = CreateTmpDir("workspace");
+  ScopedWorkingDirectory cwd(runfiles);
+  ScopedEnvironmentVariable build_workspace_directory(
+      "BUILD_WORKSPACE_DIRECTORY", workspace);
+  ScopedEnvironmentVariable test_tmpdir("TEST_TMPDIR", runfiles);
+
+  absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+  EXPECT_CALL(log, Log(absl::LogSeverity::kWarning, _,
+                       HasSubstr("written inside the test sandbox")))
+      .Times(0);
+  log.StartCapturingLogs();
+
+  ConformanceEnvironmentOptions options;
+  options.runner = &fake_runner_;
+  options.fix = true;
+  options.fix_output_file = "failures.txt";
+  internal::ScopedGlobalConformanceEnvironment env(std::move(options));
+  env->SetUp();
+
+  EXPECT_NONFATAL_FAILURE(EXPECT_THAT(RunP0("Bar"), Yields(IsParseError())),
+                          "Should have failed to parse, but didn't.");
+  internal::ScopedPartialRunOverride full_run(false);
+  env->TearDown();
+
+  EXPECT_THAT(ReadFile(TmpPath("workspace/failures.txt")),
+              HasSubstr(kBarTestName));
+  EXPECT_FALSE(
+      File::Exists(TmpPath("runfiles/failures.txt")));
+}
+
+TEST_F(ConformanceEnvironmentTest,
+       FixWithRelativeOutputFileWritesToTheWorkingDirectoryOutsideBazelRun) {
+  std::string runfiles = CreateTmpDir("runfiles");
+  ScopedWorkingDirectory cwd(runfiles);
+  const std::string resolved_runfiles =
+      ScopedWorkingDirectory::CurrentWorkingDirectory();
+  ScopedEnvironmentVariable build_workspace_directory(
+      "BUILD_WORKSPACE_DIRECTORY", std::nullopt);
+  ScopedEnvironmentVariable test_tmpdir("TEST_TMPDIR", runfiles);
+  std::string existing_list =
+      WriteFile("existing.txt", "Required.Unseen # x\n");
+
+  absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+  EXPECT_CALL(log,
+              Log(absl::LogSeverity::kWarning, _,
+                  HasSubstr("written inside the test sandbox, not into the "
+                            "source tree")));
+  log.StartCapturingLogs();
+
+  ConformanceEnvironmentOptions options;
+  options.runner = &fake_runner_;
+  options.failure_list_files = {existing_list};
+  options.fix = true;
+  options.fix_output_file = "failures.txt";
+  internal::ScopedGlobalConformanceEnvironment env(std::move(options));
+  env->SetUp();
+
+  EXPECT_NONFATAL_FAILURE(EXPECT_THAT(RunP0("Bar"), Yields(IsParseError())),
+                          "Should have failed to parse, but didn't.");
+  internal::ScopedPartialRunOverride full_run(false);
+  EXPECT_NONFATAL_FAILURE(
+      env->TearDown(),
+      absl::StrCat("written to ", resolved_runfiles, "/failures.txt."));
+
+  EXPECT_THAT(ReadFile(TmpPath("runfiles/failures.txt")),
+              HasSubstr(kBarTestName));
+}
+
+TEST_F(ConformanceEnvironmentTest,
+       FixTreatsEmptyBuildWorkspaceDirectoryAsUnset) {
+  std::string runfiles = CreateTmpDir("runfiles");
+  ScopedWorkingDirectory cwd(runfiles);
+  ScopedEnvironmentVariable build_workspace_directory(
+      "BUILD_WORKSPACE_DIRECTORY", "");
+  ScopedEnvironmentVariable test_tmpdir("TEST_TMPDIR", runfiles);
+
+  absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+  EXPECT_CALL(log, Log(absl::LogSeverity::kWarning, _,
+                       HasSubstr("written inside the test sandbox")));
+  log.StartCapturingLogs();
+
+  ConformanceEnvironmentOptions options;
+  options.runner = &fake_runner_;
+  options.fix = true;
+  options.fix_output_file = "failures.txt";
+  internal::ScopedGlobalConformanceEnvironment env(std::move(options));
+  env->SetUp();
+
+  EXPECT_NONFATAL_FAILURE(EXPECT_THAT(RunP0("Bar"), Yields(IsParseError())),
+                          "Should have failed to parse, but didn't.");
+  internal::ScopedPartialRunOverride full_run(false);
+  env->TearDown();
+
+  EXPECT_THAT(ReadFile(TmpPath("runfiles/failures.txt")),
+              HasSubstr(kBarTestName));
+}
+
+TEST_F(ConformanceEnvironmentTest,
+       FixKeepsAbsoluteOutputFileEvenWithBuildWorkspaceDirectorySet) {
+  std::string workspace = CreateTmpDir("workspace");
+  std::string out_dir = CreateTmpDir("out");
+  std::string abs_output = absl::StrCat(out_dir, "/failures.txt");
+  ScopedEnvironmentVariable build_workspace_directory(
+      "BUILD_WORKSPACE_DIRECTORY", workspace);
+
+  ConformanceEnvironmentOptions options;
+  options.runner = &fake_runner_;
+  options.fix = true;
+  options.fix_output_file = abs_output;
+  internal::ScopedGlobalConformanceEnvironment env(std::move(options));
+  env->SetUp();
+
+  EXPECT_NONFATAL_FAILURE(EXPECT_THAT(RunP0("Bar"), Yields(IsParseError())),
+                          "Should have failed to parse, but didn't.");
+  internal::ScopedPartialRunOverride full_run(false);
+  env->TearDown();
+
+  EXPECT_THAT(ReadFile(abs_output), HasSubstr(kBarTestName));
+  EXPECT_FALSE(
+      File::Exists(TmpPath("workspace/failures.txt")));
+}
+
+TEST_F(ConformanceEnvironmentTest,
+       FixWithRelativeOutputFileDoesNotWarnOutsideATestSandbox) {
+  std::string runfiles = CreateTmpDir("runfiles");
+  std::string output_path = TmpPath("runfiles/failures.txt");
+  ScopedWorkingDirectory cwd(runfiles);
+  ScopedEnvironmentVariable build_workspace_directory(
+      "BUILD_WORKSPACE_DIRECTORY", std::nullopt);
+  ScopedEnvironmentVariable test_srcdir("TEST_SRCDIR", std::nullopt);
+  ScopedEnvironmentVariable test_tmpdir("TEST_TMPDIR", std::nullopt);
+
+  absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+  EXPECT_CALL(log, Log(absl::LogSeverity::kWarning, _,
+                       HasSubstr("written inside the test sandbox")))
+      .Times(0);
+  log.StartCapturingLogs();
+
+  ConformanceEnvironmentOptions options;
+  options.runner = &fake_runner_;
+  options.fix = true;
+  options.fix_output_file = "failures.txt";
+  internal::ScopedGlobalConformanceEnvironment env(std::move(options));
+  env->SetUp();
+
+  EXPECT_NONFATAL_FAILURE(EXPECT_THAT(RunP0("Bar"), Yields(IsParseError())),
+                          "Should have failed to parse, but didn't.");
+  internal::ScopedPartialRunOverride full_run(false);
+  env->TearDown();
+
+  EXPECT_THAT(ReadFile(output_path), HasSubstr(kBarTestName));
+}
+
+TEST_F(ConformanceEnvironmentTest,
+       FixDoesNotWarnWhenBuildWorkspaceDirectoryIsRelative) {
+  std::string runfiles = CreateTmpDir("runfiles");
+  CreateTmpDir("runfiles/workspace");
+  std::string output_path = TmpPath("runfiles/workspace/failures.txt");
+  ScopedWorkingDirectory cwd(runfiles);
+  ScopedEnvironmentVariable build_workspace_directory(
+      "BUILD_WORKSPACE_DIRECTORY", "workspace");
+  ScopedEnvironmentVariable test_tmpdir("TEST_TMPDIR", runfiles);
+
+  absl::ScopedMockLog log(absl::MockLogDefault::kIgnoreUnexpected);
+  EXPECT_CALL(log, Log(absl::LogSeverity::kWarning, _,
+                       HasSubstr("written inside the test sandbox")))
+      .Times(0);
+  log.StartCapturingLogs();
+
+  ConformanceEnvironmentOptions options;
+  options.runner = &fake_runner_;
+  options.fix = true;
+  options.fix_output_file = "failures.txt";
+  internal::ScopedGlobalConformanceEnvironment env(std::move(options));
+  env->SetUp();
+
+  EXPECT_NONFATAL_FAILURE(EXPECT_THAT(RunP0("Bar"), Yields(IsParseError())),
+                          "Should have failed to parse, but didn't.");
+  internal::ScopedPartialRunOverride full_run(false);
+  env->TearDown();
+
+  EXPECT_THAT(ReadFile(output_path), HasSubstr(kBarTestName));
 }
 
 TEST_F(ConformanceEnvironmentTest, FixWithMultipleListsNeedsOutputFile) {
