@@ -42,6 +42,13 @@ interface Schema<T> {
   void mergeFrom(T message, byte[] data, int position, int limit, Registers registers)
       throws IOException;
 
+  /**
+   * Parses a freshly allocated mutable message from {@code data[position..limit)} and marks it
+   * immutable upon successful completion.
+   */
+  void parseFresh(T message, byte[] data, int position, int limit, Registers registers)
+      throws IOException;
+
   /** Marks repeated/map/extension/unknown fields as immutable. */
   void makeImmutable(T message);
 

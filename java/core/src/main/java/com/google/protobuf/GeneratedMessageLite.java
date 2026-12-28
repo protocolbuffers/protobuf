@@ -1706,9 +1706,8 @@ public abstract class GeneratedMessageLite<
     T result = defaultInstance.newMutableInstance();
     try {
       Schema<T> schema = Protobuf.getInstance().schemaFor(result);
-      schema.mergeFrom(
+      schema.parseFresh(
           result, input, offset, offset + length, new ArrayDecoders.Registers(extensionRegistry));
-      schema.makeImmutable(result);
     } catch (InvalidProtocolBufferException e) {
       if (e.getThrownFromInputStream()) {
         e = new InvalidProtocolBufferException(e);

@@ -22,6 +22,7 @@ import static com.google.protobuf.ArrayDecoders.decodeFloat;
 import static com.google.protobuf.ArrayDecoders.decodeFloatList;
 import static com.google.protobuf.ArrayDecoders.decodeGroupList;
 import static com.google.protobuf.ArrayDecoders.decodeLengthPrefixVarint;
+import static com.google.protobuf.ArrayDecoders.decodeMessageField;
 import static com.google.protobuf.ArrayDecoders.decodeMessageList;
 import static com.google.protobuf.ArrayDecoders.decodePackedBoolList;
 import static com.google.protobuf.ArrayDecoders.decodePackedDoubleList;
@@ -90,6 +91,9 @@ final class MessageSchema<T> implements Schema<T> {
   private static final int LEGACY_ENUM_IS_CLOSED_MASK = 0x80000000;
   private static final int NO_PRESENCE_SENTINEL = -1 & OFFSET_MASK;
   private static final int[] EMPTY_INT_ARRAY = new int[0];
+
+  // Sentinel value for parseMessageInternal's local finalizeState variable (see Javadoc there).
+  private static final int FINALIZE_FULL_MAKE_IMMUTABLE = -1;
 
   /**
    * Bit masks for field type extra feature bits encoded in Java gencode via
@@ -3264,7 +3268,8 @@ final class MessageSchema<T> implements Schema<T> {
       int fieldType,
       long fieldOffset,
       int bufferPosition,
-      Registers registers)
+      Registers registers,
+      boolean finalizeFresh)
       throws IOException {
     final sun.misc.Unsafe unsafe = UNSAFE;
     final long oneofCaseOffset = buffer[bufferPosition + 2] & OFFSET_MASK;
@@ -3342,11 +3347,21 @@ final class MessageSchema<T> implements Schema<T> {
         break;
       case 60: // ONEOF_MESSAGE:
         if (wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED) {
-          final Object current = mutableOneofMessageFieldForMerge(message, number, bufferPosition);
-          position =
-              mergeMessageField(
-                  current, getMessageFieldSchema(bufferPosition), data, position, limit, registers);
-          storeOneofMessageField(message, number, bufferPosition, current);
+          final Schema<?> childSchema = getMessageFieldSchema(bufferPosition);
+          if (finalizeFresh && unsafe.getInt(message, oneofCaseOffset) != number) {
+            // Fresh oneof submessage (not already set to this field number): parse and finalize
+            // bottom-up in one pass.
+            position = decodeMessageField(childSchema, data, position, limit, registers);
+            unsafe.putObject(message, fieldOffset, registers.object1);
+            unsafe.putInt(message, oneofCaseOffset, number);
+          } else {
+            // Schema.mergeFrom (!finalizeFresh) or a duplicate occurrence of the same oneof
+            // message (oneofCase == number, must merge).
+            final Object current =
+                mutableOneofMessageFieldForMerge(message, number, bufferPosition);
+            position = mergeMessageField(current, childSchema, data, position, limit, registers);
+            storeOneofMessageField(message, number, bufferPosition, current);
+          }
         }
         break;
       case 61: // ONEOF_BYTES:
@@ -3426,6 +3441,61 @@ final class MessageSchema<T> implements Schema<T> {
   }
 
   /**
+   * Updates {@code finalizeState} before parsing a repeated field at {@code fieldOffset}.
+   *
+   * @return the updated {@code finalizeState}: {@code fieldOffset} as the active pending list,
+   *     {@link #FINALIZE_FULL_MAKE_IMMUTABLE} if interleaved repeated fields require a full {@link
+   *     #makeImmutable} fallback, or the unchanged {@code finalizeState} if already in fallback
+   *     mode.
+   */
+  private static int recordRepeatedFieldForFinalize(
+      Object message, int finalizeState, int fieldOffset) {
+    if (finalizeState == 0) {
+      return fieldOffset;
+    }
+    if (finalizeState > 0 && finalizeState != fieldOffset) {
+      return finalizePreviousRepeatedField(message, finalizeState, fieldOffset);
+    }
+    return finalizeState;
+  }
+
+  /**
+   * Called when parsing moves from the repeated field at {@code prevFieldOffset} to a different
+   * repeated field at {@code nextFieldOffset}. If the next list is empty (canonical wire order),
+   * freezes the previous list immediately and returns {@code nextFieldOffset}; if the next list was
+   * already populated (interleaved wire order), returns {@link #FINALIZE_FULL_MAKE_IMMUTABLE} to
+   * avoid repeated copies.
+   */
+  @DoNotInline
+  private static int finalizePreviousRepeatedField(
+      Object message, int prevFieldOffset, int nextFieldOffset) {
+    final Object target = UNSAFE.getObject(message, (long) nextFieldOffset);
+    if (target instanceof ProtobufList && !((ProtobufList<?>) target).isEmpty()) {
+      return FINALIZE_FULL_MAKE_IMMUTABLE;
+    }
+    finalizeListAt(message, prevFieldOffset);
+    return nextFieldOffset;
+  }
+
+  private static void finalizeListAt(Object message, int fieldOffset) {
+    final Object list = UNSAFE.getObject(message, (long) fieldOffset);
+    if (list instanceof ProtobufList) {
+      ((ProtobufList<?>) list).makeImmutable();
+    }
+  }
+
+  /**
+   * Parses a freshly allocated mutable Lite message and marks it (and its freshly parsed children)
+   * immutable upon successful completion, avoiding a second-pass {@link #makeImmutable} traversal
+   * unless interleaved repeated lists, singular/oneof groups, or submessage merges occur.
+   */
+  @Override
+  public void parseFresh(T message, byte[] data, int position, int limit, Registers registers)
+      throws IOException {
+    parseMessageInternal(message, data, position, limit, 0, registers, /* finalizeFresh= */ true);
+  }
+
+  /**
    * Parses a message and returns the position after the message/group. If it's parsing a
    * LENGTH_PREFIXED message (endDelimited == 0), returns limit if parsing is successful; If it's
    * parsing a DELIMITED message aka group (endDelimited != 0), parsing ends when a tag ==
@@ -3435,7 +3505,39 @@ final class MessageSchema<T> implements Schema<T> {
   int parseMessage(
       T message, byte[] data, int position, int limit, int endDelimited, Registers registers)
       throws IOException {
-    checkMutable(message);
+    return parseMessageInternal(
+        message, data, position, limit, endDelimited, registers, /* finalizeFresh= */ false);
+  }
+
+  /**
+   * Parses a message into {@code message}, optionally finalizing it on exit when {@code
+   * finalizeFresh} is true.
+   *
+   * <p>When {@code finalizeFresh} is true, the local {@code finalizeState} tracks pending
+   * finalization work:
+   *
+   * <ul>
+   *   <li>{@code 0}: no repeated list seen yet.
+   *   <li>{@code > 0}: the active repeated list's {@code Unsafe} field offset (masked by {@code
+   *       OFFSET_MASK} and strictly {@code > 0} past the object header); any earlier distinct
+   *       repeated lists were already finalized on transition.
+   *   <li>{@link #FINALIZE_FULL_MAKE_IMMUTABLE} (-1): fall back to {@link #makeImmutable} on exit.
+   * </ul>
+   */
+  @CanIgnoreReturnValue
+  private int parseMessageInternal(
+      T message,
+      byte[] data,
+      int position,
+      int limit,
+      int endDelimited,
+      Registers registers,
+      boolean finalizeFresh)
+      throws IOException {
+    if (!finalizeFresh) {
+      checkMutable(message);
+    }
+    int finalizeState = 0;
     final sun.misc.Unsafe unsafe = UNSAFE;
     int currentPresenceFieldOffset = NO_PRESENCE_SENTINEL;
     int currentPresenceField = 0;
@@ -3557,12 +3659,26 @@ final class MessageSchema<T> implements Schema<T> {
               break;
             case 9: // MESSAGE
               if (wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED) {
+                final Schema<?> childSchema = getMessageFieldSchema(pos);
+                if (finalizeFresh && unsafe.getObject(message, fieldOffset) == null) {
+                  position = decodeMessageField(childSchema, data, position, limit, registers);
+                  unsafe.putObject(message, fieldOffset, registers.object1);
+                  currentPresenceField |= presenceMask;
+                  continue;
+                }
+                // Flush cached presence bits so mutableMessageFieldForMerge sees a prior fresh
+                // occurrence of this field and merges rather than overwriting it.
+                if (finalizeFresh && currentPresenceFieldOffset != NO_PRESENCE_SENTINEL) {
+                  unsafe.putInt(message, (long) currentPresenceFieldOffset, currentPresenceField);
+                }
                 final Object current = mutableMessageFieldForMerge(message, pos);
                 position =
-                    mergeMessageField(
-                        current, getMessageFieldSchema(pos), data, position, limit, registers);
+                    mergeMessageField(current, childSchema, data, position, limit, registers);
                 storeMessageField(message, pos, current);
                 currentPresenceField |= presenceMask;
+                if (finalizeFresh) {
+                  finalizeState = FINALIZE_FULL_MAKE_IMMUTABLE;
+                }
                 continue;
               }
               break;
@@ -3627,6 +3743,9 @@ final class MessageSchema<T> implements Schema<T> {
                         registers);
                 storeMessageField(message, pos, current);
                 currentPresenceField |= presenceMask;
+                if (finalizeFresh) {
+                  finalizeState = FINALIZE_FULL_MAKE_IMMUTABLE;
+                }
                 continue;
               }
               break;
@@ -3636,6 +3755,10 @@ final class MessageSchema<T> implements Schema<T> {
         } else if (fieldType == 27) {
           // Handle repeated message field.
           if (wireType == WireFormat.WIRETYPE_LENGTH_DELIMITED) {
+            if (finalizeFresh) {
+              finalizeState =
+                  recordRepeatedFieldForFinalize(message, finalizeState, (int) fieldOffset);
+            }
             ProtobufList<?> list = (ProtobufList<?>) unsafe.getObject(message, fieldOffset);
             if (!list.isModifiable()) {
               final int size = list.size();
@@ -3650,8 +3773,14 @@ final class MessageSchema<T> implements Schema<T> {
             continue;
           }
         } else if (fieldType <= 49) {
-          // Handle all other repeated fields.
+          // Handle all other repeated fields. Record before parseRepeatedField so
+          // finalizePreviousRepeatedField sees the pre-append empty state (and because
+          // parseRepeatedField allocates a mutable empty list before validating wireType).
           final int oldPosition = position;
+          if (finalizeFresh) {
+            finalizeState =
+                recordRepeatedFieldForFinalize(message, finalizeState, (int) fieldOffset);
+          }
           position =
               parseRepeatedField(
                   message,
@@ -3692,8 +3821,16 @@ final class MessageSchema<T> implements Schema<T> {
                   fieldType,
                   fieldOffset,
                   pos,
-                  registers);
+                  registers,
+                  finalizeFresh);
           if (position != oldPosition) {
+            // Fall back to makeImmutable if parseOneofField parsed a group (68) or took the
+            // mutable merge fallback for a duplicate oneof message (60).
+            if (finalizeFresh
+                && (fieldType == 68
+                    || (fieldType == 60 && isMutable(unsafe.getObject(message, fieldOffset))))) {
+              finalizeState = FINALIZE_FULL_MAKE_IMMUTABLE;
+            }
             continue;
           }
         }
@@ -3744,6 +3881,36 @@ final class MessageSchema<T> implements Schema<T> {
     } else {
       if (position > limit || tag != endDelimited) {
         throw InvalidProtocolBufferException.parseFailure();
+      }
+    }
+    if (finalizeFresh) {
+      if (finalizeState == FINALIZE_FULL_MAKE_IMMUTABLE) {
+        // Fallback when interleaved repeated fields, groups, or merged submessages left mutable
+        // children that weren't finalized inline.
+        makeImmutable(message);
+      } else {
+        // Fast path: submessages were already finalized bottom-up while parsing, and any
+        // earlier distinct repeated lists were frozen on transition. Only finalize the last
+        // active repeated list, map fields, extensions, unknown fields, and this message.
+        if (finalizeState > 0) {
+          finalizeListAt(message, finalizeState);
+        }
+        // intArray[checkInitializedCount..oneofFieldPositionsStart) holds all map field positions.
+        for (int i = checkInitializedCount; i < oneofFieldPositionsStart; i++) {
+          final long mapOffset = offset(typeAndOffsetAt(intArray[i]));
+          final Object mapField = unsafe.getObject(message, mapOffset);
+          if (mapField != null) {
+            unsafe.putObject(message, mapOffset, mapFieldSchema.toImmutable(mapField));
+          }
+        }
+        if (hasExtensions) {
+          extensionSchema.makeImmutable(message);
+        }
+        // Fresh Lite instances already have unset memoized size/hashCode, so markImmutable()
+        // suffices without clearing them.
+        final GeneratedMessageLite<?, ?> gm = (GeneratedMessageLite<?, ?>) message;
+        gm.unknownFields.makeImmutable();
+        gm.markImmutable();
       }
     }
     return position;
