@@ -2004,6 +2004,60 @@ TEST_P(JsonTest, OversizedStringRejected) {
 #endif  // NDEBUG
 }
 
+TEST(JsonErrorTest, OversizedNestedMessageRejected) {
+#ifndef NDEBUG
+  GTEST_SKIP() << "Test is too slow in non-opt builds.";
+#else
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
+  }
+
+  FileDescriptorProto file_proto;
+  file_proto.set_name("oversized_nested_message.proto");
+  file_proto.set_package("json_test");
+  file_proto.set_syntax("proto3");
+  auto* root = file_proto.add_message_type();
+  root->set_name("Root");
+  auto* child = root->add_nested_type();
+  child->set_name("Child");
+  for (int i = 0; i < 2; ++i) {
+    auto* field = child->add_field();
+    field->set_name(i == 0 ? "first" : "second");
+    field->set_number(i + 1);
+    field->set_label(FieldDescriptorProto::LABEL_OPTIONAL);
+    field->set_type(FieldDescriptorProto::TYPE_STRING);
+  }
+  auto* child_field = root->add_field();
+  child_field->set_name("nested_message");
+  child_field->set_number(1);
+  child_field->set_label(FieldDescriptorProto::LABEL_OPTIONAL);
+  child_field->set_type(FieldDescriptorProto::TYPE_MESSAGE);
+  child_field->set_type_name(".json_test.Root.Child");
+  DescriptorPool pool;
+  ASSERT_NE(pool.BuildFile(file_proto), nullptr);
+
+  absl::Cord chunk(std::string(1024 * 1024, 'a'));
+  absl::Cord json;
+  json.Append(R"({"nestedMessage":{"first":")");
+  for (int i = 0; i < 1024; ++i) json.Append(chunk);
+  json.Append(R"(","second":")");
+  for (int i = 0; i < 1024; ++i) json.Append(chunk);
+  json.Append(R"("}})");
+
+  io::CordInputStream input_stream(&json);
+  std::unique_ptr<TypeResolver> resolver(
+      google::protobuf::util::NewTypeResolverForDescriptorPool(
+          "type.googleapis.com", &pool));
+  std::string output(64 * 1024, '\0');
+  io::ArrayOutputStream output_stream(output.data(), output.size());
+  absl::Status status = JsonToBinaryStream(
+      resolver.get(), "type.googleapis.com/json_test.Root", &input_stream,
+      &output_stream, ParseOptions{});
+  EXPECT_THAT(status, StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(status.message(), ContainsRegex("nested message value too large"));
+#endif  // NDEBUG
+}
+
 absl::StatusOr<google::protobuf::Struct> MessageToJsonAndBack(
     const google::protobuf::Struct& msg) {
   std::string str;

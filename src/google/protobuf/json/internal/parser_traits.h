@@ -202,7 +202,10 @@ struct ParseProto2Descriptor : Proto2Descriptor {
     }
   }
 
-  static void SetString(Field f, Msg& msg, absl::string_view x) {
+  static absl::Status SetString(Field f, Msg& msg, absl::string_view x) {
+    if (x.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+      return absl::InvalidArgumentError("string value too large (2GB max)");
+    }
     if (f->is_repeated()) {
       msg.impl_->msg->GetReflection()->AddString(msg.impl_->msg, f,
                                                  std::string(x));
@@ -210,6 +213,7 @@ struct ParseProto2Descriptor : Proto2Descriptor {
       msg.impl_->msg->GetReflection()->SetString(msg.impl_->msg, f,
                                                  std::string(x));
     }
+    return absl::OkStatus();
   }
 
   static void SetEnum(Field f, Msg& msg, int32_t x) {
@@ -313,11 +317,15 @@ struct ParseProto3Type : Proto3Type {
     PB_JSON_INTERNAL_RETURN_IF_ERROR(body(desc, new_msg));
 
     new_msg.impl_->stream.Trim();  // Should probably be called "Flush()".
-    absl::string_view written =
-        absl::string_view(new_msg.impl_->out)
-            .substr(0, static_cast<size_t>(new_msg.impl_->stream.ByteCount()));
-    SetString(f, msg, written);
-    return absl::OkStatus();
+    int64_t byte_count = internal::ByteCount64(&new_msg.impl_->stream);
+    if (byte_count < 0 ||
+        byte_count > std::numeric_limits<int32_t>::max()) {
+      return absl::InvalidArgumentError(
+          "nested message value too large (2GB max)");
+    }
+    absl::string_view written = absl::string_view(new_msg.impl_->out)
+                                    .substr(0, static_cast<size_t>(byte_count));
+    return SetString(f, msg, written);
   }
 
   static void SetFloat(Field f, Msg& msg, float x) {
@@ -362,11 +370,15 @@ struct ParseProto3Type : Proto3Type {
     msg.impl_->stream.WriteRaw(&b, 1);
   }
 
-  static void SetString(Field f, Msg& msg, absl::string_view x) {
+  static absl::Status SetString(Field f, Msg& msg, absl::string_view x) {
+    if (x.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+      return absl::InvalidArgumentError("string value too large (2GB max)");
+    }
     msg.impl_->stream.WriteTag(f->proto().number() << 3 |
                                WireFormatLite::WIRETYPE_LENGTH_DELIMITED);
     msg.impl_->stream.WriteVarint64(static_cast<uint64_t>(x.size()));
-    msg.impl_->stream.WriteRaw(x.data(), x.size());
+    msg.impl_->stream.WriteRaw(x.data(), static_cast<int>(x.size()));
+    return absl::OkStatus();
   }
 
   static void SetEnum(Field f, Msg& msg, int32_t x) {

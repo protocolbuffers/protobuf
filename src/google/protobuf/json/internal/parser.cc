@@ -381,8 +381,7 @@ PROTOBUF_NOINLINE absl::Status ParseStrOrBytes(JsonLexer& lex,
     b64.resize(decoded->size());
   }
 
-  set(field, str->value.AsView());
-  return absl::OkStatus();
+  return set(field, str->value.AsView());
 }
 
 template <typename Traits>
@@ -515,7 +514,7 @@ PROTOBUF_NOINLINE absl::Status ParseSingular(JsonLexer& lex,
     case FieldDescriptor::TYPE_BYTES:
       return ParseStrOrBytes<Traits>(lex, field,
                                      [&msg](auto f, absl::string_view v) {
-                                       Traits::SetString(f, msg, v);
+                                       return Traits::SetString(f, msg, v);
                                      });
     case FieldDescriptor::TYPE_ENUM:
       return ParseEnum<Traits>(
@@ -573,8 +572,7 @@ PROTOBUF_NOINLINE absl::Status EmitNull(JsonLexer& lex, Field<Traits> field,
       break;
     case FieldDescriptor::TYPE_STRING:
     case FieldDescriptor::TYPE_BYTES:
-      Traits::SetString(field, msg, "");
-      break;
+      return Traits::SetString(field, msg, "");
     case FieldDescriptor::TYPE_ENUM:
       Traits::SetEnum(field, msg, 0);
       break;
@@ -650,8 +648,7 @@ PROTOBUF_NOINLINE absl::Status ParseMapKey(const Desc<Traits>& type,
         break;
       }
       case FieldDescriptor::TYPE_STRING: {
-        Traits::SetString(key_field, entry, key.value.AsView());
-        break;
+        return Traits::SetString(key_field, entry, key.value.AsView());
       }
       default:
         return key.loc.Invalid("unsupported map key type");
@@ -1078,7 +1075,8 @@ PROTOBUF_NOINLINE absl::Status ParseFieldMask(JsonLexer& lex,
         return str->loc.Invalid("unexpected character in FieldMask");
       }
     }
-    Traits::SetString(paths_field, msg, snake_path);
+    PB_JSON_INTERNAL_RETURN_IF_ERROR(
+        Traits::SetString(paths_field, msg, snake_path));
   }
 
   return absl::OkStatus();
@@ -1165,7 +1163,9 @@ PROTOBUF_NOINLINE absl::Status PrepareAnyReparse(
     return absl::OkStatus();
   }
 
-  Traits::SetString(Traits::MustHaveField(desc, 1), msg, type_url->AsView());
+  PB_JSON_INTERNAL_RETURN_IF_ERROR(
+      Traits::SetString(Traits::MustHaveField(desc, 1), msg,
+                        type_url->AsView()));
   Field<Traits> value_field = Traits::MustHaveField(desc, 2);
 
   PB_JSON_INTERNAL_DEFINE_OR_RETURN(
@@ -1255,8 +1255,7 @@ PROTOBUF_NOINLINE absl::Status ParseValueString(JsonLexer& lex,
 
   auto str = lex.ParseUtf8();
   PB_JSON_INTERNAL_RETURN_IF_STATUSOR_ERROR(str);
-  Traits::SetString(field, msg, str->value.AsView());
-  return absl::OkStatus();
+  return Traits::SetString(field, msg, str->value.AsView());
 }
 
 template <typename Traits>
