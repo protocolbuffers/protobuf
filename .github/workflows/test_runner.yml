@@ -51,6 +51,8 @@ concurrency:
   cancel-in-progress: ${{ contains(fromJSON('["pull_request", "pull_request_target", "workflow_dispatch", "schedule"]'), github.event_name) }}
 
 jobs:
+  # DO NOT SUBMIT: trimmed to set-vars plus the monolithic workflow for an
+  # exploratory macOS run of `bazel test //...`.
   set-vars:
     name: Apply Safe for Tests Label
 
@@ -131,122 +133,6 @@ jobs:
           fail_on_error: true
           labels: ':a: safe for tests'
 
-  validate-yaml:
-    name: Validate YAML
-    needs: [set-vars]
-    uses: ./.github/workflows/test_yaml.yml
-    with:
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-
-  # Note: this pattern of passing the head sha is vulnerable to PWN requests for
-  # pull_request_target events. We carefully limit those workflows to require a
-  # human stamp before continuing.
-  bazel:
-    name: Bazel
-    needs: [set-vars]
-    uses: ./.github/workflows/test_bazel.yml
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
-    secrets: inherit
-
-  cpp:
-    name: C++
-    needs: [set-vars]
-    uses: ./.github/workflows/test_cpp.yml
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
-    secrets: inherit
-
-  java:
-    name: Java
-    needs: [set-vars]
-    uses: ./.github/workflows/test_java.yml
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
-    secrets: inherit
-
-  python:
-    name: Python
-    needs: [set-vars]
-    uses: ./.github/workflows/test_python.yml
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
-    secrets: inherit
-
-  ruby:
-    name: Ruby
-    needs: [set-vars]
-    uses: ./.github/workflows/test_ruby.yml
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
-    secrets: inherit
-
-  php:
-    name: PHP
-    needs: [set-vars]
-    uses: ./.github/workflows/test_php.yml
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
-    secrets: inherit
-
-  php-ext:
-    name: PHP Extension
-    needs: [set-vars]
-    uses: ./.github/workflows/test_php_ext.yml
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
-    secrets: inherit
-
-  csharp:
-    name: C#
-    needs: [set-vars]
-    uses: ./.github/workflows/test_csharp.yml
-    with:
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-    secrets: inherit
-
-  rust:
-    name: Rust
-    needs: [set-vars]
-    uses: ./.github/workflows/test_rust.yml
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
-    secrets: inherit
-
-  upb:
-    name: μpb
-    needs: [set-vars]
-    uses: ./.github/workflows/test_upb.yml
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-      continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
-    secrets: inherit
-
-  hpb:
-    name: hpb
-    needs: [set-vars]
-    uses: ./.github/workflows/test_hpb.yml
-    with:
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-    secrets: inherit
-
   monolithic:
     name: Monolithic Bazel
     needs: [set-vars]
@@ -257,21 +143,10 @@ jobs:
       continuous-prefix: ${{ needs.set-vars.outputs.continuous-prefix }}
     secrets: inherit
 
-  staleness:
-    name: Staleness
-    needs: [set-vars]
-    uses: ./.github/workflows/staleness_check.yml
-    # Staleness tests have scheduled runs during off-hours to avoid race conditions.
-    if: ${{ github.event_name != 'schedule' }}
-    with:
-      continuous-run: ${{ needs.set-vars.outputs.continuous-run }}
-      safe-checkout: ${{ needs.set-vars.outputs.checkout-sha }}
-    secrets: inherit
-
   # This test depends on all blocking tests and indicates whether they all suceeded.
   all-blocking-tests:
     name: All Blocking Tests${{ github.event_name == 'pull_request_target' && ' (fork)' || ''}}
-    needs: [set-vars, validate-yaml, bazel, cpp, java, python, ruby, php, php-ext, csharp, rust, upb, hpb, monolithic, staleness]
+    needs: [set-vars, monolithic]
     runs-on: ubuntu-26.04
     steps:
       - name: Check test results

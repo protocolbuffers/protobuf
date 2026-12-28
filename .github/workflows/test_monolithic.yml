@@ -22,28 +22,177 @@ permissions:
   contents: read
 
 jobs:
-  linux:
-    name: ${{ inputs.continuous-prefix }} Linux (monolithic image)
-    runs-on: ubuntu-22-4core
-    timeout-minutes: 180
+  # DO NOT SUBMIT: tests whether the macOS job needs --host_jvm_args=-Xmx3g.
+  # The Linux job is dropped, and nothing is gated on continuous-run.
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "A: default heap, warm cache"
+            startup: ""
+            cache: monolithic-macos
+          - name: "B: -Xmx3g, warm cache"
+            startup: --host_jvm_args=-Xmx3g
+            cache: monolithic-macos
+          - name: "C: default heap, cold cache"
+            startup: ""
+            cache: monolithic-macos-heaptest-cold
+    name: macOS (${{ matrix.name }})
+    runs-on: macos-15
+    timeout-minutes: 240
     steps:
       - name: Checkout pending changes
-        if: ${{ inputs.continuous-run }}
         uses: protocolbuffers/protobuf-ci/checkout@v7
         with:
           ref: ${{ inputs.safe-checkout }}
-      - name: Run tests
-        if: ${{ inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/bazel-docker@v7
+      - name: Pin Ruby version
+        uses: ruby/setup-ruby@6e5d382445ae5590b7449d8b3bc8cb1c2c27f617 # v1.317.0
         with:
-          image: us-docker.pkg.dev/protobuf-build/containers/test/linux/monolithic@sha256:76504fd115bd939b9c15c175245af1f6aa57c61316376171d8b53ef520d487df
+          ruby-version: "4.0"
+      - name: Pin PHP version
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        with:
+          php-version: "8.5"
+      - name: Setup .NET
+        uses: actions/setup-dotnet@baa11fbfe1d6520db94683bd5c7a3818018e4309  # v5.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Run tests
+        uses: protocolbuffers/protobuf-ci/bazel@v7
+        with:
+          version: 9.2.0 # Bazel version
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
-          bazel-cache: monolithic
-          bash: >-
-            bazel test
-            --config=opt
-            --//python:use_hermetic_python=true
-            --@rules_python//python/config_settings:python_version=3.14
-            --action_env=PATH --test_env=PATH --test_env=BAZEL=true
-            $BAZEL_FLAGS
-            -- //...
+          bazel-cache: ${{ matrix.cache }}
+          # The final job's command, plus memory measurements. bazel info runs
+          # in the same server right after the test; used-heap-size-after-gc
+          # forces a full GC first.
+          bash: |
+            set +e
+            PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v "^$RUNNER_TEMP" | paste -sd: -)"
+            export PATH
+            start=$(date +%s)
+            bazelisk ${{ matrix.startup }} test \
+              --config=opt \
+              --//python:use_hermetic_python=true \
+              --@rules_python//python/config_settings:python_version=3.14 \
+              --action_env=PATH --test_env=PATH --test_env=BAZEL=true \
+              --memory_profile="$RUNNER_TEMP/mem.txt" \
+              --build_event_json_file="$RUNNER_TEMP/bep.json" \
+              $BAZEL_FLAGS \
+              -- //... 2>&1 | tee "$RUNNER_TEMP/bazel_test.log"
+            rc=${PIPESTATUS[0]}
+            echo "$rc $(( $(date +%s) - start ))" > "$RUNNER_TEMP/result.txt"
+            bazelisk ${{ matrix.startup }} info max-heap-size committed-heap-size \
+              used-heap-size used-heap-size-after-gc > "$RUNNER_TEMP/heap_info.txt" 2>&1
+            cat "$RUNNER_TEMP/heap_info.txt"
+      # Job logs need GitHub auth, so report the numbers as annotations.
+      - name: Report heap metrics
+        if: always()
+        shell: bash
+        env:
+          ENTRY: ${{ matrix.name }}
+        run: |
+          python3 - <<'EOF'
+          """Reports one heap-test matrix entry as GitHub notices."""
+          import json
+          import os
+          import re
+
+          T = os.environ.get("RUNNER_TEMP", "/tmp")
+          ENTRY = os.environ.get("ENTRY", "?")
+          MAX_MSG = 3900  # The runner truncates annotation messages at 4096 characters.
+
+
+          def esc_data(s):
+            return s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+          def esc_prop(s):
+            return esc_data(s).replace(":", "%3A").replace(",", "%2C")
+
+
+          def notice(title, lines):
+            msg = "\n".join(l for l in lines if l)
+            if len(msg) > MAX_MSG:
+              msg = msg[:MAX_MSG - 16] + "\n...[truncated]"
+            print("::notice title=%s::%s" % (esc_prop(title), esc_data(msg)), flush=True)
+
+
+          def read(name):
+            try:
+              with open(os.path.join(T, name), errors="replace") as f:
+                return f.read()
+            except OSError:
+              return ""
+
+
+          def gib(v):
+            try:
+              return "%.2f GiB" % (int(v) / 2**30)
+            except (TypeError, ValueError):
+              return str(v)
+
+
+          rc, secs = (read("result.txt").split() + ["?", "?"])[:2]
+          wall = "%dm%02ds" % (int(secs) // 60, int(secs) % 60) if secs.isdigit() else "?"
+          log = read("bazel_test.log").splitlines()
+
+
+          def last(pattern):
+            found = ""
+            for line in log:
+              if re.search(pattern, line):
+                found = line.strip()
+            return found
+
+
+          memory_lines = [
+              l.strip() for l in log
+              if re.search(r"OutOfMemoryError|ran out of memory|[Tt]hrashing|heap space", l)
+          ]
+
+          metrics = {}
+          try:
+            with open(os.path.join(T, "bep.json")) as f:
+              for line in f:
+                if '"buildMetrics"' in line:
+                  event = json.loads(line)
+                  if "buildMetrics" in event:
+                    metrics = event["buildMetrics"]
+          except (OSError, ValueError) as e:
+            metrics = {"error": repr(e)}
+          mem = metrics.get("memoryMetrics", {})
+          timing = metrics.get("timingMetrics", {})
+          garbage = ", ".join(
+              "%s %s" % (g.get("type"), gib(g.get("garbageCollected")))
+              for g in mem.get("garbageMetrics", []))
+
+          notice("Heap test: " + ENTRY, [
+              "bazel test exit code %s, wall time %s" % (rc, wall),
+              last(r"^Executed "),
+              last(r"^INFO: [\d,]+ processes"),
+              last(r"^INFO: Elapsed time"),
+              "bazel info right after the test (same server):",
+              read("heap_info.txt").strip(),
+              "BEP memoryMetrics: usedHeapSizePostBuild %s, peakPostGcHeapSize %s, "
+              "peakPostGcTenuredSpaceHeapSize %s" %
+              (gib(mem.get("usedHeapSizePostBuild")), gib(mem.get("peakPostGcHeapSize")),
+               gib(mem.get("peakPostGcTenuredSpaceHeapSize"))),
+              "BEP garbage collected: " + (garbage or "(none)"),
+              "BEP timingMetrics: wall %s ms, cpu %s ms, analysis %s ms, execution %s ms" %
+              (timing.get("wallTimeInMs"), timing.get("cpuTimeInMs"),
+               timing.get("analysisPhaseTimeInMs"), timing.get("executionPhaseTimeInMs")),
+              "BEP error: " + metrics["error"] if "error" in metrics else "",
+              "OOM/GC lines in the log: " + (" | ".join(memory_lines[:5]) or "none"),
+          ])
+          notice("Memory profile: " + ENTRY, [read("mem.txt").strip() or "(no mem.txt)"])
+          EOF
+      - name: Fail if bazel test failed
+        if: always()
+        shell: bash
+        run: |
+          read -r rc secs < "$RUNNER_TEMP/result.txt" || exit 1
+          exit "$rc"
