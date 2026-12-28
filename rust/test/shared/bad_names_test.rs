@@ -87,3 +87,13 @@ fn test_msg_with_default_field() {
         eq(23)
     );
 }
+
+#[gtest]
+fn test_prelude_trait_name_shadowing() {
+    let mut from = From::new();
+    let _ = from.as_view();
+    let _ = from.as_mut();
+    let mut nested = nested_prelude_shadow::From::new();
+    let _ = nested.as_view();
+    let _ = nested.as_mut();
+}
