@@ -1345,6 +1345,11 @@ def _AddMergeFromStringMethod(message_descriptor, cls):
         field_number, wire_type = decoder.DecodeTag(tag_bytes)
         if field_number == 0:
           raise message_mod.DecodeError('Field number 0 is illegal.')
+        if field_number > descriptor_mod.FieldDescriptor.MAX_FIELD_NUMBER:
+          raise message_mod.DecodeError(
+              'Field number %d is larger than the maximum of %d.'
+              % (field_number, descriptor_mod.FieldDescriptor.MAX_FIELD_NUMBER)
+          )
         data, new_pos = decoder._DecodeUnknownField(
             buffer, new_pos, end, field_number, wire_type
         )  # pylint: disable=protected-access
