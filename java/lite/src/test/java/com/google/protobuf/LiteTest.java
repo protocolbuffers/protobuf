@@ -3351,4 +3351,39 @@ public class LiteTest {
             () -> TestMessageSet.parseFrom(payload, registry));
     assertThat(exception).hasMessageThat().contains("too many levels of nesting");
   }
+
+  @Test
+  public void testOneofStringUtf8() throws Exception {
+    for (String value : new String[] {"", "hello", "caf\u00e9"}) {
+      byte[] encoded = Proto3MessageLite.newBuilder().setFieldString61(value).build().toByteArray();
+      assertThat(Proto3MessageLite.parseFrom(encoded).getFieldString61()).isEqualTo(value);
+    }
+
+    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    CodedOutputStream cout = CodedOutputStream.newInstance(baos);
+    cout.writeByteArray(
+        Proto3MessageLite.FIELD_STRING_61_FIELD_NUMBER, new byte[] {'a', 'b', (byte) 0xFF, 'd'});
+    cout.flush();
+    byte[] invalidProto3 = baos.toByteArray();
+
+    String invalidUtf8Msg = InvalidProtocolBufferException.invalidUtf8().getMessage();
+    InvalidProtocolBufferException parseThrown =
+        assertThrows(
+            InvalidProtocolBufferException.class, () -> Proto3MessageLite.parseFrom(invalidProto3));
+    assertThat(parseThrown).hasMessageThat().isEqualTo(invalidUtf8Msg);
+
+    Proto3MessageLite.Builder builder = Proto3MessageLite.newBuilder().setFieldInt3257(42);
+    InvalidProtocolBufferException mergeThrown =
+        assertThrows(InvalidProtocolBufferException.class, () -> builder.mergeFrom(invalidProto3));
+    assertThat(mergeThrown).hasMessageThat().isEqualTo(invalidUtf8Msg);
+    assertThat(builder.getFieldInt3257()).isEqualTo(42);
+
+    baos.reset();
+    cout = CodedOutputStream.newInstance(baos);
+    cout.writeByteArray(
+        TestAllTypesLite.ONEOF_STRING_FIELD_NUMBER, new byte[] {'a', 'b', (byte) 0xFF, 'd'});
+    cout.flush();
+    assertThat(TestAllTypesLite.parseFrom(baos.toByteArray()).getOneofString())
+        .isEqualTo("ab\uFFFDd");
+  }
 }

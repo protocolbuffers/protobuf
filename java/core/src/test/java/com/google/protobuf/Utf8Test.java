@@ -9,6 +9,7 @@ package com.google.protobuf;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
+import static org.junit.Assert.assertThrows;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -326,4 +327,152 @@ public class Utf8Test {
     return output;
   }
 
+  @Test
+  public void testDecodeUtf8_asciiFastPath() throws Exception {
+    assertDecodeAll("exact 0x00", "\u0000", new byte[] {0x00}, 0, 1);
+    assertDecodeAll("exact 0x7F", "\u007F", new byte[] {0x7F}, 0, 1);
+    assertDecodeAll("empty at end", "", new byte[] {'a', 'b', 'c'}, 3, 0);
+
+    for (int len = 0; len <= 8; len++) {
+      String expected = asciiOfLength(len);
+      byte[] exact = expected.getBytes(StandardCharsets.US_ASCII);
+      // Zero trailing padding catches over-reads past limit in the 4-byte unrolled loop.
+      assertDecodeAll("exact len=" + len, expected, exact, 0, len);
+      assertDecodeAll("guarded len=" + len, expected, guardedSlice(3, exact, (byte) 0xFF), 3, len);
+
+      for (int pos = 0; pos < len; pos++) {
+        byte[] buf = guardedSlice(3, exact, (byte) 0xFF);
+        buf[3 + pos] = (byte) 0x80;
+        String expectedLenient =
+            expected.substring(0, pos) + '\uFFFD' + expected.substring(pos + 1);
+        assertDecodeInvalid("len=" + len + ", pos=" + pos, expectedLenient, buf, 3, len);
+      }
+    }
+  }
+
+  @Test
+  public void testDecodeUtf8_mixedAsciiAndMultibyte() throws Exception {
+    // Exercise mixed ASCII and multibyte decoding across run lengths and exact-fit bounds.
+    for (String lead : new String[] {"\u00e9", "\u20ac", "\uD83D\uDE00"}) {
+      for (int asciiLen = 0; asciiLen <= 9; asciiLen++) {
+        String run = asciiOfLength(asciiLen);
+        for (String tail : new String[] {"", "\u00e9"}) {
+          String expected = "ABCD" + lead + run + tail;
+          byte[] exact = expected.getBytes(StandardCharsets.UTF_8);
+          String ctx = "leadLen=" + lead.length() + ", asciiLen=" + asciiLen + ", tail=" + tail;
+          assertDecodeAll("exact " + ctx, expected, exact, 0, exact.length);
+          assertDecodeAll(
+              "guarded " + ctx, expected, guardedSlice(3, exact, (byte) 0xFF), 3, exact.length);
+        }
+        byte[] validPrefix = (lead + run).getBytes(StandardCharsets.UTF_8);
+        byte[] withInvalid = Arrays.copyOf(validPrefix, validPrefix.length + 1);
+        withInvalid[validPrefix.length] = (byte) 0x80;
+        assertDecodeInvalid(
+            "invalid after run asciiLen=" + asciiLen,
+            lead + run + '\uFFFD',
+            withInvalid,
+            0,
+            withInvalid.length);
+      }
+    }
+
+    // Truncated 2-, 3-, and 4-byte tails with a valid continuation byte immediately past limit.
+    byte[][] truncated = {
+      {(byte) 0xFF, 'A', 'B', 'C', 'D', (byte) 0xC3, (byte) 0xA9},
+      {(byte) 0xFF, 'A', 'B', 'C', 'D', (byte) 0xE2, (byte) 0x82, (byte) 0x80},
+      {(byte) 0xFF, 'A', 'B', 'C', 'D', (byte) 0xF0, (byte) 0x9F, (byte) 0x98, (byte) 0x80},
+    };
+    for (byte[] buf : truncated) {
+      int len = buf.length - 2;
+      String expectedLenient = new String(buf, 1, len, StandardCharsets.UTF_8);
+      assertDecodeInvalid("truncated len=" + len, expectedLenient, buf, 1, len);
+    }
+  }
+
+  @Test
+  public void testDecodeUtf8_invalidSliceBounds() throws Exception {
+    // Non-ASCII byte at index 1 ensures overflow (1 + Integer.MAX_VALUE) would enter
+    // decodeUtf8NonAscii if limit < 0 were not checked.
+    byte[] bytes = new byte[] {'a', (byte) 0x80, 'c', 'd', 'e'};
+    int[][] invalidSlices = {
+      {-1, 0},
+      {-1, 1},
+      {0, -1},
+      {5, -1},
+      {1, Integer.MAX_VALUE},
+      {Integer.MAX_VALUE, 1},
+      {Integer.MAX_VALUE, Integer.MAX_VALUE},
+      {3, 3},
+      {5, 1},
+      {6, 0},
+      {0, 6},
+    };
+    for (int[] slice : invalidSlices) {
+      int index = slice[0];
+      int size = slice[1];
+      String ctx = "index=" + index + ", size=" + size;
+      assertThrows(
+          ctx,
+          IndexOutOfBoundsException.class,
+          () -> mobileProcessor.decodeUtf8(bytes, index, size));
+      assertThrows(
+          ctx,
+          IndexOutOfBoundsException.class,
+          () -> mobileProcessor.decodeUtf8Lenient(bytes, index, size));
+      assertThrows(
+          ctx, IndexOutOfBoundsException.class, () -> Utf8.decodeUtf8Lenient(bytes, index, size));
+      if (size != 0) {
+        assertThrows(
+            ctx, IndexOutOfBoundsException.class, () -> Utf8.decodeUtf8(bytes, index, size));
+      } else {
+        assertWithMessage(ctx).that(Utf8.decodeUtf8(bytes, index, 0)).isEqualTo("");
+      }
+    }
+  }
+
+  private static String asciiOfLength(int len) {
+    if (len == 0) {
+      return "";
+    }
+    if (len == 1) {
+      return "\u0000";
+    }
+    return "\u0000" + "abcdefgh".substring(0, len - 2) + "\u007F";
+  }
+
+  private static byte[] guardedSlice(int offset, byte[] payload, byte guard) {
+    byte[] buf = new byte[offset + payload.length + 4];
+    Arrays.fill(buf, guard);
+    System.arraycopy(payload, 0, buf, offset, payload.length);
+    return buf;
+  }
+
+  private static void assertDecodeAll(String ctx, String expected, byte[] buf, int offset, int len)
+      throws InvalidProtocolBufferException {
+    assertWithMessage(ctx).that(mobileProcessor.decodeUtf8(buf, offset, len)).isEqualTo(expected);
+    assertWithMessage(ctx).that(Utf8.decodeUtf8(buf, offset, len)).isEqualTo(expected);
+    assertWithMessage(ctx).that(Utf8.decodeUtf8Lenient(buf, offset, len)).isEqualTo(expected);
+    assertWithMessage(ctx)
+        .that(mobileProcessor.decodeUtf8Lenient(buf, offset, len))
+        .isEqualTo(expected);
+  }
+
+  private static void assertDecodeInvalid(
+      String ctx, String expectedLenient, byte[] buf, int offset, int len) {
+    String expectedMsg = InvalidProtocolBufferException.invalidUtf8().getMessage();
+    InvalidProtocolBufferException mobileThrown =
+        assertThrows(
+            InvalidProtocolBufferException.class,
+            () -> mobileProcessor.decodeUtf8(buf, offset, len));
+    assertWithMessage(ctx).that(mobileThrown).hasMessageThat().isEqualTo(expectedMsg);
+    InvalidProtocolBufferException utf8Thrown =
+        assertThrows(InvalidProtocolBufferException.class, () -> Utf8.decodeUtf8(buf, offset, len));
+    assertWithMessage(ctx).that(utf8Thrown).hasMessageThat().isEqualTo(expectedMsg);
+    assertWithMessage(ctx)
+        .that(Utf8.decodeUtf8Lenient(buf, offset, len))
+        .isEqualTo(expectedLenient);
+    assertWithMessage(ctx)
+        .that(mobileProcessor.decodeUtf8Lenient(buf, offset, len))
+        .isEqualTo(expectedLenient);
+  }
 }
