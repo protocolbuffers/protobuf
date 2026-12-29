@@ -159,23 +159,20 @@ upb_Array* RepeatedField_GetUpbArray(zval* val, TypeInfo type,
     upb_Array* arr = upb_Array_New(arena, type.type);
     if (!arr) return OutOfMemory();
     HashTable* table = HASH_OF(val);
-    HashPosition pos;
+    if (!upb_Array_Reserve(arr, zend_hash_num_elements(table), arena)) {
+      return OutOfMemory();
+    }
 
-    zend_hash_internal_pointer_reset_ex(table, &pos);
-
-    while (true) {
-      zval* zv = zend_hash_get_current_data_ex(table, &pos);
+    zval* zv;
+    ZEND_HASH_FOREACH_VAL(table, zv) {
       upb_MessageValue val;
-
-      if (!zv) return arr;
-
       if (!Convert_PhpToUpbAutoWrap(zv, &val, type, arena)) {
         return NULL;
       }
 
       if (!upb_Array_Append(arr, val, arena)) return OutOfMemory();
-      zend_hash_move_forward_ex(table, &pos);
-    }
+    } ZEND_HASH_FOREACH_END();
+    return arr;
   } else if (Z_TYPE_P(val) == IS_OBJECT &&
              Z_OBJCE_P(val) == RepeatedField_class_entry) {
     // Unwrap existing RepeatedField object to get the upb_Array* inside.
