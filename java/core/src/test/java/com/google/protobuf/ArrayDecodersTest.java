@@ -12,6 +12,7 @@ import static org.junit.Assert.assertThrows;
 
 import com.google.protobuf.ArrayDecoders.Registers;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -452,6 +453,88 @@ public class ArrayDecodersTest {
     assertThat(truncated)
         .hasMessageThat()
         .isEqualTo(InvalidProtocolBufferException.truncatedMessage().getMessage());
+  }
+
+  @Test
+  public void testDecodeString() throws Exception {
+    byte[] buf =
+        encodeLengthPrefixed(
+            false,
+            bytes("hello"),
+            bytes(""),
+            bytes("caf\u00e9"),
+            new byte[] {'a', 'b', (byte) 0x80, 'z'});
+    int pos = ArrayDecoders.decodeString(buf, 1, registers);
+    assertThat(registers.object1).isEqualTo("hello");
+    pos = ArrayDecoders.decodeString(buf, pos, registers);
+    assertThat(registers.object1).isEqualTo("");
+    pos = ArrayDecoders.decodeString(buf, pos, registers);
+    assertThat(registers.object1).isEqualTo("caf\u00e9");
+    pos = ArrayDecoders.decodeString(buf, pos, registers);
+    assertThat(registers.object1).isEqualTo("ab\uFFFDz");
+    assertThat(pos).isEqualTo(buf.length);
+  }
+
+  @Test
+  public void testDecodeStringList() throws Exception {
+    byte[] buf =
+        encodeLengthPrefixed(
+            true,
+            new byte[] {'a', (byte) 0x80, 'b'},
+            bytes(""),
+            bytes("test"),
+            new byte[] {'x', (byte) 0x80, 'y'});
+    ProtobufArrayList<String> list = new ProtobufArrayList<>();
+    assertThat(ArrayDecoders.decodeStringList(TAG, buf, 1, buf.length, list, registers))
+        .isEqualTo(buf.length);
+    assertThat(list).containsExactly("a\uFFFDb", "", "test", "x\uFFFDy").inOrder();
+  }
+
+  @Test
+  public void testDecodeStringListRequireUtf8() throws Exception {
+    byte[] valid = encodeLengthPrefixed(true, bytes("test"), bytes(""), bytes("caf\u00e9"));
+    ProtobufArrayList<String> list = new ProtobufArrayList<>();
+    assertThat(
+            ArrayDecoders.decodeStringListRequireUtf8(TAG, valid, 1, valid.length, list, registers))
+        .isEqualTo(valid.length);
+    assertThat(list).containsExactly("test", "", "caf\u00e9").inOrder();
+
+    String invalidUtf8Msg = InvalidProtocolBufferException.invalidUtf8().getMessage();
+    byte[] invalidFirst =
+        encodeLengthPrefixed(true, new byte[] {'a', (byte) 0x80, 'b'}, bytes("test"));
+    byte[] invalidLater =
+        encodeLengthPrefixed(true, bytes("test"), bytes(""), new byte[] {'a', (byte) 0x80, 'b'});
+    for (byte[] buf : new byte[][] {invalidFirst, invalidLater}) {
+      ProtobufArrayList<String> target = new ProtobufArrayList<>();
+      assertThat(
+              assertThrows(
+                  InvalidProtocolBufferException.class,
+                  () ->
+                      ArrayDecoders.decodeStringListRequireUtf8(
+                          TAG, buf, 1, buf.length, target, registers)))
+          .hasMessageThat()
+          .isEqualTo(invalidUtf8Msg);
+    }
+  }
+
+  private static byte[] bytes(String s) {
+    return s.getBytes(StandardCharsets.UTF_8);
+  }
+
+  // Prepends a 0xFF guard byte at index 0 so callers decode from non-zero position 1.
+  private static byte[] encodeLengthPrefixed(boolean withRepeatedTags, byte[]... items)
+      throws Exception {
+    ByteString.Output out = ByteString.newOutput();
+    CodedOutputStream coded = CodedOutputStream.newInstance(out);
+    coded.writeRawByte((byte) 0xFF);
+    for (int i = 0; i < items.length; i++) {
+      if (withRepeatedTags && i > 0) {
+        coded.writeUInt32NoTag(TAG);
+      }
+      coded.writeByteArrayNoTag(items[i]);
+    }
+    coded.flush();
+    return out.toByteString().toByteArray();
   }
 
   // Encodes a single varint without a tag prefix.
