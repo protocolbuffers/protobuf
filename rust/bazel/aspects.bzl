@@ -496,6 +496,7 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
         aliases = aliases,
         runtime = runtime,
     )
+
     return [RustProtoInfo(
         dep_variant_infos = [dep_variant_info],
         exports_dep_variant_infos = exports_dep_variant_infos,
