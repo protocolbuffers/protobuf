@@ -640,10 +640,12 @@ jobs:
           bazel-cache: cpp_linux/abseil_head
           bazel: test //src/... --override_module=abseil-cpp=abseil-cpp-head
 
-  # Runs tests against unreleased Bazel HEAD (last_green) to catch regressions early.
+  # Runs tests against unreleased Bazel HEAD (last_green) on main only to catch
+  # regressions early without breaking release branches.
   linux-bazel-last-green:
     name: ${{ inputs.continuous-prefix }} Linux Bazel last_green
     runs-on: ubuntu-latest
+    if: ${{ github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
     steps:
       - name: Checkout pending changes
         if: ${{ inputs.continuous-run }}
