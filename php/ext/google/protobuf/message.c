@@ -802,7 +802,8 @@ PHP_METHOD(Message, serializeToString) {
     options = upb_EncodeOptions_MaxDepth((uint16_t)recursion_limit);
   }
 
-  upb_Arena* tmp_arena = upb_Arena_New();
+  char buf[512];
+  upb_Arena* tmp_arena = upb_Arena_Init(buf, sizeof(buf), &upb_alloc_global);
   if (!tmp_arena) {
     OutOfMemory();
     return;
