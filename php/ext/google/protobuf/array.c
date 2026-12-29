@@ -96,14 +96,7 @@ static zend_object* RepeatedField_clone_obj(zend_object* object) {
   RepeatedField* intern = (RepeatedField*)object;
   upb_Arena* arena = Arena_Get(&intern->arena);
   upb_Array* clone = upb_Array_New(arena, intern->type.type);
-  if (!clone) goto err;
-  size_t n = upb_Array_Size(intern->array);
-  size_t i;
-
-  for (i = 0; i < n; i++) {
-    upb_MessageValue msgval = upb_Array_Get(intern->array, i);
-    if (!upb_Array_Append(clone, msgval, arena)) goto err;
-  }
+  if (!clone || !upb_Array_Copy(clone, intern->array, arena)) goto err;
 
   zval ret;
   RepeatedField_GetPhpWrapper(&ret, clone, intern->type, &intern->arena);
