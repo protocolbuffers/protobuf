@@ -343,6 +343,11 @@ class PayloadMatcher {
   PayloadMatcher(const PayloadMatcher&) = default;
   PayloadMatcher& operator=(const PayloadMatcher&) = default;
 
+  // Check-fails when the matcher cannot be used on the test that produced
+  // `result`.  Runs before the response is examined, so misuse is caught even
+  // when the testee fails.
+  virtual void CheckPreconditions(const TestResult& /*result*/) const {}
+
   // Compares the payload of `result`, which is guaranteed to hold a payload of
   // the format the test requested.  Returns true on a match; otherwise the
   // explanation written to `listener` becomes the failure message recorded in
@@ -357,6 +362,7 @@ class PayloadMatcher {
 bool PayloadMatcher::MatchAndExplain(
     const YieldedResult& yielded,
     testing::MatchResultListener* listener) const {
+  CheckPreconditions(yielded.result());
   const TestResult& result = yielded.result();
   const ConformanceResponse& response = result.response();
   switch (response.result_case()) {
@@ -440,6 +446,53 @@ void WhenParsedMatcher::DescribeInnerTo(std::ostream* os, bool negation) const {
     *os << " as " << type_override_->full_name();
   }
   *os << ", " << testing::DescribeMatcher<const Message&>(matcher_, negation);
+}
+
+// Implements TextPayload().
+class TextPayloadMatcher : public PayloadMatcher {
+ public:
+  explicit TextPayloadMatcher(testing::Matcher<absl::string_view> matcher)
+      : matcher_(std::move(matcher)) {}
+
+ private:
+  void CheckPreconditions(const TestResult& result) const override {
+    ABSL_CHECK(result.format() == ::conformance::TEXT_FORMAT)
+        << "TextPayload() needs TEXT_FORMAT output, but test \""
+        << result.name() << "\" asked for " << WireFormat_Name(result.format())
+        << " output.";
+  }
+
+  bool MatchPayload(const TestResult& result,
+                    testing::MatchResultListener* listener) const override;
+  void DescribeInnerTo(std::ostream* os, bool negation) const override;
+
+  testing::Matcher<absl::string_view> matcher_;
+};
+
+bool TextPayloadMatcher::MatchPayload(
+    const TestResult& result, testing::MatchResultListener* listener) const {
+  absl::string_view payload = result.response().text_payload();
+  testing::StringMatchResultListener inner_listener;
+  if (matcher_.MatchAndExplain(payload, &inner_listener)) {
+    *listener << inner_listener.str();
+    return true;
+  }
+  if (inner_listener.str().empty()) {
+    std::string display_payload(payload);
+    TruncateDebugPayload(display_payload);
+    *listener << "Expect: TEXT_FORMAT payload "
+              << testing::DescribeMatcher<absl::string_view>(matcher_)
+              << ", but got: \"" << absl::CEscape(display_payload) << "\"";
+  } else {
+    *listener << inner_listener.str();
+  }
+  return false;
+}
+
+void TextPayloadMatcher::DescribeInnerTo(std::ostream* os,
+                                         bool negation) const {
+  *os << "TEXT_FORMAT payload "
+      << testing::DescribeMatcher<absl::string_view>(matcher_, negation);
 }
 
 // Implements RawPayload().
@@ -574,6 +627,11 @@ void PrintTo(const TestResult& result, std::ostream* absl_nonnull os) {
       *os << " (unparseable)";
     }
   }
+}
+
+testing::Matcher<const YieldedResult&> MakeTextPayloadMatcher(
+    testing::Matcher<absl::string_view> m) {
+  return TextPayloadMatcher(std::move(m));
 }
 
 testing::Matcher<const YieldedResult&> MakeWhenParsedMatcher(
