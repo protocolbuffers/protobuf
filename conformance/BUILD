@@ -556,6 +556,7 @@ cc_test(
     srcs = ["binary_wireformat_test.cc"],
     deps = [
         ":binary_wireformat",
+        "//src/google/protobuf/testing:protobuf_test",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest",
@@ -617,7 +618,9 @@ cc_test(
         "//src/google/protobuf",
         "//src/google/protobuf/testing",
         "//src/google/protobuf/testing:file",
+        "@abseil-cpp//absl/base:log_severity",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/log:scoped_mock_log",
         "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:string_view",

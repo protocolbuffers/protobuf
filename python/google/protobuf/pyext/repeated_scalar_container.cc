@@ -20,6 +20,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/strings/string_view.h"
@@ -409,7 +410,8 @@ std::optional<SourceSpan<T>> TrySourceSpanFromBuffer(const Py_buffer& view) {
 template <typename T>
 absl::Span<const T> SourceSpanFromPyIterable(
     PyObject* value, const FieldDescriptor* field_descriptor,
-    std::vector<ScopedPyObjectPtr>& keep_objects, std::vector<T>& values) {
+    std::vector<ScopedPyObjectPtr>& keep_objects,
+    std::vector<OwnedPyBuffer>& keep_buffers, std::vector<T>& values) {
   Py_ssize_t length = PyObject_LengthHint(value, 0);
   if (length < 0) {
     PyErr_Clear();
@@ -420,6 +422,11 @@ absl::Span<const T> SourceSpanFromPyIterable(
       keep_objects.reserve(static_cast<size_t>(length));
     }
   }
+  // Iterating a list or tuple runs no Python code, but any other iterable (e.g.
+  // a generator) may run arbitrary code between elements, including code that
+  // modifies a buffer that an earlier element is a view of.
+  const bool may_run_code_between_elements =
+      !PyList_CheckExact(value) && !PyTuple_CheckExact(value);
   ScopedPyObjectPtr iter(PyObject_GetIter(value));
   if (iter == nullptr) {
     PyErr_SetString(PyExc_TypeError, "Value must be iterable");
@@ -454,13 +461,33 @@ absl::Span<const T> SourceSpanFromPyIterable(
         return absl::MakeConstSpan(values);
       }
     } else if constexpr (std::is_same_v<T, absl::string_view>) {
-      std::optional<absl::string_view> string_value =
+      std::optional<OwnedStringView> string_value =
           CheckString(arg, field_descriptor);
       if (!string_value.has_value()) {
         return absl::MakeConstSpan(values);
       }
-      keep_objects.emplace_back(next.release());
-      values.push_back(*string_value);
+      if (may_run_code_between_elements && PyMemoryView_Check(arg)) {
+        // Take the memoryview's contents as of now, as other implementations
+        // do, rather than whatever the buffer holds once iteration finishes.
+        // (Pinning alone would keep the memory valid, but would make releasing
+        // or resizing the buffer fail until `extend()` returns.)
+        ScopedPyObjectPtr copy(PyBytes_FromStringAndSize(
+            string_value->view.data(), string_value->view.size()));
+        if (copy == nullptr) {
+          return absl::MakeConstSpan(values);
+        }
+        values.emplace_back(PyBytes_AS_STRING(copy.get()),
+                            PyBytes_GET_SIZE(copy.get()));
+        keep_objects.push_back(std::move(copy));
+      } else {
+        values.push_back(string_value->view);
+        if (auto* obj = std::get_if<ScopedPyObjectPtr>(&string_value->owner)) {
+          keep_objects.push_back(std::move(*obj));
+        } else {
+          keep_buffers.push_back(
+              std::move(std::get<OwnedPyBuffer>(string_value->owner)));
+        }
+      }
     } else {
       static_assert(sizeof(T) == -1,
                     "Unsupported type (use absl::string_view for strings)");
@@ -497,10 +524,11 @@ bool CallWithConvertedSpan(RepeatedScalarContainer* self, PyObject* value,
     source_span = TrySourceSpanFromBuffer<T>(view);
   }
   std::vector<ScopedPyObjectPtr> keep_objects;
+  std::vector<OwnedPyBuffer> keep_buffers;
   std::vector<T> values;
   if (!source_span.has_value()) {
     source_span = SourceSpan<T>(SourceSpanFromPyIterable<T>(
-        value, field_descriptor, keep_objects, values));
+        value, field_descriptor, keep_objects, keep_buffers, values));
   }
   return self->WithWrite(false, [&](const WriteAccess& w) {
     Message* message = self->TargetMessage(w);

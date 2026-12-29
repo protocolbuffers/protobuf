@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <optional>
 #include <utility>
+#include <variant>
 
 #include "absl/log/absl_check.h"
 #include "absl/strings/string_view.h"
@@ -25,6 +26,7 @@
 #include "google/protobuf/pyext/free_threading/access_guard.h"
 #include "google/protobuf/pyext/free_threading/guarded.h"
 #include "google/protobuf/pyext/message_tree.h"
+#include "google/protobuf/pyext/scoped_pyobject_ptr.h"
 
 namespace google {
 namespace protobuf {
@@ -439,10 +441,59 @@ bool CheckAndGetDouble(PyObject* arg, double* value);
 bool CheckAndGetFloat(PyObject* arg, float* value);
 bool CheckAndGetBool(PyObject* arg, bool* value);
 
-// Validates arg for a string or bytes field, and returns the string view if
-// valid. Returns std::nullopt and sets a Python exception on failure.
-std::optional<absl::string_view> CheckString(PyObject* arg,
-                                             const FieldDescriptor* descriptor);
+// Move-only owner for a `Py_buffer` acquired via `PyObject_GetBuffer`.
+// Releases the export on destruction when `view_.obj` is non-null. Only use
+// with exporters (such as `memoryview` with `PyBUF_SIMPLE`) whose `Py_buffer`
+// holds no pointers back into the `Py_buffer` struct itself.
+class OwnedPyBuffer {
+ public:
+  OwnedPyBuffer() = default;
+  explicit OwnedPyBuffer(Py_buffer view) : view_(view) {}
+  OwnedPyBuffer(const OwnedPyBuffer&) = delete;
+  OwnedPyBuffer& operator=(const OwnedPyBuffer&) = delete;
+  OwnedPyBuffer(OwnedPyBuffer&& other) noexcept : view_(other.view_) {
+    other.view_.obj = nullptr;
+  }
+  OwnedPyBuffer& operator=(OwnedPyBuffer&& other) noexcept {
+    if (this != &other) {
+      Release();
+      view_ = other.view_;
+      other.view_.obj = nullptr;
+    }
+    return *this;
+  }
+  ~OwnedPyBuffer() { Release(); }
+
+ private:
+  void Release() {
+    if (view_.obj != nullptr) {
+      PyBuffer_Release(&view_);
+      view_.obj = nullptr;
+    }
+  }
+
+  Py_buffer view_{};
+};
+
+// A string view together with the Python object or buffer export that owns its
+// data. `view` is valid as long as `owner` is alive.
+struct OwnedStringView {
+  absl::string_view view;
+  std::variant<ScopedPyObjectPtr, OwnedPyBuffer> owner;
+};
+
+// Validates arg for a string or bytes field, and returns a view of its contents
+// if valid. Returns std::nullopt and sets a Python exception on failure.
+//
+// For `str` and `bytes`, which are immutable, `owner` is `arg` itself. For a
+// `memoryview`, `owner` holds a `Py_buffer` acquired directly from `arg` via
+// `PyObject_GetBuffer(arg, ..., PyBUF_SIMPLE)`, which pins `arg`'s export count
+// atomically so `arg.release()` and exporter resize/free fail with
+// `BufferError` while `owner` is alive (and avoids CPython's non-atomic managed
+// buffer export counter in `PyMemoryView_FromObject`). The data is not copied,
+// so concurrent writes to the underlying bytes remain unsynchronized.
+std::optional<OwnedStringView> CheckString(PyObject* arg,
+                                           const FieldDescriptor* descriptor);
 bool CheckAndSetString(PyObject* arg, Message* message,
                        const FieldDescriptor* descriptor,
                        const Reflection* reflection, bool append, int index);
