@@ -1450,6 +1450,19 @@ class Proto2ReflectionTest(unittest.TestCase):
     # Remove a non-existent element.
     self.assertRaises(ValueError, proto.repeated_int32.remove, 123)
 
+  def testRepeatedScalarsRemoveComparisonError(self):
+    proto = unittest_pb2.TestAllTypes()
+    proto.repeated_int32.extend([1, 2, 3])
+
+    class BadEq:
+
+      def __eq__(self, other):
+        raise RuntimeError('comparison error')
+
+    with self.assertRaisesRegex(RuntimeError, 'comparison error'):
+      proto.repeated_int32.remove(BadEq())
+    self.assertEqual([1, 2, 3], list(proto.repeated_int32))
+
   def testRepeatedScalarsReverse_Empty(self):
     proto = unittest_pb2.TestAllTypes()
 
