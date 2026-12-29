@@ -56,7 +56,7 @@ final class Utf8 {
 
   private static Processor createProcessor() {
     if (Android.isOnAndroidDevice()) {
-      return new MobileProcessor();
+      return new ServerProcessor();
     }
     if (ServerProcessorWithEncodedLength.isAvailable()) {
       return new ServerProcessorWithEncodedLength();
