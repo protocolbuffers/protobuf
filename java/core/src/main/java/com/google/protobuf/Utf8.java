@@ -20,6 +20,7 @@ import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * A set of low-level, high-performance static utility methods related to the UTF-8 character
@@ -289,6 +290,14 @@ final class Utf8 {
   }
 
   /**
+   * Decodes the given byte array slice into a {@link String}. Semantically equivalent to {@code new
+   * String(bytes, index, size, StandardCharsets.UTF_8)}, but may be implemented more efficiently.
+   */
+  static String decodeUtf8Lenient(byte[] bytes, int index, int size) {
+    return processor.decodeUtf8Lenient(bytes, index, size);
+  }
+
+  /**
    * Encodes the given characters to the target {@link ByteBuffer} using UTF-8 encoding.
    *
    * <p>Selects an optimal algorithm based on the type of {@link ByteBuffer} (i.e. heap or direct)
@@ -323,6 +332,63 @@ final class Utf8 {
     return i - index;
   }
 
+  private static boolean isAscii(byte[] bytes, int index, int size) {
+    // Explicitly check once here so that ART can perform bounds-check-elimination in the loops.
+    final int limit = index + size;
+    if (index < 0 || size < 0 || limit < 0 || limit > bytes.length) {
+      throw boundsException(bytes.length, index, size);
+    }
+
+    int i = index;
+    final int limit4 = limit - 3;
+    for (; i < limit4; i += 4) {
+      if ((bytes[i] | bytes[i + 1] | bytes[i + 2] | bytes[i + 3]) < 0) {
+        return false;
+      }
+    }
+    for (; i < limit; i++) {
+      if (bytes[i] < 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Kept on Utf8 rather than MobileProcessor because -keepclassmembers on @DoNotInline prevents
+  // ProGuard/R8 from vertically merging MobileProcessor into Processor and devirtualizing calls.
+  @DoNotInline
+  private static ArrayIndexOutOfBoundsException boundsException(
+      int bufferLength, int index, int size) {
+    return new ArrayIndexOutOfBoundsException(
+        String.format(
+            Locale.ROOT, "buffer length=%d, index=%d, size=%d", bufferLength, index, size));
+  }
+
+  private static String decodeUtf8ViaString(byte[] bytes, int index, int size)
+      throws InvalidProtocolBufferException {
+    String s = new String(bytes, index, size, StandardCharsets.UTF_8);
+
+    // '\uFFFD' is the UTF-8 default replacement char, which illegal byte sequences get replaced
+    // with.
+    if (s.indexOf('\uFFFD') >= 0) {
+      checkValidUtf8OrThrow(bytes, index, size);
+    }
+    return s;
+  }
+
+  // Kept out-of-line on Utf8 (not MobileProcessor) so ProGuard/R8 neither inlines
+  // isValidUtf8Internal into decodeUtf8's hot path nor blocks vertical merging of MobileProcessor.
+  @DoNotInline
+  private static void checkValidUtf8OrThrow(byte[] bytes, int index, int size)
+      throws InvalidProtocolBufferException {
+    // Since s contains '\uFFFD' there are 2 options:
+    // 1) The byte array slice is invalid UTF-8.
+    // 2) The byte array slice is valid UTF-8 and contains encodings for "\uFFFD".
+    if (!isValidUtf8Internal(bytes, index, index + size)) {
+      throw InvalidProtocolBufferException.invalidUtf8();
+    }
+  }
+
   /** A processor of UTF-8 strings, providing methods for checking validity and encoding. */
   abstract static class Processor {
     /**
@@ -332,6 +398,13 @@ final class Utf8 {
      */
     abstract String decodeUtf8(byte[] bytes, int index, int size)
         throws InvalidProtocolBufferException;
+
+    /**
+     * Decodes the given byte array slice into a {@link String}. Semantically equivalent to {@code
+     * new String(bytes, index, size, StandardCharsets.UTF_8)}, but may be implemented more
+     * efficiently.
+     */
+    abstract String decodeUtf8Lenient(byte[] bytes, int index, int size);
 
     /**
      * Decodes the given portion of the {@link ByteBuffer} into a {@link String}.
@@ -551,79 +624,31 @@ final class Utf8 {
 
   /** {@link Processor} optimized for mobile platforms. */
   static final class MobileProcessor extends Processor {
+    // TODO: ART added an 8-byte SWAR ASCII fast path in
+    // StringFactory.newStringFromUtf8Bytes in Aug 2026 (ART Mainline updates / Android 18+). Once
+    // that ART version is a safe minimum, remove this ASCII fast path (along with isAscii and
+    // boundsException) and always decode via StandardCharsets.UTF_8 as in ServerProcessor.
+
+    // Uses ART's StringNewStringFromBytes intrinsic to avoid an intermediate char[] buffer (and
+    // allocate compressed single-byte String storage on Android O+) when all bytes are ASCII.
+    @SuppressWarnings("deprecation")
     @Override
     String decodeUtf8(byte[] bytes, int index, int size) throws InvalidProtocolBufferException {
-      // Bitwise OR combines the sign bits so any negative value fails the check.
-      if ((index | size | bytes.length - index - size) < 0) {
-        throw new ArrayIndexOutOfBoundsException(
-            String.format("buffer length=%d, index=%d, size=%d", bytes.length, index, size));
+      if (isAscii(bytes, index, size)) {
+        return size == 0 ? "" : new String(bytes, 0, index, size);
       }
+      return decodeUtf8ViaString(bytes, index, size);
+    }
 
-      int offset = index;
-      final int limit = offset + size;
-
-      // The longest possible resulting String is the same as the number of input bytes, when it is
-      // all ASCII. For other cases, this over-allocates and we will truncate in the end.
-      char[] resultArr = new char[size];
-      int resultPos = 0;
-
-      // Optimize for 100% ASCII (Hotspot loves small simple top-level loops like this).
-      // This simple loop stops when we encounter a byte >= 0x80 (i.e. non-ASCII).
-      while (offset < limit) {
-        byte b = bytes[offset];
-        if (!DecodeUtil.isOneByte(b)) {
-          break;
-        }
-        offset++;
-        DecodeUtil.handleOneByte(b, resultArr, resultPos++);
+    // Uses ART's StringNewStringFromBytes intrinsic on pure-ASCII inputs, falling back to
+    // StandardCharsets.UTF_8 decoding when any non-ASCII byte is encountered.
+    @SuppressWarnings("deprecation")
+    @Override
+    String decodeUtf8Lenient(byte[] bytes, int index, int size) {
+      if (isAscii(bytes, index, size)) {
+        return size == 0 ? "" : new String(bytes, 0, index, size);
       }
-
-      while (offset < limit) {
-        byte byte1 = bytes[offset++];
-        if (DecodeUtil.isOneByte(byte1)) {
-          DecodeUtil.handleOneByte(byte1, resultArr, resultPos++);
-          // It's common for there to be multiple ASCII characters in a run mixed in, so add an
-          // extra optimized loop to take care of these runs.
-          while (offset < limit) {
-            byte b = bytes[offset];
-            if (!DecodeUtil.isOneByte(b)) {
-              break;
-            }
-            offset++;
-            DecodeUtil.handleOneByte(b, resultArr, resultPos++);
-          }
-        } else if (DecodeUtil.isTwoBytes(byte1)) {
-          if (offset >= limit) {
-            throw InvalidProtocolBufferException.invalidUtf8();
-          }
-          DecodeUtil.handleTwoBytes(byte1, /* byte2 */ bytes[offset++], resultArr, resultPos++);
-        } else if (DecodeUtil.isThreeBytes(byte1)) {
-          if (offset >= limit - 1) {
-            throw InvalidProtocolBufferException.invalidUtf8();
-          }
-          DecodeUtil.handleThreeBytes(
-              byte1,
-              /* byte2 */ bytes[offset++],
-              /* byte3 */ bytes[offset++],
-              resultArr,
-              resultPos++);
-        } else {
-          if (offset >= limit - 2) {
-            throw InvalidProtocolBufferException.invalidUtf8();
-          }
-          DecodeUtil.handleFourBytes(
-              byte1,
-              /* byte2 */ bytes[offset++],
-              /* byte3 */ bytes[offset++],
-              /* byte4 */ bytes[offset++],
-              resultArr,
-              resultPos++);
-          // 4-byte case requires two chars.
-          resultPos++;
-        }
-      }
-
-      return new String(resultArr, 0, resultPos);
+      return new String(bytes, index, size, StandardCharsets.UTF_8);
     }
 
     @Override
@@ -759,23 +784,13 @@ final class Utf8 {
   /** {@link Processor} optimized for server platforms. */
   static class ServerProcessor extends Processor {
     @Override
+    String decodeUtf8Lenient(byte[] bytes, int index, int size) {
+      return new String(bytes, index, size, StandardCharsets.UTF_8);
+    }
+
+    @Override
     String decodeUtf8(byte[] bytes, int index, int size) throws InvalidProtocolBufferException {
-      String s = new String(bytes, index, size, StandardCharsets.UTF_8);
-
-      // '\uFFFD' is the UTF-8 default replacement char, which illegal byte sequences get replaced
-      // with.
-      if (s.indexOf('\uFFFD') < 0) {
-        return s;
-      }
-
-      // Since s contains '\uFFFD' there are 2 options:
-      // 1) The byte array slice is invalid UTF-8.
-      // 2) The byte array slice is valid UTF-8 and contains encodings for "\uFFFD".
-      if (isValidUtf8Internal(bytes, index, index + size)) {
-        return s;
-      }
-
-      throw InvalidProtocolBufferException.invalidUtf8();
+      return decodeUtf8ViaString(bytes, index, size);
     }
 
     /**

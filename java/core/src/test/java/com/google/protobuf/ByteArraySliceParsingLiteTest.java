@@ -56,7 +56,8 @@ public class ByteArraySliceParsingLiteTest {
         TestAllTypesLite.newBuilder().setOneofBytes(ByteString.copyFromUtf8("abc")).build(),
         // UTF-8 validated strings.
         Proto3MessageLite.newBuilder().setFieldString9("abc").build(),
-        Proto3MessageLite.newBuilder().addFieldStringList26("abc").build());
+        Proto3MessageLite.newBuilder().addFieldStringList26("abc").build(),
+        Proto3MessageLite.newBuilder().setFieldString61("abc").build());
   }
 
   @Test

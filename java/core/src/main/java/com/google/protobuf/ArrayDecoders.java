@@ -14,7 +14,6 @@ import com.google.protobuf.GeneratedMessageLite.ExtensionDescriptor;
 import com.google.protobuf.Internal.EnumVerifier;
 import com.google.protobuf.Internal.ProtobufList;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
 /**
  * Helper functions to decode protobuf wire format from a byte array.
@@ -197,7 +196,7 @@ final class ArrayDecoders {
       registers.object1 = "";
       return position;
     } else {
-      registers.object1 = new String(data, position, length, StandardCharsets.UTF_8);
+      registers.object1 = Utf8.decodeUtf8Lenient(data, position, length);
       return position + length;
     }
   }
@@ -692,7 +691,7 @@ final class ArrayDecoders {
     if (length == 0) {
       output.add("");
     } else {
-      String value = new String(data, position, length, StandardCharsets.UTF_8);
+      String value = Utf8.decodeUtf8Lenient(data, position, length);
       output.add(value);
       position += length;
     }
@@ -706,7 +705,7 @@ final class ArrayDecoders {
       if (nextLength == 0) {
         output.add("");
       } else {
-        String value = new String(data, position, nextLength, StandardCharsets.UTF_8);
+        String value = Utf8.decodeUtf8Lenient(data, position, nextLength);
         output.add(value);
         position += nextLength;
       }
@@ -727,10 +726,7 @@ final class ArrayDecoders {
     if (length == 0) {
       output.add("");
     } else {
-      if (!Utf8.isValidUtf8(data, position, position + length)) {
-        throw InvalidProtocolBufferException.invalidUtf8();
-      }
-      String value = new String(data, position, length, StandardCharsets.UTF_8);
+      String value = Utf8.decodeUtf8(data, position, length);
       output.add(value);
       position += length;
     }
@@ -744,10 +740,7 @@ final class ArrayDecoders {
       if (nextLength == 0) {
         output.add("");
       } else {
-        if (!Utf8.isValidUtf8(data, position, position + nextLength)) {
-          throw InvalidProtocolBufferException.invalidUtf8();
-        }
-        String value = new String(data, position, nextLength, StandardCharsets.UTF_8);
+        String value = Utf8.decodeUtf8(data, position, nextLength);
         output.add(value);
         position += nextLength;
       }

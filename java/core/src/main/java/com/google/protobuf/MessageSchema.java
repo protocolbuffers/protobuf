@@ -57,7 +57,6 @@ import com.google.protobuf.Internal.ProtobufList;
 import com.google.protobuf.MapEntryLite.Metadata;
 import java.io.IOException;
 import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -3331,11 +3330,10 @@ final class MessageSchema<T> implements Schema<T> {
           if (length == 0) {
             unsafe.putObject(message, fieldOffset, "");
           } else {
-            if ((typeAndOffset & ENFORCE_UTF8_MASK) != 0
-                && !Utf8.isValidUtf8(data, position, position + length)) {
-              throw InvalidProtocolBufferException.invalidUtf8();
-            }
-            final String value = new String(data, position, length, StandardCharsets.UTF_8);
+            final String value =
+                (typeAndOffset & ENFORCE_UTF8_MASK) != 0
+                    ? Utf8.decodeUtf8(data, position, length)
+                    : Utf8.decodeUtf8Lenient(data, position, length);
             unsafe.putObject(message, fieldOffset, value);
             position += length;
           }
