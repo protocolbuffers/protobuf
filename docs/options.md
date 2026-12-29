@@ -629,3 +629,8 @@ about your project (name and website) so we can add an entry for you.
 
     *   Website: https://github.com/askgui/Vexrs
     *   Extensions: 1394
+
+1.  TrevRPC
+
+    *   Website: https://trev.zip/llc/TrevRPC
+    *   Extensions: 1397
