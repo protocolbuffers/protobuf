@@ -15,8 +15,10 @@
 #include <cstdio>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "google/protobuf/descriptor.pb.h"
 #include "absl/container/btree_map.h"
@@ -27,6 +29,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/failure_list_trie_node.h"
 #include "conformance/test_runner.h"
@@ -138,35 +141,59 @@ static TestStatus FormatFailureMessage(const TestStatus& input) {
   return properly_formatted;
 }
 
+// Adapts the legacy per-category maps to
+// google::protobuf::conformance::ReportTestStatusSet(), which does the actual reporting.
 bool CheckSetEmpty(const absl::btree_map<std::string, TestStatus>& set_to_check,
                    absl::string_view write_to_file, absl::string_view msg,
                    absl::string_view output_dir, std::string* output) {
-  if (set_to_check.empty()) return true;
+  std::vector<google::protobuf::conformance::ReportedTestStatus> statuses;
+  statuses.reserve(set_to_check.size());
+  for (const auto& [test_name, status] : set_to_check) {
+    google::protobuf::conformance::ReportedTestStatus reported;
+    reported.test_name = test_name;
+    reported.failure_message = status.failure_message();
+    reported.matched_name = status.matched_name();
+    statuses.push_back(std::move(reported));
+  }
+  return google::protobuf::conformance::ReportTestStatusSet(statuses, write_to_file, msg,
+                                                  output_dir, output);
+}
+
+}  // namespace
+
+namespace google {
+namespace protobuf {
+namespace conformance {
+
+bool ReportTestStatusSet(absl::Span<const ReportedTestStatus> statuses,
+                         absl::string_view file_name, absl::string_view message,
+                         absl::string_view output_dir, std::string* output) {
+  if (statuses.empty()) return true;
 
   absl::StrAppendFormat(output, "\n");
-  absl::StrAppendFormat(output, "%s\n\n", msg);
-  for (const auto& pair : set_to_check) {
-    absl::StrAppendFormat(output, "  %s # %s\n", pair.first,
-                          pair.second.failure_message());
+  absl::StrAppendFormat(output, "%s\n\n", message);
+  for (const ReportedTestStatus& status : statuses) {
+    absl::StrAppendFormat(output, "  %s # %s\n", status.test_name,
+                          status.failure_message);
   }
   absl::StrAppendFormat(output, "\n");
 
-  if (!write_to_file.empty()) {
+  if (!file_name.empty()) {
     std::string full_filename;
-    absl::string_view filename = write_to_file;
+    absl::string_view filename = file_name;
     if (!output_dir.empty()) {
       full_filename = std::string(output_dir);
-      absl::StrAppend(&full_filename, write_to_file);
+      absl::StrAppend(&full_filename, file_name);
       filename = full_filename;
     }
     std::ofstream os{std::string(filename)};
     if (os) {
-      for (const auto& pair : set_to_check) {
+      for (const ReportedTestStatus& status : statuses) {
         // Additions will not have a 'matched_name' while removals will.
-        string potential_add_or_removal = pair.second.matched_name().empty()
-                                              ? pair.first
-                                              : pair.second.matched_name();
-        os << potential_add_or_removal << " # " << pair.second.failure_message()
+        absl::string_view potential_add_or_removal = status.matched_name.empty()
+                                                         ? status.test_name
+                                                         : status.matched_name;
+        os << potential_add_or_removal << " # " << status.failure_message
            << "\n";
       }
     } else {
@@ -178,12 +205,6 @@ bool CheckSetEmpty(const absl::btree_map<std::string, TestStatus>& set_to_check,
 
   return false;
 }
-
-}  // namespace
-
-namespace google {
-namespace protobuf {
-namespace conformance {
 
 constexpr int kMaximumWildcardExpansions = 20;
 
@@ -665,6 +686,10 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
   test_names_ran_.clear();
   unexpected_failing_tests_.clear();
   unexpected_succeeding_tests_.clear();
+  // Like the failure list, the candidates are for this run only; take them
+  // now so that none of the ways this run can end leaves them behind.
+  const std::optional<absl::flat_hash_set<std::string>> unmatched_candidates =
+      std::exchange(unmatched_candidates_, std::nullopt);
 
   std::string mode = debug_ ? "DEBUG" : "TEST";
   absl::StrAppendFormat(
@@ -682,21 +707,33 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
 
   RunSuiteImpl();
 
-  if (*output_dir_.rbegin() != '/') {
+  // Without an --output_dir the report files are written relative to the
+  // current directory (the empty prefix is used as is); an empty string has no
+  // last character to look at.
+  if (!output_dir_.empty() && output_dir_.back() != '/' &&
+      output_dir_.back() != '\\') {
     output_dir_.push_back('/');
   }
 
   bool ok = true;
+  if (unmatched_candidates.has_value()) {
+    // Entries outside the candidates matched a test in another suite running
+    // in this process (see SetUnmatchedCandidates()), so they are not stale.
+    absl::erase_if(unmatched_, [&](const auto& entry) {
+      return !unmatched_candidates->contains(entry.first);
+    });
+  }
+  const absl::string_view failure_list_label =
+      failure_list_filename_.empty()
+          ? absl::string_view("the failure list")
+          : absl::string_view(failure_list_filename_);
   if (!CheckSetEmpty(
           unmatched_, "unmatched.txt",
           absl::StrCat(
               "These test names were listed in the failure list, but they "
-              "didn't match any actual test name.  Remove them from the "
-              "failure list by running from the root of your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --remove ", output_dir_,
-              "unmatched.txt"),
+              "didn't match any actual test name.  Remove them from ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -706,12 +743,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
           absl::StrCat(
               "These tests (either expanded from wildcard(s) or direct "
               "matches) were listed in the failure list, but their "
-              "failure messages do not match.  Remove their match from the "
-              "failure list by running from the root of your workspace:\n"
-              "  bazel run ",
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --remove ", output_dir_,
-              "expected_failure_messages.txt"),
+              "failure messages do not match.  Remove their match from ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -721,12 +755,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
           absl::StrCat(
               "These tests succeeded, even though they were listed in "
               "the failure list (expanded from wildcard(s) or direct matches). "
-              " Remove their match from the failure list by "
-              "running from the root of your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --remove ", output_dir_,
-              "succeeding_tests.txt"),
+              " Remove their match from ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -736,12 +767,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
           absl::StrFormat(
               "These failure list entries served as matches to too many test "
               "names exceeding the max amount of %d.  "
-              "Remove them from the failure list by running from the root of "
-              "your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- %s "
-              "--remove %sexceeded_max_matches.txt",
-              kMaximumWildcardExpansions, failure_list_filename_, output_dir_),
+              "Remove them from %s, or migrate to conformance_test() and run "
+              "with --fix.",
+              kMaximumWildcardExpansions, failure_list_label),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -753,12 +781,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
               "the failure list) failed because their failure messages did "
               "not match.  If they can't be fixed right now, "
               "you can add them to the failure list so the overall "
-              "suite can succeed.  Add them to the failure list by "
-              "running from the root of your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --add ", output_dir_,
-              "unexpected_failure_messages.txt"),
+              "suite can succeed.  Add them to ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
@@ -768,12 +793,9 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
           absl::StrCat(
               "These tests failed.  If they can't be fixed right now, "
               "you can add them to the failure list so the overall "
-              "suite can succeed.  Add them to the failure list by "
-              "running from the root of your workspace:\n"
-              "  bazel run "
-              "//google/protobuf/conformance:update_failure_list -- ",
-              failure_list_filename_, " --add ", output_dir_,
-              "failing_tests.txt"),
+              "suite can succeed.  Add them to ",
+              failure_list_label,
+              ", or migrate to conformance_test() and run with --fix."),
           output_dir_, &output_)) {
     ok = false;
   }
