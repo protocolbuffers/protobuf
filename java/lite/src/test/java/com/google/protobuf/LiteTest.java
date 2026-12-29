@@ -3274,11 +3274,12 @@ public class LiteTest {
 
   @Test
   public void testLazyParserRegistration() throws Exception {
-    // Force class initialization to trigger registration
-    @SuppressWarnings({"CheckReturnValue", "IgnoredPureGetter"})
-    Object unused = TestAllTypesLite.getDefaultInstance();
+    // Force class initialization to trigger registration. Use a dedicated message type so earlier
+    // tests in the same JVM cannot promote its parser entry before this test runs.
+    LazyParserRegistrationTestMessage defaultInstance =
+        LazyParserRegistrationTestMessage.getDefaultInstance();
 
-    Class<TestAllTypesLite> clazz = TestAllTypesLite.class;
+    Class<LazyParserRegistrationTestMessage> clazz = LazyParserRegistrationTestMessage.class;
 
     // Get the map via reflection
     Field mapField = GeneratedMessageLite.class.getDeclaredField("parserOrInstanceMap");
@@ -3291,14 +3292,20 @@ public class LiteTest {
     assertThat(before).isInstanceOf(GeneratedMessageLite.class);
     assertThat(before).isNotInstanceOf(Parser.class);
 
-    // Now trigger parser creation
-    Parser<TestAllTypesLite> parser = GeneratedMessageLite.getParserForClass(clazz);
-    assertThat(parser).isNotNull();
+    try {
+      // Now trigger parser creation
+      Parser<LazyParserRegistrationTestMessage> parser =
+          GeneratedMessageLite.getParserForClass(clazz);
+      assertThat(parser).isNotNull();
 
-    Object after = map.get(clazz);
-    // Now it should be the parser
-    assertThat(after).isInstanceOf(Parser.class);
-    assertThat(after).isSameInstanceAs(parser);
+      Object after = map.get(clazz);
+      // Now it should be the parser
+      assertThat(after).isInstanceOf(Parser.class);
+      assertThat(after).isSameInstanceAs(parser);
+    } finally {
+      // Restore the default instance so repeated runs of this test in the same JVM stay isolated.
+      GeneratedMessageLite.registerDefaultInstance(clazz, defaultInstance);
+    }
   }
 
   private ByteString makeRecursivePayload(int depth) throws IOException {
