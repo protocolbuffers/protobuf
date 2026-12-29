@@ -271,10 +271,8 @@ static bool IsContiguous1D(const Py_buffer* view) {
 }
 #endif
 
-// When `size_cb_accurate` is true, it is invoked exactly once with
-// the accurate size. Otherwise, it is invoked in a best-effort manner where the
-// size may be smaller/larger than the actual size of the input or not called at
-// all.
+// Callback invoked with the number of elements before they are converted. See
+// PyUpb_IterInput() for whether that number is exact or only a hint.
 typedef bool (*PyUpb_SizeCb)(Py_ssize_t size, void* ctx);
 
 // Callback invoked once per converted element during iteration.
@@ -409,14 +407,20 @@ not_supported:
 // When PyUpb_SUPPORT_BUFFER_VIEW is enabled and if `bulk_cb` is non-NULL and
 // `value` exposes a contiguous buffer whose element type matches `field`,
 // `bulk_cb` is called once with the raw data pointer. Otherwise size_cb is
-// called once with the number of elements in `value`, and then `elem_cb` is
-// called for each element.
+// called at most once with the number of elements in `value`, and then
+// `elem_cb` is called for each element.
 //
-// Returns whether a Python error occurred.
+// If `exact_size` is true, `value` is materialized as a sequence first, so that
+// size_cb is called exactly once with the exact number of elements. Otherwise
+// each element is converted as soon as it is produced (like `list.extend()`),
+// and size_cb only receives a hint, which may be wrong or not given at all.
+//
+// Returns true on success, or false with a Python exception set.
 static bool PyUpb_IterInput(PyUpb_ModuleState* state, PyObject* value,
                             const upb_FieldDef* field, upb_Arena* arena,
-                            PyUpb_SizeCb size_cb, PyUpb_ElemCb elem_cb,
-                            PyUpb_BulkCb bulk_cb, void* ctx) {
+                            bool exact_size, PyUpb_SizeCb size_cb,
+                            PyUpb_ElemCb elem_cb, PyUpb_BulkCb bulk_cb,
+                            void* ctx) {
   switch (
       PyUpb_IterInputTryRepeatedContainer(state, value, field, bulk_cb, ctx)) {
     case kPyUpb_TryResult_Success:
@@ -439,13 +443,32 @@ static bool PyUpb_IterInput(PyUpb_ModuleState* state, PyObject* value,
   }
 #endif
   PyObject* iter = NULL;
-  PyObject* materialized = PySequence_Fast(value, "must assign iterable");
-  if (!materialized) goto done;
-  Py_ssize_t size = PyObject_Length(materialized);
-  if (!size_cb(size, ctx)) goto done;
-
-  iter = PyObject_GetIter(materialized);
-  if (!iter) goto done;
+  PyObject* materialized = NULL;
+  if (exact_size) {
+    materialized = PySequence_Fast(value, "must assign iterable");
+    if (!materialized) goto done;
+    Py_ssize_t size = PyObject_Length(materialized);
+    if (!size_cb(size, ctx)) goto done;
+    iter = PyObject_GetIter(materialized);
+    if (!iter) goto done;
+  } else {
+    iter = PyObject_GetIter(value);
+    if (!iter) goto done;
+    // PyObject_LengthHint() is not part of the limited API. Probe the length
+    // slots first (like _PyObject_HasLen()) so unsized iterables such as
+    // generators do not allocate a TypeError.
+    PyTypeObject* type = Py_TYPE(value);
+    if (PyType_GetSlot(type, Py_sq_length) != NULL ||
+        PyType_GetSlot(type, Py_mp_length) != NULL) {
+      Py_ssize_t size = PyObject_Length(value);
+      if (size < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_TypeError)) goto done;
+        PyErr_Clear();
+      } else if (size > 0 && !size_cb(size, ctx)) {
+        goto done;
+      }
+    }
+  }
 
   PyObject* item;
   while ((item = PyIter_Next(iter)) != NULL) {
@@ -468,16 +491,39 @@ done:
 typedef struct {
   upb_Array* arr;
   upb_Arena* arena;
-  Py_ssize_t size_hint;
+  upb_CType ctype;
+  bool stage;
+  upb_Arena* scratch;
+  upb_Array* staged;
+  size_t expected_size;
+  bool externally_mutated;
 } PyUpb_ExtendCtx;
+
+static bool PyUpb_ExtendEnsureStaged(PyUpb_ExtendCtx* ctx) {
+  if (ctx->staged) return true;
+  ctx->scratch = upb_Arena_New();
+  if (!ctx->scratch) {
+    PyErr_SetNone(PyExc_MemoryError);
+    return false;
+  }
+  ctx->staged = upb_Array_New(ctx->scratch, ctx->ctype);
+  if (!ctx->staged) {
+    PyErr_SetNone(PyExc_MemoryError);
+    return false;
+  }
+  return true;
+}
 
 static bool PyUpb_ExtendSizeCb(Py_ssize_t size, void* vctx) {
   PyUpb_ExtendCtx* ctx = (PyUpb_ExtendCtx*)vctx;
-  ctx->size_hint = size;
-  size_t old_size = upb_Array_Size(ctx->arr);
+  if (size <= 0) return true;
+  if (ctx->stage && !PyUpb_ExtendEnsureStaged(ctx)) return false;
+  upb_Array* target = ctx->stage ? ctx->staged : ctx->arr;
+  upb_Arena* target_arena = ctx->stage ? ctx->scratch : ctx->arena;
+  size_t old_size = upb_Array_Size(target);
   size_t new_size;
-  if (size > 0 && !upb_AddOverflow(old_size, (size_t)size, &new_size)) {
-    if (!upb_Array_Reserve(ctx->arr, new_size, ctx->arena)) {
+  if (!upb_AddOverflow(old_size, (size_t)size, &new_size)) {
+    if (!upb_Array_Reserve(target, new_size, target_arena)) {
       PyErr_SetNone(PyExc_MemoryError);
       return false;
     }
@@ -487,10 +533,22 @@ static bool PyUpb_ExtendSizeCb(Py_ssize_t size, void* vctx) {
 
 static bool PyUpb_ExtendElemCb(upb_MessageValue val, void* vctx) {
   PyUpb_ExtendCtx* ctx = (PyUpb_ExtendCtx*)vctx;
+  if (ctx->stage) {
+    if (!PyUpb_ExtendEnsureStaged(ctx)) return false;
+    if (!upb_Array_Append(ctx->staged, val, ctx->scratch)) {
+      PyErr_SetNone(PyExc_MemoryError);
+      return false;
+    }
+    return true;
+  }
+  if (upb_Array_Size(ctx->arr) != ctx->expected_size) {
+    ctx->externally_mutated = true;
+  }
   if (!upb_Array_Append(ctx->arr, val, ctx->arena)) {
     PyErr_SetNone(PyExc_MemoryError);
     return false;
   }
+  ctx->expected_size = upb_Array_Size(ctx->arr);
   return true;
 }
 
@@ -593,15 +651,47 @@ PyObject* PyUpb_RepeatedContainer_Extend(PyObject* _self, PyObject* value) {
     if (PyErr_Occurred()) return NULL;
     Py_RETURN_NONE;
   }
+  // Stage non-list/tuple iterables in a scratch upb_Array while copying element
+  // payloads into `arena` at yield time. This prevents self-referential
+  // iterators (e.g. `extend(iter(self))`, `extend(x for x in self)`, and the
+  // append-slice fast path `self[n:] = iter(self)`) from reading newly appended
+  // elements until OOM, keeps `arr` untouched on error, and still avoids extra
+  // allocation for exact `list`/`tuple` (and the RepeatedContainer/buffer-view
+  // fast paths, which only invoke `bulk_cb`).
   size_t old_size = upb_Array_Size(arr);
-  PyUpb_ExtendCtx ctx = {arr, arena};
+  bool stage = !PyList_CheckExact(value) && !PyTuple_CheckExact(value);
+  PyUpb_ExtendCtx ctx = {
+      arr, arena, upb_FieldDef_CType(f), stage, NULL, NULL, old_size, false};
   if (!PyUpb_IterInput(PyUpb_Arena_GetModuleState(self->arena), value, f, arena,
-                       PyUpb_ExtendSizeCb, PyUpb_ExtendElemCb,
-                       PyUpb_ExtendBulkCb, &ctx)) {
-    bool ok = upb_Array_Resize(arr, old_size, NULL);
-    UPB_ASSERT(ok);
+                       /*exact_size=*/false, PyUpb_ExtendSizeCb,
+                       PyUpb_ExtendElemCb, PyUpb_ExtendBulkCb, &ctx)) {
+    if (!ctx.stage && !ctx.externally_mutated &&
+        upb_Array_Size(arr) == ctx.expected_size &&
+        old_size < ctx.expected_size) {
+      bool ok = upb_Array_Resize(arr, old_size, NULL);
+      UPB_ASSERT(ok);
+    }
+    if (ctx.scratch) upb_Arena_Free(ctx.scratch);
     return NULL;
   }
+  if (ctx.staged) {
+    size_t staged_size = upb_Array_Size(ctx.staged);
+    if (staged_size > 0) {
+      size_t cur_size = upb_Array_Size(arr);
+      size_t new_size;
+      if (upb_AddOverflow(cur_size, staged_size, &new_size) ||
+          !upb_Array_Reserve(arr, new_size, arena)) {
+        upb_Arena_Free(ctx.scratch);
+        PyErr_SetNone(PyExc_MemoryError);
+        return NULL;
+      }
+      for (size_t i = 0; i < staged_size; i++) {
+        bool ok = upb_Array_Append(arr, upb_Array_Get(ctx.staged, i), arena);
+        UPB_ASSERT(ok);
+      }
+    }
+  }
+  if (ctx.scratch) upb_Arena_Free(ctx.scratch);
   Py_RETURN_NONE;
 }
 
@@ -899,8 +989,9 @@ static int PyUpb_RepeatedContainer_SetSubscript(
   }
   PyUpb_SetSubscriptCtx ctx = {arr, arena, idx, step, count};
   if (!PyUpb_IterInput(PyUpb_Arena_GetModuleState(self->arena), value, f, arena,
-                       PyUpb_SetSubscriptSizeCb, PyUpb_SetSubscriptElemCb,
-                       PyUpb_SetSubscriptBulkCb, &ctx)) {
+                       /*exact_size=*/true, PyUpb_SetSubscriptSizeCb,
+                       PyUpb_SetSubscriptElemCb, PyUpb_SetSubscriptBulkCb,
+                       &ctx)) {
     return -1;
   }
   return 0;

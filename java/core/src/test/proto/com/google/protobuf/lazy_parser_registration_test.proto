@@ -1,0 +1,20 @@
+// Protocol Buffers - Google's data interchange format
+// Copyright 2026 Google LLC
+//
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file or at
+// https://developers.google.com/open-source/licenses/bsd
+
+edition = "2024";
+
+package protobuf.lazy_parser_registration_test;
+
+option features.default_symbol_visibility = STRICT;
+option java_package = "com.google.protobuf";
+
+// Dedicated message for LiteTest.testLazyParserRegistration. Do not use it from
+// any other test: calling parser(), getParserForType(), or
+// GeneratedMessageLite.getParserForClass() promotes its entry in
+// GeneratedMessageLite.parserOrInstanceMap and would break or race with that
+// test.
+message LazyParserRegistrationTestMessage {}

@@ -9,6 +9,7 @@ package com.google.protobuf.kotlin
 
 import com.google.protobuf.ExtensionLite
 import com.google.protobuf.MessageLite
+import kotlin.concurrent.Volatile
 
 /**
  * Implementation for ExtensionList and ExtensionListLite. Like [DslList], represents an
@@ -19,7 +20,9 @@ class ExtensionList<E, M : MessageLite> : List<E> {
   val extension: ExtensionLite<M, List<E>>
   private val delegateSupplier: (() -> List<E>)?
   // null means uncomputed; an empty list is a valid memoized value.
-  @field:Suppress("AvoidNullableCollections") private var memoizedDelegate: List<E>?
+  @Volatile
+  @field:Suppress("AvoidNullableCollections")
+  private var memoizedDelegate: List<E>?
 
   @OnlyForUseByGeneratedProtoCode
   constructor(extension: ExtensionLite<M, List<E>>, delegate: List<E>) {

@@ -86,17 +86,17 @@ class ResultLedger {
   //
   //   - An entry that no test matched with a verdict is dropped.  These are
   //     the entries Finalize() reports as unseen.
-  //   - An entry whose matched tests all still fail with its message, or were
-  //     skipped (see ReportSkip()), is kept verbatim, wildcards included.
+  //   - An entry whose matched tests all still fail with its message is kept
+  //     verbatim, wildcards included.
   //   - An entry whose matched tests all failed with the same different
   //     message is kept with that message instead, wildcards included.
   //   - Any other entry is rewritten in place, one line per matched test in
-  //     name order.  A test that succeeded is left out.  A test that failed
-  //     with a different message gets that message.  A test that still fails
-  //     with the entry's message, or was skipped, keeps it.  An exact entry
-  //     therefore goes when its test succeeded.  A wildcard entry is expanded
-  //     into the tests it matched, so that the tests that still fail stay
-  //     listed.
+  //     name order.  A test that succeeded or was skipped (see ReportSkip())
+  //     is left out.  A test that failed with a different message gets that
+  //     message.  A test that still fails with the entry's message keeps it.
+  //     An exact entry therefore goes when its test succeeded or was skipped.
+  //     A wildcard entry is expanded into the tests it matched, so that the
+  //     tests that still fail stay listed.
   //   - Tests that failed but matched no entry are inserted in name order
   //     with their messages.
   //
@@ -126,11 +126,10 @@ class ResultLedger {
                              absl::string_view failure_message);
 
   // Records a test that the testee skipped for `skip_reason` and returns
-  // FailureList::VerdictOnSkip().  A skip is not a verdict on the test's
-  // entry, if any.  The entry counts as seen and matched, so that Finalize()
-  // doesn't report it and SaveFailureList() keeps it, but the skip is not an
-  // expected failure.  A listed test that is skipped is also recorded for
-  // ListedSkips().
+  // FailureList::VerdictOnSkip().  If the test matched a failure list entry,
+  // the entry counts as seen and matched, so Finalize() doesn't report it as
+  // unseen, and SaveFailureList() drops the match like a success.  A listed
+  // test that is skipped is also recorded for ListedSkips().
   absl::Status ReportSkip(absl::string_view test_name,
                           absl::string_view skip_reason);
 
@@ -189,10 +188,10 @@ class ResultLedger {
   // list, sorted by test name.  These are the tests listed_skips() counts.
   // Each pair is the test name and the failure list entry it matched.  Such a
   // test fails the gtest run: the matchers fail it with the error
-  // ReportSkip() returns.  It is not an unexpected failure or success.  Its
-  // entry is kept, also by SaveFailureList() under --fix, so removing the
-  // entry is up to the user.  It is kept as is, or as the test's own line
-  // when a wildcard entry is expanded.
+  // ReportSkip() returns.  It is not an unexpected failure or success.
+  // SaveFailureList() under --fix drops its match like a passing test's, that
+  // is the whole entry, or the test's own line when a wildcard entry is
+  // expanded.
   // TODO: Remove with conformance_test_runner.
   std::vector<std::pair<std::string, std::string>> ListedSkips() const;
 

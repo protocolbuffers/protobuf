@@ -151,7 +151,7 @@ TEST_F(ResultLedgerTest, ReportSkipMarksListedEntrySeenAndMatched) {
   EXPECT_THAT(ledger.ReportSkip("bar.x", "no"), Not(IsOk()));
 
   // A skip is only counted as a skip, but the entries it matched are neither
-  // unmatched nor unseen: whether the entry is still needed is unknown.
+  // unmatched nor unseen: dropping the match is left to SaveFailureList().
   EXPECT_THAT(ledger.UnmatchedExpectedFailures(), ElementsAre("baz"));
   EXPECT_THAT(ledger.Finalize(), StatusIs(absl::StatusCode::kFailedPrecondition,
                                           HasSubstr("were not seen: baz")));
@@ -1047,10 +1047,10 @@ foo.*.bar # xyz
 )");
 }
 
-TEST_F(ResultLedgerTest, SaveFailureListExpandedWildcardKeepsSkippedMatch) {
-  // A skipped test says nothing about its entry, so when the wildcard is
-  // expanded (here because another match passed) the skipped test keeps a line
-  // with the wildcard's message; dropping it is up to the user.
+TEST_F(ResultLedgerTest, SaveFailureListExpandedWildcardDropsSkippedMatch) {
+  // A skipped test can't be an expected failure, so when the wildcard is
+  // expanded (here because another match passed) the skipped test gets no
+  // line, like the one that passed.
   CreateFailureList(R"(
 foo.*.bar # abc
 )");
@@ -1069,8 +1069,56 @@ foo.*.bar # abc
                                 true),
               IsOk());
   EXPECT_EQ(content, R"(
+foo.c.bar # abc
+)");
+}
+
+TEST_F(ResultLedgerTest, SaveFailureListExpandsWildcardWhenOneMatchIsSkipped) {
+  // A skip alone is reason to expand the wildcard, just like a pass: the tests
+  // that still fail stay listed, the skipped one goes.
+  CreateFailureList(R"(
+foo.*.bar # abc
+)");
+  ResultLedger ledger;
+  ASSERT_THAT(ledger.LoadFailureList(failure_list()), IsOk());
+  ASSERT_THAT(ledger.ReportFailure("foo.a.bar", kP0, "abc"), IsOk());
+  ASSERT_THAT(ledger.ReportSkip("foo.b.bar", "reason"), Not(IsOk()));
+  ASSERT_THAT(ledger.ReportFailure("foo.c.bar", kP0, "abc"), IsOk());
+  ASSERT_THAT(ledger.Finalize(), IsOk());
+
+  EXPECT_THAT(ledger.SaveFailureList(absl::StrCat(failure_list(), ".new")),
+              IsOk());
+
+  std::string content;
+  ASSERT_THAT(File::GetContents(absl::StrCat(failure_list(), ".new"), &content,
+                                true),
+              IsOk());
+  EXPECT_EQ(content, R"(
 foo.a.bar # abc
 foo.c.bar # abc
+)");
+}
+
+TEST_F(ResultLedgerTest, SaveFailureListDropsWildcardWhenEveryMatchIsSkipped) {
+  CreateFailureList(R"(
+# Header left behind.
+foo.*.bar # abc
+)");
+  ResultLedger ledger;
+  ASSERT_THAT(ledger.LoadFailureList(failure_list()), IsOk());
+  ASSERT_THAT(ledger.ReportSkip("foo.a.bar", "reason"), Not(IsOk()));
+  ASSERT_THAT(ledger.ReportSkip("foo.b.bar", "reason"), Not(IsOk()));
+  ASSERT_THAT(ledger.Finalize(), IsOk());
+
+  EXPECT_THAT(ledger.SaveFailureList(absl::StrCat(failure_list(), ".new")),
+              IsOk());
+
+  std::string content;
+  ASSERT_THAT(File::GetContents(absl::StrCat(failure_list(), ".new"), &content,
+                                true),
+              IsOk());
+  EXPECT_EQ(content, R"(
+# Header left behind.
 )");
 }
 
@@ -1225,10 +1273,10 @@ foo.c.bar
 )");
 }
 
-TEST_F(ResultLedgerTest, SaveFailureListKeepsSkippedEntry) {
-  // A skipped test says nothing about whether its entry is still needed, so
-  // the entry is kept verbatim (whether the skip itself is acceptable is
-  // decided, and reported, by the caller).
+TEST_F(ResultLedgerTest, SaveFailureListDropsSkippedEntry) {
+  // A skipped test can't be an expected failure, so its entry goes like that
+  // of a test that passed (whether the skip itself is acceptable is decided,
+  // and reported, by the caller).
   CreateFailureList(R"(
 foo # abc
 )");
@@ -1245,7 +1293,6 @@ foo # abc
                                 true),
               IsOk());
   EXPECT_EQ(content, R"(
-foo # abc
 )");
 }
 

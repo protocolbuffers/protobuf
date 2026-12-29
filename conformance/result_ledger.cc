@@ -219,11 +219,10 @@ void ResultLedger::AppendSavedLines(absl::string_view line,
   }
   const absl::btree_map<std::string, MatchOutcome>& matches = it->second;
 
-  // Kept verbatim unless a matched test succeeded or failed with a different
-  // message.
+  // Kept verbatim unless a matched test succeeded, was skipped or failed with
+  // a different message.
   const bool changed = absl::c_any_of(matches, [](const auto& match) {
-    return match.second.kind == MatchOutcome::kSuccess ||
-           match.second.kind == MatchOutcome::kOtherFailure;
+    return match.second.kind != MatchOutcome::kExpectedFailure;
   });
   if (!changed) {
     lines.emplace_back(line);
@@ -245,17 +244,17 @@ void ResultLedger::AppendSavedLines(absl::string_view line,
   }
 
   // Otherwise the matched set diverged: one line per matched test that still
-  // fails or was skipped (which for an exact entry that succeeded is none).
+  // fails (which for an exact entry that succeeded or was skipped is none).
   const std::string expected_message = *failure_list_.ExpectedMessage(entry);
   for (const auto& [test_name, outcome] : matches) {
     switch (outcome.kind) {
       case MatchOutcome::kSuccess:
+      case MatchOutcome::kSkip:
         break;
       case MatchOutcome::kOtherFailure:
         lines.push_back(EntryLine(test_name, outcome.message));
         break;
       case MatchOutcome::kExpectedFailure:
-      case MatchOutcome::kSkip:
         lines.push_back(EntryLine(test_name, expected_message));
         break;
     }
@@ -354,12 +353,12 @@ absl::Status ResultLedger::ReportSkip(absl::string_view test_name,
     return verdict;
   }
 
-  // A skip says nothing about whether the entry is still needed, so it is
-  // neither reported as unseen by Finalize() nor dropped by SaveFailureList().
-  // Nor does it count toward the entry's wildcard expansion cap
-  // (number_of_matches_), unlike in the legacy runner, which counted every
-  // test a wildcard matched: the cap is about real outcomes hidden by a
-  // wildcard, and a skip isn't one.
+  // A skipped test is a listed test that didn't fail, so its match is not an
+  // unseen entry for Finalize() but is dropped by SaveFailureList(), like a
+  // success (the verdict asks for the same by hand).  It doesn't count toward
+  // the entry's wildcard expansion cap (number_of_matches_) either, unlike in
+  // the legacy runner, which counted every test a wildcard matched: the cap
+  // is about real outcomes hidden by a wildcard, and a skip isn't one.
   unseen_expected_failures_.erase(*failure_match);
   entry_matches_[*failure_match][test_name] = {/*kind=*/MatchOutcome::kSkip};
   ++listed_skips_;

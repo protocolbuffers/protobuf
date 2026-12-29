@@ -1946,6 +1946,287 @@ class MessageTest(unittest.TestCase):
     with self.assertRaises(ValueError):
       del m.repeated_nested_message[::0]
 
+  def testExtendBytesWithMemoryViewReleasedDuringIteration(
+      self, message_module
+  ):
+    m = message_module.TestAllTypes()
+    data = bytearray(b'abc')
+
+    def values():
+      view = memoryview(data)
+      yield view
+      # With no other exports left, the bytearray can now be resized, which
+      # reallocates (and frees) the storage that `view` pointed to.
+      view.release()
+      data.extend(b'x' * 100000)
+      yield b'def'
+
+    # Like list.extend(), each element is taken as it is produced.
+    m.repeated_bytes.extend(values())
+    self.assertSequenceEqual([b'abc', b'def'], m.repeated_bytes)
+
+  def testExtendBytesWithMemoryViewInList(self, message_module):
+    m = message_module.TestAllTypes()
+    data = bytearray(b'abc')
+    m.repeated_bytes.extend([memoryview(data), b'def'])
+    # The field holds its own copy, and extend() keeps no export of `data` once
+    # it returns, so `data` can be modified and resized.
+    data[0:1] = b'x'
+    data.extend(b'x' * 100000)
+    self.assertSequenceEqual([b'abc', b'def'], m.repeated_bytes)
+
+  def testExtendSelfStringAndBytes(self, message_module):
+    m = message_module.TestAllTypes()
+    m.repeated_string.extend(['a', 'b'])
+    m.repeated_string.extend(m.repeated_string)
+    self.assertSequenceEqual(['a', 'b', 'a', 'b'], m.repeated_string)
+    m.repeated_bytes.extend([b'x', b'y'])
+    m.repeated_bytes.extend(m.repeated_bytes)
+    self.assertSequenceEqual([b'x', b'y', b'x', b'y'], m.repeated_bytes)
+
+  def testExtendSelfIterAndGenerator(self, message_module):
+    m = message_module.TestAllTypes()
+    m.repeated_int32.extend([1, 2])
+    m.repeated_int32.extend(iter(m.repeated_int32))
+    self.assertSequenceEqual([1, 2, 1, 2], m.repeated_int32)
+    m.repeated_int32.extend(x for x in m.repeated_int32)
+    self.assertSequenceEqual([1, 2, 1, 2, 1, 2, 1, 2], m.repeated_int32)
+    m.repeated_bytes.extend([b'a'])
+    m.repeated_bytes[len(m.repeated_bytes) :] = iter(m.repeated_bytes)
+    self.assertSequenceEqual([b'a', b'a'], m.repeated_bytes)
+
+  def testExtendShrinkBeforeError(self, message_module):
+    m = message_module.TestAllTypes()
+    m.repeated_bytes.extend([b'a', b'b', b'c'])
+
+    def values():
+      m.repeated_bytes.clear()
+      yield b'x'
+      raise RuntimeError('boom')
+
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      m.repeated_bytes.extend(values())
+    if api_implementation.Type() == 'cpp':
+      self.assertSequenceEqual([b'x'], m.repeated_bytes)
+    else:
+      self.assertSequenceEqual([], m.repeated_bytes)
+
+  def testExtendClearYieldMoreThanOldSizeBeforeError(self, message_module):
+    m = message_module.TestAllTypes()
+    m.repeated_bytes.extend([b'a', b'b', b'c'])
+
+    def values():
+      m.repeated_bytes.clear()
+      yield b'1'
+      yield b'2'
+      yield b'3'
+      yield b'4'
+      raise RuntimeError('boom')
+
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      m.repeated_bytes.extend(values())
+    if api_implementation.Type() == 'cpp':
+      self.assertSequenceEqual([b'1', b'2', b'3', b'4'], m.repeated_bytes)
+    else:
+      self.assertSequenceEqual([], m.repeated_bytes)
+
+  def testExtendYieldThenClearBeforeError(self, message_module):
+    m = message_module.TestAllTypes()
+    m.repeated_bytes.extend([b'a', b'b', b'c'])
+
+    def values():
+      yield b'1'
+      yield b'2'
+      m.repeated_bytes.clear()
+      raise RuntimeError('boom')
+
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      m.repeated_bytes.extend(values())
+    if api_implementation.Type() == 'cpp':
+      self.assertSequenceEqual([b'1', b'2'], m.repeated_bytes)
+    else:
+      self.assertSequenceEqual([], m.repeated_bytes)
+
+  def testExtendSameLengthReplaceAndSortBeforeError(self, message_module):
+    m = message_module.TestAllTypes()
+    m.repeated_bytes.extend([b'a', b'b', b'c'])
+
+    def replace_same_len():
+      yield b'1'
+      m.repeated_bytes.clear()
+      m.repeated_bytes.extend([b'w', b'x', b'y', b'z'])
+      raise RuntimeError('boom')
+
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      m.repeated_bytes.extend(replace_same_len())
+    if api_implementation.Type() != 'cpp':
+      self.assertSequenceEqual(
+          [b'w', b'x', b'y', b'z'], m.repeated_bytes
+      )
+
+    m.repeated_bytes.clear()
+    m.repeated_bytes.extend([b'c', b'a', b'b'])
+
+    def sort_then_raise():
+      yield b'0'
+      m.repeated_bytes.sort()
+      raise RuntimeError('boom')
+
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      m.repeated_bytes.extend(sort_then_raise())
+    if api_implementation.Type() != 'cpp':
+      self.assertSequenceEqual([b'a', b'b', b'c'], m.repeated_bytes)
+
+  def testExtendListRollbackWithIndexMutation(self, message_module):
+    class MutatingIndex:
+
+      def __init__(self, fn, value=0):
+        self._fn = fn
+        self._value = value
+
+      def __index__(self):
+        self._fn()
+        return self._value
+
+    def boom():
+      raise RuntimeError('boom')
+
+    raising = MutatingIndex(boom)
+    is_upb = api_implementation.Type() == 'upb'
+
+    # Normal rollback with no external mutation.
+    m = message_module.TestAllTypes()
+    m.repeated_int32.extend([1, 2, 3])
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      m.repeated_int32.extend([10, 20, raising])
+    if is_upb:
+      self.assertSequenceEqual([1, 2, 3], m.repeated_int32)
+
+    # Clear + grow past old_size via exact list (sets externally_mutated).
+    m.repeated_int32.clear()
+    m.repeated_int32.extend([1, 2, 3])
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      m.repeated_int32.extend(
+          [MutatingIndex(m.repeated_int32.clear, 10), 20, 30, 40, raising]
+      )
+    if is_upb:
+      self.assertSequenceEqual([10, 20, 30, 40], m.repeated_int32)
+
+    # External append via exact list (sets externally_mutated).
+    m.repeated_int32.clear()
+    m.repeated_int32.extend([1, 2, 3])
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      m.repeated_int32.extend([
+          10,
+          MutatingIndex(lambda: m.repeated_int32.append(99), 20),
+          raising,
+      ])
+    if is_upb:
+      self.assertSequenceEqual([1, 2, 3, 10, 99, 20], m.repeated_int32)
+
+    # Yield then shrink on the raising element via exact tuple.
+    m.repeated_int32.clear()
+    m.repeated_int32.extend([1, 2, 3])
+
+    def clear_and_boom():
+      m.repeated_int32.clear()
+      raise RuntimeError('boom')
+
+    with self.assertRaisesRegex(RuntimeError, 'boom'):
+      m.repeated_int32.extend((10, 20, MutatingIndex(clear_and_boom)))
+    if is_upb:
+      self.assertSequenceEqual([], m.repeated_int32)
+
+  def testExtendStringWithMemoryViewReleasedDuringIteration(
+      self, message_module
+  ):
+    m = message_module.TestAllTypes()
+    data = bytearray(b'abc')
+
+    def values():
+      view = memoryview(data)
+      yield view
+      view.release()
+      data.extend(b'x' * 100000)
+      yield 'def'
+
+    m.repeated_string.extend(values())
+    self.assertSequenceEqual(['abc', 'def'], m.repeated_string)
+
+  def testExtendBytesWithMemoryViewMutatedDuringIteration(
+      self, message_module
+  ):
+    m = message_module.TestAllTypes()
+    data = bytearray(b'abc')
+    view = memoryview(data)
+
+    def values():
+      yield view
+      data[:] = b'xyz'
+      yield view
+
+    m.repeated_bytes.extend(values())
+    view.release()
+    self.assertSequenceEqual([b'abc', b'xyz'], m.repeated_bytes)
+
+  def testExtendBytesWithMemoryViewInListErrorReleasesExport(
+      self, message_module
+  ):
+    m = message_module.TestAllTypes()
+    data = bytearray(b'abc')
+    view = memoryview(data)
+    with self.assertRaises(TypeError):
+      m.repeated_bytes.extend([view, 123])
+    # No export should remain pinned on the error path.
+    view.release()
+    data.extend(b'x' * 100000)
+
+  def testExtendWithLengthEdgeCases(self, message_module):
+    if api_implementation.Type() == 'cpp':
+      self.skipTest('pyext does not validate length before iterating')
+
+    class HugeLen:
+
+      def __len__(self):
+        return sys.maxsize
+
+      def __iter__(self):
+        yield b'ok'
+
+    class RaisingLen:
+
+      def __len__(self):
+        raise ValueError('bad len')
+
+      def __iter__(self):
+        yield b'ok'
+
+    class TypeErrorLen:
+
+      def __len__(self):
+        raise TypeError('not sized')
+
+      def __iter__(self):
+        yield b'ok'
+
+    class NonIterableHugeLen:
+
+      def __len__(self):
+        return sys.maxsize
+
+    m = message_module.TestAllTypes()
+    if api_implementation.Type() == 'upb':
+      # Matches CPython list.extend(): reserve OOM and non-TypeError __len__
+      # errors propagate; TypeError is ignored as unsized.
+      with self.assertRaises(MemoryError):
+        m.repeated_bytes.extend(HugeLen())
+      with self.assertRaisesRegex(ValueError, 'bad len'):
+        m.repeated_bytes.extend(RaisingLen())
+    m.repeated_bytes.extend(TypeErrorLen())
+    self.assertSequenceEqual([b'ok'], m.repeated_bytes)
+    with self.assertRaises(TypeError):
+      m.repeated_bytes.extend(NonIterableHugeLen())
+
   def testExtendFloatWithPythonList(self, message_module):
     """Test extending repeated float fields with python lists."""
     m = message_module.TestAllTypes()
