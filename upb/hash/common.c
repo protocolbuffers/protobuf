@@ -574,14 +574,17 @@ bool upb_strtable_copy(upb_strtable* dest, const upb_strtable* src,
   if (src->t.count == 0) {
     return upb_strtable_init(dest, 0, a);
   }
+  size_t table_size = upb_table_size(&src->t);
+  size_t bytes;
+  if (upb_MulOverflow(table_size, sizeof(upb_tabent), &bytes)) {
+    return false;
+  }
+  dest->t.entries = upb_Arena_Malloc(a, bytes);
+  if (!dest->t.entries) return false;
   dest->t.count = src->t.count;
   dest->t.mask = src->t.mask;
-  dest->t.entries =
-      upb_Arena_Malloc(a, upb_table_size(&src->t) * sizeof(upb_tabent));
-  if (!dest->t.entries) return false;
   upb_tabent* restrict dest_entries = dest->t.entries;
   const upb_tabent* restrict src_entries = src->t.entries;
-  size_t table_size = upb_table_size(&src->t);
   for (size_t i = 0; i < table_size; i++) {
     upb_tabent* dest_ent = &dest_entries[i];
     const upb_tabent* src_ent = &src_entries[i];
@@ -895,9 +898,15 @@ static bool upb_inttable_trygrow(upb_inttable* t, size_t size_lg2,
     return false;
   }
   size_t old_size = upb_table_size(&t->t);
-  size_t old_bytes = old_size * sizeof(upb_tabent);
+  size_t old_bytes;
+  if (upb_MulOverflow(old_size, sizeof(upb_tabent), &old_bytes)) {
+    return false;
+  }
   size_t new_size = (size_t)1 << size_lg2;
-  size_t new_bytes = new_size * sizeof(upb_tabent);
+  size_t new_bytes;
+  if (upb_MulOverflow(new_size, sizeof(upb_tabent), &new_bytes)) {
+    return false;
+  }
   // The entries never overlap `*t`, but the compiler cannot prove that, so
   // without this local every store to an entry would force `t->t.entries` to
   // be reloaded.
