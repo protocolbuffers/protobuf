@@ -69,13 +69,17 @@ cc_library(
         "//src/google/protobuf:descriptor_legacy",
         "//src/google/protobuf:endian",
         "//src/google/protobuf/util:differencer",
+        "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
     ],
 )
 
@@ -87,6 +91,28 @@ cc_library(
         ":binary_json_conformance_suite",
         ":conformance_test_lib",
         ":text_format_conformance_suite",
+    ],
+)
+
+cc_test(
+    name = "conformance_test_runner_test",
+    srcs = ["conformance_test_runner_test.cc"],
+    deps = [
+        ":conformance_cc_proto",
+        ":conformance_test_lib",
+        ":test_runner",
+        "//src/google/protobuf",
+        "//src/google/protobuf/testing:protobuf_test",
+        "@abseil-cpp//absl/cleanup",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -120,6 +146,7 @@ test_suite(
     tests = [
         "binary_test_util_test",
         "binary_wireformat_test",
+        "conformance_test_runner_test",
         "failure_list_test",
         "failure_list_trie_node_test",
         "matchers_test",
