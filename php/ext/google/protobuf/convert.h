@@ -21,10 +21,19 @@ bool Convert_PhpToInt64(const zval* php_val, int64_t* i64);
 
 // Converts |php_val| to a upb_MessageValue according to |type|. If type is
 // kUpb_CType_Message, then |desc| must be the Descriptor for this message type.
-// If type is string, message, or bytes, then |arena| will be used to copy
-// string data or fuse this arena to the given message's arena.
+// |arena| must be non-NULL; if type is string, message, or bytes, |arena| is
+// used to copy string data or fuse this arena to the given message's arena.
+// Does not mutate |php_val|.
 bool Convert_PhpToUpb(zval* php_val, upb_MessageValue* upb_val, TypeInfo type,
                       upb_Arena* arena);
+
+// Like Convert_PhpToUpb without an arena, for temporary map key lookups.
+// If |php_val| is converted to a string, |php_val| is mutated in place so the
+// resulting upb_StringView stays valid for the lifetime of |php_val|.
+// Callers must pass a mutable, caller-owned zval (e.g. a by-value
+// zend_parse_parameters("z") slot), never an immutable literal or array element.
+bool Convert_PhpToUpbBorrow(zval* php_val, upb_MessageValue* upb_val,
+                            TypeInfo type);
 
 // Similar to Convert_PhpToUpb, but supports automatically wrapping the wrapper
 // types if a primitive is specified:

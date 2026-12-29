@@ -1446,7 +1446,8 @@ PHP_METHOD(google_protobuf_Timestamp, fromDateTime) {
     if (call_user_function(EG(function_table), NULL, &function_name, &retval, 1,
                            datetime) == FAILURE ||
         !Convert_PhpToUpb(&retval, &timestamp_seconds,
-                          TypeInfo_FromType(kUpb_CType_Int64), NULL)) {
+                          TypeInfo_FromType(kUpb_CType_Int64),
+                          Arena_Get(&intern->arena))) {
       zend_error(E_ERROR, "Cannot get timestamp from DateTime.");
       return;
     }
@@ -1472,7 +1473,8 @@ PHP_METHOD(google_protobuf_Timestamp, fromDateTime) {
     if (call_user_function(EG(function_table), NULL, &function_name, &retval, 2,
                            params) == FAILURE ||
         !Convert_PhpToUpb(&retval, &timestamp_nanos,
-                          TypeInfo_FromType(kUpb_CType_Int32), NULL)) {
+                          TypeInfo_FromType(kUpb_CType_Int32),
+                          Arena_Get(&intern->arena))) {
       zend_error(E_ERROR, "Cannot format DateTime.");
       return;
     }

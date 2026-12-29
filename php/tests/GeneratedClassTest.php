@@ -620,6 +620,43 @@ class GeneratedClassTest extends TestBase
         $this->assertSame('1', $m->getOptionalString());
     }
 
+    public function testStringConversionDoesNotMutateInputArrays()
+    {
+        $init = [
+            'optional_string' => 123456789,
+            'optional_bytes' => 987654321,
+            'repeated_string' => [123456789, 1.5, true, false],
+            'repeated_bytes' => [987654321],
+            'map_string_string' => ['k1' => 123456789, 'k2' => 2.5],
+        ];
+        $copy = $init;
+
+        $m = new TestMessage($init);
+        $this->assertSame('123456789', $m->getOptionalString());
+        $this->assertSame('987654321', $m->getOptionalBytes());
+        $this->assertSame('123456789', $m->getRepeatedString()[0]);
+        $this->assertSame('1.5', $m->getRepeatedString()[1]);
+        $this->assertSame('1', $m->getRepeatedString()[2]);
+        $this->assertSame('', $m->getRepeatedString()[3]);
+        $this->assertSame('987654321', $m->getRepeatedBytes()[0]);
+        $this->assertSame('123456789', $m->getMapStringString()['k1']);
+        $this->assertSame('2.5', $m->getMapStringString()['k2']);
+
+        $this->assertSame(123456789, $init['optional_string']);
+        $this->assertSame(987654321, $init['optional_bytes']);
+        $this->assertSame([123456789, 1.5, true, false], $init['repeated_string']);
+        $this->assertSame([987654321], $init['repeated_bytes']);
+        $this->assertSame(['k1' => 123456789, 'k2' => 2.5], $init['map_string_string']);
+        $this->assertSame($init, $copy);
+
+        $map = $m->getMapStringString();
+        $map[123456789] = 987654321;
+        $this->assertTrue(isset($map[123456789]));
+        $this->assertSame('987654321', $map[123456789]);
+        unset($map[123456789]);
+        $this->assertFalse(isset($map[123456789]));
+    }
+
     #########################################################
     # Test invalid UTF-8
     #########################################################
