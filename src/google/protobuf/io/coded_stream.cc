@@ -767,6 +767,13 @@ int EpsCopyOutputStream::Flush(uint8_t* ptr) {
 
 uint8_t* EpsCopyOutputStream::Trim(uint8_t* ptr) {
   if (had_error_) return ptr;
+  if (stream_ == nullptr) {
+    // Array-only mode: there is no underlying stream to back up over, and
+    // Flush()'s stream-buffer accounting does not apply here, so just reset
+    // to the initial state (expecting new buffer).
+    buffer_end_ = end_ = buffer_;
+    return buffer_;
+  }
   int s = Flush(ptr);
   stream_->BackUp(s);
   // Reset to initial state (expecting new buffer)
