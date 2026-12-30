@@ -775,6 +775,7 @@ int EpsCopyOutputStream::Flush(uint8_t* ptr) {
 uint8_t* EpsCopyOutputStream::Trim(uint8_t* ptr) {
   if (had_error_) return ptr;
   int s = Flush(ptr);
+  if (ABSL_PREDICT_FALSE(had_error_)) return buffer_;
   stream_->BackUp(s);
   // Reset to initial state (expecting new buffer)
   buffer_end_ = end_ = buffer_;
@@ -987,24 +988,23 @@ uint8_t* EpsCopyOutputStream::WriteRawLittleEndian64(const void* data, int size,
 #endif
 
 uint8_t* EpsCopyOutputStream::WriteCord(const absl::Cord& cord, uint8_t* ptr) {
-  int s = GetSize(ptr);
+  if (ABSL_PREDICT_FALSE(had_error_)) return buffer_;
   if (stream_ == nullptr) {
-    if (static_cast<int64_t>(cord.size()) <= s) {
-      // Just copy it to the current buffer.
+    if (ptr <= end_ && cord.size() <= static_cast<size_t>(end_ - ptr)) {
       return CopyCordToArray(cord, ptr);
-    } else {
-      return Error();
     }
-  } else if (static_cast<int64_t>(cord.size()) <= s &&
-             static_cast<int64_t>(cord.size()) < kMaxCordBytesToCopy) {
-    // Just copy it to the current buffer.
-    return CopyCordToArray(cord, ptr);
-  } else {
-    // Back up to the position where the Cord should start.
-    ptr = Trim(ptr);
-    if (!stream_->WriteCord(cord)) return Error();
-    return ptr;
+    return Error();
   }
+  if (cord.size() < static_cast<size_t>(kMaxCordBytesToCopy) &&
+      static_cast<std::ptrdiff_t>(cord.size()) <= GetSize(ptr)) {
+    return CopyCordToArray(cord, ptr);
+  }
+  // Back up to the position where the Cord should start.
+  ptr = Trim(ptr);
+  if (ABSL_PREDICT_FALSE(had_error_) || !stream_->WriteCord(cord)) {
+    return Error();
+  }
+  return ptr;
 }
 
 uint8_t* EpsCopyOutputStream::WriteStringMaybeAliasedOutline(
