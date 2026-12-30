@@ -5264,7 +5264,7 @@ void MessageGenerator::GenerateSourceDefaultInstance(io::Printer* p) {
             };
           };
 
-          PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT$ dllexport_decl$
+          PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
               PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const $type$ $name$;
         )cc");
   }
@@ -5292,6 +5292,11 @@ void MessageGenerator::GenerateSourceDefaultInstance(io::Printer* p) {
       IsFileDescriptorProto(descriptor_->file(), options_);
   // Note that unused class_data #ifndef PROTOBUF_CUSTOM_VTABLE is ignored and
   // incurs no overhead for constexpr constructors.
+  // The *_globals_ (and split default instance, above) definitions
+  // deliberately omit $dllexport_decl$: MinGW GCC rejects dllexport on
+  // a const definition ("external linkage required ... because of
+  // dllexport", #20822). The extern declaration in the header already
+  // carries the dllexport attribute, so the symbol is still exported.
   p->Emit(
       {
           {"constexpr",
@@ -5394,7 +5399,7 @@ void MessageGenerator::GenerateSourceDefaultInstance(io::Printer* p) {
         static_assert(alignof($globals_type$) ==
                       ::_pbi::MessageGlobalsBase::kMessageGlobalsAlignment);
 
-        PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT$ dllexport_decl$
+        PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
             PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 $const $$globals_type$
                 $globals$ alignas(::_pbi::kClassDataAlignment) $SECTION$;
       )cc");
