@@ -196,15 +196,25 @@ where
     fn repeated_reserve(_private: Private, mut repeated: Mut<Repeated<Self>>, additional: usize) {
         // SAFETY:
         // - `repeated.as_raw()` is a valid `upb_Array*`.
-        unsafe {
+        // - `repeated.raw_arena()` is the arena that owns the array.
+        let reserved = unsafe {
             let size = upb_Array_Size(repeated.as_raw(Private));
-            upb_Array_Reserve(
-                repeated.as_raw(Private),
-                size + additional,
-                repeated.raw_arena(Private),
-            );
+            let Some(new_size) = size.checked_add(additional) else {
+                upb_array_reserve_failed();
+            };
+            upb_Array_Reserve(repeated.as_raw(Private), new_size, repeated.raw_arena(Private))
+        };
+        if !reserved {
+            upb_array_reserve_failed();
         }
     }
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn upb_array_reserve_failed() -> ! {
+    panic!("upb_Array_Reserve failed (allocation failed or the size overflowed)")
 }
 
 impl<'msg, T> RepeatedMut<'msg, T> {

@@ -290,6 +290,17 @@ fn repeated_set_oob(index: usize, len: usize) -> ! {
     panic!("index {index} >= repeated len {len}");
 }
 
+/// The most elements a repeated field can hold: C++ `RepeatedField` and
+/// `RepeatedPtrField` count their elements in an `int`.
+const REPEATED_MAX_LEN: usize = i32::MAX as usize;
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn repeated_reserve_overflow(len: usize, additional: usize) -> ! {
+    panic!("cannot reserve {additional} more elements in a repeated field of len {len}");
+}
+
 impl<'msg, T: Singular> RepeatedMut<'msg, T> {
     /// Gets the length of the repeated field.
     #[inline]
@@ -395,6 +406,29 @@ impl<'msg, T: Singular> RepeatedMut<'msg, T> {
     /// Copies from the `src` repeated field into this one.
     pub fn copy_from(&mut self, src: RepeatedView<'_, T>) {
         T::repeated_copy_from(Private, src, self.as_mut())
+    }
+
+    /// Reserves capacity for at least `additional` more elements, so that
+    /// pushing that many elements does not need to grow the field's storage.
+    ///
+    /// Like [`Vec::reserve`], this does not change the length or the elements of
+    /// the repeated field, and does nothing if the capacity is already
+    /// sufficient. It may reserve more than requested, to amortize growth over
+    /// repeated calls. For message fields, this reserves room for the element
+    /// pointers; each message pushed afterwards is still allocated separately.
+    ///
+    /// # Panics
+    /// Panics if the new length would exceed `i32::MAX`, the maximum number of
+    /// elements in a repeated field.
+    #[inline]
+    #[track_caller]
+    pub fn reserve(&mut self, additional: usize) {
+        let len = self.len();
+        match len.checked_add(additional) {
+            Some(new_len) if new_len <= REPEATED_MAX_LEN => {}
+            _ => repeated_reserve_overflow(len, additional),
+        }
+        T::repeated_reserve(Private, self.as_mut(), additional)
     }
 
     /// Clears the repeated field.
@@ -750,6 +784,111 @@ mod tests {
         r.as_mut().extend(&x.as_mut());
 
         assert_that!(r.as_mut(), elements_are![eq(0), eq(1), eq(2), eq(3)]);
+    }
+
+    #[gtest]
+    fn test_repeated_reserve() {
+        let mut r = Repeated::<i32>::new();
+        r.as_mut().reserve(0);
+        expect_that!(r.as_view().len(), eq(0));
+        r.as_mut().reserve(2);
+        expect_that!(r.as_view().len(), eq(0));
+        r.as_mut().push(1);
+        r.as_mut().reserve(0);
+        r.as_mut().reserve(16);
+        r.as_mut().push(2);
+        expect_that!(r.as_view(), elements_are![eq(1), eq(2)]);
+    }
+
+    #[gtest]
+    #[should_panic(expected = "cannot reserve")]
+    fn test_repeated_reserve_past_max_len_panics() {
+        let mut r = Repeated::<i32>::new();
+        r.as_mut().push(1);
+        r.as_mut().reserve(i32::MAX as usize);
+    }
+
+    #[gtest]
+    #[should_panic(expected = "cannot reserve")]
+    fn test_repeated_reserve_usize_overflow_panics() {
+        let mut r = Repeated::<i32>::new();
+        r.as_mut().push(1);
+        r.as_mut().reserve(usize::MAX);
+    }
+
+    #[gtest]
+    #[should_panic(expected = "cannot reserve")]
+    fn test_repeated_reserve_past_max_len_on_empty_panics() {
+        let mut r = Repeated::<i32>::new();
+        r.as_mut().reserve(i32::MAX as usize + 1);
+    }
+
+    #[cfg(upb_kernel)]
+    #[gtest]
+    #[should_panic(expected = "upb_Array_Reserve failed")]
+    fn test_upb_reserve_failure_panics() {
+        // `Extend` reserves the iterator's lower size bound through the same
+        // kernel hook, without the public `reserve`'s length check. No array
+        // can hold `usize::MAX` elements, so `upb_Array_Reserve` fails.
+        let mut r = Repeated::<i32>::new();
+        r.as_mut().extend(std::iter::repeat(1).take(usize::MAX));
+    }
+
+    #[cfg(upb_kernel)]
+    #[gtest]
+    #[should_panic(expected = "upb_Array_Reserve failed")]
+    fn test_upb_reserve_size_overflow_panics() {
+        let mut r = Repeated::<i32>::new();
+        r.as_mut().push(1);
+        r.as_mut().extend(std::iter::repeat(1).take(usize::MAX));
+    }
+
+    #[cfg(upb_kernel)]
+    #[gtest]
+    fn test_repeated_reserve_allocates_upb_storage() {
+        #[cfg(not(bzl))]
+        use crate::upb::upb_Array_DataPtr;
+        #[cfg(bzl)]
+        use ::upb::upb_Array_DataPtr;
+
+        // Reserves room for 100 more elements in a field that already holds
+        // `$initial` elements, then checks that pushing 100 elements does not
+        // move the field's storage.
+        macro_rules! expect_reserve_keeps_storage {
+            ($t:ty, $val:expr, $initial:expr) => {{
+                let mut r = Repeated::<$t>::new();
+                for _ in 0..$initial {
+                    r.as_mut().push($val);
+                }
+                r.as_mut().reserve(100);
+                // SAFETY: `as_raw` returns a valid `upb_Array*`.
+                let data = unsafe { upb_Array_DataPtr(r.as_view().as_raw(Private)) };
+                // Allocate on the field's arena right after the array's storage,
+                // so that pushing past the reserved capacity cannot grow it in
+                // place.
+                r.as_mut()
+                    .arena(Private)
+                    .copy_slice_in(&[0u8; 64])
+                    .expect("arena allocation should succeed");
+                for _ in 0..100 {
+                    r.as_mut().push($val);
+                }
+                // SAFETY: as above.
+                let data_after = unsafe { upb_Array_DataPtr(r.as_view().as_raw(Private)) };
+                expect_that!(
+                    data_after,
+                    eq(data),
+                    "{} with {} initial elements",
+                    stringify!($t),
+                    $initial
+                );
+            }};
+        }
+
+        expect_reserve_keeps_storage!(i32, 1, 0);
+        expect_reserve_keeps_storage!(i32, 1, 1);
+        expect_reserve_keeps_storage!(crate::ProtoString, "a", 0);
+        expect_reserve_keeps_storage!(crate::ProtoString, "a", 1);
     }
 
     #[gtest]

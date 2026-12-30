@@ -48,6 +48,10 @@ unsafe extern "C" {
     fn NewArenaInteropTestMessage(out_arena: *mut *mut c_void) -> *mut c_void;
     fn VerifyAndDeleteArena(arena: *mut c_void, msg: *mut c_void);
     fn VerifyRepeatedMsgAndDeleteArena(arena: *mut c_void, msg: *mut c_void);
+
+    fn RepeatedInt32Capacity(msg: *const c_void) -> i32;
+    fn RepeatedMsgCapacity(msg: *const c_void) -> i32;
+    fn RepeatedStringCapacity(msg: *const c_void) -> i32;
 }
 
 #[gtest]
@@ -208,4 +212,41 @@ fn arena_backed_repeated_msg_push_default() {
     // SAFETY: `arena` and `raw_msg` come from `NewArenaInteropTestMessage`, and
     // neither is used after this call.
     unsafe { VerifyRepeatedMsgAndDeleteArena(arena, raw_msg) };
+}
+
+#[gtest]
+fn reserve_reserves_capacity_for_additional_elements() {
+    // Reserves room for 100 more elements in fields that already hold
+    // `initial` elements and checks the C++ capacities.
+    for initial in [0, 50] {
+        let mut msg = InteropTestMessage::new();
+        let mut ints = msg.repeated_int32_mut();
+        for i in 0..initial {
+            ints.push(i);
+        }
+        ints.reserve(100);
+        let mut msgs = msg.repeated_msg_mut();
+        for _ in 0..initial {
+            msgs.push_default();
+        }
+        msgs.reserve(100);
+        let mut strings = msg.repeated_string_mut();
+        for _ in 0..initial {
+            strings.push("a");
+        }
+        strings.reserve(100);
+
+        let raw = msg.as_view().__unstable_as_raw_message();
+        // SAFETY: `raw` is a valid `InteropTestMessage` for the duration of the calls.
+        let (int_capacity, msg_capacity, string_capacity) = unsafe {
+            (RepeatedInt32Capacity(raw), RepeatedMsgCapacity(raw), RepeatedStringCapacity(raw))
+        };
+        let want = initial + 100;
+        expect_that!(int_capacity, ge(want), "initial = {initial}");
+        expect_that!(msg_capacity, ge(want), "initial = {initial}");
+        expect_that!(string_capacity, ge(want), "initial = {initial}");
+        expect_that!(msg.repeated_int32().len(), eq(initial as usize));
+        expect_that!(msg.repeated_msg().len(), eq(initial as usize));
+        expect_that!(msg.repeated_string().len(), eq(initial as usize));
+    }
 }

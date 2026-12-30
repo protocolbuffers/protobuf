@@ -105,3 +105,15 @@ extern "C" void VerifyRepeatedMsgAndDeleteArena(google::protobuf::Arena* arena,
   ABSL_CHECK_EQ(second.repeated_msg(0).i64(), 3);
   delete arena;
 }
+
+extern "C" int32_t RepeatedInt32Capacity(const InteropTestMessage* msg) {
+  return msg->repeated_int32().Capacity();
+}
+
+extern "C" int32_t RepeatedMsgCapacity(const InteropTestMessage* msg) {
+  return msg->repeated_msg().Capacity();
+}
+
+extern "C" int32_t RepeatedStringCapacity(const InteropTestMessage* msg) {
+  return msg->repeated_string().Capacity();
+}

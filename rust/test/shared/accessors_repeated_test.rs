@@ -508,6 +508,78 @@ fn test_repeated_message_push_default_on_owned_repeated() {
 }
 
 #[gtest]
+fn test_repeated_message_reserve() {
+    let mut msg = TestAllTypes::new();
+    let mut repeated = msg.repeated_nested_message_mut();
+    repeated.reserve(0);
+    expect_that!(repeated.len(), eq(0));
+
+    repeated.reserve(3);
+    expect_that!(repeated.len(), eq(0));
+    repeated.push_default().set_bb(1);
+    repeated.push(proto!(NestedMessage { bb: 2 }));
+    repeated.push_default();
+
+    // Reserving on a non-empty field, including for fewer elements than it
+    // already holds, keeps its elements.
+    repeated.reserve(1);
+    repeated.reserve(100);
+    repeated.reserve(0);
+    expect_that!(
+        repeated,
+        elements_are![
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 1),
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 2),
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 0 && !m.has_bb()),
+        ]
+    );
+    repeated.push_default().set_bb(4);
+    expect_that!(repeated.len(), eq(4));
+    expect_that!(msg.repeated_nested_message().get(3).unwrap().bb(), eq(4));
+}
+
+#[gtest]
+fn test_repeated_scalar_and_string_reserve() {
+    let mut msg = TestAllTypes::new();
+    let mut ints = msg.repeated_int32_mut();
+    ints.reserve(0);
+    ints.reserve(2);
+    ints.push(1);
+    ints.reserve(10);
+    ints.push(2);
+    expect_that!(msg.repeated_int32(), elements_are![eq(1), eq(2)]);
+
+    let mut strings = msg.repeated_string_mut();
+    strings.push("a");
+    strings.reserve(0);
+    strings.reserve(5);
+    strings.push("b");
+    expect_that!(msg.repeated_string(), elements_are![eq("a"), eq("b")]);
+
+    msg.repeated_nested_enum_mut().reserve(2);
+    msg.repeated_nested_enum_mut().push(test_all_types::NestedEnum::Bar);
+    expect_that!(msg.repeated_nested_enum(), elements_are![eq(test_all_types::NestedEnum::Bar)]);
+}
+
+#[gtest]
+#[should_panic(expected = "cannot reserve")]
+fn test_repeated_message_reserve_past_max_len_panics() {
+    let mut msg = TestAllTypes::new();
+    let mut repeated = msg.repeated_nested_message_mut();
+    repeated.push_default();
+    repeated.reserve(i32::MAX as usize);
+}
+
+#[gtest]
+#[should_panic(expected = "cannot reserve")]
+fn test_repeated_string_reserve_past_max_len_panics() {
+    let mut msg = TestAllTypes::new();
+    let mut repeated = msg.repeated_string_mut();
+    repeated.push("a");
+    repeated.reserve(i32::MAX as usize);
+}
+
+#[gtest]
 fn test_empty_repeated_message_drop() {
     let _ = Repeated::<TestAllTypes>::new();
 }
