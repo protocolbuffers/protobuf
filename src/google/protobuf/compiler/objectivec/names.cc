@@ -381,7 +381,6 @@ const char* const kReservedWordList[] = {
     "enum",
     "explicit",
     "export",
-    "extern ",
     "false",
     "float",
     "for",
