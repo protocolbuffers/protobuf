@@ -91,6 +91,13 @@ class FieldMask(object):
       replace_repeated_field: Replace repeated field if True. Append elements of
         repeated field if False.
     """
+    if source.DESCRIPTOR.full_name != destination.DESCRIPTOR.full_name:
+      raise ValueError(
+          'Source ({0}) and destination ({1}) messages must have the same '
+          'type.'.format(
+              source.DESCRIPTOR.full_name, destination.DESCRIPTOR.full_name
+          )
+      )
     tree = _FieldMaskTree(self)
     tree.MergeMessage(
         source, destination, replace_message_field, replace_repeated_field
@@ -290,7 +297,7 @@ def _MergeMessage(node, source, destination, replace_message, replace_repeated):
     source_descriptor = current_source.DESCRIPTOR
     for name in current_node:
       child = current_node[name]
-      field = source_descriptor.fields_by_name[name]
+      field = source_descriptor.fields_by_name.get(name)
       if field is None:
         raise ValueError(
             "Error: Can't find field {0} in message {1}.".format(
