@@ -53,7 +53,7 @@ _UNPAIRED_SURROGATE_PATTERN = re.compile(
     '[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]'
 )
 
-_VALID_EXTENSION_NAME = re.compile(r'\[[a-zA-Z0-9\._]*\]$')
+_VALID_EXTENSION_NAME = re.compile(r'\[[a-zA-Z0-9\._]*\]\Z')
 
 _DEFAULT_MAX_RECURSION_DEPTH = 100
 
@@ -410,7 +410,20 @@ class _Printer(object):
       # to ensure recursion depth is properly tracked.
       js['value'] = self._MessageToJsonObject(sub_message)
       return js
-    return self._RegularMessageToJsonObject(sub_message, js)
+    self.recursion_depth += 1
+    try:
+      if (
+          self.max_recursion_depth is not None
+          and self.recursion_depth > self.max_recursion_depth
+      ):
+        raise SerializeToJsonError(
+            'Message too deep. Max recursion depth is {0}'.format(
+                self.max_recursion_depth
+            )
+        )
+      return self._RegularMessageToJsonObject(sub_message, js)
+    finally:
+      self.recursion_depth -= 1
 
   def _GenericMessageToJsonObject(self, message):
     """Converts message according to ProtoJSON Specification."""
@@ -627,23 +640,28 @@ class _Parser(object):
     # error. For example, with max_recursion_depth=5, nesting up to depth 4 is
     # allowed, but attempting depth 5 raises ParseError.
     self.recursion_depth += 1
-    if self.recursion_depth > self.max_recursion_depth:
-      raise ParseError(
-          'Message too deep. Max recursion depth is {0}'.format(
-              self.max_recursion_depth
-          )
-      )
-    message_descriptor = message.DESCRIPTOR
-    full_name = message_descriptor.full_name
-    if not path:
-      path = message_descriptor.name
-    if _IsWrapperMessage(message_descriptor):
-      self._ConvertWrapperMessage(value, message, path)
-    elif full_name in _WKTJSONMETHODS:
-      methodcaller(_WKTJSONMETHODS[full_name][1], value, message, path)(self)
-    else:
-      self._ConvertFieldValuePair(value, message, path)
-    self.recursion_depth -= 1
+    try:
+      if (
+          self.max_recursion_depth is not None
+          and self.recursion_depth > self.max_recursion_depth
+      ):
+        raise ParseError(
+            'Message too deep. Max recursion depth is {0}'.format(
+                self.max_recursion_depth
+            )
+        )
+      message_descriptor = message.DESCRIPTOR
+      full_name = message_descriptor.full_name
+      if not path:
+        path = message_descriptor.name
+      if _IsWrapperMessage(message_descriptor):
+        self._ConvertWrapperMessage(value, message, path)
+      elif full_name in _WKTJSONMETHODS:
+        methodcaller(_WKTJSONMETHODS[full_name][1], value, message, path)(self)
+      else:
+        self._ConvertFieldValuePair(value, message, path)
+    finally:
+      self.recursion_depth -= 1
 
   def _ConvertFieldValuePair(self, js, message, path):
     """Convert field value pairs into regular message.
@@ -856,9 +874,20 @@ class _Parser(object):
       )
     else:
       del value['@type']
+      self.recursion_depth += 1
       try:
+        if (
+            self.max_recursion_depth is not None
+            and self.recursion_depth > self.max_recursion_depth
+        ):
+          raise ParseError(
+              'Message too deep. Max recursion depth is {0}'.format(
+                  self.max_recursion_depth
+              )
+          )
         self._ConvertFieldValuePair(value, sub_message, path)
       finally:
+        self.recursion_depth -= 1
         value['@type'] = type_url
     # Sets Any message
     message.value = sub_message.SerializeToString()

@@ -2451,6 +2451,39 @@ class JsonFormatTest(JsonFormatBase):
     self.assertIn(enum_type, cache)
     self.assertEqual(cache[enum_type], {})
 
+  def testExtensionNameRejectsTrailingNewline(self):
+    self.assertIsNone(
+        json_format._VALID_EXTENSION_NAME.match(
+            '[proto2_unittest.TestExtension.int32_ext]\n'
+        )
+    )
+
+  def testParserRecursionDepthResetAndNoneLimit(self):
+    parser = json_format._Parser(False, None, max_recursion_depth=None)
+    msg = json_format_proto3_pb2.TestMessage()
+    parser.ConvertMessage({'int32Value': 1}, msg, '')
+    self.assertEqual(msg.int32_value, 1)
+    self.assertEqual(parser.recursion_depth, 0)
+
+    bounded = json_format._Parser(False, None, max_recursion_depth=2)
+    with self.assertRaises(json_format.ParseError):
+      bounded.ConvertMessage({'unknown': 1}, json_format_proto3_pb2.TestMessage(), '')
+    self.assertEqual(bounded.recursion_depth, 0)
+
+  def testAnyRegularMessageTracksRecursionDepth(self):
+    # Wrapping a regular message inside Any must count toward max_recursion_depth
+    # on both Parse and MessageToJson.
+    inner_any = json_format_proto3_pb2.TestAny()
+    inner_any.value.Pack(json_format_proto3_pb2.MessageType(value=1))
+    with self.assertRaises(json_format.SerializeToJsonError):
+      json_format.MessageToJson(inner_any, max_recursion_depth=2)
+    with self.assertRaises(json_format.ParseError):
+      json_format.Parse(
+          '{"value": {"@type": "type.googleapis.com/proto3.MessageType", "value": 1}}',
+          json_format_proto3_pb2.TestAny(),
+          max_recursion_depth=2,
+      )
+
 
 if __name__ == '__main__':
   unittest.main()
