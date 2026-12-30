@@ -42,7 +42,7 @@ static int32_t SecondsAndNanosFromTimeInterval(NSTimeInterval time, int64_t *out
 
 static NSString *BuildTypeURL(NSString *typeURLPrefix, NSString *fullName) {
   if (typeURLPrefix.length == 0) {
-    return fullName;
+    return [@"/" stringByAppendingString:fullName];
   }
 
   if ([typeURLPrefix hasSuffix:@"/"]) {
