@@ -240,6 +240,25 @@ where
         }
     }
 
+    fn repeated_push_default(_private: Private, mut f: Mut<Repeated<Self>>) -> Mut<Self> {
+        // SAFETY:
+        // - `f.as_raw()` is a valid `RepeatedPtrField*` whose elements are of type `Self`.
+        // - `prototype` is the (non-null) default instance of `Self`, as the add thunk requires.
+        // - The add thunk returns a non-null pointer to the new last element, a mutable `Self`
+        //   owned by the repeated field. The element is either newly built from `prototype` or
+        //   a previously removed element that `Clear` or `RemoveLast` already cleared, so it
+        //   equals the default instance either way.
+        // - The returned `Mut` has the lifetime `'msg` of `f`, which borrows the field
+        //   exclusively, so the field cannot free or move the element while the `Mut` is alive,
+        //   as `wrap_raw` requires.
+        unsafe {
+            let prototype =
+                <View<Self> as std::default::Default>::default().get_raw_message(Private);
+            let msg = proto2_rust_RepeatedField_Message_add(f.as_raw(Private), prototype);
+            MessageMutInner::wrap_raw(msg).into()
+        }
+    }
+
     fn repeated_copy_from(
         _private: Private,
         src: View<Repeated<Self>>,

@@ -2550,17 +2550,14 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
     [NSException raise:NSInvalidArgumentException
                 format:@"Cannot merge a %@ into itself", [self class]];
   }
-  Class selfClass = [self class];
-  Class otherClass = [other class];
-  if (!([selfClass isSubclassOfClass:otherClass] || [otherClass isSubclassOfClass:selfClass])) {
+  GPBDescriptor *descriptor = [[self class] descriptor];
+  if (![other isKindOfClass:[GPBMessage class]] || [[other class] descriptor] != descriptor) {
     [NSException raise:NSInvalidArgumentException
-                format:@"Classes must match %@ != %@", selfClass, otherClass];
+                format:@"Classes must match %@ != %@", [self class], [other class]];
   }
 
   // We assume something will be done and become visible.
   GPBBecomeVisibleToAutocreator(self);
-
-  GPBDescriptor *descriptor = [[self class] descriptor];
 
   for (GPBFieldDescriptor *field in descriptor->fields_) {
     GPBFieldType fieldType = field.fieldType;

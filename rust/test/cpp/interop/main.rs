@@ -47,6 +47,7 @@ unsafe extern "C" {
 
     fn NewArenaInteropTestMessage(out_arena: *mut *mut c_void) -> *mut c_void;
     fn VerifyAndDeleteArena(arena: *mut c_void, msg: *mut c_void);
+    fn VerifyRepeatedMsgAndDeleteArena(arena: *mut c_void, msg: *mut c_void);
 }
 
 #[gtest]
@@ -186,4 +187,25 @@ fn arena_backed_map_insert() {
     assert!(m.remove("non_sso_map_key_exceeding_32_bytes_3"));
 
     unsafe { VerifyAndDeleteArena(arena, raw_msg) };
+}
+
+#[gtest]
+fn arena_backed_repeated_msg_push_default() {
+    let mut arena = std::ptr::null_mut();
+    // SAFETY: `arena` is a valid out-pointer.
+    let mut raw_msg = unsafe { NewArenaInteropTestMessage(&mut arena) };
+    // SAFETY: `raw_msg` is a valid `InteropTestMessage` that lives until
+    // `VerifyRepeatedMsgAndDeleteArena` below, after the last use of `msg`.
+    let mut msg = unsafe { InteropTestMessageMut::__unstable_wrap_raw_message_mut(&mut raw_msg) };
+
+    let mut repeated = msg.repeated_msg_mut();
+    repeated.push_default().set_i64(1);
+    let mut second = repeated.push_default();
+    expect_that!(second.default_int32(), eq(41));
+    second.set_bytes(b"non_sso_submessage_bytes_exceeding_32_bytes");
+    second.repeated_msg_mut().push_default().set_i64(3);
+
+    // SAFETY: `arena` and `raw_msg` come from `NewArenaInteropTestMessage`, and
+    // neither is used after this call.
+    unsafe { VerifyRepeatedMsgAndDeleteArena(arena, raw_msg) };
 }

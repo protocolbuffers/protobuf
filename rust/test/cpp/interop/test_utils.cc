@@ -88,3 +88,20 @@ extern "C" void VerifyAndDeleteArena(google::protobuf::Arena* arena,
       "non_sso_bytes_value_exceeding_32_bytes");
   delete arena;
 }
+
+extern "C" void VerifyRepeatedMsgAndDeleteArena(google::protobuf::Arena* arena,
+                                                InteropTestMessage* msg) {
+  ABSL_CHECK_EQ(msg->repeated_msg_size(), 2);
+  const InteropTestMessage& first = msg->repeated_msg(0);
+  ABSL_CHECK_EQ(first.GetArena(), arena);
+  ABSL_CHECK_EQ(first.i64(), 1);
+  ABSL_CHECK(!first.has_bytes());
+  const InteropTestMessage& second = msg->repeated_msg(1);
+  ABSL_CHECK_EQ(second.GetArena(), arena);
+  ABSL_CHECK(!second.has_i64());
+  ABSL_CHECK_EQ(second.bytes(), "non_sso_submessage_bytes_exceeding_32_bytes");
+  ABSL_CHECK_EQ(second.repeated_msg_size(), 1);
+  ABSL_CHECK_EQ(second.repeated_msg(0).GetArena(), arena);
+  ABSL_CHECK_EQ(second.repeated_msg(0).i64(), 3);
+  delete arena;
+}
