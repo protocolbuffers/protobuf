@@ -16,6 +16,7 @@ message InteropTestMessage {
   int32 default_int32 = 4 [default = 41];
   map<string, InteropTestMessage> map_string_msg = 5;
   map<string, bytes> map_string_bytes = 6;
+  repeated InteropTestMessage repeated_msg = 7;
 
   extensions 100 to max;
 }

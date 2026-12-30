@@ -361,10 +361,7 @@ impl<'msg, T: Singular> RepeatedMut<'msg, T> {
     where
         T: Message,
     {
-        // TODO: This should be optimized on Cpp kernel by adding another thunk to expose Add().
-        self.push(T::default());
-        // SAFETY: we just pushed a value into the repeated field, so there is at least one element.
-        unsafe { self.get_mut_unchecked(self.len() - 1) }
+        T::repeated_push_default(Private, self.as_mut())
     }
 
     /// Sets the value at `index` to the value `val`.
