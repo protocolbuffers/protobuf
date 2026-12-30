@@ -276,9 +276,9 @@ TEST(PrintTestResultTest, UnparseableProtobufPayload) {
           R"( with response {protobuf_payload: "\001"} (unparseable))"));
 }
 
-TEST(PrintTestResultTest, TruncatedProtobufPayloadIsDecodedInFull) {
-  // The raw bytes are cut after 200 bytes, but the message they decode to is
-  // printed whole.
+TEST(PrintTestResultTest, DecodedProtobufPayloadIsTruncatedToo) {
+  // The raw bytes and the text of the message they decode to are both cut
+  // after 200 bytes.
   TestAllTypesProto2 message;
   message.set_optional_string(std::string(300, 'a'));
   const std::string payload = message.SerializeAsString();
@@ -289,7 +289,33 @@ TEST(PrintTestResultTest, TruncatedProtobufPayloadIsDecodedInFull) {
       absl::StrCat(kPrintedRequiredTest, " with response {protobuf_payload: \"",
                    absl::CEscape(payload.substr(0, 200)),
                    "...(truncated)\"} (decoded: {optional_string: \"",
-                   std::string(300, 'a'), "\"})"));
+                   // 200 minus the 18 bytes of `optional_string: "`.
+                   std::string(182, 'a'), "...(truncated)})"));
+}
+
+TEST(PrintTestResultTest, DecodedProtobufPayloadTruncationBoundary) {
+  // `optional_string: "` (18 bytes) + 181 'a's + `"` (1 byte) = 200 bytes.
+  TestAllTypesProto2 exact;
+  exact.set_optional_string(std::string(181, 'a'));
+  const std::string exact_payload = exact.SerializeAsString();
+  EXPECT_EQ(
+      PrintToString(ResultWithResponse(absl::StrCat(
+          "protobuf_payload: \"", absl::CEscape(exact_payload), "\""))),
+      absl::StrCat(kPrintedRequiredTest, " with response {protobuf_payload: \"",
+                   absl::CEscape(exact_payload),
+                   "\"} (decoded: {optional_string: \"", std::string(181, 'a'),
+                   "\"})"));
+
+  TestAllTypesProto2 over;
+  over.set_optional_string(std::string(182, 'a'));
+  const std::string over_payload = over.SerializeAsString();
+  EXPECT_EQ(
+      PrintToString(ResultWithResponse(absl::StrCat(
+          "protobuf_payload: \"", absl::CEscape(over_payload), "\""))),
+      absl::StrCat(kPrintedRequiredTest, " with response {protobuf_payload: \"",
+                   absl::CEscape(over_payload),
+                   "\"} (decoded: {optional_string: \"", std::string(182, 'a'),
+                   "...(truncated)})"));
 }
 
 TEST(PrintTestResultTest, LargePayloadsAreTruncated) {
@@ -731,6 +757,88 @@ TEST(MatcherDescriptionTest, WhenParsedAs) {
           EqualsTextProto(R"pb(optional_int32: 9)pb"))),
       "when parsed as protobuf_test_messages.proto2.UnknownToTestAllTypes, "
       R"(doesn't equal text proto "optional_int32: 9")");
+}
+
+// ---------------------------------------------------------------------------
+// TextPayload()
+// ---------------------------------------------------------------------------
+
+TestResult TextResult(absl::string_view text) {
+  ConformanceResponse response;
+  response.set_text_payload(text);
+  return CreateResult("foo", /*input_format=*/::conformance::TEXT_FORMAT,
+                      /*output_format=*/::conformance::TEXT_FORMAT,
+                      std::move(response));
+}
+
+TEST(TextPayloadTest, Description) {
+  EXPECT_EQ(Describe(TextPayload(HasSubstr("BAR"))),
+            R"(TEXT_FORMAT payload has substring "BAR")");
+  EXPECT_EQ(DescribeNegation(TextPayload(HasSubstr("BAR"))),
+            R"(TEXT_FORMAT payload has no substring "BAR")");
+}
+
+TEST(TextPayloadTest, MatchesAndRejects) {
+  TestResult result = TextResult("optional_int32: 9\n");
+
+  EXPECT_THAT(Explain(TextPayload(HasSubstr("optional_int32: 9")), result),
+              Accepts(IsEmpty()));
+  EXPECT_THAT(Explain(TextPayload(Not(IsEmpty())), result),
+              Accepts("whose size is 18"));
+  EXPECT_TRUE(
+      Value(YieldedResult(result),
+            AllOf(WhenParsed(EqualsTextProto(R"pb(optional_int32: 9)pb")),
+                  TextPayload(AllOf(HasSubstr("optional_int32"),
+                                    Not(HasSubstr("optional_int64")))))));
+  EXPECT_THAT(Explain(TextPayload(HasSubstr("optional_int64")), result),
+              Rejects("Expect: TEXT_FORMAT payload has substring "
+                      "\"optional_int64\", but got: \"optional_int32: 9\\n\""));
+  EXPECT_THAT(Explain(TextPayload(IsEmpty()), result),
+              Rejects("whose size is 18"));
+}
+
+TEST(TextPayloadTest, MismatchTruncatesLargePayload) {
+  const std::string large_text =
+      absl::StrCat("optional_string: \"", std::string(300, 'a'), "\"\n");
+  TestResult result = TextResult(large_text);
+
+  EXPECT_THAT(Explain(TextPayload(HasSubstr("optional_int32")), result),
+              Rejects(AllOf(HasSubstr("...(truncated)"),
+                            Not(HasSubstr(std::string(250, 'a'))))));
+}
+
+TEST(TextPayloadTest, RejectsWrongPayloadAndErrors) {
+  EXPECT_THAT(
+      Explain(TextPayload(_), CreateResult("foo", ::conformance::TEXT_FORMAT,
+                                           ProtobufPayload(VarintField(1, 9)))),
+      Rejects("Test was asked for TEXT_FORMAT output but provided PROTOBUF "
+              "instead."));
+  EXPECT_THAT(
+      Explain(TextPayload(_),
+              CreateResult("foo", ::conformance::TEXT_FORMAT,
+                           ResponseFromText(R"pb(parse_error: "bad")pb"))),
+      Rejects("Failed to parse input or produce output."));
+}
+
+TEST(TextPayloadDeathTest, RequiresTextFormatOutput) {
+  EXPECT_DEATH((void)Explain(TextPayload(_),
+                             CreateResult("foo", ::conformance::PROTOBUF,
+                                          ProtobufPayload(VarintField(1, 9)))),
+               "TextPayload\\(\\) needs TEXT_FORMAT output, but test "
+               "\".*foo.*\" asked for PROTOBUF output\\.");
+  EXPECT_DEATH((void)Explain(
+                   TextPayload(_),
+                   CreateResult("foo", ::conformance::JSON,
+                                ResponseFromText(R"pb(json_payload: "{}")pb"))),
+               "TextPayload\\(\\) needs TEXT_FORMAT output, but test "
+               "\".*foo.*\" asked for JSON output\\.");
+  // Checked before error handling, so a testee error can't hide the bug.
+  EXPECT_DEATH((void)Explain(
+                   TextPayload(_),
+                   CreateResult("foo", ::conformance::PROTOBUF,
+                                ResponseFromText(R"pb(parse_error: "bad")pb"))),
+               "TextPayload\\(\\) needs TEXT_FORMAT output, but test "
+               "\".*foo.*\" asked for PROTOBUF output\\.");
 }
 
 // ---------------------------------------------------------------------------

@@ -170,7 +170,6 @@ final class MessageSchema<T> implements Schema<T> {
 
   private final MessageLite defaultInstance;
   private final boolean hasExtensions;
-  private final boolean lite;
   // TODO: Make both full-runtime and lite-runtime support cached field size.
   private final boolean useCachedSizeField;
 
@@ -218,7 +217,6 @@ final class MessageSchema<T> implements Schema<T> {
     this.minFieldNumber = minFieldNumber;
     this.maxFieldNumber = maxFieldNumber;
 
-    this.lite = defaultInstance instanceof GeneratedMessageLite;
     this.hasExtensions = extensionSchema != null && extensionSchema.hasExtensions(defaultInstance);
     this.useCachedSizeField = useCachedSizeField;
 
@@ -4112,14 +4110,10 @@ final class MessageSchema<T> implements Schema<T> {
     if (isEnforceUtf8(typeAndOffset)) {
       // Enforce valid UTF-8 on the read.
       UnsafeUtil.putObject(message, offset(typeAndOffset), reader.readStringRequireUtf8());
-    } else if (lite) {
-      // Lite messages use String fields to store strings. Read a string but do not
-      // enforce UTF-8
-      UnsafeUtil.putObject(message, offset(typeAndOffset), reader.readString());
     } else {
-      // Full runtime messages use Objects to store either a String or ByteString. Read
-      // the string as a ByteString and do not enforce UTF-8.
-      UnsafeUtil.putObject(message, offset(typeAndOffset), reader.readBytes());
+      // Lite messages use String fields to store strings. Read a string but do not
+      // enforce UTF-8.
+      UnsafeUtil.putObject(message, offset(typeAndOffset), reader.readString());
     }
   }
 

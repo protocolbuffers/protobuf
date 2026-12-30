@@ -1082,6 +1082,7 @@ static PyObject* PyUpb_RepeatedContainer_Remove(PyObject* _self,
     if (!elem) return NULL;
     int eq = PyObject_RichCompareBool(elem, value, Py_EQ);
     Py_DECREF(elem);
+    if (eq < 0) return NULL;
     if (eq) {
       match_index = i;
       break;

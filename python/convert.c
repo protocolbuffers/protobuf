@@ -363,7 +363,7 @@ bool PyUpb_PyToUpb(PyObject* obj, const upb_FieldDef* f, upb_MessageValue* val,
       return PyUpb_GetBool(obj, f, &val->bool_val);
     case kUpb_CType_Bytes: {
 #if !defined(Py_LIMITED_API) || Py_LIMITED_API + 0 >= 0x030B0000
-      if (PyObject_IsInstance(obj, (PyObject*)&PyMemoryView_Type)) {
+      if (PyMemoryView_Check(obj)) {
         const char* buf = NULL;
         Py_ssize_t size = 0;
         if (!PyUpb_PyBufferBytes(obj, &buf, &size)) return false;
@@ -393,7 +393,7 @@ bool PyUpb_PyToUpb(PyObject* obj, const upb_FieldDef* f, upb_MessageValue* val,
       }
       // Try the buffer protocol if it's a memoryview.
 #if !defined(Py_LIMITED_API) || Py_LIMITED_API + 0 >= 0x030B0000
-      if (PyObject_IsInstance(obj, (PyObject*)&PyMemoryView_Type)) {
+      if (PyMemoryView_Check(obj)) {
         const char* buf = NULL;
         if (!PyUpb_PyBufferBytes(obj, &buf, &size)) return false;
         if (!utf8_range_IsValid(buf, size)) {

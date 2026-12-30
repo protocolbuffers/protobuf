@@ -359,13 +359,7 @@ void ImmutableMessageLiteGenerator::Generate(io::Printer* printer) {
   printer->Print(
       "case GET_DEFAULT_INSTANCE: {\n"
       "  return DEFAULT_INSTANCE;\n"
-      "}\n"
-      "case GET_PARSER: {\n"
-      "  return "
-      "com.google.protobuf.GeneratedMessageLite.getParserForClass($classname$."
-      "class);\n"
-      "}\n",
-      "classname", name_resolver_->GetImmutableClassName(descriptor_));
+      "}\n");
 
   // GET_MEMOIZED_IS_INITIALIZED and SET_MEMOIZED_IS_INITIALIZED cases are only
   // generated for messages that cannot be statically proven to never

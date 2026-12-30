@@ -101,7 +101,7 @@ public abstract class GeneratedMessageLite<
   @Override
   @SuppressWarnings("unchecked") // Guaranteed by runtime.
   public final Parser<MessageT> getParserForType() {
-    return (Parser<MessageT>) dynamicMethod(MethodToInvoke.GET_PARSER, null, null);
+    return getParserForClass((Class<MessageT>) getClass());
   }
 
   @Override
@@ -263,6 +263,7 @@ public abstract class GeneratedMessageLite<
     NEW_MUTABLE_INSTANCE,
     NEW_BUILDER,
     GET_DEFAULT_INSTANCE,
+    // Unused by current generated code; retained for compatibility with older generated code.
     GET_PARSER;
   }
 

@@ -3308,6 +3308,37 @@ public class LiteTest {
     }
   }
 
+  private static final class MessageWithoutGetParser
+      extends GeneratedMessageLite<MessageWithoutGetParser, MessageWithoutGetParser.Builder> {
+    static final MessageWithoutGetParser DEFAULT_INSTANCE = new MessageWithoutGetParser();
+
+    static {
+      GeneratedMessageLite.registerDefaultInstance(MessageWithoutGetParser.class, DEFAULT_INSTANCE);
+    }
+
+    static final class Builder
+        extends GeneratedMessageLite.Builder<MessageWithoutGetParser, Builder> {
+      Builder() {
+        super(DEFAULT_INSTANCE);
+      }
+    }
+
+    @Override
+    protected Object dynamicMethod(MethodToInvoke method, Object arg0, Object arg1) {
+      throw new AssertionError("Unexpected dynamicMethod invocation: " + method);
+    }
+  }
+
+  @Test
+  public void testGetParserForTypeBypassesDynamicMethod() {
+    Parser<MessageWithoutGetParser> parser =
+        MessageWithoutGetParser.DEFAULT_INSTANCE.getParserForType();
+
+    assertThat(parser)
+        .isSameInstanceAs(GeneratedMessageLite.getParserForClass(MessageWithoutGetParser.class));
+    assertThat(new MessageWithoutGetParser().getParserForType()).isSameInstanceAs(parser);
+  }
+
   private ByteString makeRecursivePayload(int depth) throws IOException {
     ByteString payload = ByteString.copyFromUtf8("payload");
     for (int i = 0; i < depth; ++i) {

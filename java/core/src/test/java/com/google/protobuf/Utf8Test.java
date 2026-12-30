@@ -9,9 +9,10 @@ package com.google.protobuf;
 
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.assertThrows;
 
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Random;
 import org.junit.Test;
@@ -73,6 +74,62 @@ public class Utf8Test {
   }
 
   @Test
+  public void testDecodeOverlongIsInvalid() {
+    // Modified UTF-8 NUL and overlong ASCII / 2-byte / 3-byte / 4-byte encodings.
+    assertDecodeInvalid(new byte[] {(byte) 0xC0, (byte) 0x80});
+    assertDecodeInvalid(new byte[] {(byte) 0xC0, (byte) 0x81});
+    assertDecodeInvalid(new byte[] {(byte) 0xC0, (byte) 0xAF});
+    assertDecodeInvalid(new byte[] {(byte) 0xC1, (byte) 0xBF});
+    assertDecodeInvalid(new byte[] {(byte) 0xE0, (byte) 0x80, (byte) 0x80});
+    assertDecodeInvalid(new byte[] {(byte) 0xE0, (byte) 0x80, (byte) 0xAF});
+    assertDecodeInvalid(new byte[] {(byte) 0xE0, (byte) 0x9F, (byte) 0xBF});
+    assertDecodeInvalid(new byte[] {(byte) 0xF0, (byte) 0x80, (byte) 0x80, (byte) 0x80});
+    assertDecodeInvalid(new byte[] {(byte) 0xF0, (byte) 0x80, (byte) 0x80, (byte) 0xAF});
+    assertDecodeInvalid(new byte[] {(byte) 0xF0, (byte) 0x8F, (byte) 0xBF, (byte) 0xBF});
+  }
+
+  @Test
+  public void testDecodeSurrogateIsInvalid() {
+    // Single UTF-8-encoded surrogates (U+D800..U+DFFF).
+    assertDecodeInvalid(new byte[] {(byte) 0xED, (byte) 0xA0, (byte) 0x80});
+    assertDecodeInvalid(new byte[] {(byte) 0xED, (byte) 0xA1, (byte) 0x81});
+    assertDecodeInvalid(new byte[] {(byte) 0xED, (byte) 0xB0, (byte) 0x80});
+    assertDecodeInvalid(new byte[] {(byte) 0xED, (byte) 0xBF, (byte) 0xBF});
+
+    // 6-byte CESU-8 surrogate pair.
+    assertDecodeInvalid(
+        new byte[] {(byte) 0xED, (byte) 0xA0, (byte) 0x80, (byte) 0xED, (byte) 0xB0, (byte) 0x80});
+  }
+
+  @Test
+  public void testDecodeMaxCodepointExceeded() {
+    // U+110000 (first codepoint past U+10FFFF) and byte1 > 0xF4.
+    assertDecodeInvalid(new byte[] {(byte) 0xF4, (byte) 0x90, (byte) 0x80, (byte) 0x80});
+    assertDecodeInvalid(new byte[] {(byte) 0xF5, (byte) 0x81, (byte) 0x81, (byte) 0x81});
+  }
+
+  @Test
+  public void testDecodeReplacementCharacterIsValid() throws Exception {
+    for (String expected : new String[] {"\uFFFD", "a\uFFFDb", "\uFFFD\uFFFD"}) {
+      byte[] bytes = expected.getBytes(UTF_8);
+      assertThat(Utf8.decodeUtf8(bytes, 0, bytes.length)).isEqualTo(expected);
+      assertThat(Utf8.decodeUtf8(ByteBuffer.wrap(bytes), 0, bytes.length)).isEqualTo(expected);
+      ByteBuffer direct = ByteBuffer.allocateDirect(bytes.length);
+      direct.put(bytes);
+      direct.flip();
+      assertThat(Utf8.decodeUtf8(direct, 0, bytes.length)).isEqualTo(expected);
+    }
+
+    // Valid slice containing U+FFFD surrounded by invalid UTF-8 bytes outside slice bounds.
+    byte[] valid = "a\uFFFDb".getBytes(UTF_8);
+    byte[] padded = new byte[valid.length + 2];
+    padded[0] = (byte) 0xC0;
+    System.arraycopy(valid, 0, padded, 1, valid.length);
+    padded[padded.length - 1] = (byte) 0xFF;
+    assertThat(Utf8.decodeUtf8(padded, 1, valid.length)).isEqualTo("a\uFFFDb");
+  }
+
+  @Test
   public void testEncode_offsetPlusLengthExceeded_server() {
     byte[] out = new byte[16];
     assertEncodeNaiveThrowsOutOfBounds(serverProcessor, "hello", out, 10, 2);
@@ -130,7 +187,7 @@ public class Utf8Test {
     int end = serverProcessor.encodeUtf8("a\u00e9", out, offset, Integer.MAX_VALUE);
     assertThat(end).isEqualTo(offset + 3);
     assertThat(Arrays.copyOfRange(out, offset, end))
-        .isEqualTo("a\u00e9".getBytes(StandardCharsets.UTF_8));
+        .isEqualTo("a\u00e9".getBytes(UTF_8));
   }
 
   @Test
@@ -171,7 +228,7 @@ public class Utf8Test {
       "abc\u00e9", "abc\u4e2d", "\uD83D\uDE00ab", "abcdefghijklmnopqrstuvwx\u4e2d",
     };
     for (String s : samples) {
-      byte[] expected = s.getBytes(StandardCharsets.UTF_8);
+      byte[] expected = s.getBytes(UTF_8);
       for (int cap = s.length(); cap < expected.length; cap++) {
         for (Utf8.Processor proc : new Utf8.Processor[] {mobileProcessor, serverProcessor}) {
           byte[] arr = new byte[cap + 12];
@@ -226,8 +283,23 @@ public class Utf8Test {
         .isEqualTo(valid);
   }
 
+  private static void assertDecodeInvalid(byte[] data) {
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> Utf8.decodeUtf8(data, 0, data.length));
+
+    ByteBuffer heap = ByteBuffer.wrap(data);
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> Utf8.decodeUtf8(heap, 0, data.length));
+
+    ByteBuffer direct = ByteBuffer.allocateDirect(data.length);
+    direct.put(data);
+    direct.flip();
+    assertThrows(
+        InvalidProtocolBufferException.class, () -> Utf8.decodeUtf8(direct, 0, data.length));
+  }
+
   private static void assertEncoding(String message) {
-    byte[] expected = message.getBytes(StandardCharsets.UTF_8);
+    byte[] expected = message.getBytes(UTF_8);
     byte[] output = encodeToByteArray(message, expected.length, mobileProcessor);
     assertWithMessage("encodeUtf8[ARRAY]")
         .that(output).isEqualTo(expected);

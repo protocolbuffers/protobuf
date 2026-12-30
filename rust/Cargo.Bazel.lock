@@ -1,5 +1,5 @@
 {
-  "checksum": "0ab2465a5f9ef34667c3d13dd196857500a38a833566dd7f4d4616e6b937eef6",
+  "checksum": "583f0b29ff286697d57994891d78a148413ca560b600825f9c2bcf7c145c1a5f",
   "crates": {
     "aho-corasick 1.1.5": {
       "name": "aho-corasick",
@@ -122,7 +122,7 @@
         "deps": {
           "common": [
             {
-              "id": "googletest 0.14.3",
+              "id": "googletest 0.15.0",
               "target": "googletest"
             },
             {
@@ -156,14 +156,14 @@
       "license_ids": [],
       "license_file": null
     },
-    "googletest 0.14.3": {
+    "googletest 0.15.0": {
       "name": "googletest",
-      "version": "0.14.3",
+      "version": "0.15.0",
       "package_url": "https://github.com/google/googletest-rust",
       "repository": {
         "Http": {
-          "url": "https://static.crates.io/crates/googletest/0.14.3/download",
-          "sha256": "f6b5e2f2b556b7b90297a5a35c8267dd43a537923d2b329beefdba2b4ec19d94"
+          "url": "https://static.crates.io/crates/googletest/0.15.0/download",
+          "sha256": "bbf6fa5a7abb4b1844c9842aef44f3cba42ae1a5cff366624f72cff1053c9138"
         }
       },
       "targets": [
@@ -202,7 +202,7 @@
         "proc_macro_deps": {
           "common": [
             {
-              "id": "googletest_macro 0.14.3",
+              "id": "googletest_macro 0.15.0",
               "target": "googletest_macro"
             },
             {
@@ -212,7 +212,7 @@
           ],
           "selects": {}
         },
-        "version": "0.14.3"
+        "version": "0.15.0"
       },
       "license": "Apache-2.0",
       "license_ids": [
@@ -220,14 +220,14 @@
       ],
       "license_file": "LICENSE"
     },
-    "googletest_macro 0.14.3": {
+    "googletest_macro 0.15.0": {
       "name": "googletest_macro",
-      "version": "0.14.3",
+      "version": "0.15.0",
       "package_url": "https://github.com/google/googletest-rust",
       "repository": {
         "Http": {
-          "url": "https://static.crates.io/crates/googletest_macro/0.14.3/download",
-          "sha256": "2ae6abc96141edd26bf5aeec0f119c129c44de3ced09e5073711a02cb74725d0"
+          "url": "https://static.crates.io/crates/googletest_macro/0.15.0/download",
+          "sha256": "0143c521fc404d253d90c9541f598286de9600d03bdcae827517625503cd49b0"
         }
       },
       "targets": [
@@ -267,7 +267,7 @@
           "selects": {}
         },
         "edition": "2021",
-        "version": "0.14.3"
+        "version": "0.15.0"
       },
       "license": "Apache-2.0",
       "license_ids": [
@@ -1331,7 +1331,7 @@
     ]
   },
   "direct_deps": [
-    "googletest 0.14.3",
+    "googletest 0.15.0",
     "linkme 0.3.37",
     "paste 1.0.15",
     "quote 1.0.47",
