@@ -25,11 +25,11 @@
 #include "absl/log/absl_log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "third_party/gloop/util/status/status_macros.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/conformance_cpp_harness.h"
 #include "google/protobuf/endian.h"
 #include "google/protobuf/message.h"
-#include "google/protobuf/stubs/status_macros.h"
 
 namespace google {
 namespace protobuf {
