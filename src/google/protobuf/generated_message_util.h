@@ -29,11 +29,11 @@
 #include <utility>
 #include <vector>
 
-#include "google/protobuf/stubs/common.h"
 #include "absl/base/call_once.h"
 #include "absl/base/casts.h"
 #include "absl/base/optimization.h"
 #include "absl/strings/string_view.h"
+#include "third_party/gloop/base/port.h"
 #include "google/protobuf/any.h"
 #include "google/protobuf/class_data.h"
 #include "google/protobuf/has_bits.h"
