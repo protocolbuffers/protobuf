@@ -774,6 +774,14 @@ static PyObject* PyUpb_RepeatedContainer_Subscript(PyObject* _self,
   Py_ssize_t size = arr ? upb_Array_Size(arr) : 0;
   Py_ssize_t idx, count, step;
   if (!PyUpb_IndexToRange(key, size, &idx, &count, &step)) return NULL;
+  // PyUpb_IndexToRange may have run arbitrary Python (the key's __index__)
+  // that resized the array, which would leave idx/count/step indexing past
+  // its current bounds.
+  if (PyUpb_RepeatedContainer_Length(_self) != size) {
+    PyErr_SetString(PyExc_ValueError,
+                    "RepeatedContainer modified during indexing");
+    return NULL;
+  }
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   if (step == 0) {
     return PyUpb_RepeatedContainer_ElemToPy(self, upb_Array_Get(arr, idx), f);
@@ -1049,6 +1057,13 @@ static int PyUpb_RepeatedContainer_AssignSubscript(PyObject* _self,
   Py_ssize_t size = arr ? upb_Array_Size(arr) : 0;
   Py_ssize_t idx, count, step;
   if (!PyUpb_IndexToRange(key, size, &idx, &count, &step)) return -1;
+  // The key's __index__ may have resized the array while the range was being
+  // computed; idx/count/step would then point past its current bounds.
+  if (PyUpb_RepeatedContainer_Length(_self) != size) {
+    PyErr_SetString(PyExc_ValueError,
+                    "RepeatedContainer modified during indexing");
+    return -1;
+  }
   if (value) {
     return PyUpb_RepeatedContainer_SetSubscript(self, arr, f, idx, count, step,
                                                 value);
@@ -1088,7 +1103,10 @@ static PyObject* PyUpb_RepeatedContainer_Remove(PyObject* _self,
       break;
     }
   }
-  if (match_index == -1) {
+  if (match_index == -1 ||
+      match_index >= PyUpb_RepeatedContainer_Length(_self)) {
+    // match_index may be stale if the __eq__ comparison above shrank the
+    // container; deleting at a now out-of-range index would read past its end.
     PyErr_SetString(PyExc_ValueError, "remove(x): x not in container");
     return NULL;
   }
@@ -1342,6 +1360,12 @@ static PyObject* PyUpb_RepeatedContainer_Insert(PyObject* _self,
     if (!PyUpb_PyToUpb(value, f, &msgval, arena)) return NULL;
   }
 
+  // Building the value above may have run Python (MergeFrom or the value's
+  // __index__) that resized the array, leaving `index` past its current end;
+  // re-clamp so the insertion position stays in bounds.
+  Py_ssize_t cur_size = upb_Array_Size(arr);
+  if (index > cur_size) index = cur_size;
+
   if (!upb_Array_Insert(arr, index, 1, arena)) {
     PyErr_SetNone(PyExc_MemoryError);
     return NULL;
@@ -1435,6 +1459,12 @@ static int PyUpb_RepeatedScalarContainer_AssignItem(PyObject* _self,
   upb_MessageValue msgval;
   upb_Arena* arena = PyUpb_Arena_Get(self->arena);
   if (!PyUpb_PyToUpb(item, f, &msgval, arena)) {
+    return -1;
+  }
+  // Converting the value above may have run Python (the value's __index__ or
+  // similar) that shrank the array below `index`.
+  if (index >= (Py_ssize_t)upb_Array_Size(arr)) {
+    PyErr_Format(PyExc_IndexError, "list index (%zd) out of range", index);
     return -1;
   }
   upb_Array_Set(self->ptr.arr, index, msgval);

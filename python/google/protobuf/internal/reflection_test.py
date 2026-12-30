@@ -1463,6 +1463,124 @@ class Proto2ReflectionTest(unittest.TestCase):
       proto.repeated_int32.remove(BadEq())
     self.assertEqual([1, 2, 3], list(proto.repeated_int32))
 
+  # The next four cases exercise the upb repeated-field C extension, whose
+  # subscript handlers cached the array size and then ran Python code (a key's
+  # __index__ or an element's __eq__) that could empty the field, leaving the
+  # cached indices pointing past the now-shorter array. The pure-Python
+  # container is backed by a list and is unaffected.
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Regression test for the upb repeated-field C extension',
+  )
+  def testRepeatedScalarsRemoveClearsDuringComparison(self):
+    proto = unittest_pb2.TestAllTypes()
+    proto.repeated_int32.extend(range(64))
+
+    class ClearOnEq:
+
+      def __eq__(self, other):
+        del proto.repeated_int32[:]
+        return True
+
+    self.assertRaises(ValueError, proto.repeated_int32.remove, ClearOnEq())
+    self.assertEqual([], list(proto.repeated_int32))
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Regression test for the upb repeated-field C extension',
+  )
+  def testRepeatedScalarsDeleteItemClearsDuringIndex(self):
+    proto = unittest_pb2.TestAllTypes()
+    proto.repeated_int32.extend(range(64))
+
+    class ClearOnIndex:
+
+      def __index__(self):
+        del proto.repeated_int32[:]
+        return 0
+
+    self.assertRaises(
+        ValueError, proto.repeated_int32.__delitem__, ClearOnIndex()
+    )
+    self.assertEqual([], list(proto.repeated_int32))
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Regression test for the upb repeated-field C extension',
+  )
+  def testRepeatedScalarsGetItemClearsDuringIndex(self):
+    proto = unittest_pb2.TestAllTypes()
+    proto.repeated_int32.extend(range(64))
+
+    class ClearOnIndex:
+
+      def __index__(self):
+        del proto.repeated_int32[:]
+        return 50
+
+    self.assertRaises(
+        ValueError, proto.repeated_int32.__getitem__, ClearOnIndex()
+    )
+    self.assertEqual([], list(proto.repeated_int32))
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Regression test for the upb repeated-field C extension',
+  )
+  def testRepeatedScalarsDeleteSliceClearsDuringIndex(self):
+    proto = unittest_pb2.TestAllTypes()
+    proto.repeated_int32.extend(range(64))
+
+    class ClearOnIndex:
+
+      def __index__(self):
+        del proto.repeated_int32[:]
+        return 64
+
+    self.assertRaises(
+        ValueError, proto.repeated_int32.__delitem__, slice(0, ClearOnIndex())
+    )
+    self.assertEqual([], list(proto.repeated_int32))
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Regression test for the upb repeated-field C extension',
+  )
+  def testRepeatedScalarsInsertClearsDuringConversion(self):
+    proto = unittest_pb2.TestAllTypes()
+    proto.repeated_int32.extend(range(64))
+
+    class ClearOnIndex:
+
+      def __index__(self):
+        del proto.repeated_int32[:]
+        return 7
+
+    # The value is converted (running __index__) after the insert position was
+    # clamped to the old size; the array is empty by the time it is inserted.
+    proto.repeated_int32.insert(60, ClearOnIndex())
+    self.assertEqual([7], list(proto.repeated_int32))
+
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Regression test for the upb repeated-field C extension',
+  )
+  def testRepeatedScalarsSetItemClearsDuringConversion(self):
+    proto = unittest_pb2.TestAllTypes()
+    proto.repeated_int32.extend(range(64))
+
+    class ClearOnIndex:
+
+      def __index__(self):
+        del proto.repeated_int32[:]
+        return 7
+
+    def assign():
+      proto.repeated_int32[60] = ClearOnIndex()
+
+    self.assertRaises(IndexError, assign)
+    self.assertEqual([], list(proto.repeated_int32))
+
   def testRepeatedScalarsReverse_Empty(self):
     proto = unittest_pb2.TestAllTypes()
 
