@@ -666,6 +666,8 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
       : end_(static_cast<uint8_t*>(data) + size),
         buffer_end_(nullptr),
         stream_(nullptr),
+        array_start_(static_cast<uint8_t*>(data)),
+        array_end_(static_cast<uint8_t*>(data) + size),
         is_serialization_deterministic_(deterministic) {
     ABSL_DCHECK(data != nullptr || size == 0);
   }
@@ -859,7 +861,10 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
   }
 
   // The number of bytes written to the stream at position ptr, relative to the
-  // stream's overall position.
+  // stream's overall position. For an array-mode stream (see the array-only
+  // constructor) this is the number of bytes written from the start of the
+  // array to ptr; once the stream is in an error state the cursor no longer
+  // points into the array, so it reports the full size of the array.
   PROTOBUF_FUTURE_ADD_EARLY_NODISCARD int64_t ByteCount(uint8_t* ptr) const;
 
 
@@ -869,6 +874,10 @@ class PROTOBUF_EXPORT PROTOBUF_FUTURE_ADD_EARLY_WARN_UNUSED
   uint8_t* buffer_end_ = buffer_;
   uint8_t buffer_[2 * kSlopBytes];
   ZeroCopyOutputStream* stream_;
+  // Start and end of the array for the array-only constructor, used by
+  // ByteCount. Null for stream-backed streams.
+  uint8_t* array_start_ = nullptr;
+  uint8_t* array_end_ = nullptr;
   bool had_error_ = false;
   bool aliasing_enabled_ = false;  // See EnableAliasing().
   bool is_serialization_deterministic_;

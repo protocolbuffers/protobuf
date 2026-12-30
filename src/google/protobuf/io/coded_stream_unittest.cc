@@ -1223,6 +1223,56 @@ TEST_F(CodedStreamTest, Trim) {
   EXPECT_EQ(1 + sizeof(kTestData), cord.size());
 }
 
+TEST_F(CodedStreamTest, EpsCopyOutputStreamByteCountArrayMode) {
+  // Array-mode streams have no underlying ZeroCopyOutputStream, so ByteCount
+  // used to dereference a null stream_ and crash. It now reports the bytes
+  // written from the start of the array.
+  uint8_t array[16]{};
+  io::EpsCopyOutputStream out(array, sizeof(array), false);
+  uint8_t* ptr = array;
+  EXPECT_EQ(0, out.ByteCount(ptr));
+
+  ptr = out.WriteRaw("abcdefghi", 9, ptr);
+  EXPECT_EQ(9, out.ByteCount(ptr));
+
+  ptr = out.WriteRaw("1234567", 7, ptr);
+  EXPECT_EQ(16, out.ByteCount(ptr));
+
+  // A five-byte varint exactly filling a five-byte array.
+  uint8_t small[5]{};
+  io::EpsCopyOutputStream small_out(small, sizeof(small), false);
+  uint8_t* small_ptr =
+      CodedOutputStream::WriteVarint32ToArray(UINT32_MAX, small);
+  EXPECT_EQ(5, small_out.ByteCount(small_ptr));
+
+  // A zero-length array reports zero bytes.
+  io::EpsCopyOutputStream empty(nullptr, 0, false);
+  EXPECT_EQ(0, empty.ByteCount(nullptr));
+
+  // Once the array is exactly full, asking for more space puts the stream
+  // in an error state and the cursor becomes the patch buffer. ByteCount
+  // must still report the full array, not subtract the patch-buffer cursor
+  // from the array start.
+  uint8_t full[5]{};
+  io::EpsCopyOutputStream full_out(full, sizeof(full), false);
+  uint8_t* full_ptr =
+      CodedOutputStream::WriteVarint32ToArray(UINT32_MAX, full);
+  EXPECT_EQ(5, full_out.ByteCount(full_ptr));
+  full_ptr = full_out.EnsureSpace(full_ptr);
+  EXPECT_TRUE(full_out.HadError());
+  EXPECT_EQ(5, full_out.ByteCount(full_ptr));
+
+  // A stream-mode EpsCopyOutputStream still reports the bytes written to
+  // the underlying stream.
+  uint8_t buffer[64]{};
+  io::ArrayOutputStream array_stream(buffer, sizeof(buffer));
+  uint8_t* stream_ptr;
+  io::EpsCopyOutputStream stream_out(&array_stream, false, &stream_ptr);
+  EXPECT_EQ(0, stream_out.ByteCount(stream_ptr));
+  stream_ptr = stream_out.WriteRaw("abcdefghi", 9, stream_ptr);
+  EXPECT_EQ(9, stream_out.ByteCount(stream_ptr));
+}
+
 
 // -------------------------------------------------------------------
 // Skip
