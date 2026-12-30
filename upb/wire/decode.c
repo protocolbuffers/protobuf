@@ -549,46 +549,46 @@ static const char* _upb_Decoder_DecodeToSubMessage(
   void* mem = UPB_PTR_AT(msg, field->UPB_PRIVATE(offset), void);
   int type = field->UPB_PRIVATE(descriptortype);
 
-  // Set presence if necessary.
-  if (UPB_PRIVATE(_upb_MiniTableField_HasHasbit)(field)) {
-    UPB_PRIVATE(_upb_Message_SetHasbit)(msg, field);
-  } else if (upb_MiniTableField_IsInOneof(field)) {
-    // Oneof case
-    uint32_t* oneof_case = UPB_PRIVATE(_upb_Message_OneofCasePtr)(msg, field);
-    if (op == kUpb_DecodeOp_String || op == kUpb_DecodeOp_Bytes) {
-      // Read the string before setting the oneof case, so that if the read
-      // fails the case still points to the previous member, which is intact.
-      ptr = _upb_Decoder_ReadString2(d, ptr, val->size, mem,
-                                     op == kUpb_DecodeOp_String);
-      *oneof_case = field->UPB_PRIVATE(number);
-      return ptr;
+  if (op == kUpb_DecodeOp_SubMessage) {
+    upb_Message** submsgp = mem;
+    upb_Message* submsg;
+    if (upb_MiniTableField_IsInOneof(field)) {
+      uint32_t* oneof_case = UPB_PRIVATE(_upb_Message_OneofCasePtr)(msg, field);
+      if (*oneof_case == field->UPB_PRIVATE(number) && *submsgp != NULL) {
+        submsg = *submsgp;
+      } else {
+        // Allocate the new submessage before overwriting the previous oneof
+        // member or switching the oneof case.
+        submsg = NULL;
+        _upb_Decoder_NewSubMessage(d, field, &submsg);
+        *submsgp = submsg;
+        *oneof_case = field->UPB_PRIVATE(number);
+      }
+    } else {
+      submsg = *submsgp;
+      if (!submsg) submsg = _upb_Decoder_NewSubMessage(d, field, submsgp);
+      if (UPB_PRIVATE(_upb_MiniTableField_HasHasbit)(field)) {
+        UPB_PRIVATE(_upb_Message_SetHasbit)(msg, field);
+      }
     }
-    if (op == kUpb_DecodeOp_SubMessage &&
-        *oneof_case != field->UPB_PRIVATE(number)) {
-      memset(mem, 0, sizeof(void*));
+    if (UPB_UNLIKELY(type == kUpb_FieldType_Group)) {
+      return _upb_Decoder_DecodeKnownGroup(d, ptr, submsg, field);
+    } else {
+      return _upb_Decoder_DecodeSubMessage(d, ptr, submsg, field, val->size);
     }
-    *oneof_case = field->UPB_PRIVATE(number);
   }
 
-  // Store into message.
+  // Store into message before setting presence, so that on failure the field
+  // presence and any previous oneof member remain intact.
   switch (op) {
-    case kUpb_DecodeOp_SubMessage: {
-      upb_Message** submsgp = mem;
-      upb_Message* submsg = *submsgp;
-      if (!submsg) submsg = _upb_Decoder_NewSubMessage(d, field, submsgp);
-      if (UPB_UNLIKELY(type == kUpb_FieldType_Group)) {
-        ptr = _upb_Decoder_DecodeKnownGroup(d, ptr, submsg, field);
-      } else {
-        ptr = _upb_Decoder_DecodeSubMessage(d, ptr, submsg, field, val->size);
-      }
-      break;
-    }
     case kUpb_DecodeOp_String:
-      return _upb_Decoder_ReadString2(d, ptr, val->size, mem,
-                                      /*validate_utf8=*/true);
+      ptr = _upb_Decoder_ReadString2(d, ptr, val->size, mem,
+                                     /*validate_utf8=*/true);
+      break;
     case kUpb_DecodeOp_Bytes:
-      return _upb_Decoder_ReadString2(d, ptr, val->size, mem,
-                                      /*validate_utf8=*/false);
+      ptr = _upb_Decoder_ReadString2(d, ptr, val->size, mem,
+                                     /*validate_utf8=*/false);
+      break;
     case kUpb_DecodeOp_Scalar8Byte:
       memcpy(mem, val, 8);
       break;
@@ -600,6 +600,13 @@ static const char* _upb_Decoder_DecodeToSubMessage(
       break;
     default:
       UPB_UNREACHABLE();
+  }
+
+  if (UPB_PRIVATE(_upb_MiniTableField_HasHasbit)(field)) {
+    UPB_PRIVATE(_upb_Message_SetHasbit)(msg, field);
+  } else if (upb_MiniTableField_IsInOneof(field)) {
+    *UPB_PRIVATE(_upb_Message_OneofCasePtr)(msg, field) =
+        field->UPB_PRIVATE(number);
   }
 
   return ptr;
@@ -971,10 +978,40 @@ const char* _upb_Decoder_DecodeKnownField(upb_Decoder* d, const char* ptr,
   if (UPB_UNLIKELY(mode & kUpb_LabelFlags_IsExtension)) {
     const upb_MiniTableExtension* ext_layout =
         (const upb_MiniTableExtension*)field;
-    upb_AuxField* ext = UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(
-        msg, ext_layout, &d->arena);
-    if (UPB_UNLIKELY(!ext)) {
-      upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
+    upb_AuxField* ext =
+        (upb_AuxField*)UPB_PRIVATE(_upb_Message_Getext)(msg, ext_layout);
+    if (!ext) {
+      // Allocate or decode the backing value before attaching a new extension
+      // entry so failure cannot leave a NULL submessage/array or bogus entry.
+      upb_Array* arr = NULL;
+      upb_Message* submsg = NULL;
+      upb_StringView sv = {NULL, 0};
+      uint8_t field_mode = mode & kUpb_FieldMode_Mask;
+      bool is_str = field_mode == kUpb_FieldMode_Scalar &&
+                    (op == kUpb_DecodeOp_String || op == kUpb_DecodeOp_Bytes);
+      if (field_mode == kUpb_FieldMode_Array) {
+        arr = _upb_Decoder_CreateArray(d, field);
+      } else if (field_mode == kUpb_FieldMode_Scalar) {
+        if (op == kUpb_DecodeOp_SubMessage) {
+          _upb_Decoder_NewSubMessage(d, field, &submsg);
+        } else if (is_str) {
+          ptr = _upb_Decoder_ReadString2(d, ptr, val->size, &sv,
+                                         op == kUpb_DecodeOp_String);
+        }
+      }
+      ext = UPB_PRIVATE(_upb_Message_GetOrCreateExtension)(msg, ext_layout,
+                                                           &d->arena);
+      if (UPB_UNLIKELY(!ext)) {
+        upb_ErrorHandler_ThrowError(d->err, kUpb_DecodeStatus_OutOfMemory);
+      }
+      if (arr) {
+        upb_Extension_SetArray(ext, arr);
+      } else if (submsg) {
+        upb_Extension_SetMessage(ext, submsg);
+      } else if (is_str) {
+        upb_Extension_SetString(ext, sv);
+        return ptr;
+      }
     }
     d->original_msg = msg;
     msg = UPB_PTR_AT(ext, UPB_ONLYBITS(kUpb_Extension_DataOffset), upb_Message);

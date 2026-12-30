@@ -15,6 +15,7 @@
 #include "upb/base/string_view.h"
 #include "upb/message/array.h"
 #include "upb/message/internal/array.h"
+#include "upb/message/internal/message.h"
 #include "upb/message/internal/types.h"
 #include "upb/message/message.h"
 #include "upb/mini_table/message.h"
@@ -278,13 +279,11 @@ bool upb_DecodeFast_GetScalarField(upb_Decoder* d, const char* ptr,
       return true;
     }
     case kUpb_DecodeFast_Oneof: {
+      UPB_ASSERT(type != kUpb_DecodeFast_Message);
       *dst = UPB_PTR_AT(msg, upb_DecodeFastData_GetOffset(data), char);
       uint16_t case_ofs = upb_DecodeFastData_GetCaseOffset(data);
       uint32_t* oneof_case = UPB_PTR_AT(msg, case_ofs, uint32_t);
       uint8_t field_number = upb_DecodeFastData_GetPresence(data);
-      if (type == kUpb_DecodeFast_Message && *oneof_case != field_number) {
-        memset(*dst, 0, sizeof(void*));
-      }
       *oneof_case = field_number;
       return true;
     }
@@ -422,6 +421,12 @@ bool upb_DecodeFast_GetArrayForAppend(upb_Decoder* d, const char* ptr,
   return true;
 }
 
+typedef struct {
+  const upb_MiniTable* table;
+  bool is_repeated;
+  upb_Message* msg;
+} upb_DecodeFast_MessageContext;
+
 typedef bool upb_DecodeFast_Single(upb_Decoder* d, const char** ptr, void* dst,
                                    upb_DecodeFast_Type type,
                                    upb_DecodeFastNext* next, void* ctx);
@@ -442,7 +447,29 @@ bool upb_DecodeFast_Unpacked(upb_Decoder* d, const char** ptr, upb_Message* msg,
 
   void* dst;
 
-  if (card == kUpb_DecodeFast_Oneof && type != kUpb_DecodeFast_Message) {
+  if (card == kUpb_DecodeFast_Oneof) {
+    if (type == kUpb_DecodeFast_Message) {
+      // Allocate the new submessage before overwriting the previous oneof
+      // member or switching the oneof case.
+      dst = UPB_PTR_AT(msg, upb_DecodeFastData_GetOffset(*data), char);
+      uint16_t case_ofs = upb_DecodeFastData_GetCaseOffset(*data);
+      uint32_t* oneof_case = UPB_PTR_AT(msg, case_ofs, uint32_t);
+      uint8_t field_number = upb_DecodeFastData_GetPresence(*data);
+      if (*oneof_case != field_number) {
+        upb_DecodeFast_MessageContext* c = (upb_DecodeFast_MessageContext*)ctx;
+        upb_Message* submsg = _upb_Message_New(c->table, &d->arena);
+        if (UPB_UNLIKELY(submsg == NULL)) {
+          _upb_FastDecoder_ErrorJmp(d, kUpb_DecodeStatus_OutOfMemory);
+        }
+        *(upb_Message**)dst = submsg;
+        *oneof_case = field_number;
+      }
+      if (!single(d, &p, dst, type, ret, ctx)) return false;
+      *ptr = p;
+      _upb_Decoder_Trace(d, 'F');
+      return true;
+    }
+
     // Decode into a temporary and only set the oneof case once we succeed, so
     // that if decoding fails the case still points to the previous member,
     // which is intact.
@@ -527,12 +554,6 @@ bool upb_DecodeFast_DecodeSize(upb_Decoder* d, const char** pp, uint32_t* size,
   UPB_ASSUME(*size <= INT32_MAX);
   return true;
 }
-
-typedef struct {
-  const upb_MiniTable* table;
-  bool is_repeated;
-  upb_Message* msg;
-} upb_DecodeFast_MessageContext;
 
 UPB_FORCEINLINE
 const char* upb_DecodeFast_MessageData(upb_EpsCopyInputStream* st,
