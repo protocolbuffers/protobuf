@@ -27,6 +27,7 @@ import proto2_unittest.UnittestProto.TestEmptyMessage;
 import proto2_unittest.UnittestProto.TestFieldOrderings;
 import proto2_unittest.UnittestProto.TestOneof2;
 import proto2_unittest.UnittestProto.TestPackedTypes;
+import proto2_unittest.UnittestProto.TestRequiredForeign;
 import proto2_wireformat_unittest.UnittestMsetWireFormat.TestMessageSet;
 import proto3_unittest.UnittestProto3;
 import java.io.IOException;
@@ -729,5 +730,194 @@ public class DynamicMessageTest {
     assertThat(builtBeforeClear.getOneofFieldDescriptor(barOneof)).isSameInstanceAs(barString);
     assertThat(clonedBeforeClear.getOneofFieldDescriptor(fooOneof)).isSameInstanceAs(fooInt);
     assertThat(clonedBeforeClear.getOneofFieldDescriptor(barOneof)).isSameInstanceAs(barString);
+  }
+
+  private static ByteString createUnknownFieldsPayload(int unknownFieldCount) throws IOException {
+    ByteString.Output out = ByteString.newOutput();
+    CodedOutputStream coded = CodedOutputStream.newInstance(out);
+    for (int i = 0; i < unknownFieldCount; i++) {
+      coded.writeUInt64(1000 + i, 1L);
+    }
+    coded.flush();
+    return out.toByteString();
+  }
+
+  private static ByteString createRepeatedSubmessageWire(
+      int fieldNumber, ByteString firstPayload, int repeatCount) throws IOException {
+    ByteString.Output out = ByteString.newOutput();
+    CodedOutputStream coded = CodedOutputStream.newInstance(out);
+    coded.writeBytes(fieldNumber, firstPayload);
+    for (int i = 0; i < repeatCount; i++) {
+      coded.writeBytes(fieldNumber, ByteString.EMPTY);
+    }
+    coded.flush();
+    return out.toByteString();
+  }
+
+  private static ByteString createUnknownVarintWire(int fieldNumber, long value)
+      throws IOException {
+    ByteString.Output out = ByteString.newOutput();
+    CodedOutputStream coded = CodedOutputStream.newInstance(out);
+    coded.writeUInt64(fieldNumber, value);
+    coded.flush();
+    return out.toByteString();
+  }
+
+  @Test(timeout = 10_000L)
+  public void parseFrom_repeatedSingularSubmessageWithUnknownFields_completesInLinearTime()
+      throws Exception {
+    final int unknownFieldCount = 5_000;
+    final int repeatCount = 10_000;
+    ByteString unknownPayload = createUnknownFieldsPayload(unknownFieldCount);
+    ByteString submessageWire =
+        createRepeatedSubmessageWire(
+            TestAllTypes.OPTIONAL_NESTED_MESSAGE_FIELD_NUMBER, unknownPayload, repeatCount);
+
+    DynamicMessage parsed =
+        DynamicMessage.parseFrom(
+            TestAllTypes.getDescriptor(), submessageWire, ExtensionRegistry.getEmptyRegistry());
+    FieldDescriptor nestedField =
+        TestAllTypes.getDescriptor()
+            .findFieldByNumber(TestAllTypes.OPTIONAL_NESTED_MESSAGE_FIELD_NUMBER);
+    Message nested = (Message) parsed.getField(nestedField);
+    assertThat(nested.getUnknownFields().asMap()).hasSize(unknownFieldCount);
+  }
+
+  @Test(timeout = 10_000L)
+  public void parseFrom_repeatedSingularGroupWithUnknownFields_completesInLinearTime()
+      throws Exception {
+    final int unknownFieldCount = 5_000;
+    final int repeatCount = 10_000;
+    ByteString unknownPayload = createUnknownFieldsPayload(unknownFieldCount);
+    ByteString.Output groupOut = ByteString.newOutput();
+    CodedOutputStream groupCoded = CodedOutputStream.newInstance(groupOut);
+    groupCoded.writeTag(TestAllTypes.OPTIONALGROUP_FIELD_NUMBER, WireFormat.WIRETYPE_START_GROUP);
+    groupCoded.writeRawBytes(unknownPayload);
+    groupCoded.writeTag(TestAllTypes.OPTIONALGROUP_FIELD_NUMBER, WireFormat.WIRETYPE_END_GROUP);
+    for (int i = 0; i < repeatCount; i++) {
+      groupCoded.writeTag(TestAllTypes.OPTIONALGROUP_FIELD_NUMBER, WireFormat.WIRETYPE_START_GROUP);
+      groupCoded.writeTag(TestAllTypes.OPTIONALGROUP_FIELD_NUMBER, WireFormat.WIRETYPE_END_GROUP);
+    }
+    groupCoded.flush();
+
+    DynamicMessage parsedGroup =
+        DynamicMessage.parseFrom(
+            TestAllTypes.getDescriptor(),
+            groupOut.toByteString(),
+            ExtensionRegistry.getEmptyRegistry());
+    FieldDescriptor groupField =
+        TestAllTypes.getDescriptor().findFieldByNumber(TestAllTypes.OPTIONALGROUP_FIELD_NUMBER);
+    assertThat(((Message) parsedGroup.getField(groupField)).getUnknownFields().asMap())
+        .hasSize(unknownFieldCount);
+  }
+
+  @Test(timeout = 10_000L)
+  public void parseFrom_repeatedDynamicExtensionWithUnknownFields_completesInLinearTime()
+      throws Exception {
+    final int unknownFieldCount = 5_000;
+    final int repeatCount = 10_000;
+    FieldDescriptor extField = UnittestProto.optionalNestedMessageExtension.getDescriptor();
+    ByteString unknownPayload = createUnknownFieldsPayload(unknownFieldCount);
+    ByteString extensionWire =
+        createRepeatedSubmessageWire(extField.getNumber(), unknownPayload, repeatCount);
+
+    ExtensionRegistry registry = ExtensionRegistry.newInstance();
+    registry.add(extField, DynamicMessage.getDefaultInstance(NestedMessage.getDescriptor()));
+    TestAllExtensions parsedExt = TestAllExtensions.parseFrom(extensionWire, registry);
+    Message extVal = (Message) parsedExt.getField(extField);
+    assertThat(extVal.getUnknownFields().asMap()).hasSize(unknownFieldCount);
+  }
+
+  @Test
+  public void unknownFields_buildAndClone_snapshotPendingBuilderWithoutAliasing() throws Exception {
+    DynamicMessage.Builder builder = DynamicMessage.newBuilder(TestEmptyMessage.getDescriptor());
+    UnknownFieldSet.Builder ufsBuilder = builder.getUnknownFieldSetBuilder();
+    assertThat(builder.getUnknownFieldSetBuilder()).isSameInstanceAs(ufsBuilder);
+
+    builder.mergeFrom(createUnknownVarintWire(10, 42L), ExtensionRegistry.getEmptyRegistry());
+    assertThat(builder.getUnknownFieldSetBuilder()).isSameInstanceAs(ufsBuilder);
+
+    DynamicMessage builtPartial = builder.buildPartial();
+    DynamicMessage built = builder.build();
+    DynamicMessage.Builder cloned = builder.clone();
+
+    builder.mergeUnknownFields(
+        UnknownFieldSet.newBuilder()
+            .addField(11, UnknownFieldSet.Field.newBuilder().addVarint(99L).build())
+            .build());
+    assertThat(builder.getUnknownFields().asMap()).hasSize(2);
+    assertThat(builtPartial.getUnknownFields().asMap()).hasSize(1);
+    assertThat(built.getUnknownFields().asMap()).hasSize(1);
+    assertThat(cloned.getUnknownFields().asMap()).hasSize(1);
+  }
+
+  @Test
+  public void unknownFields_setUnknownFields_replacesPendingBuilder() throws Exception {
+    DynamicMessage.Builder builder = DynamicMessage.newBuilder(TestEmptyMessage.getDescriptor());
+    builder.mergeFrom(createUnknownVarintWire(10, 42L), ExtensionRegistry.getEmptyRegistry());
+
+    UnknownFieldSet replacement =
+        UnknownFieldSet.newBuilder()
+            .addField(12, UnknownFieldSet.Field.newBuilder().addVarint(7L).build())
+            .build();
+    builder.setUnknownFields(replacement);
+    assertThat(builder.build().getUnknownFields()).isEqualTo(replacement);
+  }
+
+  @Test
+  public void unknownFields_clear_resetsPendingBuilder() throws Exception {
+    DynamicMessage.Builder builder = DynamicMessage.newBuilder(TestEmptyMessage.getDescriptor());
+    builder.mergeFrom(createUnknownVarintWire(10, 42L), ExtensionRegistry.getEmptyRegistry());
+
+    builder.clear();
+    assertThat(builder.getUnknownFields().isEmpty()).isTrue();
+  }
+
+  @Test
+  public void unknownFields_mergeUnknownFields_handlesEmptyAndAppendsWithoutMutatingInput() {
+    DynamicMessage.Builder builder = DynamicMessage.newBuilder(TestEmptyMessage.getDescriptor());
+    UnknownFieldSet first =
+        UnknownFieldSet.newBuilder()
+            .addField(12, UnknownFieldSet.Field.newBuilder().addVarint(7L).build())
+            .build();
+
+    builder.mergeUnknownFields(UnknownFieldSet.getDefaultInstance());
+    assertThat(builder.getUnknownFields().isEmpty()).isTrue();
+
+    builder.mergeUnknownFields(first);
+    assertThat(builder.getUnknownFields()).isEqualTo(first);
+
+    builder.mergeUnknownFields(UnknownFieldSet.getDefaultInstance());
+    assertThat(builder.getUnknownFields()).isEqualTo(first);
+
+    builder.mergeUnknownFields(
+        UnknownFieldSet.newBuilder()
+            .addField(13, UnknownFieldSet.Field.newBuilder().addVarint(8L).build())
+            .build());
+    assertThat(builder.getUnknownFields().asMap()).hasSize(2);
+    assertThat(first.asMap()).hasSize(1);
+  }
+
+  @Test
+  public void unknownFields_uninitializedBuildAndParseFrom_failWithPendingBuilder()
+      throws Exception {
+    ByteString.Output reqOut = ByteString.newOutput();
+    CodedOutputStream reqCoded = CodedOutputStream.newInstance(reqOut);
+    reqCoded.writeBytes(TestRequiredForeign.OPTIONAL_MESSAGE_FIELD_NUMBER, ByteString.EMPTY);
+    reqCoded.writeUInt64(999, 1L);
+    reqCoded.flush();
+    ByteString uninitBytes = reqOut.toByteString();
+
+    DynamicMessage.Builder uninitBuilder =
+        DynamicMessage.newBuilder(TestRequiredForeign.getDescriptor())
+            .mergeFrom(uninitBytes, ExtensionRegistry.getEmptyRegistry());
+    assertThrows(UninitializedMessageException.class, uninitBuilder::build);
+    assertThrows(
+        InvalidProtocolBufferException.class,
+        () ->
+            DynamicMessage.parseFrom(
+                TestRequiredForeign.getDescriptor(),
+                uninitBytes,
+                ExtensionRegistry.getEmptyRegistry()));
   }
 }
