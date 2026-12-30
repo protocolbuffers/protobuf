@@ -16,6 +16,19 @@
 #import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto3.pbobjc.h"
 
+@interface GPBMergeKVOTestObserver : NSObject
+@end
+
+@implementation GPBMergeKVOTestObserver
+
+- (void)observeValueForKeyPath:(__unused NSString *)keyPath
+                      ofObject:(__unused id)object
+                        change:(__unused NSDictionary *)change
+                       context:(__unused void *)context {
+}
+
+@end
+
 @interface MessageMergeTests : GPBTestCase
 @end
 
@@ -623,8 +636,94 @@
   XCTAssertThrowsSpecificNamed([msg mergeFrom:(id)other], NSException, NSInvalidArgumentException);
   GPBMessage *nilMsg = nil;
   XCTAssertThrowsSpecificNamed([msg mergeFrom:nilMsg], NSException, NSInvalidArgumentException);
+  NSObject *nonMessage = [[NSObject alloc] init];
+  @try {
+    [msg mergeFrom:(id)nonMessage];
+    XCTFail(@"Expected NSInvalidArgumentException");
+  } @catch (NSException *exception) {
+    XCTAssertEqualObjects(exception.name, NSInvalidArgumentException);
+    XCTAssertTrue([exception.reason hasPrefix:@"Classes must match"]);
+  }
+  [nonMessage release];
   [other release];
   [msg release];
+}
+
+- (void)testMergeFrom_BaseGPBMessageAndConcreteSubclassThrow {
+  TestAllTypes *concrete = [[TestAllTypes alloc] init];
+  concrete.optionalInt32 = 42;
+  GPBMessage *bare = [[GPBMessage alloc] init];
+
+  // Concrete merging from bare GPBMessage must throw without reading past bare's 0-byte storage.
+  XCTAssertThrowsSpecificNamed([concrete mergeFrom:bare], NSException, NSInvalidArgumentException);
+  XCTAssertEqual(concrete.optionalInt32, 42);
+
+  // Autocreated concrete submessage must remain invisible when mergeFrom: throws.
+  TestAllTypes_NestedMessage *autocreated = concrete.optionalNestedMessage;
+  XCTAssertThrowsSpecificNamed([autocreated mergeFrom:bare], NSException,
+                               NSInvalidArgumentException);
+  XCTAssertFalse(concrete.hasOptionalNestedMessage);
+
+  // Bare GPBMessage merging from concrete subclass (with or without extensions) must throw
+  // without mutating bare's unknown fields or extension map.
+  XCTAssertThrowsSpecificNamed([bare mergeFrom:concrete], NSException, NSInvalidArgumentException);
+  TestAllExtensions *extMsg = [self allExtensionsSetRepeatedCount:1];
+  XCTAssertThrowsSpecificNamed([bare mergeFrom:extMsg], NSException, NSInvalidArgumentException);
+  XCTAssertEqual(bare.serializedSize, 0U);
+  XCTAssertEqual(bare.data.length, 0U);
+
+  [bare release];
+  [concrete release];
+}
+
+- (void)testMergeFrom_BaseGPBMessageToBaseGPBMessage {
+  TestAllTypes *seed = [[TestAllTypes alloc] init];
+  seed.optionalInt32 = 123;
+  NSData *wireData = [seed data];
+  XCTAssertGreaterThan(wireData.length, 0U);
+
+  NSError *error = nil;
+  GPBMessage *bareSrc = [[GPBMessage alloc] initWithData:wireData error:&error];
+  XCTAssertNotNil(bareSrc);
+  XCTAssertNil(error);
+
+  GPBMessage *bareDst = [[GPBMessage alloc] init];
+  XCTAssertNoThrow([bareDst mergeFrom:bareSrc]);
+  XCTAssertEqualObjects([bareDst data], wireData);
+
+  // Self-merge on a bare GPBMessage still throws.
+  XCTAssertThrowsSpecificNamed([bareDst mergeFrom:bareDst], NSException,
+                               NSInvalidArgumentException);
+
+  [bareDst release];
+  [bareSrc release];
+  [seed release];
+}
+
+- (void)testMergeFrom_KVOObservedMessage {
+  GPBMergeKVOTestObserver *observer = [[GPBMergeKVOTestObserver alloc] init];
+  TestAllTypes *observed = [[TestAllTypes alloc] init];
+  [observed addObserver:observer forKeyPath:@"optionalInt32" options:0 context:NULL];
+
+  TestAllTypes *plain = [[TestAllTypes alloc] init];
+  plain.optionalInt32 = 77;
+  XCTAssertNoThrow([observed mergeFrom:plain]);
+  XCTAssertEqual(observed.optionalInt32, 77);
+
+  TestAllTypes *dst = [[TestAllTypes alloc] init];
+  XCTAssertNoThrow([dst mergeFrom:observed]);
+  XCTAssertEqual(dst.optionalInt32, 77);
+
+  GPBMessage *bare = [[GPBMessage alloc] init];
+  XCTAssertThrowsSpecificNamed([observed mergeFrom:bare], NSException, NSInvalidArgumentException);
+  XCTAssertThrowsSpecificNamed([bare mergeFrom:observed], NSException, NSInvalidArgumentException);
+
+  [observed removeObserver:observer forKeyPath:@"optionalInt32"];
+  [bare release];
+  [dst release];
+  [plain release];
+  [observed release];
+  [observer release];
 }
 
 - (void)testMergeFrom_RepeatedSubmessagesAreDeepCopied {
