@@ -5341,5 +5341,53 @@ class LoneSurrogateErrorFormattingTest(unittest.TestCase):
       self.assertIn('\ud800', str(cm.exception))
 
 
+@testing_refleaks.TestCase
+class MemoryViewTypeCheckTest(unittest.TestCase):
+
+  class _RaisingClass:
+
+    @property
+    def __class__(self):
+      raise RuntimeError('__class__ failed')
+
+  class _RaisingClassWithBuffer(_RaisingClass):
+
+    def __buffer__(self, flags):
+      del flags
+      return memoryview(b'abc')
+
+  def testRaisingClassOnBytesField(self):
+    msg = unittest_pb2.TestAllTypes()
+    expected = (
+        RuntimeError if api_implementation.Type() == 'python' else TypeError
+    )
+    with self.assertRaises(expected):
+      msg.optional_bytes = self._RaisingClass()
+
+  def testRaisingClassWithBufferOnBytesField(self):
+    msg = unittest_pb2.TestAllTypes()
+    expected = (
+        RuntimeError if api_implementation.Type() == 'python' else TypeError
+    )
+    with self.assertRaises(expected):
+      msg.optional_bytes = self._RaisingClassWithBuffer()
+
+  def testRaisingClassOnStringField(self):
+    msg = unittest_pb2.TestAllTypes()
+    expected = (
+        RuntimeError if api_implementation.Type() == 'python' else TypeError
+    )
+    with self.assertRaises(expected):
+      msg.optional_string = self._RaisingClass()
+
+  def testRaisingClassWithBufferOnStringField(self):
+    msg = unittest_pb2.TestAllTypes()
+    expected = (
+        RuntimeError if api_implementation.Type() == 'python' else TypeError
+    )
+    with self.assertRaises(expected):
+      msg.optional_string = self._RaisingClassWithBuffer()
+
+
 if __name__ == '__main__':
   unittest.main()

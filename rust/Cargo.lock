@@ -30,9 +30,9 @@ dependencies = [
 
 [[package]]
 name = "googletest"
-version = "0.14.3"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6b5e2f2b556b7b90297a5a35c8267dd43a537923d2b329beefdba2b4ec19d94"
+checksum = "bbf6fa5a7abb4b1844c9842aef44f3cba42ae1a5cff366624f72cff1053c9138"
 dependencies = [
  "googletest_macro",
  "num-traits",
@@ -42,9 +42,9 @@ dependencies = [
 
 [[package]]
 name = "googletest_macro"
-version = "0.14.3"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ae6abc96141edd26bf5aeec0f119c129c44de3ced09e5073711a02cb74725d0"
+checksum = "0143c521fc404d253d90c9541f598286de9600d03bdcae827517625503cd49b0"
 dependencies = [
  "proc-macro2",
  "quote",

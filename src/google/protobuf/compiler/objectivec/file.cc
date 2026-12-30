@@ -263,11 +263,10 @@ FileGenerator::CommonState::CollectMinimalFileDepsContainingExtensions(
   return result;
 }
 
-FileGenerator::FileGenerator(Edition edition, const FileDescriptor* file,
+FileGenerator::FileGenerator(const FileDescriptor* file,
                              const GenerationOptions& generation_options,
                              CommonState& common_state)
-    : edition_(edition),
-      file_(file),
+    : file_(file),
       generation_options_(generation_options),
       common_state_(&common_state),
       root_class_name_(FileClassName(file)),
@@ -1023,27 +1022,6 @@ void FileGenerator::EmitFileDescription(io::Printer* p) const {
   }
 
   const std::string objc_prefix(FileClassPrefix(file_));
-  std::string syntax;
-  if (generation_options_.experimental_strip_nonfunctional_codegen) {
-    // Doesn't matter for current sources, use Unknown as a marker for this
-    // mode.
-    syntax = "GPBFileSyntaxUnknown";
-  } else {
-    switch (edition_) {
-      case Edition::EDITION_UNKNOWN:
-        syntax = "GPBFileSyntaxUnknown";
-        break;
-      case Edition::EDITION_PROTO2:
-        syntax = "GPBFileSyntaxProto2";
-        break;
-      case Edition::EDITION_PROTO3:
-        syntax = "GPBFileSyntaxProto3";
-        break;
-      default:
-        syntax = "GPBFileSyntaxProtoEditions";
-        break;
-    }
-  }
 
   p->Emit({{"file_description_name", file_description_name_},
            {"package_value", file_->package().empty()

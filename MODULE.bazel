@@ -203,7 +203,7 @@ rust.toolchain(
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 crate.spec(
     package = "googletest",
-    version = "0.14.2",
+    version = "0.15.0",
 )
 crate.spec(
     package = "linkme",

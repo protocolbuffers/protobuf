@@ -186,7 +186,7 @@ generate_partially_map_tests!((TestMap, editions));
 #[gtest]
 fn proto_eq_works_on_view() {
     // This exercises the `impl<T> Matcher<T> for MessageMatcher<T>
-    // where T: MatcherEq + Copy` implementation.
+    // where T: MatcherEq` implementation.
     let msg = proto!(TestAllTypesProto3 {
         repeated_nested_message: [
             NestedMessage { bb: 10 },
@@ -203,4 +203,20 @@ fn proto_eq_works_on_view() {
             proto_eq(proto!(NestedMessage { bb: 30 }).as_view()),
         ]
     );
+}
+
+#[gtest]
+fn proto_eq_works_on_owned_non_copy_message_in_wrapper() {
+    let mut actual = TestAllTypes::new();
+    let mut expected = TestAllTypes::new();
+    actual.set_optional_int32(1);
+    expected.set_optional_int32(1);
+    assert_that!(Some(actual), some(proto_eq(expected)));
+
+    let mut partial_actual = TestAllTypes::new();
+    let mut partial_expected = TestAllTypes::new();
+    partial_actual.set_optional_int32(1);
+    partial_actual.set_optional_int64(42);
+    partial_expected.set_optional_int32(1);
+    assert_that!(Some(partial_actual), some(proto_partially_eq(partial_expected)));
 }

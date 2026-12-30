@@ -2004,6 +2004,76 @@ TEST_P(JsonTest, OversizedStringRejected) {
 #endif  // NDEBUG
 }
 
+TEST_P(JsonTest, OversizedFieldMaskRejected) {
+#ifndef NDEBUG
+  GTEST_SKIP() << "Test is too slow in non-opt builds.";
+#else
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
+  }
+
+  // 1GB of uppercase letters passes the lexer's 2GB string check, then expands
+  // to 2GB ("_a" per char) during FieldMask snake_case conversion, exceeding
+  // the 2GB limit in Traits::SetString.
+  absl::Cord chunk(std::string(1024 * 1024, 'A'));
+  absl::Cord cord;
+  cord.Append(R"(")");
+  for (int i = 0; i < 1024; ++i) {
+    cord.Append(chunk);
+  }
+  cord.Append(R"(")");
+
+  io::CordInputStream input_stream(&cord);
+  google::protobuf::FieldMask m;
+  absl::Status s;
+
+  if (GetParam() == Codec::kReflective) {
+    s = JsonStreamToMessage(&input_stream, &m, ParseOptions());
+  } else {
+    std::string result;
+    io::StringOutputStream out(&result);
+    s = JsonToBinaryStream(
+        resolver_.get(), absl::StrCat("type.googleapis.com/", m.GetTypeName()),
+        &input_stream, &out, ParseOptions());
+  }
+
+  EXPECT_THAT(s, StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(s.message(), ContainsRegex("too large"));
+#endif  // NDEBUG
+}
+
+TEST(JsonErrorTest, OversizedNestedMessageRejected) {
+#ifndef NDEBUG
+  GTEST_SKIP() << "Test is too slow in non-opt builds.";
+#else
+  if (!internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
+  }
+
+  absl::Cord chunk(std::string(1024 * 1024, 'a'));
+  absl::Cord json;
+  json.Append(R"({"stringMap":[{"key":")");
+  for (int i = 0; i < 1024; ++i) json.Append(chunk);
+  json.Append(R"(","value":")");
+  for (int i = 0; i < 1024; ++i) json.Append(chunk);
+  json.Append(R"("}]})");
+
+  io::CordInputStream input_stream(&json);
+  std::unique_ptr<TypeResolver> resolver(
+      google::protobuf::util::NewTypeResolverForDescriptorPool(
+          "type.googleapis.com", DescriptorPool::generated_pool()));
+  std::string result;
+  io::StringOutputStream output_stream(&result);
+  absl::Status status = JsonToBinaryStream(
+      resolver.get(),
+      absl::StrCat("type.googleapis.com/",
+                   TestStringMapOverlay::descriptor()->full_name()),
+      &input_stream, &output_stream, ParseOptions{});
+  EXPECT_THAT(status, StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(status.message(), ContainsRegex("too large"));
+#endif  // NDEBUG
+}
+
 absl::StatusOr<google::protobuf::Struct> MessageToJsonAndBack(
     const google::protobuf::Struct& msg) {
   std::string str;
