@@ -35,7 +35,7 @@ def do_test(request)
     return response
   end
 
-  if request.test_category == :TEXT_FORMAT_TEST
+  if request.payload == :text_payload || request.requested_output_format == :TEXT_FORMAT
     response.skipped = "Ruby doesn't support text format"
     return response
   end
