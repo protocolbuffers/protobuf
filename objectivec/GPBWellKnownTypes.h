@@ -24,6 +24,8 @@ typedef NS_ENUM(NSInteger, GPBWellKnownTypesErrorCode) {
   GPBWellKnownTypesErrorCodeFailedToComputeTypeURL = -100,
   /** type_url in a Any doesn’t match that of the requested GPBMessage class. */
   GPBWellKnownTypesErrorCodeTypeURLMismatch = -101,
+  /** The message could not be serialized to data. */
+  GPBWellKnownTypesErrorCodeFailedToSerializeMessage = -102,
 };
 
 #pragma mark - GPBTimestamp

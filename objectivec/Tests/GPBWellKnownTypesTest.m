@@ -201,4 +201,105 @@ static const NSTimeInterval kTimeAccuracy = 1e-9;
   }
 }
 
+- (void)testAnyPackSerializationFailure {
+  // An unpaired UTF-16 surrogate causes -[GPBMessage data] to fail and return nil in both Debug
+  // and Opt builds.
+  const unichar kLoneHighSurrogate[] = {0xD800};
+  AnyTestMessage *badMessage = [AnyTestMessage message];
+  badMessage.text = [NSString stringWithCharacters:kLoneHighSurrogate length:1];
+  XCTAssertNil(badMessage.data);
+
+  // Start with a valid packed GPBAny to verify failed packing leaves it untouched.
+  AnyTestMessage *goodMessage = [AnyTestMessage message];
+  goodMessage.int32Value = 42;
+  NSError *err = nil;
+  GPBAny *any = [GPBAny anyWithMessage:goodMessage error:&err];
+  XCTAssertNil(err);
+  XCTAssertNotNil(any);
+  NSString *originalTypeURL = [[any.typeURL copy] autorelease];
+  NSData *originalValue = [[any.value copy] autorelease];
+  XCTAssertGreaterThan(originalTypeURL.length, (NSUInteger)0);
+  XCTAssertGreaterThan(originalValue.length, (NSUInteger)0);
+
+  // packWithMessage:error: fails and preserves existing contents.
+  XCTAssertFalse([any packWithMessage:badMessage error:&err]);
+  XCTAssertNotNil(err);
+  XCTAssertEqualObjects(err.domain, GPBWellKnownTypesErrorDomain);
+  XCTAssertEqual(err.code, GPBWellKnownTypesErrorCodeFailedToSerializeMessage);
+  XCTAssertEqualObjects(any.typeURL, originalTypeURL);
+  XCTAssertEqualObjects(any.value, originalValue);
+
+  // packWithMessage:typeURLPrefix:error: fails and preserves existing contents.
+  err = nil;
+  XCTAssertFalse([any packWithMessage:badMessage typeURLPrefix:@"type.example.com/" error:&err]);
+  XCTAssertNotNil(err);
+  XCTAssertEqualObjects(err.domain, GPBWellKnownTypesErrorDomain);
+  XCTAssertEqual(err.code, GPBWellKnownTypesErrorCodeFailedToSerializeMessage);
+  XCTAssertEqualObjects(any.typeURL, originalTypeURL);
+  XCTAssertEqualObjects(any.value, originalValue);
+
+  // NULL errorPtr is handled safely and preserves existing contents.
+  XCTAssertFalse([any packWithMessage:badMessage error:NULL]);
+  XCTAssertFalse([any packWithMessage:badMessage typeURLPrefix:@"type.example.com/" error:NULL]);
+  XCTAssertEqualObjects(any.typeURL, originalTypeURL);
+  XCTAssertEqualObjects(any.value, originalValue);
+
+  // anyWithMessage:error: and anyWithMessage:typeURLPrefix:error: return nil with error.
+  err = nil;
+  XCTAssertNil([GPBAny anyWithMessage:badMessage error:&err]);
+  XCTAssertNotNil(err);
+  XCTAssertEqualObjects(err.domain, GPBWellKnownTypesErrorDomain);
+  XCTAssertEqual(err.code, GPBWellKnownTypesErrorCodeFailedToSerializeMessage);
+
+  err = nil;
+  XCTAssertNil([GPBAny anyWithMessage:badMessage typeURLPrefix:@"type.example.com/" error:&err]);
+  XCTAssertNotNil(err);
+  XCTAssertEqualObjects(err.domain, GPBWellKnownTypesErrorDomain);
+  XCTAssertEqual(err.code, GPBWellKnownTypesErrorCodeFailedToSerializeMessage);
+
+  XCTAssertNil([GPBAny anyWithMessage:badMessage error:NULL]);
+  XCTAssertNil([GPBAny anyWithMessage:badMessage typeURLPrefix:@"type.example.com/" error:NULL]);
+
+  // initWithMessage:error: and initWithMessage:typeURLPrefix:error: return nil with error.
+  err = nil;
+  GPBAny *initAny = [[GPBAny alloc] initWithMessage:badMessage error:&err];
+  XCTAssertNil(initAny);
+  [initAny release];
+  XCTAssertNotNil(err);
+  XCTAssertEqualObjects(err.domain, GPBWellKnownTypesErrorDomain);
+  XCTAssertEqual(err.code, GPBWellKnownTypesErrorCodeFailedToSerializeMessage);
+
+  err = nil;
+  initAny = [[GPBAny alloc] initWithMessage:badMessage
+                              typeURLPrefix:@"type.example.com/"
+                                      error:&err];
+  XCTAssertNil(initAny);
+  [initAny release];
+  XCTAssertNotNil(err);
+  XCTAssertEqualObjects(err.domain, GPBWellKnownTypesErrorDomain);
+  XCTAssertEqual(err.code, GPBWellKnownTypesErrorCodeFailedToSerializeMessage);
+
+  initAny = [[GPBAny alloc] initWithMessage:badMessage error:NULL];
+  XCTAssertNil(initAny);
+  [initAny release];
+
+  initAny = [[GPBAny alloc] initWithMessage:badMessage
+                              typeURLPrefix:@"type.example.com/"
+                                      error:NULL];
+  XCTAssertNil(initAny);
+  [initAny release];
+
+  // A valid empty message produces non-nil zero-length data and must still pack cleanly.
+  AnyTestMessage *emptyMessage = [AnyTestMessage message];
+  XCTAssertNotNil(emptyMessage.data);
+  XCTAssertEqual(emptyMessage.data.length, (NSUInteger)0);
+  err = nil;
+  GPBAny *emptyAny = [GPBAny anyWithMessage:emptyMessage error:&err];
+  XCTAssertNil(err);
+  XCTAssertNotNil(emptyAny);
+  XCTAssertEqualObjects(emptyAny.typeURL,
+                        @"type.googleapis.com/objc.protobuf.tests.any.TestMessage");
+  XCTAssertEqual(emptyAny.value.length, (NSUInteger)0);
+}
+
 @end
