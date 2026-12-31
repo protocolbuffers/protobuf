@@ -1482,6 +1482,9 @@ absl::Status ParseMessage(JsonLexer& lex, const Desc<Traits>& desc,
             }
             if (type != MessageType::kNotWellKnown) {
               if (name.value != "value") {
+            if (lex.options().ignore_unknown_fields) {
+              return lex.SkipValue();
+            }
                 return lex.Invalid(
                     "fields in a well-known-typed Any must be @type or value");
               }
