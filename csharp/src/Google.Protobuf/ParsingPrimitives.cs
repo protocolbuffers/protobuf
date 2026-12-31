@@ -36,12 +36,19 @@ namespace Google.Protobuf
         /// </summary>
         /// <remarks>
         /// This is internally just reading a varint, but this method exists
-        /// to make the calling code clearer.
+        /// to make the calling code clearer. The varint is read as 64 bits so that a
+        /// length which does not fit in a non-negative int is rejected rather than
+        /// silently truncated.
         /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int ParseLength(ref ReadOnlySpan<byte> buffer, ref ParserInternalState state)
         {
-            return (int)ParseRawVarint32(ref buffer, ref state);
+            ulong length = ParseRawVarint64(ref buffer, ref state);
+            if (length > int.MaxValue)
+            {
+                throw InvalidProtocolBufferException.NegativeSize();
+            }
+            return (int)length;
         }
 
         /// <summary>

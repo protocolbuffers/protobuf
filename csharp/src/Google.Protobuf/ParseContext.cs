@@ -252,7 +252,7 @@ namespace Google.Protobuf
         /// to make the calling code clearer.
         /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadLength() => (int)ParsingPrimitives.ParseRawVarint32(ref buffer, ref state);
+        public int ReadLength() => ParsingPrimitives.ParseLength(ref buffer, ref state);
 
         internal void CopyStateTo(CodedInputStream input)
         {
