@@ -241,16 +241,17 @@ static char upb_DefBuilder_ParseHexEscape(upb_DefBuilder* ctx,
   unsigned int ret = hex_digit;
   while ((hex_digit = TryGetHexDigit(src, end)) >= 0) {
     ret = (ret << 4) | hex_digit;
-  }
-  if (ret > 0xff) {
-    _upb_DefBuilder_Errf(ctx, "Value of hex escape in field %s exceeds 8 bits",
-                         upb_FieldDef_FullName(f));
-    return 0;
+    if (ret > 0xff) {
+      _upb_DefBuilder_Errf(ctx,
+                           "Value of hex escape in field %s exceeds 8 bits",
+                           upb_FieldDef_FullName(f));
+      return 0;
+    }
   }
   return ret;
 }
 
-static char TryGetOctalDigit(const char** src, const char* end) {
+static int TryGetOctalDigit(const char** src, const char* end) {
   char ch;
   if (!TryGetChar(src, end, &ch)) return -1;
   if ('0' <= ch && ch <= '7') {
@@ -263,14 +264,19 @@ static char TryGetOctalDigit(const char** src, const char* end) {
 static char upb_DefBuilder_ParseOctalEscape(upb_DefBuilder* ctx,
                                             const upb_FieldDef* f,
                                             const char** src, const char* end) {
-  char ch = 0;
+  unsigned int ch = 0;
   for (int i = 0; i < 3; i++) {
-    char digit;
-    if ((digit = TryGetOctalDigit(src, end)) >= 0) {
-      ch = (ch << 3) | digit;
-    }
+    int digit = TryGetOctalDigit(src, end);
+    if (digit < 0) break;
+    ch = (ch << 3) | (unsigned int)digit;
   }
-  return ch;
+  if (ch > 0xff) {
+    _upb_DefBuilder_Errf(ctx,
+                         "Value of octal escape in field %s exceeds 8 bits",
+                         upb_FieldDef_FullName(f));
+    return 0;
+  }
+  return (char)ch;
 }
 
 char _upb_DefBuilder_ParseEscape(upb_DefBuilder* ctx, const upb_FieldDef* f,
