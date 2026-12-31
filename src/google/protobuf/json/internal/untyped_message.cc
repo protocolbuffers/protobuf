@@ -223,6 +223,9 @@ absl::Status UntypedMessage::Decode(io::CodedInputStream& stream,
   while (true) {
     uint32_t tag = stream.ReadTag();
     if (tag == 0) {
+      if (current_group.has_value() || !group_stack.empty()) {
+        return MakeUnexpectedEofError();
+      }
       return absl::OkStatus();
     }
 
@@ -280,6 +283,9 @@ absl::Status UntypedMessage::Decode(io::CodedInputStream& stream,
           continue;
         }
         case WireFormatLite::WIRETYPE_START_GROUP: {
+          if (!stream.IncrementRecursionDepth()) {
+            return MakeTooDeepError();
+          }
           group_stack.push_back(field_number);
           continue;
         }
@@ -291,6 +297,7 @@ absl::Status UntypedMessage::Decode(io::CodedInputStream& stream,
             return MakeEndGroupMismatchError(field_number, group_stack.back());
           }
           group_stack.pop_back();
+          stream.DecrementRecursionDepth();
           continue;
         }
         default:
