@@ -112,7 +112,10 @@ TestResult InMemoryMessage::SerializeText(TextSerializationOptions options) && {
     request_.set_print_unknown_fields(true);
   }
 
-  return Finish(::conformance::TEXT_FORMAT, NameStyle::kWithOutputFormat);
+  TestResult result =
+      Finish(::conformance::TEXT_FORMAT, NameStyle::kWithOutputFormat);
+  result.serialization_options_ = options;
+  return result;
 }
 
 TestResult InMemoryMessage::SerializeJson() && {

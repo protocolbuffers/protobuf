@@ -8,6 +8,7 @@
 #include "conformance/testee.h"
 
 #include <string>
+#include <variant>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -32,9 +33,11 @@ using ::protobuf_test_messages::proto2::TestAllTypesProto2;
 using ::testing::_;
 using ::testing::DoAll;
 using ::testing::ElementsAre;
+using ::testing::Field;
 using ::testing::IsEmpty;
 using ::testing::Return;
 using ::testing::SaveArg;
+using ::testing::VariantWith;
 
 MATCHER_P(RequestEquals, expected_textproto, "") {
   ::conformance::ConformanceRequest request, expected;
@@ -78,6 +81,7 @@ TEST(TesteeTest, BinaryToBinary) {
   EXPECT_EQ(result.type(), TestAllTypesProto2::descriptor());
   EXPECT_THAT(result.format(), ::conformance::PROTOBUF);
   EXPECT_FALSE(result.is_discarded());
+  EXPECT_THAT(result.serialization_options(), VariantWith<std::monostate>(_));
   EXPECT_THAT(result.response(), EqualsProto(R"pb(runtime_error: "error")pb"));
 }
 
@@ -103,6 +107,9 @@ TEST(TesteeTest, TextToText) {
   EXPECT_EQ(result.priority(), TestPriority::kP1);
   EXPECT_EQ(result.type(), TestAllTypesProto2::descriptor());
   EXPECT_THAT(result.format(), ::conformance::TEXT_FORMAT);
+  EXPECT_THAT(result.serialization_options(),
+              VariantWith<TextSerializationOptions>(Field(
+                  &TextSerializationOptions::print_unknown_fields, false)));
   EXPECT_THAT(result.response(), EqualsProto(R"pb(runtime_error: "error")pb"));
 }
 
@@ -130,6 +137,9 @@ TEST(TesteeTest, TextPrintUnknownFields) {
   EXPECT_EQ(result.priority(), TestPriority::kP0);
   EXPECT_EQ(result.type(), TestAllTypesProto2::descriptor());
   EXPECT_THAT(result.format(), ::conformance::TEXT_FORMAT);
+  EXPECT_THAT(result.serialization_options(),
+              VariantWith<TextSerializationOptions>(Field(
+                  &TextSerializationOptions::print_unknown_fields, true)));
   EXPECT_THAT(result.response(), EqualsProto(R"pb(runtime_error: "error")pb"));
 }
 
@@ -153,6 +163,7 @@ TEST(TesteeTest, JsonToJson) {
   EXPECT_EQ(result.priority(), TestPriority::kP0);
   EXPECT_EQ(result.type(), TestAllTypesProto2::descriptor());
   EXPECT_THAT(result.format(), ::conformance::JSON);
+  EXPECT_THAT(result.serialization_options(), VariantWith<std::monostate>(_));
   EXPECT_THAT(result.response(), EqualsProto(R"pb(runtime_error: "error")pb"));
 }
 
@@ -230,6 +241,9 @@ TEST(TesteeTest, BinaryToText) {
   EXPECT_EQ(result.priority(), TestPriority::kP0);
   EXPECT_EQ(result.type(), TestAllTypesProto2::descriptor());
   EXPECT_THAT(result.format(), ::conformance::TEXT_FORMAT);
+  EXPECT_THAT(result.serialization_options(),
+              VariantWith<TextSerializationOptions>(Field(
+                  &TextSerializationOptions::print_unknown_fields, false)));
   EXPECT_THAT(result.response(), EqualsProto(R"pb(runtime_error: "error")pb"));
 }
 
@@ -327,6 +341,7 @@ TEST(TesteeTest, DiscardBinary) {
   EXPECT_EQ(result.type(), TestAllTypesProto2::descriptor());
   EXPECT_EQ(result.format(), ::conformance::PROTOBUF);
   EXPECT_TRUE(result.is_discarded());
+  EXPECT_THAT(result.serialization_options(), VariantWith<std::monostate>(_));
   EXPECT_THAT(result.response(), EqualsProto(R"pb(parse_error: "error")pb"));
   EXPECT_THAT(testee.tests_run(),
               ElementsAre("Required.Proto2.ProtobufInput.foo"));
@@ -383,6 +398,7 @@ TEST(TesteeTest, DiscardText) {
   EXPECT_EQ(result.priority(), TestPriority::kP1);
   EXPECT_EQ(result.format(), ::conformance::TEXT_FORMAT);
   EXPECT_TRUE(result.is_discarded());
+  EXPECT_THAT(result.serialization_options(), VariantWith<std::monostate>(_));
   EXPECT_THAT(result.response(), EqualsProto(R"pb(parse_error: "error")pb"));
 }
 
