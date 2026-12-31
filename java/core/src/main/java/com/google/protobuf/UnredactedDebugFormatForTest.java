@@ -13,17 +13,24 @@ package com.google.protobuf;
  */
 public final class UnredactedDebugFormatForTest {
 
+  private static final TextFormat.Printer MULTILINE_PRINTER =
+      TextFormat.printer()
+          .usingRecursionLimitBehavior(
+              TextFormat.Printer.RecursionLimitBehavior.CONTINUE_WITHOUT_EXPANSION);
+  private static final TextFormat.Printer SINGLE_LINE_PRINTER =
+      MULTILINE_PRINTER.emittingSingleLine(true);
+
   private UnredactedDebugFormatForTest() {}
 
   /** Like {@code TextFormat.printer().printToString(message)}, but for test assertion purposes. */
   public static String unredactedMultilineString(MessageOrBuilder message) {
-    return TextFormat.printer()
-        .printToString(message, TextFormat.Printer.FieldReporterLevel.TEXT_GENERATOR);
+    return MULTILINE_PRINTER.printToString(
+        message, TextFormat.Printer.FieldReporterLevel.TEXT_GENERATOR);
   }
 
   /** Like {@code TextFormat.printer().printToString(fields)}, but for test assertion purposes. */
   public static String unredactedMultilineString(UnknownFieldSet fields) {
-    return TextFormat.printer().printToString(fields);
+    return MULTILINE_PRINTER.printToString(fields);
   }
 
   /**
@@ -31,9 +38,8 @@ public final class UnredactedDebugFormatForTest {
    * assertion purposes.
    */
   public static String unredactedSingleLineString(MessageOrBuilder message) {
-    return TextFormat.printer()
-        .emittingSingleLine(true)
-        .printToString(message, TextFormat.Printer.FieldReporterLevel.TEXT_GENERATOR);
+    return SINGLE_LINE_PRINTER.printToString(
+        message, TextFormat.Printer.FieldReporterLevel.TEXT_GENERATOR);
   }
 
   /**
@@ -41,7 +47,7 @@ public final class UnredactedDebugFormatForTest {
    * assertion purposes.
    */
   public static String unredactedSingleLineString(UnknownFieldSet fields) {
-    return TextFormat.printer().emittingSingleLine(true).printToString(fields);
+    return SINGLE_LINE_PRINTER.printToString(fields);
   }
 
   /**
