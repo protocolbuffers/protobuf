@@ -40,7 +40,8 @@ void AppendField(absl::string_view name, int value,
 }
 
 // Renders a serialized ConformanceRequest as one "name: value" line per set
-// field, in field-number order.
+// field, in field-number order (omitting test_category except for
+// JSON_IGNORE_UNKNOWN_PARSING_TEST).
 std::string CanonicalizeRequest(absl::string_view input) {
   ConformanceRequest request;
   ABSL_CHECK(request.ParseFromString(input))
@@ -65,7 +66,8 @@ std::string CanonicalizeRequest(absl::string_view input) {
   if (!request.message_type().empty()) {
     AppendField("message_type", request.message_type(), &canonical);
   }
-  if (request.test_category() != ::conformance::UNSPECIFIED_TEST) {
+  if (request.test_category() ==
+      ::conformance::JSON_IGNORE_UNKNOWN_PARSING_TEST) {
     AppendField("test_category", request.test_category(), &canonical);
   }
   if (request.has_jspb_payload()) {
@@ -93,8 +95,9 @@ std::string RecordingTestRunner::RunTest(absl::string_view test_name,
                                          absl::string_view input) {
   // Record and flush before delegating so that the request is captured even if
   // the runner aborts while handling it.
-  *out_ << absl::StrCat(test_name, " ", input.size(), " ",
-                        absl::ComputeCrc32c(CanonicalizeRequest(input)), "\n")
+  const std::string canonical = CanonicalizeRequest(input);
+  *out_ << absl::StrCat(test_name, " ", canonical.size(), " ",
+                        absl::ComputeCrc32c(canonical), "\n")
         << std::flush;
   return delegate_->RunTest(test_name, input);
 }
