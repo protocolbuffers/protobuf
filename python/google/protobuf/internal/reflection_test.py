@@ -21,12 +21,14 @@ import warnings
 
 from google.protobuf import descriptor
 from google.protobuf import descriptor_pb2
+from google.protobuf import descriptor_pool
 from google.protobuf import message
 from google.protobuf import message_factory
 from google.protobuf import reflection
 from google.protobuf import text_format
 from google.protobuf.internal import api_implementation
 from google.protobuf.internal import decoder
+from google.protobuf.internal import enum_type_wrapper
 from google.protobuf.internal import message_set_extensions_pb2
 from google.protobuf.internal import more_extensions_pb2
 from google.protobuf.internal import more_messages_pb2
@@ -3695,6 +3697,61 @@ class ClassAPITest(unittest.TestCase):
     msg_str = 'bar {  baz {    deep: 4  }}'
     text_format.Merge(msg_str, msg)
     self.assertEqual(msg.bar.baz.deep, 4)
+
+
+@testing_refleaks.TestCase
+class EnumTypeWrapperTest(unittest.TestCase):
+
+  def _MakeWrapper(self, value_names):
+    """Returns a wrapper for a new enum that numbers `value_names` from 0."""
+    file_proto = descriptor_pb2.FileDescriptorProto(name='wrapper_test.proto')
+    enum_proto = file_proto.enum_type.add(name='WrapperTestEnum')
+    for number, name in enumerate(value_names):
+      enum_proto.value.add(name=name, number=number)
+    pool = descriptor_pool.DescriptorPool()
+    pool.Add(file_proto)
+    return enum_type_wrapper.EnumTypeWrapper(
+        pool.FindEnumTypeByName('WrapperTestEnum')
+    )
+
+  def testValueIsReadFromDescriptorOnce(self):
+    wrapper = self._MakeWrapper(['FOO', 'BAR'])
+    self.assertEqual(1, wrapper.BAR)
+
+    # Without a descriptor, only values that were already read can be found.
+    wrapper._enum_type = None
+    self.assertEqual(1, wrapper.BAR)
+    with self.assertRaises(AttributeError):
+      _ = wrapper.FOO
+
+  def testMissingValueIsNotCached(self):
+    wrapper = self._MakeWrapper(['FOO'])
+    for _ in range(2):
+      with self.assertRaisesRegex(AttributeError, 'WrapperTestEnum.*MISSING'):
+        _ = wrapper.MISSING
+    self.assertNotIn('MISSING', vars(wrapper))
+
+  def testValueDoesNotHideWrapperAttribute(self):
+    names = ['DESCRIPTOR', 'Name', 'values']
+    wrapper = self._MakeWrapper(names)
+    enum_type = wrapper.DESCRIPTOR
+
+    for number, name in enumerate(names):
+      self.assertEqual(number, wrapper.__getattr__(name))
+
+    self.assertIs(enum_type, wrapper.DESCRIPTOR)
+    self.assertEqual('values', wrapper.Name(2))
+    self.assertEqual([0, 1, 2], wrapper.values())
+
+  def testCopyAfterRead(self):
+    wrapper = self._MakeWrapper(['FOO', 'BAR'])
+    self.assertEqual(1, wrapper.BAR)
+
+    # copy() looks up `__setstate__` before the new object has `_enum_type`.
+    copied = copy.copy(wrapper)
+    self.assertEqual(0, copied.FOO)
+    self.assertEqual(1, copied.BAR)
+    self.assertEqual(['FOO', 'BAR'], copied.keys())
 
 
 if __name__ == '__main__':

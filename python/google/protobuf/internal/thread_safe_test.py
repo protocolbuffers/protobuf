@@ -25,6 +25,7 @@ from google.protobuf import message_factory
 from google.protobuf import reflection
 from google.protobuf import unknown_fields
 from google.protobuf.internal import api_implementation
+from google.protobuf.internal import enum_type_wrapper
 from google.protobuf.internal import test_proto2_pb2
 from google.protobuf.internal import testing_refleaks
 
@@ -313,6 +314,22 @@ class ThreadSafeTest(unittest.TestCase):
         self.assertEqual(val, 42)
 
     self.RunConcurrently([Worker] * 8)
+
+  def testConcurrentFirstReadOfEnumValue(self):
+    enum_type = unittest_pb2.ForeignEnum.DESCRIPTOR
+    items = unittest_pb2.ForeignEnum.items()
+    barrier = threading.Barrier(8)
+
+    for _ in range(100):
+      # A new wrapper has no cached values, so the threads race to add them.
+      wrapper = enum_type_wrapper.EnumTypeWrapper(enum_type)
+
+      def Worker(wrapper=wrapper):
+        barrier.wait()
+        for name, number in items:
+          self.assertEqual(getattr(wrapper, name), number)
+
+      self.RunConcurrently([Worker] * 8)
 
   def testExtensionWrapperOwnsMessage(self):
     msg = unittest_pb2.TestAllExtensions()
