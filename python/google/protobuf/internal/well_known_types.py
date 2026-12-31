@@ -174,8 +174,8 @@ class Timestamp(object):
           or not timezone[4:6].isdigit()
       ):
         raise ValueError('Invalid timezone offset value: {0}.'.format(timezone))
-        offset_hours = int(timezone[1:3])
-        offset_minutes = int(timezone[4:6])
+      offset_hours = int(timezone[1:3])
+      offset_minutes = int(timezone[4:6])
       if offset_hours > 23 or offset_minutes > 59:
         raise ValueError('Invalid timezone offset value: {0}.'.format(timezone))
       offset = (offset_hours * 60 + offset_minutes) * 60
