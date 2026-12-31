@@ -28,6 +28,7 @@
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "json/value.h"
 #include "conformance/binary_wireformat.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/global_test_environment.h"
@@ -98,6 +99,8 @@ using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::PrintToString;
 using ::testing::Return;
+using ::testing::SizeIs;
+using ::testing::StartsWith;
 using ::testing::Truly;
 using ::testing::Value;
 
@@ -556,16 +559,50 @@ TEST(WhenParsedTest, UnparseablePayloadFailsEvenForAnything) {
       Rejects("Protobuf output we received from test was unparseable."));
 }
 
-TEST(WhenParsedTest, JsonOutputIsNotSupported) {
-  TestResult result =
-      CreateResult("foo", ::conformance::JSON,
-                   ResponseFromText(R"pb(json_payload: "{}")pb"));
+TEST(WhenParsedTest, JsonOutput) {
+  TestResult result = CreateResult(
+      "foo", ::conformance::JSON,
+      ResponseFromText(R"pb(json_payload: "{\"optionalInt32\": 9}")pb"));
 
   EXPECT_THAT(
-      Explain(WhenParsed(_), result),
-      Rejects("WhenParsed is not supported for JSON output; use "
-              "RawPayload() to match the raw JSON text until JSON matching is "
-              "migrated to gtest (b/410122158)."));
+      Explain(WhenParsed(EqualsTextProto(R"pb(optional_int32: 9)pb")), result),
+      Accepts(IsEmpty()));
+  EXPECT_TRUE(Value(YieldedResult(result),
+                    WhenParsed(EqualsBinaryProto(VarintField(1, 9)))));
+  EXPECT_THAT(
+      Explain(WhenParsed(EqualsTextProto(R"pb(optional_int32: 1)pb")), result),
+      Rejects("Output was not equivalent to reference message: "
+              "modified: optional_int32: 1 -> 9\n"));
+  EXPECT_TRUE(Value(YieldedResult(result),
+                    WhenParsedAs<TestAllTypesProto2>(
+                        EqualsTextProto(R"pb(optional_int32: 9)pb"))));
+}
+
+TEST(WhenParsedTest, UnparseableJsonPayload) {
+  TestResult result = CreateResult(
+      "foo", ::conformance::JSON,
+      ResponseFromText(R"pb(json_payload: "{\"nonsense\": 1}")pb"));
+
+  EXPECT_THAT(Explain(WhenParsed(_), result),
+              Rejects("JSON output we received from test was unparseable."));
+  EXPECT_THAT(
+      Explain(WhenParsed(_),
+              CreateResult("bar", ::conformance::JSON,
+                           ResponseFromText(R"pb(json_payload: "{")pb"))),
+      Rejects("JSON output we received from test was unparseable."));
+}
+
+TEST(WhenParsedTest, JsonOutputIsDecodedWithLegacyLeniency) {
+  // The legacy runner decoded JSON output with the default ParseOptions,
+  // which tolerate some non-conformant output; so does WhenParsed() until
+  // b/563658359 tightens it.  Single-quoted strings are one such case; this
+  // test documents the current behavior rather than endorsing it.
+  TestResult result = CreateResult(
+      "foo", ::conformance::JSON,
+      ResponseFromText(R"pb(json_payload: "{'optionalInt32': 9}")pb"));
+
+  EXPECT_TRUE(Value(YieldedResult(result),
+                    WhenParsed(EqualsTextProto(R"pb(optional_int32: 9)pb"))));
 }
 
 TEST(WhenParsedTest, TextOutput) {
@@ -1751,6 +1788,257 @@ TEST_F(YieldsTest, SameMatcherCanCheckSeveralResults) {
   EXPECT_EQ(GetCounts(ledger_),
             (Counts{/*expected_successes=*/2, /*expected_failures=*/0,
                     /*unexpected_successes=*/0, /*unexpected_failures=*/1}));
+}
+
+// ---------------------------------------------------------------------------
+// JsonPayload()
+// ---------------------------------------------------------------------------
+
+// A typical validator: the JSON object has a member called `name`.  Like most
+// hand-written matchers it has a description but no explanation of its own.
+MATCHER_P(HasJsonMember, name,
+          absl::StrCat(negation ? "doesn't have" : "has", " member \"", name,
+                       "\"")) {
+  return arg.isMember(name);
+}
+
+// A JSON-input, JSON-output result carrying the given JSON payload.
+TestResult JsonResult(absl::string_view json) {
+  ConformanceResponse response;
+  response.set_json_payload(json);
+  return CreateResult("foo", /*input_format=*/::conformance::JSON,
+                      /*output_format=*/::conformance::JSON,
+                      std::move(response));
+}
+
+constexpr absl::string_view kJsonInt32 = R"json({"optionalInt32": 9})json";
+
+TEST(JsonPayloadTest, Description) {
+  EXPECT_EQ(Describe(JsonPayload(HasJsonMember("optionalInt32"))),
+            R"(JSON payload has member "optionalInt32")");
+  EXPECT_EQ(DescribeNegation(JsonPayload(HasJsonMember("optionalInt32"))),
+            R"(JSON payload doesn't have member "optionalInt32")");
+  EXPECT_EQ(Describe(JsonPayload(_)), "JSON payload is anything");
+}
+
+TEST(JsonPayloadTest, Matches) {
+  TestResult result = JsonResult(kJsonInt32);
+
+  EXPECT_THAT(Explain(JsonPayload(HasJsonMember("optionalInt32")), result),
+              Accepts(IsEmpty()));
+  YieldedResult yielded(result);
+  EXPECT_TRUE(Value(yielded, JsonPayload(_)));
+  EXPECT_TRUE(Value(yielded, JsonPayload(Truly([](const Json::Value& value) {
+                      return value["optionalInt32"].asInt() == 9;
+                    }))));
+  EXPECT_TRUE(Value(yielded, JsonPayload(SizeIs(1))));
+}
+
+TEST(JsonPayloadTest, InnerMatcherWithoutExplanation) {
+  // The description and the actual JSON text, quoted and escaped like
+  // RawPayload() does, are reported instead.
+  TestResult result = JsonResult(kJsonInt32);
+
+  EXPECT_THAT(Explain(JsonPayload(HasJsonMember("optionalInt64")), result),
+              Rejects("Expect: JSON payload has member \"optionalInt64\", "
+                      "but got: \"{\\\"optionalInt32\\\": 9}\""));
+}
+
+TEST(JsonPayloadTest, InnerMatcherExplanationIsUsed) {
+  TestResult result = JsonResult(kJsonInt32);
+
+  EXPECT_THAT(Explain(JsonPayload(SizeIs(2)), result),
+              Rejects("whose size 1 doesn't match"));
+  // Truly() explains itself, tersely; this is what a lambda validator ported
+  // from the legacy suite records in the failure list.  Only the gist is
+  // pinned, since the exact wording belongs to gMock.
+  EXPECT_THAT(Explain(JsonPayload(Truly([](const Json::Value& value) {
+                        return value.isNull();
+                      })),
+                      result),
+              Rejects(HasSubstr("didn't satisfy")));
+}
+
+TEST(JsonPayloadTest, InvalidJson) {
+  // The legacy validator's message, followed by jsoncpp's own diagnostic.
+  // The payload has to be valid JSON before any inner matcher gets a say.
+  TestResult result = JsonResult("{");
+
+  EXPECT_THAT(
+      Explain(JsonPayload(_), result),
+      Rejects(StartsWith("JSON payload cannot be parsed as valid JSON: ")));
+  EXPECT_THAT(
+      Explain(JsonPayload(_), JsonResult("")),
+      Rejects(StartsWith("JSON payload cannot be parsed as valid JSON: ")));
+  EXPECT_THAT(
+      Explain(JsonPayload(_), JsonResult("nonsense")),
+      Rejects(StartsWith("JSON payload cannot be parsed as valid JSON: ")));
+  // jsoncpp's defaults would accept these; the matcher parses strictly.
+  EXPECT_THAT(
+      Explain(JsonPayload(_), JsonResult("{\"optionalInt32\": 1,}")),
+      Rejects(StartsWith("JSON payload cannot be parsed as valid JSON: ")));
+  EXPECT_THAT(
+      Explain(JsonPayload(_), JsonResult("{} trailing")),
+      Rejects(StartsWith("JSON payload cannot be parsed as valid JSON: ")));
+  EXPECT_THAT(
+      Explain(JsonPayload(_), JsonResult("/* comment */{}")),
+      Rejects(StartsWith("JSON payload cannot be parsed as valid JSON: ")));
+  EXPECT_THAT(
+      Explain(JsonPayload(_), JsonResult("{\"a\": 1, \"a\": 2}")),
+      Rejects(StartsWith("JSON payload cannot be parsed as valid JSON: ")));
+}
+
+TEST(JsonPayloadTest, MismatchTruncatesLargePayload) {
+  const std::string large_json =
+      absl::StrCat("{\"optionalString\": \"", std::string(300, 'a'), "\"}");
+  TestResult result = JsonResult(large_json);
+
+  EXPECT_THAT(Explain(JsonPayload(HasJsonMember("optionalInt32")), result),
+              Rejects(AllOf(HasSubstr("...(truncated)"),
+                            Not(HasSubstr(std::string(250, 'a'))))));
+}
+
+TEST(JsonPayloadTest, RejectsNonObjectRoots) {
+  // A testee's answer is a message, so the root must be a JSON object even
+  // though jsoncpp's strict mode also parses top-level arrays.  A scalar root
+  // is rejected as invalid JSON before the object check.
+  EXPECT_THAT(
+      Explain(JsonPayload(_), JsonResult("[1, 2]")),
+      Rejects(R"(JSON payload must be a JSON object, but got: "[1, 2]")"));
+  EXPECT_THAT(
+      Explain(JsonPayload(_), JsonResult("null")),
+      Rejects(StartsWith("JSON payload cannot be parsed as valid JSON: ")));
+}
+
+TEST(JsonPayloadTest, EmptyResponse) {
+  TestResult result =
+      CreateResult("foo", ::conformance::JSON, ConformanceResponse());
+
+  EXPECT_THAT(Explain(JsonPayload(_), result),
+              Rejects("Response didn't have any field in the Response."));
+}
+
+PB_TEST_F(PayloadMatcherErrorResponseTest, IsAFailureForJsonPayload) {
+  TestResult result =
+      CreateResult("foo", ::conformance::JSON, ResponseFromText(response_));
+
+  EXPECT_THAT(Explain(JsonPayload(_), result),
+              Rejects("Failed to parse input or produce output."));
+}
+
+TEST(JsonPayloadTest, Skipped) {
+  TestResult result =
+      CreateResult("foo", ::conformance::JSON,
+                   ResponseFromText(R"pb(skipped: "skipped message")pb"));
+
+  EXPECT_THAT(Explain(JsonPayload(_), result),
+              Rejects("the testee skipped the test: skipped message"));
+}
+
+TEST(JsonPayloadTest, WrongOutputFormat) {
+  // Same handling as the other payload matchers.
+  TestResult result = CreateResult("foo", ::conformance::JSON,
+                                   ProtobufPayload(VarintField(1, 9)));
+
+  EXPECT_THAT(
+      Explain(JsonPayload(_), result),
+      Rejects("Test was asked for JSON output but provided PROTOBUF instead."));
+  EXPECT_THAT(
+      Explain(JsonPayload(_),
+              CreateResult("bar", ::conformance::JSON,
+                           ResponseFromText(R"pb(text_payload: "")pb"))),
+      Rejects(
+          "Test was asked for JSON output but provided TEXT_FORMAT instead."));
+}
+
+TEST(JsonPayloadDeathTest, RequiresATestThatAskedForJsonOutput) {
+  EXPECT_DEATH((void)Explain(JsonPayload(_),
+                             CreateResult("foo", ::conformance::PROTOBUF,
+                                          ProtobufPayload(VarintField(1, 9)))),
+               "JsonPayload\\(\\) needs JSON output, but test "
+               "\".*foo.*\" asked for PROTOBUF output\\.");
+  EXPECT_DEATH(
+      (void)Explain(
+          JsonPayload(_),
+          CreateResult(
+              "bar", ::conformance::TEXT_FORMAT,
+              ResponseFromText(R"pb(text_payload: "optional_int32: 9")pb"))),
+      "JsonPayload\\(\\) needs JSON output, but test \".*bar.*\" asked "
+      "for TEXT_FORMAT output\\.");
+  // Checked before error handling, so a testee error can't hide the bug.
+  EXPECT_DEATH((void)Explain(
+                   JsonPayload(_),
+                   CreateResult("baz", ::conformance::PROTOBUF,
+                                ResponseFromText(R"pb(parse_error: "bad")pb"))),
+               "JsonPayload\\(\\) needs JSON output, but test "
+               "\".*baz.*\" asked for PROTOBUF output\\.");
+}
+
+TEST(JsonPayloadTest, ComposesWithGMock) {
+  TestResult result = JsonResult(kJsonInt32);
+
+  YieldedResult yielded(result);
+  EXPECT_TRUE(Value(yielded, Not(JsonPayload(HasJsonMember("optionalInt64")))));
+  EXPECT_TRUE(Value(
+      yielded,
+      AnyOf(IsParseError(), JsonPayload(HasJsonMember("optionalInt32")))));
+  EXPECT_TRUE(Value(
+      yielded, AllOf(JsonPayload(HasJsonMember("optionalInt32")),
+                     WhenParsed(EqualsTextProto(R"pb(optional_int32: 9)pb")))));
+}
+
+TEST_F(YieldsTest, JsonOutput) {
+  // JSON-input, JSON-output tests through the whole stack: the legacy
+  // messages are what gets recorded for the failure list.
+  auto run_json = [&](absl::string_view response, absl::string_view name) {
+    RespondWith(response);
+    return testee_.CreateTest(name, TestPriority::kP0)
+        .ParseJson(TestAllTypesProto2::descriptor(), "{}")
+        .SerializeJson();
+  };
+  constexpr absl::string_view kJsonResponse =
+      R"pb(json_payload: "{\"optionalInt32\": 9}")pb";
+  // Kept out of the EXPECT_NONFATAL_FAILURE() arguments below: MSVC's
+  // traditional preprocessor mis-scans raw string literals containing \" or
+  // an odd number of quotes when they appear inside macro arguments.
+  constexpr absl::string_view kUnparseableJsonResponse =
+      R"pb(json_payload: "{\"nonsense\": 1}")pb";
+  constexpr absl::string_view kInvalidJsonResponse = R"pb(json_payload: "{")pb";
+
+  EXPECT_THAT(run_json(kJsonResponse, "parsed"),
+              Yields(WhenParsed(EqualsTextProto(R"pb(optional_int32: 9)pb"))));
+  EXPECT_THAT(run_json(kJsonResponse, "validated"),
+              Yields(JsonPayload(HasJsonMember("optionalInt32"))));
+  EXPECT_EQ(GetCounts(ledger_), (Counts{/*expected_successes=*/2}));
+
+  EXPECT_NONFATAL_FAILURE(
+      EXPECT_THAT(run_json(kUnparseableJsonResponse, "unparseable"),
+                  Yields(WhenParsed(_))),
+      "JSON output we received from test was unparseable.");
+  EXPECT_NONFATAL_FAILURE(EXPECT_THAT(run_json(kInvalidJsonResponse, "invalid"),
+                                      Yields(JsonPayload(_))),
+                          "JSON payload cannot be parsed as valid JSON: ");
+  EXPECT_NONFATAL_FAILURE(
+      EXPECT_THAT(run_json(kJsonResponse, "mismatch"),
+                  Yields(JsonPayload(HasJsonMember("optionalInt64")))),
+      "Expect: JSON payload has member \"optionalInt64\", but got: "
+      "\"{\\\"optionalInt32\\\": 9}\"");
+  EXPECT_EQ(GetCounts(ledger_),
+            (Counts{/*expected_successes=*/2, /*expected_failures=*/0,
+                    /*unexpected_successes=*/0, /*unexpected_failures=*/3}));
+  EXPECT_THAT(
+      ledger_.UnexpectedFailures(),
+      ElementsAre(
+          FieldsAre("Required.Proto2.JsonInput.invalid.JsonOutput",
+                    StartsWith("JSON payload cannot be parsed as valid JSON: "),
+                    std::nullopt),
+          FieldsAre("Required.Proto2.JsonInput.mismatch.JsonOutput",
+                    "Expect: JSON payload has member \"optionalInt64\", but "
+                    "got: \"{\\\"optionalInt32\\\": 9}\"",
+                    std::nullopt),
+          FieldsAre("Required.Proto2.JsonInput.unparseable.JsonOutput",
+                    "JSON output we received from test was unparseable.",
+                    std::nullopt)));
 }
 
 }  // namespace

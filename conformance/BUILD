@@ -708,15 +708,18 @@ cc_library(
         ":testee",
         "//src/google/protobuf",
         "//src/google/protobuf:port",
+        "//src/google/protobuf/json",
         "//src/google/protobuf/util:differencer",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest",
+        "@jsoncpp",
     ],
 )
 
@@ -743,6 +746,7 @@ cc_test(
         "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
+        "@jsoncpp",
     ],
 )
 
