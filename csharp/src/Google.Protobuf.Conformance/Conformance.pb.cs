@@ -77,6 +77,14 @@ namespace Conformance {
     [pbr::OriginalName("TEXT_FORMAT")] TextFormat = 4,
   }
 
+  /**
+   * <summary>
+   *  Deprecated: conformance tests leave `test_category` unset except for
+   *  JSON_IGNORE_UNKNOWN_PARSING_TEST, which will also be removed in a future
+   *  change.  Testees should decide how to handle or skip a request from
+   *  `payload` and `requested_output_format` instead.
+   * </summary>
+   */
   public enum TestCategory {
     [pbr::OriginalName("UNSPECIFIED_TEST")] UnspecifiedTest = 0,
     /**
@@ -827,9 +835,10 @@ namespace Conformance {
     private global::Conformance.TestCategory testCategory_ = global::Conformance.TestCategory.UnspecifiedTest;
     /**
      * <summary>
-     *  Each test is given a specific test category. Some category may need
-     *  specific support in testee programs. Refer to the definition of
-     *  TestCategory for more information.
+     *  Deprecated: conformance tests leave this unset except for
+     *  JSON_IGNORE_UNKNOWN_PARSING_TEST, which will also be removed in a future
+     *  change.  Testees should inspect `payload` and `requested_output_format`
+     *  instead of relying on the category.
      * </summary>
      */
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
