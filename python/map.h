@@ -26,7 +26,7 @@ PyObject* PyUpb_MapContainer_NewStub(PyObject* parent, const upb_FieldDef* f,
 // `arena`.  If an existing wrapper object exists, it will be returned,
 // otherwise a new object will be created.  The caller always owns a ref on the
 // returned value.
-PyObject* PyUpb_MapContainer_GetOrCreateWrapper(upb_Map* map,
+PyObject* PyUpb_MapContainer_GetOrCreateWrapper(PyObject* parent, upb_Map* map,
                                                 const upb_FieldDef* f,
                                                 PyObject* arena);
 
