@@ -90,6 +90,28 @@ where
         };
     }
 
+    fn repeated_push_default(_private: Private, mut repeated: Mut<Repeated<Self>>) -> Mut<Self>
+    where
+        Self: Message,
+    {
+        let arena = repeated.arena(Private);
+        let msg = MessagePtr::<Self>::new(arena).expect("alloc should never fail").raw();
+        // SAFETY:
+        // - `repeated.as_raw()` is a valid `upb_Array*` of `Self` messages that lives on `arena`.
+        // - `msg` is a valid `Self` message on the same arena, so the array may point to it.
+        let appended = unsafe {
+            upb_Array_Append(
+                repeated.as_raw(Private),
+                upb_MessageValue { msg_val: Some(msg) },
+                arena.raw(),
+            )
+        };
+        assert!(appended, "alloc should never fail");
+        // SAFETY: `msg` is a mutable `Self` message on the repeated field's arena, which lives for
+        // the lifetime of `repeated`.
+        unsafe { Self::from_message_mut(msg, arena) }
+    }
+
     fn repeated_clear(_private: Private, mut repeated: Mut<Repeated<Self>>) {
         // SAFETY:
         // - `repeated.as_raw()` is a valid `upb_Array*`.
@@ -174,15 +196,25 @@ where
     fn repeated_reserve(_private: Private, mut repeated: Mut<Repeated<Self>>, additional: usize) {
         // SAFETY:
         // - `repeated.as_raw()` is a valid `upb_Array*`.
-        unsafe {
+        // - `repeated.raw_arena()` is the arena that owns the array.
+        let reserved = unsafe {
             let size = upb_Array_Size(repeated.as_raw(Private));
-            upb_Array_Reserve(
-                repeated.as_raw(Private),
-                size + additional,
-                repeated.raw_arena(Private),
-            );
+            let Some(new_size) = size.checked_add(additional) else {
+                upb_array_reserve_failed();
+            };
+            upb_Array_Reserve(repeated.as_raw(Private), new_size, repeated.raw_arena(Private))
+        };
+        if !reserved {
+            upb_array_reserve_failed();
         }
     }
+}
+
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn upb_array_reserve_failed() -> ! {
+    panic!("upb_Array_Reserve failed (allocation failed or the size overflowed)")
 }
 
 impl<'msg, T> RepeatedMut<'msg, T> {

@@ -20,17 +20,24 @@ import java.util.stream.StreamSupport;
  */
 public final class LegacyUnredactedTextFormat {
 
+  private static final TextFormat.Printer MULTILINE_PRINTER =
+      TextFormat.printer()
+          .usingRecursionLimitBehavior(
+              TextFormat.Printer.RecursionLimitBehavior.CONTINUE_WITHOUT_EXPANSION);
+  private static final TextFormat.Printer SINGLE_LINE_PRINTER =
+      MULTILINE_PRINTER.emittingSingleLine(true);
+
   private LegacyUnredactedTextFormat() {}
 
   /** Like {@code TextFormat.printer().printToString(message)}, but for legacy purposes. */
   public static String legacyUnredactedMultilineString(MessageOrBuilder message) {
-    return TextFormat.printer()
-        .printToString(message, TextFormat.Printer.FieldReporterLevel.LEGACY_MULTILINE);
+    return MULTILINE_PRINTER.printToString(
+        message, TextFormat.Printer.FieldReporterLevel.LEGACY_MULTILINE);
   }
 
   /** Like {@code TextFormat.printer().printToString(fields)}, but for legacy purposes. */
   public static String legacyUnredactedMultilineString(UnknownFieldSet fields) {
-    return TextFormat.printer().printToString(fields);
+    return MULTILINE_PRINTER.printToString(fields);
   }
 
   /**
@@ -38,9 +45,8 @@ public final class LegacyUnredactedTextFormat {
    * legacy purposes.
    */
   public static String legacyUnredactedSingleLineString(MessageOrBuilder message) {
-    return TextFormat.printer()
-        .emittingSingleLine(true)
-        .printToString(message, TextFormat.Printer.FieldReporterLevel.LEGACY_SINGLE_LINE);
+    return SINGLE_LINE_PRINTER.printToString(
+        message, TextFormat.Printer.FieldReporterLevel.LEGACY_SINGLE_LINE);
   }
 
   /**
@@ -48,7 +54,7 @@ public final class LegacyUnredactedTextFormat {
    * legacy purposes.
    */
   public static String legacyUnredactedSingleLineString(UnknownFieldSet fields) {
-    return TextFormat.printer().emittingSingleLine(true).printToString(fields);
+    return SINGLE_LINE_PRINTER.printToString(fields);
   }
 
   /**

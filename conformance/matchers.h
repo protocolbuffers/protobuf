@@ -49,6 +49,10 @@
 // Failure list entries for those should only use a prefix of the message (see
 // FailureList::VerdictOnFailure()).
 //
+// Payload matchers (WhenParsed(), WhenParsedAs(), RawPayload(), ...) and
+// IsSerializeError() check-fail on a result produced by
+// InMemoryMessage::Discard(), whose serialization is an implementation detail.
+//
 // This file also defines PrintTo() for TestResult, which gtest uses to print a
 // result when a matcher on it fails.
 

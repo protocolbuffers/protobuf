@@ -13,7 +13,8 @@ use protos::*;
 use googletest::prelude::*;
 use paste::paste;
 use protobuf::{proto, AsMut, AsView, Repeated};
-use unittest_rust_proto::{test_all_types, test_all_types::NestedMessage, TestAllTypes};
+use unittest_rust_proto::test_all_types::{self, NestedMessage};
+use unittest_rust_proto::{NestedTestAllTypes, TestAllTypes};
 
 macro_rules! generate_repeated_numeric_test {
   ($(($t: ty, $field: ident)),*) => {
@@ -372,6 +373,210 @@ fn test_repeated_message_push_default() {
     let mut nested = repeated.push_default();
     nested.set_bb(1);
     assert_that!(msg.repeated_nested_message().get(0).unwrap().bb(), eq(1));
+}
+
+#[gtest]
+fn test_repeated_message_push_default_appends_default_elements() {
+    let mut msg = TestAllTypes::new();
+    msg.repeated_nested_message_mut().push(proto!(NestedMessage { bb: 1 }));
+
+    let mut repeated = msg.repeated_nested_message_mut();
+    let nested = repeated.push_default();
+    expect_that!(nested.bb(), eq(0));
+    expect_that!(nested.has_bb(), eq(false));
+    repeated.push_default().set_bb(3);
+    expect_that!(repeated.len(), eq(3));
+
+    expect_that!(
+        msg.repeated_nested_message(),
+        elements_are![
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 1),
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 0 && !m.has_bb()),
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 3),
+        ]
+    );
+}
+
+#[gtest]
+fn test_repeated_message_push_default_nested_fields() {
+    let mut msg = NestedTestAllTypes::new();
+    let mut repeated = msg.repeated_child_mut();
+    let mut child = repeated.push_default();
+    expect_that!(child.has_payload(), eq(false));
+    expect_that!(child.payload().optional_int32(), eq(0));
+    expect_that!(child.payload().repeated_int32(), is_empty());
+    expect_that!(child.has_child(), eq(false));
+    expect_that!(child.repeated_child(), is_empty());
+
+    child.payload_mut().set_optional_int32(7);
+    child.payload_mut().repeated_int32_mut().push(8);
+    child.payload_mut().repeated_nested_message_mut().push_default().set_bb(9);
+    child.child_mut().repeated_child_mut().push_default().payload_mut().set_optional_int32(10);
+
+    let child = msg.repeated_child().get(0).unwrap();
+    expect_that!(child.has_payload(), eq(true));
+    expect_that!(child.payload().optional_int32(), eq(7));
+    expect_that!(child.payload().repeated_int32(), elements_are![eq(8)]);
+    expect_that!(child.payload().repeated_nested_message().get(0).unwrap().bb(), eq(9));
+    expect_that!(child.child().repeated_child().get(0).unwrap().payload().optional_int32(), eq(10));
+}
+
+#[gtest]
+fn test_repeated_message_push_default_after_clear_and_truncate() {
+    let mut msg = TestAllTypes::new();
+    let mut repeated = msg.repeated_nested_message_mut();
+    for i in 1..=3 {
+        repeated.push_default().set_bb(i);
+    }
+
+    // The underlying container may reuse the storage of removed elements; each
+    // reused element must still start out as a default message.
+    repeated.truncate(1);
+    let nested = repeated.push_default();
+    expect_that!(nested.bb(), eq(0));
+    expect_that!(nested.has_bb(), eq(false));
+    repeated.push(proto!(NestedMessage { bb: 4 }));
+    expect_that!(
+        repeated,
+        elements_are![
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 1),
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 0 && !m.has_bb()),
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 4),
+        ]
+    );
+
+    repeated.clear();
+    let nested = repeated.push_default();
+    expect_that!(nested.bb(), eq(0));
+    expect_that!(nested.has_bb(), eq(false));
+    expect_that!(repeated.len(), eq(1));
+}
+
+#[gtest]
+fn test_repeated_message_push_default_after_clear_and_truncate_nested_fields() {
+    fn fill(mut child: protobuf::Mut<NestedTestAllTypes>) {
+        child.payload_mut().set_optional_int32(1);
+        child.payload_mut().repeated_int32_mut().push(2);
+        child.repeated_child_mut().push_default().payload_mut().set_optional_int32(3);
+    }
+    fn expect_default(child: protobuf::View<NestedTestAllTypes>) {
+        expect_that!(child.has_payload(), eq(false));
+        expect_that!(child.payload().optional_int32(), eq(0));
+        expect_that!(child.payload().repeated_int32(), is_empty());
+        expect_that!(child.repeated_child(), is_empty());
+    }
+
+    let mut msg = NestedTestAllTypes::new();
+    let mut repeated = msg.repeated_child_mut();
+
+    // Single-element reuse before the field has held more than one element
+    // (covers the C++ kernel's single-element `RepeatedPtrFieldBase` reuse).
+    fill(repeated.push_default());
+    repeated.truncate(0);
+    let reused = repeated.push_default();
+    expect_default(reused.as_view());
+    fill(reused);
+    repeated.clear();
+    expect_default(repeated.push_default().as_view());
+    expect_that!(repeated.len(), eq(1));
+
+    // Multi-element reuse (covers reuse of cleared elements in the array).
+    fill(repeated.get_mut(0).unwrap());
+    fill(repeated.push_default());
+
+    // Elements that `truncate` and `clear` remove may be reused by later
+    // pushes; their submessages and repeated fields must not leak through.
+    repeated.truncate(1);
+    expect_default(repeated.push_default().as_view());
+    repeated.clear();
+    expect_default(repeated.push_default().as_view());
+    expect_that!(repeated.len(), eq(1));
+}
+
+#[gtest]
+fn test_repeated_message_push_default_on_owned_repeated() {
+    let mut repeated = Repeated::<NestedMessage>::new();
+    repeated.as_mut().push_default().set_bb(5);
+    repeated.as_mut().push_default();
+    expect_that!(
+        repeated.as_view(),
+        elements_are![
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 5),
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 0 && !m.has_bb()),
+        ]
+    );
+}
+
+#[gtest]
+fn test_repeated_message_reserve() {
+    let mut msg = TestAllTypes::new();
+    let mut repeated = msg.repeated_nested_message_mut();
+    repeated.reserve(0);
+    expect_that!(repeated.len(), eq(0));
+
+    repeated.reserve(3);
+    expect_that!(repeated.len(), eq(0));
+    repeated.push_default().set_bb(1);
+    repeated.push(proto!(NestedMessage { bb: 2 }));
+    repeated.push_default();
+
+    // Reserving on a non-empty field, including for fewer elements than it
+    // already holds, keeps its elements.
+    repeated.reserve(1);
+    repeated.reserve(100);
+    repeated.reserve(0);
+    expect_that!(
+        repeated,
+        elements_are![
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 1),
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 2),
+            predicate(|m: protobuf::View<NestedMessage>| m.bb() == 0 && !m.has_bb()),
+        ]
+    );
+    repeated.push_default().set_bb(4);
+    expect_that!(repeated.len(), eq(4));
+    expect_that!(msg.repeated_nested_message().get(3).unwrap().bb(), eq(4));
+}
+
+#[gtest]
+fn test_repeated_scalar_and_string_reserve() {
+    let mut msg = TestAllTypes::new();
+    let mut ints = msg.repeated_int32_mut();
+    ints.reserve(0);
+    ints.reserve(2);
+    ints.push(1);
+    ints.reserve(10);
+    ints.push(2);
+    expect_that!(msg.repeated_int32(), elements_are![eq(1), eq(2)]);
+
+    let mut strings = msg.repeated_string_mut();
+    strings.push("a");
+    strings.reserve(0);
+    strings.reserve(5);
+    strings.push("b");
+    expect_that!(msg.repeated_string(), elements_are![eq("a"), eq("b")]);
+
+    msg.repeated_nested_enum_mut().reserve(2);
+    msg.repeated_nested_enum_mut().push(test_all_types::NestedEnum::Bar);
+    expect_that!(msg.repeated_nested_enum(), elements_are![eq(test_all_types::NestedEnum::Bar)]);
+}
+
+#[gtest]
+#[should_panic(expected = "cannot reserve")]
+fn test_repeated_message_reserve_past_max_len_panics() {
+    let mut msg = TestAllTypes::new();
+    let mut repeated = msg.repeated_nested_message_mut();
+    repeated.push_default();
+    repeated.reserve(i32::MAX as usize);
+}
+
+#[gtest]
+#[should_panic(expected = "cannot reserve")]
+fn test_repeated_string_reserve_past_max_len_panics() {
+    let mut msg = TestAllTypes::new();
+    let mut repeated = msg.repeated_string_mut();
+    repeated.push("a");
+    repeated.reserve(i32::MAX as usize);
 }
 
 #[gtest]

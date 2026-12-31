@@ -77,11 +77,11 @@ public final class TextFormat {
    */
   public static void printUnknownFieldValue(
       final int tag, final Object value, final Appendable output) throws IOException {
-    Printer.printUnknownFieldValue(
+    Printer.DEFAULT_TEXT_FORMAT.printUnknownFieldValue(
         tag,
         value,
         setSingleLineOutput(output, false),
-        /* redact= */ false,
+        Printer.DEFAULT_RECURSION_LIMIT,
         Printer.DEFAULT_UNKNOWN_FIELD_RECURSION_LIMIT);
   }
 
@@ -103,12 +103,31 @@ public final class TextFormat {
   /** Helper class for converting protobufs to text. */
   public static final class Printer {
 
+    /** Behavior when nesting depth exceeds the configured recursion limit during printing. */
+    public enum RecursionLimitBehavior {
+      /**
+       * Fail printing when nesting depth exceeds the recursion limit (throwing {@link
+       * InvalidProtocolBufferException.RecursionLimitExceededException} from {@code print} methods,
+       * or {@link InvalidProtobufRuntimeException} from {@code printToString} / {@code
+       * printFieldToString} methods). Expanding {@code google.protobuf.Any} or speculatively
+       * parsing length-delimited unknown fields falls back to raw fields/bytes rather than failing
+       * if expansion would exceed the remaining limit.
+       */
+      FAIL,
+      /**
+       * Continue printing in-memory messages when nesting depth exceeds the recursion limit, but
+       * stop expanding {@code google.protobuf.Any} (falling back to raw {@code type_url} and {@code
+       * value} fields) and stop speculative parsing of length-delimited unknown fields.
+       */
+      CONTINUE_WITHOUT_EXPANSION,
+    }
+
     // Maximum depth of nested length-delimited unknown fields which will be speculatively parsed
     // and printed as embedded messages. Matches kUnknownFieldRecursionLimit in text_format.cc.
     private static final int DEFAULT_UNKNOWN_FIELD_RECURSION_LIMIT = 10;
 
-    // Maximum total nesting depth when expanding google.protobuf.Any payloads or speculatively
-    // parsing length-delimited unknown fields.
+    // Maximum total nesting depth when printing messages, expanding google.protobuf.Any payloads,
+    // or speculatively parsing length-delimited unknown fields.
     private static final int DEFAULT_RECURSION_LIMIT = 100;
 
     // Printer instance which escapes non-ASCII characters and prints in the text format.
@@ -120,7 +139,8 @@ public final class TextFormat {
             ExtensionRegistryLite.getEmptyRegistry(),
             /* enablingSafeDebugFormat= */ false,
             /* singleLine= */ false,
-            DEFAULT_RECURSION_LIMIT);
+            DEFAULT_RECURSION_LIMIT,
+            RecursionLimitBehavior.CONTINUE_WITHOUT_EXPANSION);
 
     // Printer instance which escapes non-ASCII characters and prints in the debug format.
     private static final Printer DEFAULT_DEBUG_FORMAT =
@@ -131,7 +151,8 @@ public final class TextFormat {
             ExtensionRegistryLite.getEmptyRegistry(),
             /* enablingSafeDebugFormat= */ true,
             /* singleLine= */ false,
-            DEFAULT_RECURSION_LIMIT);
+            DEFAULT_RECURSION_LIMIT,
+            RecursionLimitBehavior.CONTINUE_WITHOUT_EXPANSION);
 
     // Printer instance which escapes non-ASCII characters and inserts a silent marker.
     private static final Printer DEFAULT_FORMAT =
@@ -142,8 +163,22 @@ public final class TextFormat {
                 ExtensionRegistryLite.getEmptyRegistry(),
                 /* enablingSafeDebugFormat= */ false,
                 /* singleLine= */ false,
-                DEFAULT_RECURSION_LIMIT)
+                DEFAULT_RECURSION_LIMIT,
+                RecursionLimitBehavior.CONTINUE_WITHOUT_EXPANSION)
             .setInsertSilentMarker(ENABLE_INSERT_SILENT_MARKER);
+
+    // Printer instance for Message.toString() / UnknownFieldSet.toString() when outputting text
+    // format, keeping toString() non-failing on deep in-memory messages.
+    static final Printer DEFAULT_TO_STRING_TEXT_FORMAT =
+        new Printer(
+            /* escapeNonAscii= */ true,
+            /* useShortRepeatedPrimitives= */ false,
+            TypeRegistry.getEmptyTypeRegistry(),
+            ExtensionRegistryLite.getEmptyRegistry(),
+            /* enablingSafeDebugFormat= */ false,
+            /* singleLine= */ false,
+            DEFAULT_RECURSION_LIMIT,
+            RecursionLimitBehavior.CONTINUE_WITHOUT_EXPANSION);
 
     static Printer getOutputModePrinter() {
       if (ProtobufToStringOutput.isDefaultFormat()) {
@@ -151,7 +186,7 @@ public final class TextFormat {
       } else if (ProtobufToStringOutput.shouldOutputDebugFormat()) {
         return debugFormatPrinter();
       } else {
-        return printer();
+        return DEFAULT_TO_STRING_TEXT_FORMAT;
       }
     }
 
@@ -202,6 +237,8 @@ public final class TextFormat {
 
     private final int recursionLimit;
 
+    private final RecursionLimitBehavior recursionLimitBehavior;
+
     private boolean insertSilentMarker;
 
     @CanIgnoreReturnValue
@@ -227,7 +264,8 @@ public final class TextFormat {
         ExtensionRegistryLite extensionRegistry,
         boolean enablingSafeDebugFormat,
         boolean singleLine,
-        int recursionLimit) {
+        int recursionLimit,
+        RecursionLimitBehavior recursionLimitBehavior) {
       this.escapeNonAscii = escapeNonAscii;
       this.useShortRepeatedPrimitives = useShortRepeatedPrimitives;
       this.typeRegistry = typeRegistry;
@@ -235,6 +273,7 @@ public final class TextFormat {
       this.enablingSafeDebugFormat = enablingSafeDebugFormat;
       this.singleLine = singleLine;
       this.recursionLimit = recursionLimit;
+      this.recursionLimitBehavior = recursionLimitBehavior;
       this.insertSilentMarker = false;
     }
 
@@ -255,7 +294,8 @@ public final class TextFormat {
           extensionRegistry,
           enablingSafeDebugFormat,
           singleLine,
-          recursionLimit);
+          recursionLimit,
+          recursionLimitBehavior);
     }
 
     /**
@@ -275,7 +315,8 @@ public final class TextFormat {
           extensionRegistry,
           enablingSafeDebugFormat,
           singleLine,
-          recursionLimit);
+          recursionLimit,
+          recursionLimitBehavior);
     }
 
     /**
@@ -295,7 +336,8 @@ public final class TextFormat {
           extensionRegistry,
           enablingSafeDebugFormat,
           singleLine,
-          recursionLimit);
+          recursionLimit,
+          recursionLimitBehavior);
     }
 
     /**
@@ -315,7 +357,8 @@ public final class TextFormat {
           extensionRegistry,
           enablingSafeDebugFormat,
           singleLine,
-          recursionLimit);
+          recursionLimit,
+          recursionLimitBehavior);
     }
 
     /**
@@ -334,7 +377,8 @@ public final class TextFormat {
           extensionRegistry,
           enablingSafeDebugFormat,
           singleLine,
-          recursionLimit);
+          recursionLimit,
+          recursionLimitBehavior);
     }
 
     /**
@@ -352,16 +396,17 @@ public final class TextFormat {
           extensionRegistry,
           enablingSafeDebugFormat,
           singleLine,
-          recursionLimit);
+          recursionLimit,
+          recursionLimitBehavior);
     }
 
     /**
-     * Creates a new {@link Printer} with the given maximum total recursion depth. The new Printer
-     * clones all other configurations from the current {@link Printer}.
+     * Creates a new {@link Printer} with the given maximum total recursion depth (default 100). The
+     * new Printer clones all other configurations from the current {@link Printer}.
      *
      * @throws IllegalArgumentException if {@code recursionLimit < 0}.
      */
-    Printer usingRecursionLimit(int recursionLimit) {
+    public Printer usingRecursionLimit(int recursionLimit) {
       if (recursionLimit < 0) {
         throw new IllegalArgumentException("Recursion limit cannot be negative: " + recursionLimit);
       }
@@ -372,7 +417,35 @@ public final class TextFormat {
           extensionRegistry,
           enablingSafeDebugFormat,
           singleLine,
-          recursionLimit);
+          recursionLimit,
+          recursionLimitBehavior);
+    }
+
+    /**
+     * Creates a new {@link Printer} with the given behavior when the recursion depth limit is
+     * exceeded. The new Printer clones all other configurations from the current {@link Printer}.
+     *
+     * @throws NullPointerException if {@code recursionLimitBehavior} is null.
+     */
+    public Printer usingRecursionLimitBehavior(RecursionLimitBehavior recursionLimitBehavior) {
+      Internal.checkNotNull(recursionLimitBehavior, "recursionLimitBehavior");
+      return new Printer(
+          escapeNonAscii,
+          useShortRepeatedPrimitives,
+          typeRegistry,
+          extensionRegistry,
+          enablingSafeDebugFormat,
+          singleLine,
+          recursionLimit,
+          recursionLimitBehavior);
+    }
+
+    private InvalidProtocolBufferException.RecursionLimitExceededException
+        recursionLimitExceeded() {
+      return new InvalidProtocolBufferException.RecursionLimitExceededException(
+          "Hit recursion limit while printing text format: the message is nested more than "
+              + recursionLimit
+              + " levels deep. Use TextFormat.Printer.usingRecursionLimit() to raise the limit.");
     }
 
     void setSensitiveFieldReportingLevel(FieldReporterLevel level) {
@@ -405,7 +478,7 @@ public final class TextFormat {
       printUnknownFields(
           fields,
           setSingleLineOutput(output, this.singleLine),
-          this.enablingSafeDebugFormat,
+          this.recursionLimit,
           Math.min(DEFAULT_UNKNOWN_FIELD_RECURSION_LIMIT, this.recursionLimit));
     }
 
@@ -457,20 +530,26 @@ public final class TextFormat {
       }
       Object value = message.getField(valueField);
 
-      Message.Builder contentBuilder = null;
+      Message content = null;
       try {
         Descriptor contentType = typeRegistry.getDescriptorForTypeUrl(typeUrl);
         if (contentType == null) {
           return false;
         }
-        contentBuilder = DynamicMessage.getDefaultInstance(contentType).newBuilderForType();
+        Message.Builder contentBuilder =
+            DynamicMessage.getDefaultInstance(contentType).newBuilderForType();
         CodedInputStream input = ((ByteString) value).newCodedInput();
-        if (recursionLimit - 1 < input.getRemainingRecursionDepth()) {
-          input.setRecursionLimit(recursionLimit - 1);
-        }
+        input.setRecursionLimit(recursionLimit - 1);
         contentBuilder.mergeFrom(input, extensionRegistry);
         input.checkLastTagWas(0);
-      } catch (InvalidProtocolBufferException e) {
+        content = contentBuilder.buildPartial();
+        // Verify the unpacked message stays within the remaining depth before writing the type
+        // header: lazy extensions / MessageSets and synthesized default map values can add nesting
+        // levels beyond what the wire parser counted.
+        if (!fitsWithinRecursionLimit(content, recursionLimit - 1)) {
+          return false;
+        }
+      } catch (InvalidProtocolBufferException | InvalidProtobufRuntimeException e) {
         // The value of Any is malformed or exceeds the recursion limit. We cannot print it out
         // nicely, so fallback to printing out the type_url and value as bytes. Note that we fail
         // open here to be consistent with text_format.cc, and also to allow a way for users to
@@ -484,10 +563,46 @@ public final class TextFormat {
       generator.print("{");
       generator.eol();
       generator.indent();
-      print(contentBuilder, generator, recursionLimit - 1);
+      print(content, generator, recursionLimit - 1);
       generator.outdent();
       generator.print("}");
       generator.eol();
+      return true;
+    }
+
+    private static boolean fitsWithinRecursionLimit(MessageOrBuilder message, int remainingDepth) {
+      for (Map.Entry<FieldDescriptor, Object> entry : message.getAllFields().entrySet()) {
+        FieldDescriptor field = entry.getKey();
+        if (field.getJavaType() != FieldDescriptor.JavaType.MESSAGE) {
+          continue;
+        }
+        if (remainingDepth < 1) {
+          return false;
+        }
+        Object value = entry.getValue();
+        if (field.isRepeated()) {
+          for (Object element : (List<?>) value) {
+            if (!fitsWithinRecursionLimit((MessageOrBuilder) element, remainingDepth - 1)) {
+              return false;
+            }
+          }
+        } else if (!fitsWithinRecursionLimit((MessageOrBuilder) value, remainingDepth - 1)) {
+          return false;
+        }
+      }
+      return unknownFieldsFitWithinRecursionLimit(message.getUnknownFields(), remainingDepth);
+    }
+
+    private static boolean unknownFieldsFitWithinRecursionLimit(
+        UnknownFieldSet unknownFields, int remainingDepth) {
+      for (UnknownFieldSet.Field field : unknownFields.asMap().values()) {
+        for (UnknownFieldSet group : field.getGroupList()) {
+          if (remainingDepth < 1
+              || !unknownFieldsFitWithinRecursionLimit(group, remainingDepth - 1)) {
+            return false;
+          }
+        }
+      }
       return true;
     }
 
@@ -499,6 +614,8 @@ public final class TextFormat {
         }
         printField(field, value, text);
         return text.toString();
+      } catch (InvalidProtocolBufferException.RecursionLimitExceededException e) {
+        throw new InvalidProtobufRuntimeException(e);
       } catch (IOException e) {
         throw new IllegalStateException(e);
       }
@@ -716,6 +833,8 @@ public final class TextFormat {
         }
         print(message, text, level);
         return text.toString();
+      } catch (InvalidProtocolBufferException.RecursionLimitExceededException e) {
+        throw new InvalidProtobufRuntimeException(e);
       } catch (IOException e) {
         throw new IllegalStateException(e);
       }
@@ -730,6 +849,8 @@ public final class TextFormat {
         }
         print(fields, text);
         return text.toString();
+      } catch (InvalidProtocolBufferException.RecursionLimitExceededException e) {
+        throw new InvalidProtobufRuntimeException(e);
       } catch (IOException e) {
         throw new IllegalStateException(e);
       }
@@ -772,13 +893,14 @@ public final class TextFormat {
       return this.emittingSingleLine(true).printToString(fields);
     }
 
-    private static void printUnknownFieldValue(
+    private void printUnknownFieldValue(
         final int tag,
         final Object value,
         final TextGenerator generator,
-        boolean redact,
-        int recursionBudget)
+        int recursionLimit,
+        int unknownFieldRecursionBudget)
         throws IOException {
+      boolean redact = this.enablingSafeDebugFormat;
       switch (WireFormat.getTagWireType(tag)) {
         case WireFormat.WIRETYPE_VARINT:
           generator.print(
@@ -799,16 +921,20 @@ public final class TextFormat {
                   : String.format((Locale) null, "0x%016x", (Long) value));
           break;
         case WireFormat.WIRETYPE_LENGTH_DELIMITED:
-          if (recursionBudget > 0) {
+          if (unknownFieldRecursionBudget > 0) {
             try {
               // Try to parse and print the field as an embedded message
               CodedInputStream input = ((ByteString) value).newCodedInput();
-              input.setRecursionLimit(recursionBudget - 1);
+              input.setRecursionLimit(unknownFieldRecursionBudget - 1);
               UnknownFieldSet message = UnknownFieldSet.parseFrom(input);
               generator.print("{");
               generator.eol();
               generator.indent();
-              printUnknownFields(message, generator, redact, recursionBudget - 1);
+              printUnknownFields(
+                  message,
+                  generator,
+                  Math.max(0, recursionLimit - 1),
+                  unknownFieldRecursionBudget - 1);
               generator.outdent();
               generator.print("}");
               break;
@@ -827,7 +953,10 @@ public final class TextFormat {
           break;
         case WireFormat.WIRETYPE_START_GROUP:
           printUnknownFields(
-              (UnknownFieldSet) value, generator, redact, Math.max(0, recursionBudget - 1));
+              (UnknownFieldSet) value,
+              generator,
+              recursionLimit,
+              Math.max(0, unknownFieldRecursionBudget - 1));
           break;
         default:
           throw new IllegalArgumentException("Bad tag: " + tag);
@@ -843,7 +972,7 @@ public final class TextFormat {
       printUnknownFields(
           message.getUnknownFields(),
           generator,
-          this.enablingSafeDebugFormat,
+          recursionLimit,
           Math.min(DEFAULT_UNKNOWN_FIELD_RECURSION_LIMIT, recursionLimit));
     }
 
@@ -872,6 +1001,12 @@ public final class TextFormat {
         final TextGenerator generator,
         int recursionLimit)
         throws IOException {
+      if (field.getJavaType() == FieldDescriptor.JavaType.MESSAGE
+          && recursionLimit < 1
+          && recursionLimitBehavior == RecursionLimitBehavior.FAIL) {
+        throw recursionLimitExceeded();
+      }
+
       if (field.isExtension()) {
         generator.print("[");
         // We special-case MessageSet elements for compatibility with proto1.
@@ -919,11 +1054,11 @@ public final class TextFormat {
       generator.eol();
     }
 
-    private static void printUnknownFields(
+    private void printUnknownFields(
         final UnknownFieldSet unknownFields,
         final TextGenerator generator,
-        boolean redact,
-        int recursionBudget)
+        int recursionLimit,
+        int unknownFieldRecursionBudget)
         throws IOException {
       if (unknownFields.isEmpty()) {
         return;
@@ -936,36 +1071,43 @@ public final class TextFormat {
             WireFormat.WIRETYPE_VARINT,
             field.getVarintList(),
             generator,
-            redact,
-            recursionBudget);
+            recursionLimit,
+            unknownFieldRecursionBudget);
         printUnknownField(
             number,
             WireFormat.WIRETYPE_FIXED32,
             field.getFixed32List(),
             generator,
-            redact,
-            recursionBudget);
+            recursionLimit,
+            unknownFieldRecursionBudget);
         printUnknownField(
             number,
             WireFormat.WIRETYPE_FIXED64,
             field.getFixed64List(),
             generator,
-            redact,
-            recursionBudget);
+            recursionLimit,
+            unknownFieldRecursionBudget);
         printUnknownField(
             number,
             WireFormat.WIRETYPE_LENGTH_DELIMITED,
             field.getLengthDelimitedList(),
             generator,
-            redact,
-            recursionBudget);
+            recursionLimit,
+            unknownFieldRecursionBudget);
         for (final UnknownFieldSet value : field.getGroupList()) {
+          if (recursionLimit < 1 && recursionLimitBehavior == RecursionLimitBehavior.FAIL) {
+            throw recursionLimitExceeded();
+          }
           generator.print(entry.getKey().toString());
           generator.maybePrintSilentMarker();
           generator.print("{");
           generator.eol();
           generator.indent();
-          printUnknownFields(value, generator, redact, Math.max(0, recursionBudget - 1));
+          printUnknownFields(
+              value,
+              generator,
+              Math.max(0, recursionLimit - 1),
+              Math.max(0, unknownFieldRecursionBudget - 1));
           generator.outdent();
           generator.print("}");
           generator.eol();
@@ -973,19 +1115,20 @@ public final class TextFormat {
       }
     }
 
-    private static void printUnknownField(
+    private void printUnknownField(
         final int number,
         final int wireType,
         final List<?> values,
         final TextGenerator generator,
-        boolean redact,
-        int recursionBudget)
+        int recursionLimit,
+        int unknownFieldRecursionBudget)
         throws IOException {
       for (final Object value : values) {
         generator.print(String.valueOf(number));
         generator.print(":");
         generator.maybePrintSilentMarker();
-        printUnknownFieldValue(wireType, value, generator, redact, recursionBudget);
+        printUnknownFieldValue(
+            wireType, value, generator, recursionLimit, unknownFieldRecursionBudget);
         generator.eol();
       }
     }

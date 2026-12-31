@@ -127,7 +127,7 @@ public final class UnknownFieldSet implements MessageLite {
    */
   @Override
   public String toString() {
-    return TextFormat.printer().printToString(this);
+    return TextFormat.Printer.DEFAULT_TO_STRING_TEXT_FORMAT.printToString(this);
   }
 
   /**

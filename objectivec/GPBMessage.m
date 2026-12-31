@@ -1031,6 +1031,19 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
   self->autocreatorExtension_ = nil;
 }
 
+static void DetachAutocreatedExtension(NSMutableDictionary *autocreatedExtensionMap,
+                                       GPBExtensionDescriptor *extension) {
+  GPBMessage *autocreatedValue = [autocreatedExtensionMap objectForKey:extension];
+  if (autocreatedValue != nil) {
+    [autocreatedValue retain];
+    // Must remove from the map before calling GPBClearMessageAutocreator() so
+    // that GPBClearMessageAutocreator() knows it is safe to clear.
+    [autocreatedExtensionMap removeObjectForKey:extension];
+    GPBClearMessageAutocreator(autocreatedValue);
+    [autocreatedValue release];
+  }
+}
+
 @implementation GPBMessage
 
 + (void)initialize {
@@ -1952,15 +1965,8 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
   // isn't smart enough to realize that.
   [extensionMap_ setObject:(id)value forKey:extension];
 
-  GPBExtensionDescriptor *descriptor = extension;
-
-  if (GPBExtensionIsMessage(descriptor) && !descriptor.isRepeated) {
-    GPBMessage *autocreatedValue = [[autocreatedExtensionMap_ objectForKey:extension] retain];
-    // Must remove from the map before calling GPBClearMessageAutocreator() so
-    // that GPBClearMessageAutocreator() knows its safe to clear.
-    [autocreatedExtensionMap_ removeObjectForKey:extension];
-    GPBClearMessageAutocreator(autocreatedValue);
-    [autocreatedValue release];
+  if (GPBExtensionIsMessage(extension)) {
+    DetachAutocreatedExtension(autocreatedExtensionMap_, extension);
   }
 
   GPBBecomeVisibleToAutocreator(self);
@@ -2550,17 +2556,14 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
     [NSException raise:NSInvalidArgumentException
                 format:@"Cannot merge a %@ into itself", [self class]];
   }
-  Class selfClass = [self class];
-  Class otherClass = [other class];
-  if (!([selfClass isSubclassOfClass:otherClass] || [otherClass isSubclassOfClass:selfClass])) {
+  GPBDescriptor *descriptor = [[self class] descriptor];
+  if (![other isKindOfClass:[GPBMessage class]] || [[other class] descriptor] != descriptor) {
     [NSException raise:NSInvalidArgumentException
-                format:@"Classes must match %@ != %@", selfClass, otherClass];
+                format:@"Classes must match %@ != %@", [self class], [other class]];
   }
 
   // We assume something will be done and become visible.
   GPBBecomeVisibleToAutocreator(self);
-
-  GPBDescriptor *descriptor = [[self class] descriptor];
 
   for (GPBFieldDescriptor *field in descriptor->fields_) {
     GPBFieldType fieldType = field.fieldType;
@@ -2709,6 +2712,13 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
 
   if (extensionMap_ == nil) {
     extensionMap_ = CloneExtensionMap(other->extensionMap_, NSZoneFromPointer(self));
+    if (extensionMap_ != nil && autocreatedExtensionMap_.count > 0) {
+      for (GPBExtensionDescriptor *extension in extensionMap_) {
+        if (GPBExtensionIsMessage(extension) && !extension.isRepeated) {
+          DetachAutocreatedExtension(autocreatedExtensionMap_, extension);
+        }
+      }
+    }
   } else {
     for (GPBExtensionDescriptor *extension in other->extensionMap_) {
       id otherValue = [other->extensionMap_ objectForKey:extension];
@@ -2749,12 +2759,7 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
       }
 
       if (isMessageExtension && !extension.isRepeated) {
-        GPBMessage *autocreatedValue = [[autocreatedExtensionMap_ objectForKey:extension] retain];
-        // Must remove from the map before calling GPBClearMessageAutocreator()
-        // so that GPBClearMessageAutocreator() knows its safe to clear.
-        [autocreatedExtensionMap_ removeObjectForKey:extension];
-        GPBClearMessageAutocreator(autocreatedValue);
-        [autocreatedValue release];
+        DetachAutocreatedExtension(autocreatedExtensionMap_, extension);
       }
     }
   }

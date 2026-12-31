@@ -223,7 +223,11 @@ ConformanceTestSuite::ConformanceRequestSetting::ConformanceRequestSetting(
       ABSL_LOG(FATAL) << "Unspecified input format";
   }
 
-  request_.set_test_category(test_category);
+  // Only JSON_IGNORE_UNKNOWN_PARSING_TEST is still sent; other categories
+  // are deprecated and omitted.
+  if (test_category == ::conformance::JSON_IGNORE_UNKNOWN_PARSING_TEST) {
+    request_.set_test_category(test_category);
+  }
 
   request_.set_message_type(prototype_message.GetDescriptor()->full_name());
   request_.set_requested_output_format(output_format);

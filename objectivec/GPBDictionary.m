@@ -8,6 +8,8 @@
 #import "GPBDictionary.h"
 #import "GPBDictionary_PackagePrivate.h"
 
+#import <string.h>
+
 #import "GPBCodedInputStream.h"
 #import "GPBCodedInputStream_PackagePrivate.h"
 #import "GPBCodedOutputStream.h"
@@ -288,10 +290,11 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   GPBDataType keyDataType = field.mapKeyDataType;
   GPBDataType valueDataType = GPBGetFieldDataType(field);
 
+  // Zero-initialize all bytes (picking up any enum default for proto2).
   GPBGenericValue key;
   GPBGenericValue value;
-  // Zero them (but pick up any enum default for proto2).
-  key.valueString = value.valueString = nil;
+  memset(&key, 0, sizeof(key));
+  memset(&value, 0, sizeof(value));
   if (valueDataType == GPBDataTypeEnum) {
     value = field.defaultValue;
   }
