@@ -374,6 +374,21 @@ class DescriptorPoolTestBase(object):
       error_type = KeyError
     self.assertRaises(error_type, self.pool.FindFileByName, 0)
 
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Regression test for the upb implementation.',
+  )
+  def testFindExtensionInvalidDescriptor(self):
+    field_descriptor = unittest_pb2.TestAllTypes.DESCRIPTOR.fields[0]
+    with self.assertRaises(TypeError):
+      self.pool.FindExtensionByNumber(None, 0)
+    with self.assertRaises(TypeError):
+      self.pool.FindExtensionByNumber(field_descriptor, 0)
+    with self.assertRaises(TypeError):
+      self.pool.FindAllExtensions(None)
+    with self.assertRaises(TypeError):
+      self.pool.FindAllExtensions(field_descriptor)
+
   def testFindMessageTypeByNameFailure(self):
     with self.assertRaises(KeyError):
       self.pool.FindMessageTypeByName('Does not exist')
