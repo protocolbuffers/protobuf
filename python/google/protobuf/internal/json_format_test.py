@@ -1158,9 +1158,10 @@ class JsonFormatTest(JsonFormatBase):
     text = '{"bytesValue": "AQI"}'
     json_format.Parse(text, message)
     self.assertEqual(message.bytes_value, b'\x01\x02')
-    text = '{"bytesValue": "AQI*"}'
-    json_format.Parse(text, message)
-    self.assertEqual(message.bytes_value, b'\x01\x02')
+    # Characters outside the base64 alphabet are an error, not skipped.
+    for bad in ('AQI*', 'AA*=', 'A Q I =', 'AQ==\n', 'AQI=AQI=', '=AQI'):
+      with self.assertRaises(json_format.ParseError, msg=bad):
+        json_format.Parse('{"bytesValue": "%s"}' % bad.replace('\n', '\\n'), message)
 
   def testParseBadIdentifier(self):
     self.CheckError(
