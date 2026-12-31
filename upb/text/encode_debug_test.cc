@@ -128,3 +128,29 @@ TEST(TextNoReflection, UnknownGroupsInDelimitedRecursionLimit) {
   EXPECT_NE(out.find("\\014\"\n3: 42\n"), std::string::npos);
   upb_Arena_Free(arena);
 }
+
+TEST(TextNoReflection, UnknownGroupLargeFieldNumber) {
+  const upb_MiniTable* mt = &upb_0test__EmptyMessageWithExtensions_msg_init;
+  upb_Arena* arena = upb_Arena_New();
+
+  // Unknown group with field number 268435456 (0x10000000, StartGroup tag
+  // 0x80000003, inner varint field 1 = 42, EndGroup tag 0x80000004) and field
+  // number 536870911 (0x1fffffff, max valid field number, StartGroup tag
+  // 0xfffffffb, EndGroup tag 0xfffffffc).
+  const char wire[] =
+      "\x83\x80\x80\x80\x08\x08\x2a\x84\x80\x80\x80\x08"
+      "\xfb\xff\xff\xff\x0f\xfc\xff\xff\xff\x0f";
+  upb_test_EmptyMessageWithExtensions* msg =
+      upb_test_EmptyMessageWithExtensions_parse(wire, sizeof(wire) - 1, arena);
+  ASSERT_NE(msg, nullptr);
+
+  std::string buf = GetDebugString(UPB_UPCAST(msg), mt);
+  upb_Arena_Free(arena);
+  std::string golden = R"(268435456: {
+  1: 42
+}
+536870911: {
+}
+)";
+  ASSERT_EQ(buf, golden);
+}
