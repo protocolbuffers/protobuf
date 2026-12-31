@@ -34,6 +34,12 @@ bool Message_GetUpbMessage(zval* val, const Descriptor* desc, upb_Arena* arena,
 void Message_GetPhpWrapper(zval* val, const Descriptor* desc, upb_Message* msg,
                            zval* arena);
 
+// Stores the debug representation of |msg| in |val|: the array that
+// Message::__debugInfo() returns. Returns false and raises a PHP exception if
+// the message can't be encoded (for example, it is nested too deeply).
+bool Message_GetDebugInfo(zval* val, const upb_Message* msg,
+                          const upb_MessageDef* m);
+
 bool ValueEq(upb_MessageValue val1, upb_MessageValue val2, TypeInfo type);
 
 #endif  // PHP_PROTOBUF_MESSAGE_H_
