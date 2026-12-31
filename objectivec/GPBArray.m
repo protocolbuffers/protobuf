@@ -193,6 +193,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if (count > _count) {
+          count = _count;
+        }
       }
     }
   } else if (_count > 0) {
@@ -202,6 +205,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if ((i - 1) > _count) {
+          i = _count + 1;
+        }
       }
     }
   }
@@ -493,6 +499,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if (count > _count) {
+          count = _count;
+        }
       }
     }
   } else if (_count > 0) {
@@ -502,6 +511,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if ((i - 1) > _count) {
+          i = _count + 1;
+        }
       }
     }
   }
@@ -789,6 +801,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if (count > _count) {
+          count = _count;
+        }
       }
     }
   } else if (_count > 0) {
@@ -798,6 +813,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if ((i - 1) > _count) {
+          i = _count + 1;
+        }
       }
     }
   }
@@ -1085,6 +1103,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if (count > _count) {
+          count = _count;
+        }
       }
     }
   } else if (_count > 0) {
@@ -1094,6 +1115,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if ((i - 1) > _count) {
+          i = _count + 1;
+        }
       }
     }
   }
@@ -1381,6 +1405,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if (count > _count) {
+          count = _count;
+        }
       }
     }
   } else if (_count > 0) {
@@ -1390,6 +1417,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if ((i - 1) > _count) {
+          i = _count + 1;
+        }
       }
     }
   }
@@ -1677,6 +1707,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if (count > _count) {
+          count = _count;
+        }
       }
     }
   } else if (_count > 0) {
@@ -1686,6 +1719,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if ((i - 1) > _count) {
+          i = _count + 1;
+        }
       }
     }
   }
@@ -1973,6 +2009,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if (count > _count) {
+          count = _count;
+        }
       }
     }
   } else if (_count > 0) {
@@ -1982,6 +2021,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if ((i - 1) > _count) {
+          i = _count + 1;
+        }
       }
     }
   }
@@ -2286,6 +2328,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if (count > _count) {
+          count = _count;
+        }
       }
     }
   } else if (_count > 0) {
@@ -2295,6 +2340,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if ((i - 1) > _count) {
+          i = _count + 1;
+        }
       }
     }
   }
@@ -2345,6 +2393,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if (count > _count) {
+          count = _count;
+        }
       }
     }
   } else if (_count > 0) {
@@ -2358,6 +2409,9 @@ static void GPBArrayMutatedDuringEnumeration(id array) {
       if (mutations != _mutations) {
         GPBArrayMutatedDuringEnumeration(self);
         mutations = _mutations;
+        if ((i - 1) > _count) {
+          i = _count + 1;
+        }
       }
     }
   }
