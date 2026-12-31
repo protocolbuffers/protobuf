@@ -1068,4 +1068,117 @@
   [srcMsg release];
 }
 
+- (void)testMergeFrom_DetachesAutocreatedExtensionsWhenExtensionMapIsNil {
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *nestedExt =
+      Objc_Protobuf_Tests_extension_OptionalNestedMessageExtension();
+  GPBExtensionDescriptor *foreignExt =
+      Objc_Protobuf_Tests_extension_OptionalForeignMessageExtension();
+  GPBExtensionDescriptor *groupExt = Objc_Protobuf_Tests_extension_OptionalGroupExtension();
+  GPBExtensionDescriptor *int32Ext = Objc_Protobuf_Tests_extension_OptionalInt32Extension();
+#else
+  GPBExtensionDescriptor *nestedExt = [UnittestRoot optionalNestedMessageExtension];
+  GPBExtensionDescriptor *foreignExt = [UnittestRoot optionalForeignMessageExtension];
+  GPBExtensionDescriptor *groupExt = [UnittestRoot optionalGroupExtension];
+  GPBExtensionDescriptor *int32Ext = [UnittestRoot optionalInt32Extension];
+#endif
+
+  TestAllExtensions *dst = [[TestAllExtensions alloc] init];
+  // Fetch unset singular message/group extensions while dst->extensionMap_ is nil.
+  // Leave the autocreated group extension unretained so autocreatedExtensionMap_ is
+  // its sole owner during detachment.
+  TestAllTypes_NestedMessage *autoNested = [[dst getExtension:nestedExt] retain];
+  ForeignMessage *autoForeign = [[dst getExtension:foreignExt] retain];
+  (void)[dst getExtension:groupExt];
+  XCTAssertFalse([dst hasExtension:nestedExt]);
+  XCTAssertFalse([dst hasExtension:foreignExt]);
+  XCTAssertFalse([dst hasExtension:groupExt]);
+
+  TestAllExtensions *src = [[TestAllExtensions alloc] init];
+  TestAllTypes_NestedMessage *srcNested = [TestAllTypes_NestedMessage message];
+  srcNested.bb = 42;
+  [src setExtension:nestedExt value:srcNested];
+  OptionalGroup_extension *srcGroup = [OptionalGroup_extension message];
+  srcGroup.a = 77;
+  [src setExtension:groupExt value:srcGroup];
+  [src setExtension:int32Ext value:@7];
+
+  [dst mergeFrom:src];
+
+  XCTAssertTrue([dst hasExtension:nestedExt]);
+  XCTAssertTrue([dst hasExtension:groupExt]);
+  XCTAssertEqual(((OptionalGroup_extension *)[dst getExtension:groupExt]).a, 77);
+  XCTAssertEqualObjects([dst getExtension:int32Ext], @7);
+  TestAllTypes_NestedMessage *mergedNested = [dst getExtension:nestedExt];
+  XCTAssertNotEqual(mergedNested, autoNested);  // Pointer comparison.
+  XCTAssertEqual(mergedNested.bb, 42);
+  XCTAssertFalse([dst hasExtension:foreignExt]);
+
+  // Mutating the detached autocreated handle must not overwrite the merged extension.
+  autoNested.bb = 999;
+  XCTAssertEqual(autoNested.bb, 999);
+  XCTAssertEqual([dst getExtension:nestedExt], mergedNested);
+  XCTAssertEqual(((TestAllTypes_NestedMessage *)[dst getExtension:nestedExt]).bb, 42);
+
+  // An unrelated autocreated extension not present in src must remain attached.
+  autoForeign.c = 123;
+  XCTAssertTrue([dst hasExtension:foreignExt]);
+  XCTAssertEqual([dst getExtension:foreignExt], autoForeign);
+  XCTAssertEqual(((ForeignMessage *)[dst getExtension:foreignExt]).c, 123);
+
+  [autoForeign release];
+  [autoNested release];
+  [src release];
+  [dst release];
+}
+
+- (void)testMergeFrom_DetachesAutocreatedExtensionsWhenExtensionMapIsNonNil {
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *nestedExt =
+      Objc_Protobuf_Tests_extension_OptionalNestedMessageExtension();
+  GPBExtensionDescriptor *foreignExt =
+      Objc_Protobuf_Tests_extension_OptionalForeignMessageExtension();
+  GPBExtensionDescriptor *int32Ext = Objc_Protobuf_Tests_extension_OptionalInt32Extension();
+#else
+  GPBExtensionDescriptor *nestedExt = [UnittestRoot optionalNestedMessageExtension];
+  GPBExtensionDescriptor *foreignExt = [UnittestRoot optionalForeignMessageExtension];
+  GPBExtensionDescriptor *int32Ext = [UnittestRoot optionalInt32Extension];
+#endif
+
+  TestAllExtensions *dst = [[TestAllExtensions alloc] init];
+  [dst setExtension:int32Ext value:@1];
+  TestAllTypes_NestedMessage *autoNested = [[dst getExtension:nestedExt] retain];
+  ForeignMessage *autoForeign = [[dst getExtension:foreignExt] retain];
+  XCTAssertFalse([dst hasExtension:nestedExt]);
+  XCTAssertFalse([dst hasExtension:foreignExt]);
+
+  TestAllExtensions *src = [[TestAllExtensions alloc] init];
+  TestAllTypes_NestedMessage *srcNested = [TestAllTypes_NestedMessage message];
+  srcNested.bb = 55;
+  [src setExtension:nestedExt value:srcNested];
+
+  [dst mergeFrom:src];
+
+  TestAllTypes_NestedMessage *mergedNested = [dst getExtension:nestedExt];
+  XCTAssertNotEqual(mergedNested, autoNested);  // Pointer comparison.
+  XCTAssertEqual(mergedNested.bb, 55);
+
+  // Mutating the detached autocreated handle must not overwrite the merged extension.
+  autoNested.bb = 888;
+  XCTAssertEqual(autoNested.bb, 888);
+  XCTAssertEqual([dst getExtension:nestedExt], mergedNested);
+  XCTAssertEqual(((TestAllTypes_NestedMessage *)[dst getExtension:nestedExt]).bb, 55);
+
+  // An unrelated autocreated extension not present in src must remain attached.
+  autoForeign.c = 456;
+  XCTAssertTrue([dst hasExtension:foreignExt]);
+  XCTAssertEqual([dst getExtension:foreignExt], autoForeign);
+  XCTAssertEqual(((ForeignMessage *)[dst getExtension:foreignExt]).c, 456);
+
+  [autoForeign release];
+  [autoNested release];
+  [src release];
+  [dst release];
+}
+
 @end
