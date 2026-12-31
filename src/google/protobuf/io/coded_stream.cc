@@ -540,9 +540,13 @@ int64_t CodedInputStream::ReadVarint32Fallback(uint32_t first_byte_or_zero) {
 int CodedInputStream::ReadVarintSizeAsIntSlow() {
   // Directly invoke ReadVarint64Fallback, since we already tried to optimize
   // for one-byte varints.
-  std::pair<uint64_t, bool> p = ReadVarint64Fallback();
-  if (!p.second || p.first > static_cast<uint64_t>(INT_MAX)) return -1;
-  return p.first;
+  int start_pos = CurrentPosition();
+  auto [value, ok] = ReadVarint64Fallback();
+  if (!ok || value > static_cast<uint64_t>(INT_MAX) ||
+      CurrentPosition() - start_pos > kMaxVarint32Bytes) {
+    return -1;
+  }
+  return value;
 }
 
 int CodedInputStream::ReadVarintSizeAsIntFallback() {
@@ -551,9 +555,12 @@ int CodedInputStream::ReadVarintSizeAsIntFallback() {
       // with a byte that would terminate a varint.
       (buffer_end_ > buffer_ && !(buffer_end_[-1] & 0x80))) {
     uint64_t temp;
-    ::std::pair<bool, const uint8_t*> p = ReadVarint64FromArray(buffer_, &temp);
-    if (!p.first || temp > static_cast<uint64_t>(INT_MAX)) return -1;
-    buffer_ = p.second;
+    auto [ok, next] = ReadVarint64FromArray(buffer_, &temp);
+    if (!ok || temp > static_cast<uint64_t>(INT_MAX) ||
+        next - buffer_ > kMaxVarint32Bytes) {
+      return -1;
+    }
+    buffer_ = next;
     return temp;
   } else {
     // Really slow case: we will incur the cost of an extra function call here,
@@ -768,6 +775,7 @@ int EpsCopyOutputStream::Flush(uint8_t* ptr) {
 uint8_t* EpsCopyOutputStream::Trim(uint8_t* ptr) {
   if (had_error_) return ptr;
   int s = Flush(ptr);
+  if (ABSL_PREDICT_FALSE(had_error_)) return buffer_;
   stream_->BackUp(s);
   // Reset to initial state (expecting new buffer)
   buffer_end_ = end_ = buffer_;
@@ -980,24 +988,23 @@ uint8_t* EpsCopyOutputStream::WriteRawLittleEndian64(const void* data, int size,
 #endif
 
 uint8_t* EpsCopyOutputStream::WriteCord(const absl::Cord& cord, uint8_t* ptr) {
-  int s = GetSize(ptr);
+  if (ABSL_PREDICT_FALSE(had_error_)) return buffer_;
   if (stream_ == nullptr) {
-    if (static_cast<int64_t>(cord.size()) <= s) {
-      // Just copy it to the current buffer.
+    if (ptr <= end_ && cord.size() <= static_cast<size_t>(end_ - ptr)) {
       return CopyCordToArray(cord, ptr);
-    } else {
-      return Error();
     }
-  } else if (static_cast<int64_t>(cord.size()) <= s &&
-             static_cast<int64_t>(cord.size()) < kMaxCordBytesToCopy) {
-    // Just copy it to the current buffer.
-    return CopyCordToArray(cord, ptr);
-  } else {
-    // Back up to the position where the Cord should start.
-    ptr = Trim(ptr);
-    if (!stream_->WriteCord(cord)) return Error();
-    return ptr;
+    return Error();
   }
+  if (cord.size() < static_cast<size_t>(kMaxCordBytesToCopy) &&
+      static_cast<std::ptrdiff_t>(cord.size()) <= GetSize(ptr)) {
+    return CopyCordToArray(cord, ptr);
+  }
+  // Back up to the position where the Cord should start.
+  ptr = Trim(ptr);
+  if (ABSL_PREDICT_FALSE(had_error_) || !stream_->WriteCord(cord)) {
+    return Error();
+  }
+  return ptr;
 }
 
 uint8_t* EpsCopyOutputStream::WriteStringMaybeAliasedOutline(

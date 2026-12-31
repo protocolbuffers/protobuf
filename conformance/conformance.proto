@@ -39,6 +39,10 @@ enum WireFormat {
   TEXT_FORMAT = 4;
 }
 
+// Deprecated: conformance tests leave `test_category` unset except for
+// JSON_IGNORE_UNKNOWN_PARSING_TEST, which will also be removed in a future
+// change.  Testees should decide how to handle or skip a request from
+// `payload` and `requested_output_format` instead.
 enum TestCategory {
   UNSPECIFIED_TEST = 0;
   BINARY_TEST = 1;  // Test binary wire format.
@@ -106,9 +110,10 @@ message ConformanceRequest {
   // protobuf_test_messages.edition_unstable.TestAllTypesEditionUnstable.
   string message_type = 4;
 
-  // Each test is given a specific test category. Some category may need
-  // specific support in testee programs. Refer to the definition of
-  // TestCategory for more information.
+  // Deprecated: conformance tests leave this unset except for
+  // JSON_IGNORE_UNKNOWN_PARSING_TEST, which will also be removed in a future
+  // change.  Testees should inspect `payload` and `requested_output_format`
+  // instead of relying on the category.
   TestCategory test_category = 5;
 
   // Specify details for how to encode jspb.

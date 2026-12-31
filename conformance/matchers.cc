@@ -127,6 +127,12 @@ class FailureMatcher {
   bool MatchAndExplain(const YieldedResult& yielded,
                        testing::MatchResultListener* listener) const {
     const TestResult& result = yielded.result();
+    ABSL_CHECK(expected_result_ != ConformanceResponse::kSerializeError ||
+               !result.is_discarded())
+        << "Cannot match a serialize error of a Discard() result (test \""
+        << result.name()
+        << "\"): use SerializeBinary(), SerializeText(), or SerializeJson() "
+           "instead of Discard().";
     ConformanceResponse::ResultCase actual = result.response().result_case();
     if (actual == expected_result_) {
       return true;
@@ -364,6 +370,11 @@ bool PayloadMatcher::MatchAndExplain(
     testing::MatchResultListener* listener) const {
   CheckPreconditions(yielded.result());
   const TestResult& result = yielded.result();
+  ABSL_CHECK(!result.is_discarded())
+      << "Cannot match the payload of a Discard() result (test \""
+      << result.name()
+      << "\"): use SerializeBinary(), SerializeText(), or SerializeJson() "
+         "instead of Discard().";
   const ConformanceResponse& response = result.response();
   switch (response.result_case()) {
     case ConformanceResponse::RESULT_NOT_SET:

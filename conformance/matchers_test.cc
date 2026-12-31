@@ -149,6 +149,15 @@ TestResult CreateResult(absl::string_view test_name, WireFormat output_format,
                       std::move(response));
 }
 
+TestResult CreateDiscardedResult(ConformanceResponse response) {
+  NiceMock<MockTestRunner> runner;
+  ON_CALL(runner, RunTest).WillByDefault(Return(response.SerializeAsString()));
+  internal::Testee testee(&runner);
+  return testee.CreateTest("foo", TestPriority::kP0)
+      .ParseBinary(TestAllTypesProto2::descriptor(), Wire())
+      .Discard();
+}
+
 ConformanceResponse ProtobufPayload(Wire payload) {
   ConformanceResponse response;
   response.set_protobuf_payload(std::move(payload).str());
@@ -486,6 +495,23 @@ TEST(PayloadMatcherTest, WrongOutputFormatJspb) {
   EXPECT_THAT(
       Explain(RawPayload(Wire()), result),
       Rejects("Test was asked for JSON output but provided JSPB instead."));
+}
+
+TEST(PayloadMatcherDeathTest, DiscardedResultIsFatal) {
+  TestResult payload_result =
+      CreateDiscardedResult(ProtobufPayload(VarintField(1, 2)));
+  EXPECT_DEATH((void)Explain(WhenParsed(_), payload_result),
+               "Cannot match the payload of a Discard\\(\\) result");
+  EXPECT_DEATH(
+      (void)Explain(WhenParsedAs<UnknownToTestAllTypes>(_), payload_result),
+      "Cannot match the payload of a Discard\\(\\) result");
+  EXPECT_DEATH((void)Explain(RawPayload(Wire()), payload_result),
+               "Cannot match the payload of a Discard\\(\\) result");
+  // Checked before error handling, so a testee error can't hide the misuse.
+  EXPECT_DEATH(
+      (void)Explain(WhenParsed(_), CreateDiscardedResult(ResponseFromText(
+                                       R"pb(parse_error: "bad")pb"))),
+      "Cannot match the payload of a Discard\\(\\) result");
 }
 
 // ---------------------------------------------------------------------------
@@ -1018,6 +1044,24 @@ TEST(FailureMatcherTest, ParseErrorSkipped) {
 
   EXPECT_THAT(Explain(IsParseError(), result),
               Rejects("the testee skipped the test: skipped message"));
+}
+
+TEST(FailureMatcherTest, IsParseErrorAcceptsDiscardedResult) {
+  EXPECT_THAT(Explain(IsParseError(), CreateDiscardedResult(ResponseFromText(
+                                          R"pb(parse_error: "bad")pb"))),
+              Accepts(IsEmpty()));
+}
+
+TEST(FailureMatcherDeathTest, IsSerializeErrorOnDiscardedResultIsFatal) {
+  EXPECT_DEATH((void)Explain(IsSerializeError(),
+                             CreateDiscardedResult(ResponseFromText(
+                                 R"pb(serialize_error: "failed")pb"))),
+               "Cannot match a serialize error of a Discard\\(\\) result");
+  // Checked before error handling, so a testee error can't hide the misuse.
+  EXPECT_DEATH(
+      (void)Explain(IsSerializeError(), CreateDiscardedResult(ResponseFromText(
+                                            R"pb(parse_error: "bad")pb"))),
+      "Cannot match a serialize error of a Discard\\(\\) result");
 }
 
 TEST(FailureMatcherTest, SerializeErrorMatches) {

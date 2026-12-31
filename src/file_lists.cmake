@@ -1185,11 +1185,12 @@ set(upb_test_util_hdrs
 # @//pkg:conformance_cpp
 set(conformance_testee_srcs
   ${protobuf_SOURCE_DIR}/conformance/conformance_cpp.cc
+  ${protobuf_SOURCE_DIR}/conformance/conformance_cpp_harness.cc
 )
 
 # @//pkg:conformance_cpp
 set(conformance_testee_hdrs
-
+  ${protobuf_SOURCE_DIR}/conformance/conformance_cpp_harness.h
 )
 
 # @//pkg:conformance_runner

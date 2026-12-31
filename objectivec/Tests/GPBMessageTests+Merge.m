@@ -16,6 +16,19 @@
 #import "objectivec/Tests/UnittestRuntimeProto2.pbobjc.h"
 #import "objectivec/Tests/UnittestRuntimeProto3.pbobjc.h"
 
+@interface GPBMergeKVOTestObserver : NSObject
+@end
+
+@implementation GPBMergeKVOTestObserver
+
+- (void)observeValueForKeyPath:(__unused NSString *)keyPath
+                      ofObject:(__unused id)object
+                        change:(__unused NSDictionary *)change
+                       context:(__unused void *)context {
+}
+
+@end
+
 @interface MessageMergeTests : GPBTestCase
 @end
 
@@ -623,8 +636,94 @@
   XCTAssertThrowsSpecificNamed([msg mergeFrom:(id)other], NSException, NSInvalidArgumentException);
   GPBMessage *nilMsg = nil;
   XCTAssertThrowsSpecificNamed([msg mergeFrom:nilMsg], NSException, NSInvalidArgumentException);
+  NSObject *nonMessage = [[NSObject alloc] init];
+  @try {
+    [msg mergeFrom:(id)nonMessage];
+    XCTFail(@"Expected NSInvalidArgumentException");
+  } @catch (NSException *exception) {
+    XCTAssertEqualObjects(exception.name, NSInvalidArgumentException);
+    XCTAssertTrue([exception.reason hasPrefix:@"Classes must match"]);
+  }
+  [nonMessage release];
   [other release];
   [msg release];
+}
+
+- (void)testMergeFrom_BaseGPBMessageAndConcreteSubclassThrow {
+  TestAllTypes *concrete = [[TestAllTypes alloc] init];
+  concrete.optionalInt32 = 42;
+  GPBMessage *bare = [[GPBMessage alloc] init];
+
+  // Concrete merging from bare GPBMessage must throw without reading past bare's 0-byte storage.
+  XCTAssertThrowsSpecificNamed([concrete mergeFrom:bare], NSException, NSInvalidArgumentException);
+  XCTAssertEqual(concrete.optionalInt32, 42);
+
+  // Autocreated concrete submessage must remain invisible when mergeFrom: throws.
+  TestAllTypes_NestedMessage *autocreated = concrete.optionalNestedMessage;
+  XCTAssertThrowsSpecificNamed([autocreated mergeFrom:bare], NSException,
+                               NSInvalidArgumentException);
+  XCTAssertFalse(concrete.hasOptionalNestedMessage);
+
+  // Bare GPBMessage merging from concrete subclass (with or without extensions) must throw
+  // without mutating bare's unknown fields or extension map.
+  XCTAssertThrowsSpecificNamed([bare mergeFrom:concrete], NSException, NSInvalidArgumentException);
+  TestAllExtensions *extMsg = [self allExtensionsSetRepeatedCount:1];
+  XCTAssertThrowsSpecificNamed([bare mergeFrom:extMsg], NSException, NSInvalidArgumentException);
+  XCTAssertEqual(bare.serializedSize, 0U);
+  XCTAssertEqual(bare.data.length, 0U);
+
+  [bare release];
+  [concrete release];
+}
+
+- (void)testMergeFrom_BaseGPBMessageToBaseGPBMessage {
+  TestAllTypes *seed = [[TestAllTypes alloc] init];
+  seed.optionalInt32 = 123;
+  NSData *wireData = [seed data];
+  XCTAssertGreaterThan(wireData.length, 0U);
+
+  NSError *error = nil;
+  GPBMessage *bareSrc = [[GPBMessage alloc] initWithData:wireData error:&error];
+  XCTAssertNotNil(bareSrc);
+  XCTAssertNil(error);
+
+  GPBMessage *bareDst = [[GPBMessage alloc] init];
+  XCTAssertNoThrow([bareDst mergeFrom:bareSrc]);
+  XCTAssertEqualObjects([bareDst data], wireData);
+
+  // Self-merge on a bare GPBMessage still throws.
+  XCTAssertThrowsSpecificNamed([bareDst mergeFrom:bareDst], NSException,
+                               NSInvalidArgumentException);
+
+  [bareDst release];
+  [bareSrc release];
+  [seed release];
+}
+
+- (void)testMergeFrom_KVOObservedMessage {
+  GPBMergeKVOTestObserver *observer = [[GPBMergeKVOTestObserver alloc] init];
+  TestAllTypes *observed = [[TestAllTypes alloc] init];
+  [observed addObserver:observer forKeyPath:@"optionalInt32" options:0 context:NULL];
+
+  TestAllTypes *plain = [[TestAllTypes alloc] init];
+  plain.optionalInt32 = 77;
+  XCTAssertNoThrow([observed mergeFrom:plain]);
+  XCTAssertEqual(observed.optionalInt32, 77);
+
+  TestAllTypes *dst = [[TestAllTypes alloc] init];
+  XCTAssertNoThrow([dst mergeFrom:observed]);
+  XCTAssertEqual(dst.optionalInt32, 77);
+
+  GPBMessage *bare = [[GPBMessage alloc] init];
+  XCTAssertThrowsSpecificNamed([observed mergeFrom:bare], NSException, NSInvalidArgumentException);
+  XCTAssertThrowsSpecificNamed([bare mergeFrom:observed], NSException, NSInvalidArgumentException);
+
+  [observed removeObserver:observer forKeyPath:@"optionalInt32"];
+  [bare release];
+  [dst release];
+  [plain release];
+  [observed release];
+  [observer release];
 }
 
 - (void)testMergeFrom_RepeatedSubmessagesAreDeepCopied {
@@ -967,6 +1066,119 @@
   [dstAuto release];
   [dstEmpty release];
   [srcMsg release];
+}
+
+- (void)testMergeFrom_DetachesAutocreatedExtensionsWhenExtensionMapIsNil {
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *nestedExt =
+      Objc_Protobuf_Tests_extension_OptionalNestedMessageExtension();
+  GPBExtensionDescriptor *foreignExt =
+      Objc_Protobuf_Tests_extension_OptionalForeignMessageExtension();
+  GPBExtensionDescriptor *groupExt = Objc_Protobuf_Tests_extension_OptionalGroupExtension();
+  GPBExtensionDescriptor *int32Ext = Objc_Protobuf_Tests_extension_OptionalInt32Extension();
+#else
+  GPBExtensionDescriptor *nestedExt = [UnittestRoot optionalNestedMessageExtension];
+  GPBExtensionDescriptor *foreignExt = [UnittestRoot optionalForeignMessageExtension];
+  GPBExtensionDescriptor *groupExt = [UnittestRoot optionalGroupExtension];
+  GPBExtensionDescriptor *int32Ext = [UnittestRoot optionalInt32Extension];
+#endif
+
+  TestAllExtensions *dst = [[TestAllExtensions alloc] init];
+  // Fetch unset singular message/group extensions while dst->extensionMap_ is nil.
+  // Leave the autocreated group extension unretained so autocreatedExtensionMap_ is
+  // its sole owner during detachment.
+  TestAllTypes_NestedMessage *autoNested = [[dst getExtension:nestedExt] retain];
+  ForeignMessage *autoForeign = [[dst getExtension:foreignExt] retain];
+  (void)[dst getExtension:groupExt];
+  XCTAssertFalse([dst hasExtension:nestedExt]);
+  XCTAssertFalse([dst hasExtension:foreignExt]);
+  XCTAssertFalse([dst hasExtension:groupExt]);
+
+  TestAllExtensions *src = [[TestAllExtensions alloc] init];
+  TestAllTypes_NestedMessage *srcNested = [TestAllTypes_NestedMessage message];
+  srcNested.bb = 42;
+  [src setExtension:nestedExt value:srcNested];
+  OptionalGroup_extension *srcGroup = [OptionalGroup_extension message];
+  srcGroup.a = 77;
+  [src setExtension:groupExt value:srcGroup];
+  [src setExtension:int32Ext value:@7];
+
+  [dst mergeFrom:src];
+
+  XCTAssertTrue([dst hasExtension:nestedExt]);
+  XCTAssertTrue([dst hasExtension:groupExt]);
+  XCTAssertEqual(((OptionalGroup_extension *)[dst getExtension:groupExt]).a, 77);
+  XCTAssertEqualObjects([dst getExtension:int32Ext], @7);
+  TestAllTypes_NestedMessage *mergedNested = [dst getExtension:nestedExt];
+  XCTAssertNotEqual(mergedNested, autoNested);  // Pointer comparison.
+  XCTAssertEqual(mergedNested.bb, 42);
+  XCTAssertFalse([dst hasExtension:foreignExt]);
+
+  // Mutating the detached autocreated handle must not overwrite the merged extension.
+  autoNested.bb = 999;
+  XCTAssertEqual(autoNested.bb, 999);
+  XCTAssertEqual([dst getExtension:nestedExt], mergedNested);
+  XCTAssertEqual(((TestAllTypes_NestedMessage *)[dst getExtension:nestedExt]).bb, 42);
+
+  // An unrelated autocreated extension not present in src must remain attached.
+  autoForeign.c = 123;
+  XCTAssertTrue([dst hasExtension:foreignExt]);
+  XCTAssertEqual([dst getExtension:foreignExt], autoForeign);
+  XCTAssertEqual(((ForeignMessage *)[dst getExtension:foreignExt]).c, 123);
+
+  [autoForeign release];
+  [autoNested release];
+  [src release];
+  [dst release];
+}
+
+- (void)testMergeFrom_DetachesAutocreatedExtensionsWhenExtensionMapIsNonNil {
+#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
+  GPBExtensionDescriptor *nestedExt =
+      Objc_Protobuf_Tests_extension_OptionalNestedMessageExtension();
+  GPBExtensionDescriptor *foreignExt =
+      Objc_Protobuf_Tests_extension_OptionalForeignMessageExtension();
+  GPBExtensionDescriptor *int32Ext = Objc_Protobuf_Tests_extension_OptionalInt32Extension();
+#else
+  GPBExtensionDescriptor *nestedExt = [UnittestRoot optionalNestedMessageExtension];
+  GPBExtensionDescriptor *foreignExt = [UnittestRoot optionalForeignMessageExtension];
+  GPBExtensionDescriptor *int32Ext = [UnittestRoot optionalInt32Extension];
+#endif
+
+  TestAllExtensions *dst = [[TestAllExtensions alloc] init];
+  [dst setExtension:int32Ext value:@1];
+  TestAllTypes_NestedMessage *autoNested = [[dst getExtension:nestedExt] retain];
+  ForeignMessage *autoForeign = [[dst getExtension:foreignExt] retain];
+  XCTAssertFalse([dst hasExtension:nestedExt]);
+  XCTAssertFalse([dst hasExtension:foreignExt]);
+
+  TestAllExtensions *src = [[TestAllExtensions alloc] init];
+  TestAllTypes_NestedMessage *srcNested = [TestAllTypes_NestedMessage message];
+  srcNested.bb = 55;
+  [src setExtension:nestedExt value:srcNested];
+
+  [dst mergeFrom:src];
+
+  TestAllTypes_NestedMessage *mergedNested = [dst getExtension:nestedExt];
+  XCTAssertNotEqual(mergedNested, autoNested);  // Pointer comparison.
+  XCTAssertEqual(mergedNested.bb, 55);
+
+  // Mutating the detached autocreated handle must not overwrite the merged extension.
+  autoNested.bb = 888;
+  XCTAssertEqual(autoNested.bb, 888);
+  XCTAssertEqual([dst getExtension:nestedExt], mergedNested);
+  XCTAssertEqual(((TestAllTypes_NestedMessage *)[dst getExtension:nestedExt]).bb, 55);
+
+  // An unrelated autocreated extension not present in src must remain attached.
+  autoForeign.c = 456;
+  XCTAssertTrue([dst hasExtension:foreignExt]);
+  XCTAssertEqual([dst getExtension:foreignExt], autoForeign);
+  XCTAssertEqual(((ForeignMessage *)[dst getExtension:foreignExt]).c, 456);
+
+  [autoForeign release];
+  [autoNested release];
+  [src release];
+  [dst release];
 }
 
 @end

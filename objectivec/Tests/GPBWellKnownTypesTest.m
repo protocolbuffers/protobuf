@@ -160,4 +160,45 @@ static const NSTimeInterval kTimeAccuracy = 1e-9;
   XCTAssertNil(wrongMessage);
 }
 
+- (void)testAnyTypeURLPrefixes {
+  AnyTestMessage *subMessage = [AnyTestMessage message];
+  subMessage.int32Value = 12345;
+
+  struct {
+    NSString *prefix;
+    NSString *expectedTypeURL;
+  } testCases[] = {
+      {@"", @"/objc.protobuf.tests.any.TestMessage"},
+      {@"/", @"/objc.protobuf.tests.any.TestMessage"},
+      {@"type.example.com", @"type.example.com/objc.protobuf.tests.any.TestMessage"},
+      {@"type.example.com/", @"type.example.com/objc.protobuf.tests.any.TestMessage"},
+  };
+
+  for (size_t i = 0; i < GPBARRAYSIZE(testCases); ++i) {
+    NSString *prefix = testCases[i].prefix;
+    NSString *expectedTypeURL = testCases[i].expectedTypeURL;
+
+    NSError *err = nil;
+    GPBAny *any = [GPBAny anyWithMessage:subMessage typeURLPrefix:prefix error:&err];
+    XCTAssertNil(err, @"prefix '%@'", prefix);
+    XCTAssertNotNil(any, @"prefix '%@'", prefix);
+    XCTAssertEqualObjects(any.typeURL, expectedTypeURL, @"prefix '%@'", prefix);
+
+    AnyTestMessage *unpacked = (AnyTestMessage *)[any unpackMessageClass:[AnyTestMessage class]
+                                                                   error:&err];
+    XCTAssertNil(err, @"prefix '%@'", prefix);
+    XCTAssertEqualObjects(unpacked, subMessage, @"prefix '%@'", prefix);
+
+    GPBAny *packedAny = [GPBAny message];
+    XCTAssertTrue([packedAny packWithMessage:subMessage typeURLPrefix:prefix error:&err],
+                  @"prefix '%@'", prefix);
+    XCTAssertNil(err, @"prefix '%@'", prefix);
+    XCTAssertEqualObjects(packedAny.typeURL, expectedTypeURL, @"prefix '%@'", prefix);
+
+    unpacked = (AnyTestMessage *)[packedAny unpackMessageClass:[AnyTestMessage class] error:&err];
+    XCTAssertNil(err, @"prefix '%@'", prefix);
+    XCTAssertEqualObjects(unpacked, subMessage, @"prefix '%@'", prefix);
+  }
+}
+
 @end

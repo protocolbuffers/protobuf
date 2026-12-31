@@ -43,6 +43,17 @@ pub unsafe trait Singular: Proxied + SealedInternal {
     #[doc(hidden)]
     fn repeated_push(_private: Private, repeated: Mut<Repeated<Self>>, val: impl IntoProxied<Self>);
 
+    /// Appends a default instance of the message to the end of the repeated
+    /// field and returns a mutable reference to it.
+    #[allow(unused_variables)]
+    #[doc(hidden)]
+    fn repeated_push_default(_private: Private, repeated: Mut<Repeated<Self>>) -> Mut<Self>
+    where
+        Self: Message,
+    {
+        panic!("repeated_push_default is only implemented for messages");
+    }
+
     /// Clears the repeated field of elements.
     #[doc(hidden)]
     fn repeated_clear(_private: Private, repeated: Mut<Repeated<Self>>);

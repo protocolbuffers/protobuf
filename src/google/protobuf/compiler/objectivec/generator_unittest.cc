@@ -312,6 +312,87 @@ TEST_F(ObjectiveCGeneratorTest, MultiSourceGenerationRejectsBundledProtoFile) {
   }
 }
 
+TEST_F(ObjectiveCGeneratorTest, EscapesOverlappingCommentSequences) {
+  CreateTempFile("comments.proto",
+                 R"schema(
+    syntax = "proto3";
+    // Multiline overlapping sequences:
+    // slash-star-slash: /*/
+    // star-slash-star: */*
+    // alternating: /*/*/ and */*/*
+    // empty block comment: /**/
+    // headerdoc markers with sequences: \ /*/ @ */* and \/*/
+    message CommentMsg {
+      // fileSearchStores/*/documents/ trailing text
+      int32 slash_star_slash = 1;
+      // prefix */* suffix
+      int32 star_slash_star = 2;
+      // /*/*/ and */*/*
+      int32 alternating = 3;
+      // /**/
+      int32 empty_block = 4;
+      // \ /*/ @ */*
+      int32 backslash_and_at = 5;
+    })schema");
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir "
+      "comments.proto");
+
+  ExpectNoErrors();
+  // Multiline message comment.
+  ExpectFileContentContainsSubstring("Comments.pbobjc.h",
+                                     " * slash-star-slash: /\\*\\/\n");
+  ExpectFileContentContainsSubstring("Comments.pbobjc.h",
+                                     " * star-slash-star: *\\/\\*\n");
+  ExpectFileContentContainsSubstring(
+      "Comments.pbobjc.h", " * alternating: /\\*\\/\\*\\/ and *\\/\\*\\/\\*\n");
+  ExpectFileContentContainsSubstring("Comments.pbobjc.h",
+                                     " * empty block comment: /\\**\\/\n");
+  ExpectFileContentContainsSubstring(
+      "Comments.pbobjc.h",
+      " * headerdoc markers with sequences: \\\\ /\\*\\/ \\@ *\\/\\* and "
+      "\\\\/\\*\\/\n");
+
+  // Single-line field comments.
+  ExpectFileContentContainsSubstring(
+      "Comments.pbobjc.h",
+      "/** fileSearchStores/\\*\\/documents/ trailing text */\n");
+  ExpectFileContentContainsSubstring("Comments.pbobjc.h",
+                                     "/** prefix *\\/\\* suffix */\n");
+  ExpectFileContentContainsSubstring(
+      "Comments.pbobjc.h", "/** /\\*\\/\\*\\/ and *\\/\\*\\/\\* */\n");
+  ExpectFileContentContainsSubstring("Comments.pbobjc.h", "/** /\\**\\/ */\n");
+  ExpectFileContentContainsSubstring("Comments.pbobjc.h",
+                                     "/** \\\\ /\\*\\/ \\@ *\\/\\* */\n");
+  ExpectFileContentNotContainsSubstring("Comments.pbobjc.h", "/\\*/");
+  ExpectFileContentNotContainsSubstring("Comments.pbobjc.h", "*\\/*");
+}
+
+TEST_F(ObjectiveCGeneratorTest, NormalizesCarriageReturnsInComments) {
+  std::string proto =
+      "syntax = \"proto3\";\n"
+      "message CrCommentMsg {\n"
+      "  // *?\?/\r/ trailing\n"
+      "  int32 bare_cr = 1;\n"
+      "  // line1\r\n"
+      "  // line2\r\n"
+      "  int32 crlf = 2;\n"
+      "}\n";
+  CreateTempFile("cr_comments.proto", proto);
+
+  RunProtoc(
+      "protocol_compiler --proto_path=$tmpdir --objc_out=$tmpdir "
+      "cr_comments.proto");
+
+  ExpectNoErrors();
+  ExpectFileContentContainsSubstring("CrComments.pbobjc.h",
+                                     "/**\n * *?\?/\n * / trailing\n **/\n");
+  ExpectFileContentContainsSubstring("CrComments.pbobjc.h",
+                                     "/**\n * line1\n * line2\n **/\n");
+  ExpectFileContentNotContainsSubstring("CrComments.pbobjc.h", "\r");
+}
+
 }  // namespace
 }  // namespace objectivec
 }  // namespace compiler

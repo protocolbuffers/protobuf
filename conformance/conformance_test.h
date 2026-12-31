@@ -156,6 +156,7 @@ class ConformanceTestSuite {
 
   class ConformanceRequestSetting {
    public:
+    // `test_category` is ignored except for JSON_IGNORE_UNKNOWN_PARSING_TEST.
     ConformanceRequestSetting(ConformanceLevel level,
                               ::conformance::WireFormat input_format,
                               ::conformance::WireFormat output_format,

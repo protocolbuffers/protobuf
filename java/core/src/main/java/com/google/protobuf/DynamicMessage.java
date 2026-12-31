@@ -328,13 +328,22 @@ public final class DynamicMessage extends AbstractMessage {
     private final Descriptor type;
     FieldSet.Builder<FieldDescriptor> fields; // Package-private for MessageReflection.
     private final FieldDescriptor[] oneofCases;
-    private UnknownFieldSet unknownFields;
+
+    /**
+     * This field holds either an {@link UnknownFieldSet} or {@link UnknownFieldSet.Builder}.
+     *
+     * <p>Conversions are lazy: if {@link #setUnknownFields} is called, this holds an {@link
+     * UnknownFieldSet}. If unknown fields are merged into this builder, the current {@link
+     * UnknownFieldSet} is converted to an {@link UnknownFieldSet.Builder} and kept that way until
+     * {@link #setUnknownFields} or {@link #clear} is called.
+     */
+    private Object unknownFieldsOrBuilder;
 
     /** Construct a {@code Builder} for the given type. */
     private Builder(Descriptor type) {
       this.type = type;
       this.fields = FieldSet.newBuilder();
-      this.unknownFields = UnknownFieldSet.getDefaultInstance();
+      this.unknownFieldsOrBuilder = UnknownFieldSet.getDefaultInstance();
       this.oneofCases = new FieldDescriptor[type.toProto().getOneofDeclCount()];
     }
 
@@ -344,7 +353,7 @@ public final class DynamicMessage extends AbstractMessage {
     @Override
     public Builder clear() {
       fields = FieldSet.newBuilder();
-      unknownFields = UnknownFieldSet.getDefaultInstance();
+      unknownFieldsOrBuilder = UnknownFieldSet.getDefaultInstance();
       Arrays.fill(oneofCases, null);
       return this;
     }
@@ -382,7 +391,10 @@ public final class DynamicMessage extends AbstractMessage {
       if (!isInitialized()) {
         throw newUninitializedMessageException(
             new DynamicMessage(
-                type, fields.build(), Arrays.copyOf(oneofCases, oneofCases.length), unknownFields));
+                type,
+                fields.build(),
+                Arrays.copyOf(oneofCases, oneofCases.length),
+                getUnknownFields()));
       }
       return buildPartial();
     }
@@ -398,7 +410,7 @@ public final class DynamicMessage extends AbstractMessage {
                     type,
                     fields.build(),
                     Arrays.copyOf(oneofCases, oneofCases.length),
-                    unknownFields))
+                    getUnknownFields()))
             .asInvalidProtocolBufferException();
       }
       return buildPartial();
@@ -426,7 +438,7 @@ public final class DynamicMessage extends AbstractMessage {
               type,
               fields.buildPartial(),
               Arrays.copyOf(oneofCases, oneofCases.length),
-              unknownFields);
+              getUnknownFields());
       return result;
     }
 
@@ -434,7 +446,7 @@ public final class DynamicMessage extends AbstractMessage {
     public Builder clone() {
       Builder result = new Builder(type);
       result.fields.mergeFrom(fields.build());
-      result.mergeUnknownFields(unknownFields);
+      result.mergeUnknownFields(getUnknownFields());
       System.arraycopy(oneofCases, 0, result.oneofCases, 0, oneofCases.length);
       return result;
     }
@@ -612,20 +624,44 @@ public final class DynamicMessage extends AbstractMessage {
 
     @Override
     public UnknownFieldSet getUnknownFields() {
-      return unknownFields;
+      if (unknownFieldsOrBuilder instanceof UnknownFieldSet.Builder) {
+        return ((UnknownFieldSet.Builder) unknownFieldsOrBuilder).buildPartial();
+      }
+      return (UnknownFieldSet) unknownFieldsOrBuilder;
     }
 
     @Override
     public Builder setUnknownFields(UnknownFieldSet unknownFields) {
-      this.unknownFields = unknownFields;
+      this.unknownFieldsOrBuilder = unknownFields;
       return this;
     }
 
     @Override
     public Builder mergeUnknownFields(UnknownFieldSet unknownFields) {
-      this.unknownFields =
-          UnknownFieldSet.newBuilder(this.unknownFields).mergeFrom(unknownFields).build();
+      if (unknownFields.isEmpty()) {
+        return this;
+      }
+
+      if (unknownFieldsOrBuilder == UnknownFieldSet.getDefaultInstance()) {
+        unknownFieldsOrBuilder = unknownFields;
+        return this;
+      }
+
+      getUnknownFieldSetBuilder().mergeFrom(unknownFields);
       return this;
+    }
+
+    @Override
+    protected UnknownFieldSet.Builder getUnknownFieldSetBuilder() {
+      if (!(unknownFieldsOrBuilder instanceof UnknownFieldSet.Builder)) {
+        unknownFieldsOrBuilder = ((UnknownFieldSet) unknownFieldsOrBuilder).toBuilder();
+      }
+      return (UnknownFieldSet.Builder) unknownFieldsOrBuilder;
+    }
+
+    @Override
+    protected void setUnknownFieldSetBuilder(UnknownFieldSet.Builder builder) {
+      unknownFieldsOrBuilder = builder;
     }
 
     /** Verifies that the field is a field of this message. */
