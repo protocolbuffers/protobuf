@@ -14,6 +14,7 @@
 #ifndef GOOGLE_PROTOBUF_CONFORMANCE_CONFORMANCE_TEST_H__
 #define GOOGLE_PROTOBUF_CONFORMANCE_CONFORMANCE_TEST_H__
 
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <utility>
@@ -22,6 +23,9 @@
 #include "google/protobuf/descriptor.pb.h"
 #include "absl/container/btree_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/failure_list_trie_node.h"
 #include "conformance/test_runner.h"
@@ -44,8 +48,82 @@ namespace conformance {
 
 class ConformanceTestSuite;
 
+// Runs `suites` with the conformance_test_runner command line (see
+// PrintConformanceRunnerUsage()) and returns the process exit code.  This is
+// the legacy entry point; it is equivalent to ParseConformanceRunnerArgs()
+// followed by RunConformanceSuites().
 int RunConformanceTests(int argc, char* argv[],
                         const std::vector<ConformanceTestSuite*>& suites);
+
+// The options accepted on the conformance_test_runner command line.
+//
+// TODO: Transitional API for the gtest migration; remove once all
+// suites are migrated.
+struct ConformanceRunnerOptions {
+  // The first non-flag argument and everything after it.
+  std::string testee;
+  std::vector<std::string> testee_args;
+
+  // Every failure list flag given, as (flag name, file) pairs in command line
+  // order, e.g. ("--failure_list", "failure_list_cpp.txt").  A suite loads the
+  // files given for its GetFailureListFlagName().
+  std::vector<std::pair<std::string, std::string>> failure_list_files;
+
+  bool performance = false;
+  bool debug = false;
+  bool verbose = false;
+  bool enforce_recommended = false;
+  // EDITION_UNKNOWN (the default) runs the proto2 and proto3 tests only.
+  Edition maximum_edition = EDITION_UNKNOWN;
+  std::string output_dir;
+  // Where --record_requests should write, if given.
+  std::string record_requests_file;
+  // The tests named with --test, and whether to run only those (set by
+  // ParseConformanceRunnerArgs() when --test was given).  They are separate so
+  // that a caller that has already run some of the names elsewhere can hand
+  // over the remainder, even if none is left.
+  absl::flat_hash_set<std::string> names_to_test;
+  bool isolated = false;
+
+  // Returns the files given for `failure_list_flag`, in command line order.
+  // A member rather than a free function because it is a pure query over
+  // `failure_list_files` and reads best at its call sites as
+  // options.FailureListFilesFor(...).
+  std::vector<std::string> FailureListFilesFor(
+      absl::string_view failure_list_flag) const;
+};
+
+// Parses the conformance_test_runner command line.  `suites` only supplies
+// the accepted failure list flags (each suite's GetFailureListFlagName()).
+// On error, returns InvalidArgumentError with the message the runner prints
+// before its usage text; see PrintConformanceRunnerUsage().
+//
+// TODO: Transitional API for the gtest migration; remove once all
+// suites are migrated.
+absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
+    int argc, char* argv[], absl::Span<ConformanceTestSuite* const> suites);
+
+// Prints `error_message` (if non-empty) followed by the usage text to stderr.
+//
+// TODO: Transitional API for the gtest migration; remove once all
+// suites are migrated.
+void PrintConformanceRunnerUsage(absl::string_view error_message);
+
+// Runs `suites` as conformance_test_runner does: each suite runs against its
+// own ForkPipeRunner for `options.testee`, its report is written to stderr,
+// and finally the tests requested with --test that no suite ran are listed.
+//
+// `record_requests`, if non-null, receives one line per request sent to the
+// testee (see RecordingTestRunner).
+//
+// Returns true if every suite passed.  Exits the process if a failure list
+// cannot be read.
+//
+// TODO: Transitional API for the gtest migration; remove once all
+// suites are migrated.
+bool RunConformanceSuites(const ConformanceRunnerOptions& options,
+                          absl::Span<ConformanceTestSuite* const> suites,
+                          std::ostream* record_requests);
 
 // Class representing the test suite itself.  To run it, implement your own
 // class derived from ConformanceTestRunner, class derived from

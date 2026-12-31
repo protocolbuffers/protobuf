@@ -7,6 +7,7 @@
 
 # Protobuf conformance tests.
 
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "objc_library")
 load("@rules_java//java:defs.bzl", "java_binary")
@@ -23,6 +24,7 @@ load("//bazel:java_proto_library.bzl", "java_proto_library")
 load("//bazel:proto_library.bzl", "proto_library")
 load("//bazel:py_proto_library.bzl", "py_proto_library")
 load("//build_defs:internal_shell.bzl", "inline_sh_binary")
+load("//conformance:conformance.bzl", "conformance_suite")
 
 exports_files([
     "bazel_conformance_test_runner.sh",
@@ -74,8 +76,11 @@ cc_library(
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
     ],
 )
 
@@ -87,6 +92,26 @@ cc_library(
         ":binary_json_conformance_suite",
         ":conformance_test_lib",
         ":text_format_conformance_suite",
+    ],
+)
+
+cc_test(
+    name = "conformance_test_runner_test",
+    srcs = ["conformance_test_runner_test.cc"],
+    deps = [
+        ":conformance_cc_proto",
+        ":conformance_test_lib",
+        "//src/google/protobuf",
+        "//src/google/protobuf/testing:protobuf_test",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -133,6 +158,7 @@ test_suite(
         "binary_test_util_test",
         "binary_wireformat_test",
         "conformance_cpp_harness_test",
+        "conformance_test_runner_test",
         "conformance_test_test",
         "failure_list_test",
         "failure_list_trie_node_test",
@@ -149,6 +175,7 @@ test_suite(
         "test_fixture_test",
         "test_parameters_test",
         "testee_test",
+        "//conformance/bzl_tests:conformance_bzl_test",
     ],
 )
 
@@ -279,6 +306,31 @@ cc_test(
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
+)
+
+# The packages using conformance_test() (conformance.bzl), which links the
+# suite libraries below and :test_environment_main into each test.  Add a
+# package here when it moves its conformance test to the macro.
+package_group(
+    name = "conformance_test_users",
+    packages = [
+        "//conformance/...",
+    ],
+)
+
+# The gtest-based binary conformance suite (:binary_conformance_tests), one
+# file per migrated group.  A single alwayslink library so that linking it into
+# conformance_test_runner (or any binary using test_environment_main) registers
+# every test.  Each migrated group adds its file here; until the first one does
+# the library is empty, and conformance_binary_test registers no test and passes.
+conformance_suite(
+    name = "binary",
+    srcs = [],
+    # conformance_test() links :binary_conformance_tests into every test it
+    # creates, so it must be visible wherever that macro is used (see
+    # :conformance_test_users; a package moving its conformance test to the
+    # macro is added there).
+    visibility = [":conformance_test_users"],
 )
 
 cc_library(
@@ -866,6 +918,15 @@ cc_library(
         "@googletest//:gtest",
     ],
     alwayslink = 1,
+)
+
+bzl_library(
+    name = "conformance_bzl",
+    srcs = ["conformance.bzl"],
+    visibility = ["//conformance/bzl_tests:__pkg__"],
+    deps = [
+        "@rules_cc//cc:defs",
+    ],
 )
 
 # A tiny conformance suite exercising the framework end to end.  It
