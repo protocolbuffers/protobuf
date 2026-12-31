@@ -125,6 +125,36 @@ bool RunConformanceSuites(const ConformanceRunnerOptions& options,
                           absl::Span<ConformanceTestSuite* const> suites,
                           std::ostream* record_requests);
 
+// One entry of a report written by ReportTestStatusSet().
+struct ReportedTestStatus {
+  // The full name of the test.
+  std::string test_name;
+  // The failure message shown next to the test: the test's own for a failure,
+  // the failure list entry's for an unexpected success.
+  std::string failure_message;
+  // The failure list entry (possibly a wildcard) the test matched, when the
+  // report is about removing that entry from the list.  Empty when it is about
+  // adding `test_name` to the list.
+  std::string matched_name;
+};
+
+// Reports one category of test statuses the way every legacy suite does at the
+// end of its run.  Does nothing and returns true if `statuses` is empty.
+// Otherwise appends `message` followed by one "  <test name> # <failure
+// message>" line per status to `output` and returns false; if `file_name` is
+// non-empty, it also writes one "<name> # <failure message>" line per status to
+// the file `output_dir` + `file_name`, in the form update_failure_list expects:
+// <name> is the status's matched_name if set (an entry to remove from the
+// failure list) and its test name otherwise (an entry to add).  A file that
+// cannot be opened is reported in `output` too.
+//
+// TODO: Transitional API for the gtest migration: the merged
+// runner (conformance_test_main.cc) uses it to report the gtest suites'
+// results in the same format; remove once all suites are migrated.
+bool ReportTestStatusSet(absl::Span<const ReportedTestStatus> statuses,
+                         absl::string_view file_name, absl::string_view message,
+                         absl::string_view output_dir, std::string* output);
+
 // Class representing the test suite itself.  To run it, implement your own
 // class derived from ConformanceTestRunner, class derived from
 // ConformanceTestSuite and then write code like:

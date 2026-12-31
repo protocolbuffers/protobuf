@@ -17,6 +17,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -174,6 +175,16 @@ std::string WriteFile(absl::string_view dir, absl::string_view name,
   out << content;
   EXPECT_TRUE(out.good()) << path;
   return path;
+}
+
+std::string ReadFile(absl::string_view path) {
+  std::ifstream in{std::string(path)};
+  EXPECT_TRUE(in.is_open()) << path;
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+bool FileExists(absl::string_view path) {
+  return std::ifstream(std::string(path)).is_open();
 }
 
 TEST(ParseConformanceRunnerArgsTest, Defaults) {
@@ -548,6 +559,89 @@ PB_TEST(PrintConformanceRunnerUsageTest, DocumentsEveryOption) {
 
   EXPECT_THAT(usage, HasSubstr("Some error\nUsage: conformance-test-runner"));
   EXPECT_THAT(usage, HasSubstr(absl::StrCat("\n  ", option, " ")));
+}
+
+TEST(ReportTestStatusSetTest, EmptySetReportsNothing) {
+  const std::string output_dir = NewOutputDir();
+  std::string output = "before";
+  EXPECT_TRUE(ReportTestStatusSet({}, "empty.txt", "Some message", output_dir,
+                                  &output));
+  EXPECT_EQ(output, "before");
+  EXPECT_FALSE(FileExists(absl::StrCat(output_dir, "empty.txt")));
+}
+
+TEST(ReportTestStatusSetTest, WritesReportAndFile) {
+  const std::string output_dir = NewOutputDir();
+  ReportedTestStatus added;
+  added.test_name = "Test.Added";
+  added.failure_message = "it failed";
+  ReportedTestStatus removed;
+  removed.test_name = "Test.Removed";
+  removed.failure_message = "it passed";
+  removed.matched_name = "Test.*";
+  const std::vector<ReportedTestStatus> statuses = {added, removed};
+
+  std::string output = "before\n";
+  EXPECT_FALSE(ReportTestStatusSet(statuses, "report.txt", "Some message",
+                                   output_dir, &output));
+  // The report always names the test itself ...
+  EXPECT_EQ(output,
+            "before\n"
+            "\n"
+            "Some message\n"
+            "\n"
+            "  Test.Added # it failed\n"
+            "  Test.Removed # it passed\n"
+            "\n");
+  // ... whereas the file for update_failure_list has the failure list entry
+  // to remove, if there is one, and the test name to add otherwise.
+  EXPECT_EQ(ReadFile(absl::StrCat(output_dir, "report.txt")),
+            "Test.Added # it failed\n"
+            "Test.* # it passed\n");
+}
+
+TEST(ReportTestStatusSetTest, WritesRelativeToCurrentDirWithoutOutputDir) {
+  // An empty output_dir means the file name is used as is.  Point it into the
+  // temp dir to keep the test hermetic.
+  const std::string output_dir = NewOutputDir();
+  ReportedTestStatus status;
+  status.test_name = "Test.A";
+  const std::vector<ReportedTestStatus> statuses = {status};
+
+  std::string output;
+  EXPECT_FALSE(ReportTestStatusSet(statuses,
+                                   absl::StrCat(output_dir, "plain.txt"),
+                                   "Some message", "", &output));
+  EXPECT_EQ(ReadFile(absl::StrCat(output_dir, "plain.txt")), "Test.A # \n");
+}
+
+TEST(ReportTestStatusSetTest, NoFileNameMeansNoFile) {
+  const std::string output_dir = NewOutputDir();
+  ReportedTestStatus status;
+  status.test_name = "Test.A";
+  status.failure_message = "message";
+  const std::vector<ReportedTestStatus> statuses = {status};
+
+  std::string output;
+  EXPECT_FALSE(
+      ReportTestStatusSet(statuses, "", "Some message", output_dir, &output));
+  EXPECT_THAT(output, HasSubstr("  Test.A # message\n"));
+  EXPECT_THAT(output, Not(HasSubstr("Failed to open file")));
+}
+
+TEST(ReportTestStatusSetTest, ReportsUnwritableFile) {
+  const std::string output_dir =
+      absl::StrCat(NewOutputDir(), "does_not_exist/");
+  ReportedTestStatus status;
+  status.test_name = "Test.A";
+  const std::vector<ReportedTestStatus> statuses = {status};
+
+  std::string output;
+  EXPECT_FALSE(ReportTestStatusSet(statuses, "report.txt", "Some message",
+                                   output_dir, &output));
+  EXPECT_THAT(output, HasSubstr("  Test.A # \n"));
+  EXPECT_THAT(output, HasSubstr(absl::StrCat(
+                          "Failed to open file: ", output_dir, "report.txt")));
 }
 
 }  // namespace
