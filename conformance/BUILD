@@ -76,8 +76,11 @@ cc_library(
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/log:absl_log",
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
     ],
 )
 
@@ -89,6 +92,26 @@ cc_library(
         ":binary_json_conformance_suite",
         ":conformance_test_lib",
         ":text_format_conformance_suite",
+    ],
+)
+
+cc_test(
+    name = "conformance_test_runner_test",
+    srcs = ["conformance_test_runner_test.cc"],
+    deps = [
+        ":conformance_cc_proto",
+        ":conformance_test_lib",
+        "//src/google/protobuf",
+        "//src/google/protobuf/testing:protobuf_test",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
     ],
 )
 
@@ -135,6 +158,7 @@ test_suite(
         "binary_test_util_test",
         "binary_wireformat_test",
         "conformance_cpp_harness_test",
+        "conformance_test_runner_test",
         "conformance_test_test",
         "failure_list_test",
         "failure_list_trie_node_test",
