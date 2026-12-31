@@ -80,7 +80,6 @@ std::string GetTestName(absl::string_view test_name, TestPriority priority,
 InMemoryMessage Test::ParseBinary(const Descriptor* type, Wire input) && {
   ::conformance::ConformanceRequest request;
   request.set_protobuf_payload(std::move(input).data());
-  request.set_test_category(::conformance::BINARY_TEST);
   request.set_message_type(type->full_name());
   return InMemoryMessage(testee_, name_, priority_, type, std::move(request));
 }
@@ -89,7 +88,6 @@ InMemoryMessage Test::ParseText(const Descriptor* type,
                                 absl::string_view input) && {
   ::conformance::ConformanceRequest request;
   request.set_text_payload(input);
-  request.set_test_category(::conformance::TEXT_FORMAT_TEST);
   request.set_message_type(type->full_name());
   return InMemoryMessage(testee_, name_, priority_, type, std::move(request));
 }
@@ -100,8 +98,6 @@ InMemoryMessage Test::ParseJson(const Descriptor* type, absl::string_view input,
   request.set_json_payload(input);
   if (options.ignore_unknown_fields) {
     request.set_test_category(::conformance::JSON_IGNORE_UNKNOWN_PARSING_TEST);
-  } else {
-    request.set_test_category(::conformance::JSON_TEST);
   }
   request.set_message_type(type->full_name());
   return InMemoryMessage(testee_, name_, priority_, type, std::move(request));

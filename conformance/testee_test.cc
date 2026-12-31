@@ -65,7 +65,6 @@ TEST(TesteeTest, BinaryToBinary) {
                 protobuf_payload: "wire"
                 requested_output_format: PROTOBUF
                 message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
-                test_category: BINARY_TEST
               )pb")))
       .WillOnce(RespondWith(R"pb(runtime_error: "error")pb"));
 
@@ -92,7 +91,6 @@ TEST(TesteeTest, TextToText) {
                 text_payload: "text"
                 requested_output_format: TEXT_FORMAT
                 message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
-                test_category: TEXT_FORMAT_TEST
               )pb")))
       .WillOnce(RespondWith(R"pb(runtime_error: "error")pb"));
 
@@ -118,7 +116,6 @@ TEST(TesteeTest, TextPrintUnknownFields) {
                 protobuf_payload: "wire"
                 requested_output_format: TEXT_FORMAT
                 message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
-                test_category: BINARY_TEST
                 print_unknown_fields: true
               )pb")))
       .WillOnce(RespondWith(R"pb(runtime_error: "error")pb"));
@@ -145,7 +142,6 @@ TEST(TesteeTest, JsonToJson) {
                 json_payload: "json"
                 requested_output_format: JSON
                 message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
-                test_category: JSON_TEST
               )pb")))
       .WillOnce(RespondWith(R"pb(runtime_error: "error")pb"));
 
@@ -186,6 +182,57 @@ TEST(TesteeTest, JsonIgnoreUnknownParsing) {
   EXPECT_THAT(result.response(), EqualsProto(R"pb(runtime_error: "error")pb"));
 }
 
+TEST(TesteeTest, BinaryToJson) {
+  MockTestRunner mock;
+  Testee testee(&mock);
+  EXPECT_CALL(
+      mock,
+      RunTest("Required.Proto2.ProtobufInput.foo.JsonOutput",
+              RequestEquals(R"pb(
+                protobuf_payload: "wire"
+                requested_output_format: JSON
+                message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
+              )pb")))
+      .WillOnce(RespondWith(R"pb(runtime_error: "error")pb"));
+
+  TestResult result =
+      testee.CreateTest("foo", TestPriority::kP0)
+          .ParseBinary(TestAllTypesProto2::descriptor(), Wire("wire"))
+          .SerializeJson();
+
+  EXPECT_EQ(result.name(), "Required.Proto2.ProtobufInput.foo.JsonOutput");
+  EXPECT_EQ(result.priority(), TestPriority::kP0);
+  EXPECT_EQ(result.type(), TestAllTypesProto2::descriptor());
+  EXPECT_THAT(result.format(), ::conformance::JSON);
+  EXPECT_THAT(result.response(), EqualsProto(R"pb(runtime_error: "error")pb"));
+}
+
+TEST(TesteeTest, BinaryToText) {
+  MockTestRunner mock;
+  Testee testee(&mock);
+  EXPECT_CALL(
+      mock,
+      RunTest("Required.Proto2.ProtobufInput.foo.TextFormatOutput",
+              RequestEquals(R"pb(
+                protobuf_payload: "wire"
+                requested_output_format: TEXT_FORMAT
+                message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
+              )pb")))
+      .WillOnce(RespondWith(R"pb(runtime_error: "error")pb"));
+
+  TestResult result =
+      testee.CreateTest("foo", TestPriority::kP0)
+          .ParseBinary(TestAllTypesProto2::descriptor(), Wire("wire"))
+          .SerializeText();
+
+  EXPECT_EQ(result.name(),
+            "Required.Proto2.ProtobufInput.foo.TextFormatOutput");
+  EXPECT_EQ(result.priority(), TestPriority::kP0);
+  EXPECT_EQ(result.type(), TestAllTypesProto2::descriptor());
+  EXPECT_THAT(result.format(), ::conformance::TEXT_FORMAT);
+  EXPECT_THAT(result.response(), EqualsProto(R"pb(runtime_error: "error")pb"));
+}
+
 TEST(TesteeTest, InvalidResponse) {
   MockTestRunner mock;
   Testee testee(&mock);
@@ -196,7 +243,6 @@ TEST(TesteeTest, InvalidResponse) {
                 protobuf_payload: "wire"
                 requested_output_format: PROTOBUF
                 message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
-                test_category: BINARY_TEST
               )pb")))
       .WillOnce(Return(std::string("\004")));
 
@@ -225,7 +271,6 @@ TEST(TesteeTest, DuplicateTestName) {
                 protobuf_payload: "wire"
                 requested_output_format: PROTOBUF
                 message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
-                test_category: BINARY_TEST
               )pb")))
       .WillRepeatedly(Return(std::string("\004")));
 
@@ -269,7 +314,6 @@ TEST(TesteeTest, DiscardBinary) {
                 protobuf_payload: "wire"
                 requested_output_format: PROTOBUF
                 message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
-                test_category: BINARY_TEST
               )pb")))
       .WillOnce(RespondWith(R"pb(parse_error: "error")pb"));
 
@@ -328,7 +372,6 @@ TEST(TesteeTest, DiscardText) {
                 text_payload: "text"
                 requested_output_format: TEXT_FORMAT
                 message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
-                test_category: TEXT_FORMAT_TEST
               )pb")))
       .WillOnce(RespondWith(R"pb(parse_error: "error")pb"));
 
@@ -352,7 +395,6 @@ TEST(TesteeTest, DiscardJson) {
                 json_payload: "json"
                 requested_output_format: JSON
                 message_type: "protobuf_test_messages.proto2.TestAllTypesProto2"
-                test_category: JSON_TEST
               )pb")))
       .WillOnce(RespondWith(R"pb(parse_error: "error")pb"));
 

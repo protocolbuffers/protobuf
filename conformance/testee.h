@@ -214,7 +214,9 @@ class Test {
   ~Test() = default;
 
   // Parse the message from one of our supported formats into an in-memory
-  // message for further processing.
+  // message for further processing.  Requests leave `test_category` unset
+  // except ParseJson() with `ignore_unknown_fields`, which sets
+  // JSON_IGNORE_UNKNOWN_PARSING_TEST.
   InMemoryMessage ParseBinary(const Descriptor* type, Wire input) &&;
   InMemoryMessage ParseText(const Descriptor* type, absl::string_view input) &&;
   InMemoryMessage ParseJson(const Descriptor* type, absl::string_view input,

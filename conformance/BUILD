@@ -90,6 +90,18 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "conformance_test_test",
+    srcs = ["conformance_test_test.cc"],
+    deps = [
+        ":conformance_cc_proto",
+        ":conformance_test_lib",
+        "//src/google/protobuf/testing:protobuf_test",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "failure_list_trie_node",
     srcs = ["failure_list_trie_node.cc"],
@@ -121,6 +133,7 @@ test_suite(
         "binary_test_util_test",
         "binary_wireformat_test",
         "conformance_cpp_harness_test",
+        "conformance_test_test",
         "failure_list_test",
         "failure_list_trie_node_test",
         "matchers_test",
