@@ -1329,6 +1329,27 @@ TEST_P(JsonTest, TestParsingUnknownAnyFields) {
   EXPECT_EQ(t.string_value(), "expected_value");
 }
 
+TEST_P(JsonTest, TestParsingUnknownWellKnownAnyFields) {
+  absl::string_view input = R"json({
+    "value": {
+      "@type": "type.googleapis.com/google.protobuf.FieldMask",
+      "value": "foo,bar",
+      "unknown_field": {"nested": [1, 2, 3]}
+    }
+  })json";
+
+  EXPECT_THAT(ToProto<TestAny>(input),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+
+  ParseOptions options;
+  options.ignore_unknown_fields = true;
+  auto m = ToProto<TestAny>(input, options);
+  ASSERT_OK(m);
+  google::protobuf::FieldMask t;
+  ASSERT_TRUE(m->value().UnpackTo(&t));
+  EXPECT_THAT(t.paths(), ElementsAre("foo", "bar"));
+}
+
 TEST_P(JsonTest, TestHugeBareString) {
   auto m = ToProto<TestMessage>(R"json({
     "int64Value": 6009652459062546621
