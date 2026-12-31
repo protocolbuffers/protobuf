@@ -234,7 +234,13 @@ jobs:
     strategy:
       fail-fast: false   # Don't cancel all jobs if one fails.
       matrix:
-        python-version: ["3.11", "3.14"]  # oldest + newest versions
+        include:
+          # Oldest + newest versions.
+          - { python-version: "3.11", type: 'binary' }
+          - { python-version: "3.14", type: 'binary' }
+          # The source package built with PROTOBUF_PYTHON_NO_EXTENSIONS. The
+          # result does not depend on the Python version.
+          - { python-version: "3.11", type: 'source' }
     runs-on: ubuntu-24.04
     if: ${{ github.event_name != 'pull_request_target' }}
     steps:
@@ -244,7 +250,7 @@ jobs:
           name: python-wheels
           path: wheels
       - name: Delete Binary Wheels
-        run: find wheels -type f | grep -v none-any | xargs rm
+        run: find wheels -type f -name '*.whl' | grep -v none-any | xargs rm
       - name: Setup Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
         with:
@@ -263,7 +269,16 @@ jobs:
       - name: Install requirements
         run: pip install -r requirements/requirements.txt
       - name: Install Protobuf Wheels
+        if: ${{ matrix.type == 'binary' }}
         run: pip install -vvv --no-index --find-links wheels protobuf protobuftests
+      - name: Install Protobuf Source Package Without Extensions
+        if: ${{ matrix.type == 'source' }}
+        run: |
+          tar -xzvf wheels/protobuf-*.tar.gz
+          PROTOBUF_PYTHON_NO_EXTENSIONS=1 pip install -vvv ./protobuf-*/
+          pip install -vvv --no-index --find-links wheels protobuftests
+      - name: Test that the pure-Python backend is used
+        run: python -c 'from google.protobuf.internal import api_implementation; assert api_implementation.Type() == "python"'
       - name: Run the unit tests
         run: |
           TESTS=$(pip show -f protobuftests | grep _test.py | grep --invert-match -e _pybind11_test.py -e proto_api_test.py | sed 's,/,.,g' | sed -E 's,.py$,,g')

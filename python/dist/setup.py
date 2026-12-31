@@ -58,6 +58,22 @@ if not fasttable_decoder_enabled:
   # this heuristic.
   srcs = list(filter(lambda src: 'decode_fast' not in src, srcs))
 
+# Building the upb extension requires a C compiler. Setting
+# PROTOBUF_PYTHON_NO_EXTENSIONS skips it, producing a pure-Python package.
+if os.environ.get('PROTOBUF_PYTHON_NO_EXTENSIONS'):
+  ext_modules = []
+else:
+  ext_modules = [
+      Extension(
+          'google._upb._message',
+          srcs,
+          include_dirs=[current_dir, os.path.join(current_dir, 'utf8_range')],
+          language='c',
+          extra_link_args=extra_link_args,
+          extra_compile_args=extra_compile_args,
+      )
+  ]
+
 setup(
     name='protobuf',
     version=GetVersion(),
@@ -81,15 +97,6 @@ setup(
     ],
     packages=find_namespace_packages(include=['google*']),
     install_requires=[],
-    ext_modules=[
-        Extension(
-            'google._upb._message',
-            srcs,
-            include_dirs=[current_dir, os.path.join(current_dir, 'utf8_range')],
-            language='c',
-            extra_link_args=extra_link_args,
-            extra_compile_args=extra_compile_args,
-        )
-    ],
+    ext_modules=ext_modules,
     python_requires='>=3.11',
 )
