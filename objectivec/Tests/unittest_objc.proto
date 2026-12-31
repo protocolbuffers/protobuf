@@ -21,7 +21,11 @@ message TestGeneratedComments {
   // This is a string that could contain stuff like
   // mime types as image/* or */plain. Maybe twitter usernames
   // like @protobuf, @google or @something.
+  // Or overlapping comment sequences like /*/, */*, /*/*/, */*/*, or /**/.
   optional string string_field = 1;
+
+  // Single-line comment with /*/ and */* sequences.
+  optional string single_line_comment_field = 2;
 }
 
 // Using the messages in unittest.proto, setup for recursive cases for testing

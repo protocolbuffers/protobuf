@@ -354,6 +354,14 @@ void EmitCommentsString(io::Printer* printer, const GenerationOptions& opts,
   absl::string_view comments = location.leading_comments.empty()
                                    ? location.trailing_comments
                                    : location.leading_comments;
+  std::string normalized_comments;
+  if (absl::StrContains(comments, '\r')) {
+    // Normalize CRLF and bare CR so line breaks inside proto comments are
+    // always emitted on separate ` * ...` lines in the generated block comment.
+    normalized_comments =
+        absl::StrReplaceAll(comments, {{"\r\n", "\n"}, {"\r", "\n"}});
+    comments = normalized_comments;
+  }
   std::vector<absl::string_view> raw_lines(
       absl::StrSplit(comments, '\n', absl::AllowEmpty()));
   while (!raw_lines.empty() && raw_lines.back().empty()) {
@@ -366,7 +374,7 @@ void EmitCommentsString(io::Printer* printer, const GenerationOptions& opts,
   std::vector<std::string> lines;
   lines.reserve(raw_lines.size());
   for (absl::string_view l : raw_lines) {
-    lines.push_back(absl::StrReplaceAll(
+    std::string line = absl::StrReplaceAll(
         // Strip any trailing whitespace to avoid any warnings on the generated
         // code; but only strip one leading white space as that tends to be
         // carried over from the .proto file, and we don't want extra spaces,
@@ -378,9 +386,11 @@ void EmitCommentsString(io::Printer* printer, const GenerationOptions& opts,
         {// HeaderDoc and appledoc use '\' and '@' for markers; escape them.
          {"\\", "\\\\"},
          {"@", "\\@"},
-         // Decouple / from * to not have inline comments inside comments.
-         {"/*", "/\\*"},
-         {"*/", "*\\/"}}));
+         // Decouple / from * in two passes so overlapping sequences like
+         // `/*/` and `*/*` cannot leave an unescaped `*/` or `/*`.
+         {"/*", "/\\*"}});
+    absl::StrReplaceAll({{"*/", "*\\/"}}, &line);
+    lines.push_back(std::move(line));
   }
 
   if (flags & kCommentStringFlags_AddLeadingNewline) {
