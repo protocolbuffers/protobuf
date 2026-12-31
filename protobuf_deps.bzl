@@ -81,8 +81,8 @@ def protobuf_deps():
         _github_archive(
             name = "abseil-cpp",
             repo = "https://github.com/abseil/abseil-cpp",
-            commit = "d38452e1ee03523a208362186fd42248ff2609f6",  # Abseil LTS 20250814.1
-            integrity = "sha256-BUNu3xBtzGk1iFbWFyl1BU+PQZ0nmtXFLUh1CTGwxIE=",
+            commit = "2065f4ded0558c6f89fee67c8e5228feb4eb960e",  # Abseil LTS 20260817.0
+            integrity = "sha256-1zJDNCCFqErTb9X2BgorQ44pN4bbWry9MlwHPFp9pGI=",
         )
 
     if not native.existing_rule("zlib"):

@@ -48,6 +48,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/ascii.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
@@ -115,6 +116,13 @@ std::vector<std::string> ConformanceRunnerOptions::FailureListFilesFor(
   return files;
 }
 
+std::string RewriteGtestFlagPrefix(absl::string_view arg,
+                                   absl::string_view flag_prefix) {
+  constexpr absl::string_view kGtestPrefix = "--gtest_";
+  if (!absl::StartsWith(arg, kGtestPrefix)) return std::string(arg);
+  return absl::StrCat("--", flag_prefix, arg.substr(kGtestPrefix.size()));
+}
+
 void PrintConformanceRunnerUsage(absl::string_view error_message) {
   if (!error_message.empty()) {
     absl::FPrintF(stderr, "%s\n", error_message);
@@ -159,16 +167,13 @@ void PrintConformanceRunnerUsage(absl::string_view error_message) {
   fprintf(stderr,
           "  --output_dir                <dirname> Directory to write\n"
           "                              output files.\n\n");
-  fprintf(stderr, "  --test <test_name>          Only run\n");
   fprintf(stderr,
-          "                              the specified test. Multiple tests\n"
-          "                              can be specified by repeating the \n"
-          "                              flag.\n\n");
+          "  --test <test_name>          Not supported during the\n"
+          "                              migration; use --gtest_filter for\n"
+          "                              GoogleTest suites.\n\n");
   fprintf(stderr,
-          "  --debug                     Enable debug mode\n"
-          "                              to produce octal serialized\n"
-          "                              ConformanceRequest for the tests\n"
-          "                              passed to --test (required)\n\n");
+          "  --debug                     Not supported during the\n"
+          "                              migration (requires --test).\n\n");
   fprintf(stderr, "  --performance               Boolean option\n");
   fprintf(stderr, "                              for enabling run of\n");
   fprintf(stderr, "                              performance tests.\n\n");
@@ -183,7 +188,13 @@ void PrintConformanceRunnerUsage(absl::string_view error_message) {
           "                              CRC32C is of the request's\n"
           "                              canonical rendering, for\n"
           "                              verifying that refactorings of\n"
-          "                              the suites preserve behavior.\n");
+          "                              the suites preserve behavior.\n\n");
+  fprintf(stderr,
+          "  --gtest_<flag>=<value>      Passed on to the gtest-based\n"
+          "                              suites (e.g. --gtest_filter,\n"
+          "                              --gtest_output).  Must precede the\n"
+          "                              testee and use the --flag=value\n"
+          "                              form.\n");
 }
 
 absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
@@ -226,6 +237,10 @@ absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
       if (arg + 1 == argc) return missing_value(arg);
       options.names_to_test.insert(argv[++arg]);
 
+    } else if (absl::StartsWith(argv[arg], "--gtest_")
+    ) {
+      options.gtest_args.push_back(argv[arg]);
+
     } else if (argv[arg][0] == '-') {
       bool recognized_flag = false;
       for (ConformanceTestSuite* suite : suites) {
@@ -258,9 +273,11 @@ absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
   return options;
 }
 
-bool RunConformanceSuites(const ConformanceRunnerOptions& options,
-                          absl::Span<ConformanceTestSuite* const> suites,
-                          std::ostream* record_requests) {
+bool RunConformanceSuites(
+    const ConformanceRunnerOptions& options,
+    absl::Span<ConformanceTestSuite* const> suites,
+    std::ostream* record_requests,
+    const absl::flat_hash_set<std::string>* unmatched_candidates) {
   // In isolated mode only the named tests run and each suite removes the ones
   // it ran; whatever is left at the end does not exist.
   absl::flat_hash_set<std::string> names_to_test = options.names_to_test;
@@ -283,6 +300,9 @@ bool RunConformanceSuites(const ConformanceRunnerOptions& options,
     suite->SetNamesToTest(names_to_test);
     suite->SetTestee(options.testee);
     suite->SetIsolated(options.isolated);
+    if (all_ok && unmatched_candidates != nullptr) {
+      suite->SetUnmatchedCandidates(*unmatched_candidates);
+    }
 
     ForkPipeRunner fork_pipe_runner(options.testee, options.testee_args);
     ConformanceTestRunner* runner = &fork_pipe_runner;
@@ -327,6 +347,12 @@ int RunConformanceTests(int argc, char* argv[],
     PrintConformanceRunnerUsage(options.status().message());
     return EXIT_FAILURE;
   }
+  // gtest flags are only meaningful to the merged runner.
+  if (!options->gtest_args.empty()) {
+    PrintConformanceRunnerUsage(
+        absl::StrCat("Unknown option: ", options->gtest_args.front()));
+    return EXIT_FAILURE;
+  }
 
   // Opened once (truncating) so that requests from all suites are appended in
   // order to a single file.
@@ -342,7 +368,8 @@ int RunConformanceTests(int argc, char* argv[],
 
   bool all_ok = RunConformanceSuites(
       *options, suites,
-      record_requests_file.is_open() ? &record_requests_file : nullptr);
+      record_requests_file.is_open() ? &record_requests_file : nullptr,
+      /*unmatched_candidates=*/nullptr);
 
   if (record_requests_file.is_open()) {
     record_requests_file.close();

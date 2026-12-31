@@ -16,6 +16,7 @@
 
 #include <iosfwd>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -85,6 +86,12 @@ struct ConformanceRunnerOptions {
   absl::flat_hash_set<std::string> names_to_test;
   bool isolated = false;
 
+  // GoogleTest flags (`--gtest_*`) that appeared before the testee, in order
+  // and as given.  The legacy runner rejects them like any other unknown
+  // option; the merged runner (conformance_test_main.cc) passes them on to
+  // GoogleTest, after RewriteGtestFlagPrefix().
+  std::vector<std::string> gtest_args;
+
   // Returns the files given for `failure_list_flag`, in command line order.
   // A member rather than a free function because it is a pure query over
   // `failure_list_files` and reads best at its call sites as
@@ -103,6 +110,18 @@ struct ConformanceRunnerOptions {
 absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
     int argc, char* argv[], absl::Span<ConformanceTestSuite* const> suites);
 
+// Returns `arg` with a leading "--gtest_" replaced by "--" + `flag_prefix`;
+// any other argument, including one already spelled with `flag_prefix`, is
+// returned unchanged.  The merged runner (conformance_test_main.cc) applies
+// this to ConformanceRunnerOptions::gtest_args with the prefix its GoogleTest
+// build expects (`GTEST_FLAG_PREFIX_` from gtest-port.h), so that the
+// documented `--gtest_` spelling works everywhere.
+//
+// TODO: Transitional API for the gtest migration; remove once all
+// suites are migrated.
+std::string RewriteGtestFlagPrefix(absl::string_view arg,
+                                   absl::string_view flag_prefix);
+
 // Prints `error_message` (if non-empty) followed by the usage text to stderr.
 //
 // TODO: Transitional API for the gtest migration; remove once all
@@ -114,16 +133,19 @@ void PrintConformanceRunnerUsage(absl::string_view error_message);
 // and finally the tests requested with --test that no suite ran are listed.
 //
 // `record_requests`, if non-null, receives one line per request sent to the
-// testee (see RecordingTestRunner).
+// testee (see RecordingTestRunner).  `unmatched_candidates`, if non-null, is
+// passed to ConformanceTestSuite::SetUnmatchedCandidates() on every suite.
 //
 // Returns true if every suite passed.  Exits the process if a failure list
 // cannot be read.
 //
 // TODO: Transitional API for the gtest migration; remove once all
 // suites are migrated.
-bool RunConformanceSuites(const ConformanceRunnerOptions& options,
-                          absl::Span<ConformanceTestSuite* const> suites,
-                          std::ostream* record_requests);
+bool RunConformanceSuites(
+    const ConformanceRunnerOptions& options,
+    absl::Span<ConformanceTestSuite* const> suites,
+    std::ostream* record_requests,
+    const absl::flat_hash_set<std::string>* unmatched_candidates);
 
 // One entry of a report written by ReportTestStatusSet().
 struct ReportedTestStatus {
@@ -143,7 +165,7 @@ struct ReportedTestStatus {
 // Otherwise appends `message` followed by one "  <test name> # <failure
 // message>" line per status to `output` and returns false; if `file_name` is
 // non-empty, it also writes one "<name> # <failure message>" line per status to
-// the file `output_dir` + `file_name`, in the form update_failure_list expects:
+// the file `output_dir` + `file_name`, in the failure-list format:
 // <name> is the status's matched_name if set (an entry to remove from the
 // failure list) and its test name otherwise (an entry to add).  A file that
 // cannot be opened is reported in `output` too.
@@ -230,6 +252,21 @@ class ConformanceTestSuite {
 
   absl::flat_hash_set<std::string> GetExpectedTestsNotRun() {
     return names_to_test_;
+  }
+
+  // Restricts which failure list entries the next RunSuite() may report as
+  // unmatched (i.e. matching no test name in this suite): when set, such an
+  // entry is only reported if it is also in `candidates`.  The merged runner
+  // (conformance_test_main.cc) passes the entries that the gtest-based suites
+  // running in the same process did not match either, so that an entry is only
+  // flagged if neither side has a test for it.  Like the failure list, the
+  // candidates are per run: RunSuite() consumes them, and a run without them
+  // reports every unmatched entry (the default).
+  //
+  // TODO: Transitional API for the gtest migration; remove once
+  // all suites are migrated.
+  void SetUnmatchedCandidates(absl::flat_hash_set<std::string> candidates) {
+    unmatched_candidates_ = std::move(candidates);
   }
 
   // Run all the conformance tests against the given test runner.
@@ -412,6 +449,10 @@ class ConformanceTestSuite {
   // The set of test names (wildcarded or not) from the failure list that did
   // not match any actual test name.
   absl::btree_map<std::string, ::conformance::TestStatus> unmatched_;
+
+  // If set, only entries of unmatched_ that are also in here are reported.
+  // Taken (and cleared) by RunSuite(); see SetUnmatchedCandidates().
+  std::optional<absl::flat_hash_set<std::string>> unmatched_candidates_;
 
   // The set of tests that the testee opted out of;
   absl::btree_map<std::string, ::conformance::TestStatus> skipped_;
