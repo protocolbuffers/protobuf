@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -420,6 +421,257 @@ TEST(GeneratedCode, PromoteUnknownMessageOld) {
                 (upb_test_ModelWithExtensions*)promoted_message),
             12);
   upb_Arena_Free(arena);
+}
+
+// Retains `wire` as unknown data in a message with one unlinked message field
+// (optionally repeated or map-valued), links the sub-message table, and
+// promotes the field. `wire` is copied into an exact-size heap buffer that the
+// message aliases, so any read past the end of the captured field is a
+// heap-buffer-overflow under ASan.
+struct PromoteUnknownFixture {
+  PromoteUnknownFixture(const std::string& wire, uint32_t field_number,
+                        uint64_t field_modifiers, const upb_MiniTable* sub_mt)
+      : buf_(new char[wire.size()]), sub_mt_(sub_mt) {
+    memcpy(buf_.get(), wire.data(), wire.size());
+    upb::MtDataEncoder e;
+    e.StartMessage(0);
+    e.PutField(kUpb_FieldType_Message, field_number, field_modifiers);
+    upb_Status status;
+    upb_Status_Clear(&status);
+    mini_table_ = upb_MiniTable_Build(e.data().data(), e.data().size(),
+                                      arena_.ptr(), &status);
+    EXPECT_TRUE(status.ok);
+    msg_ = _upb_Message_New(mini_table_, arena_.ptr());
+    EXPECT_EQ(upb_Decode(buf_.get(), wire.size(), msg_, mini_table_, nullptr,
+                         kUpb_DecodeOption_AliasString, arena_.ptr()),
+              kUpb_DecodeStatus_Ok);
+    EXPECT_EQ(wire.size(), GetUnknownLength(msg_));
+    field_ = upb_MiniTable_GetFieldByIndex(mini_table_, 0);
+    EXPECT_TRUE(upb_MiniTable_SetSubMessage(
+        mini_table_, const_cast<upb_MiniTableField*>(field_), sub_mt_));
+  }
+
+  upb_UnknownToMessageRet PromoteMessage() {
+    return upb_MiniTable_PromoteUnknownToMessage(
+        msg_, mini_table_, field_, sub_mt_,
+        upb_DecodeOptions_MaxDepth(0) | kUpb_DecodeOption_AliasString,
+        arena_.ptr());
+  }
+
+  upb_UnknownToMessage_Status PromoteArray() {
+    return upb_MiniTable_PromoteUnknownToMessageArray(
+        msg_, field_, sub_mt_,
+        upb_DecodeOptions_MaxDepth(0) | kUpb_DecodeOption_AliasString,
+        arena_.ptr());
+  }
+
+  upb_UnknownToMessage_Status PromoteMap() {
+    return upb_MiniTable_PromoteUnknownToMap(
+        msg_, mini_table_, field_,
+        upb_DecodeOptions_MaxDepth(0) | kUpb_DecodeOption_AliasString,
+        arena_.ptr());
+  }
+
+  upb::Arena arena_;
+  std::unique_ptr<char[]> buf_;
+  const upb_MiniTable* sub_mt_;
+  upb_MiniTable* mini_table_;
+  upb_Message* msg_;
+  const upb_MiniTableField* field_;
+};
+
+std::string EncodeVarintForTest(uint64_t val) {
+  std::string out;
+  do {
+    uint8_t byte = static_cast<uint8_t>(val & 0x7f);
+    val >>= 7;
+    if (val != 0) byte |= 0x80;
+    out.push_back(static_cast<char>(byte));
+  } while (val != 0);
+  return out;
+}
+
+std::string EncodeDelimitedFieldForTest(uint32_t field_number,
+                                        const char* payload, size_t size) {
+  std::string out =
+      EncodeVarintForTest((static_cast<uint64_t>(field_number) << 3) | 2);
+  out += EncodeVarintForTest(size);
+  out.append(payload, size);
+  return out;
+}
+
+TEST(GeneratedCode, PromoteUnknownMessageDelimitedPositiveControl) {
+  // Exercise short (<= 16 B patch buffer), 17 B 5-byte-tag fallback boundary,
+  // and > 16 B direct-buffer spans, verifying string aliasing provenance.
+  struct Case {
+    uint32_t field_number;
+    std::string payload_str;
+    size_t expected_wire_size;
+  };
+  const Case cases[] = {
+      {5, "hi", 7},
+      {1u << 28, "12345678", 17},
+      {5, "0123456789abcdef0123", 25},
+  };
+  for (const Case& c : cases) {
+    upb::Arena arena;
+    upb_test_ModelExtension1* sub = upb_test_ModelExtension1_new(arena.ptr());
+    upb_test_ModelExtension1_set_str(
+        sub, upb_StringView_FromDataAndSize(c.payload_str.data(),
+                                            c.payload_str.size()));
+    size_t sub_size;
+    char* sub_bytes =
+        upb_test_ModelExtension1_serialize(sub, arena.ptr(), &sub_size);
+    std::string wire =
+        EncodeDelimitedFieldForTest(c.field_number, sub_bytes, sub_size);
+    ASSERT_EQ(wire.size(), c.expected_wire_size);
+
+    PromoteUnknownFixture f(wire, c.field_number, 0,
+                            &upb_0test__ModelExtension1_msg_init);
+    upb_UnknownToMessageRet ret = f.PromoteMessage();
+    ASSERT_EQ(ret.status, kUpb_UnknownToMessage_Ok);
+    const upb_Message* promoted = upb_Message_GetMessage(f.msg_, f.field_);
+    ASSERT_NE(promoted, nullptr);
+    upb_StringView str = upb_test_ModelExtension1_str(
+        reinterpret_cast<const upb_test_ModelExtension1*>(promoted));
+    EXPECT_EQ(absl::string_view(str.data, str.size), c.payload_str);
+    EXPECT_GE(str.data, f.buf_.get());
+    EXPECT_LT(str.data, f.buf_.get() + wire.size());
+    EXPECT_EQ(0, GetUnknownLength(f.msg_));
+  }
+}
+
+// A varint is not a message. Its value must not be read as a message length.
+TEST(GeneratedCode, PromoteUnknownMessageRejectsVarintWireType) {
+  // Field 5, wire type 0 (varint), value 0.
+  PromoteUnknownFixture f(std::string("\x28\x00", 2), 5, 0,
+                          &upb_0test__ModelWithExtensions_msg_init);
+  EXPECT_EQ(f.PromoteMessage().status, kUpb_UnknownToMessage_ParseError);
+  EXPECT_EQ(upb_Message_GetMessage(f.msg_, f.field_), nullptr);
+  EXPECT_EQ(2, GetUnknownLength(f.msg_));
+}
+
+// Same, with a non-zero value: the value would otherwise be used as the length
+// of a message starting at the end of the captured field.
+TEST(GeneratedCode, PromoteUnknownMessageRejectsVarintValueAsLength) {
+  PromoteUnknownFixture f(std::string("\x28\x7f", 2), 5, 0,
+                          &upb_0test__ModelWithExtensions_msg_init);
+  EXPECT_EQ(f.PromoteMessage().status, kUpb_UnknownToMessage_ParseError);
+  EXPECT_EQ(upb_Message_GetMessage(f.msg_, f.field_), nullptr);
+  EXPECT_EQ(2, GetUnknownLength(f.msg_));
+}
+
+// The wire type must be checked before reading a length prefix. A fixed32
+// payload with every continuation bit set otherwise makes a varint read run
+// past the end of the captured field.
+TEST(GeneratedCode, PromoteUnknownMessageRejectsFixed32BeforeReadingLength) {
+  PromoteUnknownFixture f(std::string("\x2d\xff\xff\xff\xff", 5), 5, 0,
+                          &upb_0test__ModelWithExtensions_msg_init);
+  EXPECT_EQ(f.PromoteMessage().status, kUpb_UnknownToMessage_ParseError);
+  EXPECT_EQ(upb_Message_GetMessage(f.msg_, f.field_), nullptr);
+  EXPECT_EQ(5, GetUnknownLength(f.msg_));
+}
+
+// Fixed64 with all continuation bits set also triggers a varint over-read if
+// the wire type is not validated first.
+TEST(GeneratedCode, PromoteUnknownMessageRejectsFixed64WireType) {
+  PromoteUnknownFixture f(
+      std::string("\x29\xff\xff\xff\xff\xff\xff\xff\xff", 9), 5, 0,
+      &upb_0test__ModelWithExtensions_msg_init);
+  EXPECT_EQ(f.PromoteMessage().status, kUpb_UnknownToMessage_ParseError);
+  EXPECT_EQ(upb_Message_GetMessage(f.msg_, f.field_), nullptr);
+  EXPECT_EQ(9, GetUnknownLength(f.msg_));
+}
+
+// A group-delimited unknown field (StartGroup/EndGroup) must be rejected when
+// promoting a length-delimited message field.
+TEST(GeneratedCode, PromoteUnknownMessageRejectsGroupWireType) {
+  // Field 5: StartGroup (0x2b) + EndGroup (0x2c).
+  PromoteUnknownFixture f(std::string("\x2b\x2c", 2), 5, 0,
+                          &upb_0test__ModelWithExtensions_msg_init);
+  EXPECT_EQ(f.PromoteMessage().status, kUpb_UnknownToMessage_ParseError);
+  EXPECT_EQ(upb_Message_GetMessage(f.msg_, f.field_), nullptr);
+  EXPECT_EQ(2, GetUnknownLength(f.msg_));
+}
+
+TEST(GeneratedCode, PromoteUnknownToMessageArrayRejectsNonDelimitedWireTypes) {
+  // Positive control: valid delimited repeated message field 6.
+  {
+    upb::Arena arena;
+    upb_test_ModelWithExtensions* sub =
+        upb_test_ModelWithExtensions_new(arena.ptr());
+    upb_test_ModelWithExtensions_set_random_int32(sub, 42);
+    size_t sub_size;
+    char* sub_bytes =
+        upb_test_ModelWithExtensions_serialize(sub, arena.ptr(), &sub_size);
+    std::string wire = EncodeDelimitedFieldForTest(6, sub_bytes, sub_size);
+    PromoteUnknownFixture f(wire, 6, kUpb_FieldModifier_IsRepeated,
+                            &upb_0test__ModelWithExtensions_msg_init);
+    ASSERT_EQ(f.PromoteArray(), kUpb_UnknownToMessage_Ok);
+    const upb_Array* arr = upb_Message_GetArray(f.msg_, f.field_);
+    ASSERT_NE(arr, nullptr);
+    ASSERT_EQ(upb_Array_Size(arr), 1);
+    const upb_Message* elem = upb_Array_Get(arr, 0).msg_val;
+    EXPECT_EQ(upb_test_ModelWithExtensions_random_int32(
+                  reinterpret_cast<const upb_test_ModelWithExtensions*>(elem)),
+              42);
+    EXPECT_EQ(0, GetUnknownLength(f.msg_));
+  }
+
+  // Non-delimited wire types for field 6: varint(0), varint(127), fixed32,
+  // fixed64, and group.
+  const std::string bad_wires[] = {
+      std::string("\x30\x00", 2),
+      std::string("\x30\x7f", 2),
+      std::string("\x35\xff\xff\xff\xff", 5),
+      std::string("\x31\xff\xff\xff\xff\xff\xff\xff\xff", 9),
+      std::string("\x33\x34", 2),
+  };
+  for (const std::string& wire : bad_wires) {
+    PromoteUnknownFixture f(wire, 6, kUpb_FieldModifier_IsRepeated,
+                            &upb_0test__ModelWithExtensions_msg_init);
+    EXPECT_EQ(f.PromoteArray(), kUpb_UnknownToMessage_ParseError);
+    EXPECT_EQ(upb_Message_GetArray(f.msg_, f.field_), nullptr);
+    EXPECT_EQ(wire.size(), GetUnknownLength(f.msg_));
+  }
+}
+
+TEST(GeneratedCode, PromoteUnknownToMapRejectsNonDelimitedWireTypes) {
+  upb::Arena mt_arena;
+  upb_MiniTable* map_entry_mt = CreateMapEntryMiniTableOld(mt_arena.ptr());
+
+  // Positive control: valid delimited map entry for field 3 ("k1" -> "v1").
+  {
+    const char entry[] = "\x0a\x02k1\x12\x02v1";
+    std::string wire = EncodeDelimitedFieldForTest(3, entry, sizeof(entry) - 1);
+    PromoteUnknownFixture f(wire, 3, kUpb_FieldModifier_IsRepeated,
+                            map_entry_mt);
+    ASSERT_EQ(f.PromoteMap(), kUpb_UnknownToMessage_Ok);
+    const upb_Map* map = upb_Message_GetMap(f.msg_, f.field_);
+    ASSERT_NE(map, nullptr);
+    upb_MessageValue key, val;
+    key.str_val = upb_StringView_FromString("k1");
+    ASSERT_TRUE(upb_Map_Get(map, key, &val));
+    EXPECT_EQ(absl::string_view(val.str_val.data, val.str_val.size), "v1");
+    EXPECT_EQ(0, GetUnknownLength(f.msg_));
+  }
+
+  // Non-delimited wire types for field 3: varint(0), varint(127), fixed32,
+  // fixed64, and group.
+  const std::string bad_wires[] = {
+      std::string("\x18\x00", 2),
+      std::string("\x18\x7f", 2),
+      std::string("\x1d\xff\xff\xff\xff", 5),
+      std::string("\x19\xff\xff\xff\xff\xff\xff\xff\xff", 9),
+      std::string("\x1b\x1c", 2),
+  };
+  for (const std::string& wire : bad_wires) {
+    PromoteUnknownFixture f(wire, 3, kUpb_FieldModifier_IsRepeated,
+                            map_entry_mt);
+    EXPECT_EQ(f.PromoteMap(), kUpb_UnknownToMessage_ParseError);
+    EXPECT_EQ(upb_Message_GetMap(f.msg_, f.field_), nullptr);
+    EXPECT_EQ(wire.size(), GetUnknownLength(f.msg_));
+  }
 }
 
 TEST(GeneratedCode, PromoteUnknownRepeatedMessageOld) {

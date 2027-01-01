@@ -51,14 +51,37 @@ static upb_UnknownToMessageRet upb_MiniTable_ParseUnknownMessage(
   size_t size;
   if (unknown->type == kUpb_MessageUnknownType_StringView) {
     const char* ptr = unknown->value.bytes.data;
+    if (!ptr || unknown->value.bytes.size == 0) {
+      ret.status = kUpb_UnknownToMessage_ParseError;
+      return ret;
+    }
+    upb_EpsCopyInputStream stream;
+    upb_EpsCopyInputStream_Init(&stream, &ptr, unknown->value.bytes.size);
     uint32_t tag;
-    uint64_t message_len = 0;
-    // This assumes that the unknown field is a message type, so it is
-    // a delimited wire type.
-    ptr = upb_WireReader_ReadTag(ptr, &tag, NULL);
-    ptr = upb_WireReader_ReadVarint(ptr, &message_len, NULL);
-    data = ptr;
-    size = message_len;
+    // Validate that the unknown field has a delimited wire type and that its
+    // length prefix and payload fit within the captured unknown span.
+    ptr = upb_WireReader_ReadTag(ptr, &tag, &stream);
+    if (!ptr || upb_WireReader_GetWireType(tag) != kUpb_WireType_Delimited ||
+        upb_EpsCopyInputStream_IsDone(&stream, &ptr)) {
+      ret.status = kUpb_UnknownToMessage_ParseError;
+      return ret;
+    }
+    int message_len = 0;
+    ptr = upb_WireReader_ReadSize(ptr, &message_len, &stream);
+    if (!ptr) {
+      ret.status = kUpb_UnknownToMessage_ParseError;
+      return ret;
+    }
+    upb_StringView payload;
+    ptr = upb_EpsCopyInputStream_ReadStringAlwaysAlias(
+        &stream, ptr, (size_t)message_len, &payload);
+    if (!ptr || !upb_EpsCopyInputStream_IsDone(&stream, &ptr) ||
+        upb_EpsCopyInputStream_IsError(&stream)) {
+      ret.status = kUpb_UnknownToMessage_ParseError;
+      return ret;
+    }
+    data = payload.data;
+    size = payload.size;
   } else {
     // TODO: b/531520525 - After `upb_Message_Convert` supports non-canonical
     // extensions, this can be optimized via converting the
