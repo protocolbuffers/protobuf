@@ -1102,12 +1102,13 @@ static VALUE Message_index_set(VALUE _self, VALUE field_name, VALUE value) {
  * @return [AbstractMessage]
  */
 static VALUE Message_decode(int argc, VALUE* argv, VALUE klass) {
-  VALUE data = argv[0];
   int options = 0;
 
   if (argc < 1 || argc > 2) {
     rb_raise(rb_eArgError, "Expected 1 or 2 arguments.");
   }
+
+  VALUE data = argv[0];
 
   if (argc == 2) {
     VALUE hash_args = argv[1];
@@ -1168,13 +1169,14 @@ VALUE Message_decode_bytes(size_t size, const char* bytes, int options,
  * @return [AbstractMessage]
  */
 static VALUE Message_decode_json(int argc, VALUE* argv, VALUE klass) {
-  VALUE data = argv[0];
   int options = 0;
   upb_Status status;
 
   if (argc < 1 || argc > 2) {
     rb_raise(rb_eArgError, "Expected 1 or 2 arguments.");
   }
+
+  VALUE data = argv[0];
 
   if (argc == 2) {
     VALUE hash_args = argv[1];
@@ -1244,17 +1246,17 @@ static VALUE Message_decode_json(int argc, VALUE* argv, VALUE klass) {
  * @return [String]
  */
 static VALUE Message_encode(int argc, VALUE* argv, VALUE klass) {
-  Message* msg = ruby_to_Message(argv[0]);
   int options = 0;
   char* data;
   size_t size;
 
-  if (CLASS_OF(argv[0]) != klass) {
-    rb_raise(rb_eArgError, "Message of wrong type.");
-  }
-
   if (argc < 1 || argc > 2) {
     rb_raise(rb_eArgError, "Expected 1 or 2 arguments.");
+  }
+
+  Message* msg = ruby_to_Message(argv[0]);
+  if (CLASS_OF(argv[0]) != klass) {
+    rb_raise(rb_eArgError, "Message of wrong type.");
   }
 
   if (argc == 2) {
@@ -1316,7 +1318,6 @@ static VALUE Message_encode(int argc, VALUE* argv, VALUE klass) {
  * @return [String]
  */
 static VALUE Message_encode_json(int argc, VALUE* argv, VALUE klass) {
-  Message* msg = ruby_to_Message(argv[0]);
   int options = 0;
   char buf[1024];
   size_t size;
@@ -1325,6 +1326,8 @@ static VALUE Message_encode_json(int argc, VALUE* argv, VALUE klass) {
   if (argc < 1 || argc > 2) {
     rb_raise(rb_eArgError, "Expected 1 or 2 arguments.");
   }
+
+  Message* msg = ruby_to_Message(argv[0]);
 
   if (argc == 2) {
     VALUE hash_args = argv[1];
