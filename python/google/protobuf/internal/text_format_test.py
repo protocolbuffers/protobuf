@@ -241,6 +241,24 @@ class TextFormatMessageToStringTests(TextFormatBase):
         'repeated_string: "Google" repeated_string: "Zurich"',
     )
 
+  def testPrintMaxRecursionDepth(self, message_module):
+    # struct Value/ListValue nest recursively.
+    message = struct_pb2.Value()
+    current = message
+    for _ in range(60):
+      current = current.list_value.values.add()
+    with self.assertRaisesRegex(text_format.Error, 'Message too deep'):
+      text_format.MessageToString(message)
+    # Raising the limit, or disabling it, prints the same message.
+    self.assertIn(
+        'list_value',
+        text_format.MessageToString(message, max_recursion_depth=1000),
+    )
+    self.assertIn(
+        'list_value',
+        text_format.MessageToString(message, max_recursion_depth=None),
+    )
+
   def VerifyPrintShortFormatRepeatedFields(self, message_module, as_one_line):
     message = message_module.TestAllTypes()
     message.repeated_int32.append(1)

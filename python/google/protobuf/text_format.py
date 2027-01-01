@@ -130,6 +130,7 @@ def MessageToString(
     message_formatter=None,
     print_unknown_fields=False,
     force_colon=False,
+    max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
 ) -> str:
   """Convert protobuf message to text format.
 
@@ -155,6 +156,10 @@ def MessageToString(
     print_unknown_fields: If True, unknown fields will be printed.
     force_colon: If set, a colon will be added after the field name even if the
       field is a proto message.
+    max_recursion_depth: max recursion depth of the message to be printed.
+      Messages over this depth will fail to print. If None, the depth limit
+      is disabled. Default value is 100, matching binary wire format,
+      ProtoJSON, and text format parsing.
 
   Returns:
     str: A string of the text formatted protocol buffer message.
@@ -173,6 +178,7 @@ def MessageToString(
       message_formatter=message_formatter,
       print_unknown_fields=print_unknown_fields,
       force_colon=force_colon,
+      max_recursion_depth=max_recursion_depth,
   )
   printer.PrintMessage(message)
   result = out.getvalue()
@@ -243,6 +249,7 @@ def PrintMessage(
     message_formatter=None,
     print_unknown_fields=False,
     force_colon=False,
+    max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
 ):
   """Convert the message to text format and write it to the out stream.
 
@@ -280,6 +287,7 @@ def PrintMessage(
       message_formatter=message_formatter,
       print_unknown_fields=print_unknown_fields,
       force_colon=force_colon,
+      max_recursion_depth=max_recursion_depth,
   )
   printer.PrintMessage(message)
 
@@ -297,6 +305,7 @@ def PrintField(
     message_formatter=None,
     print_unknown_fields=False,
     force_colon=False,
+    max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
 ):
   """Print a single field name/value pair."""
   printer = _Printer(
@@ -310,6 +319,7 @@ def PrintField(
       message_formatter=message_formatter,
       print_unknown_fields=print_unknown_fields,
       force_colon=force_colon,
+      max_recursion_depth=max_recursion_depth,
   )
   printer.PrintField(field, value)
 
@@ -327,6 +337,7 @@ def PrintFieldValue(
     message_formatter=None,
     print_unknown_fields=False,
     force_colon=False,
+    max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
 ):
   """Print a single field value (not including name)."""
   printer = _Printer(
@@ -340,6 +351,7 @@ def PrintFieldValue(
       message_formatter=message_formatter,
       print_unknown_fields=print_unknown_fields,
       force_colon=force_colon,
+      max_recursion_depth=max_recursion_depth,
   )
   printer.PrintFieldValue(field, value)
 
@@ -392,6 +404,7 @@ class _Printer(object):
       message_formatter=None,
       print_unknown_fields=False,
       force_colon=False,
+      max_recursion_depth=_DEFAULT_MAX_RECURSION_DEPTH,
   ):
     """Initialize the Printer.
 
@@ -427,6 +440,8 @@ class _Printer(object):
     self.message_formatter = message_formatter
     self.print_unknown_fields = print_unknown_fields
     self.force_colon = force_colon
+    self.max_recursion_depth = max_recursion_depth
+    self.recursion_depth = 0
 
   def _TryPrintAsAnyMessage(self, message):
     """Serializes if message is a google.protobuf.Any field."""
@@ -462,6 +477,22 @@ class _Printer(object):
     Args:
       message: The protocol buffers message.
     """
+    self.recursion_depth += 1
+    try:
+      if (
+          self.max_recursion_depth is not None
+          and self.recursion_depth > self.max_recursion_depth
+      ):
+        raise Error(
+            'Message too deep. Max recursion depth is {0}'.format(
+                self.max_recursion_depth
+            )
+        )
+      self._PrintMessage(message)
+    finally:
+      self.recursion_depth -= 1
+
+  def _PrintMessage(self, message):
     if self.message_formatter and self._TryCustomFormatMessage(message):
       return
     if (

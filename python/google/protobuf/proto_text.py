@@ -28,6 +28,7 @@ def serialize(
     message_formatter: Optional[_MsgFormatter] = None,
     print_unknown_fields: bool = False,
     force_colon: bool = False,
+    max_recursion_depth: Optional[int] = 100,
 ) -> str:
   """Convert protobuf message to text format.
 
@@ -75,6 +76,7 @@ def serialize(
       message_formatter=message_formatter,
       print_unknown_fields=print_unknown_fields,
       force_colon=force_colon,
+      max_recursion_depth=max_recursion_depth,
   )
 
 
