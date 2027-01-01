@@ -331,6 +331,28 @@ class DescriptorTest(unittest.TestCase):
           type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
           type_name='.Leaf',
       )
+      entry_proto = holder_proto.nested_type.add(name='MapLeafEntry')
+      entry_proto.options.map_entry = True
+      entry_proto.field.add(
+          name='key',
+          number=1,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+      )
+      entry_proto.field.add(
+          name='value',
+          number=2,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.Leaf',
+      )
+      holder_proto.field.add(
+          name='map_leaf',
+          number=2,
+          label=descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED,
+          type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+          type_name='.Holder.MapLeafEntry',
+      )
       holder_proto.extension_range.add(start=100, end=200)
       ext_file.extension.add(
           name='ext_leaf',
@@ -409,6 +431,19 @@ class DescriptorTest(unittest.TestCase):
       holder.Extensions[ext_rep].add(v=17)
       self.assertEqual(holder.Extensions[ext_rep][0].v, 17)
 
+      # Exercise message-valued maps through an unset stub that gets reified,
+      # and through a wrapper for a map that was parsed.
+      map_stub = holder.map_leaf
+      self.assertEqual(len(map_stub), 0)
+      map_stub[1].v = 19
+      self.assertIs(type(map_stub[1]), type(holder.sub))
+      self.assertIsNot(type(map_stub[1]), map_stub.GetEntryClass())
+      parsed_map = holder_cls.FromString(holder.SerializeToString()).map_leaf
+      self.assertIs(type(parsed_map[1]), type(holder.sub))
+      self.assertEqual(parsed_map.get(1).v, 19)
+      self.assertEqual([m.v for m in parsed_map.values()], [19])
+      self.assertIn('v: 19', repr(parsed_map))
+
       cls_refs = [
           weakref.ref(nested_all_cls),
           weakref.ref(type(msg.payload)),
@@ -422,11 +457,17 @@ class DescriptorTest(unittest.TestCase):
           rep_stub,
           copied_rep,
           copied_scalar_rep,
+          parsed_map,
       )
 
-    pool_ref, cls_refs, detached_rep, copied_rep, copied_scalar_rep = (
-        RunScenario()
-    )
+    (
+        pool_ref,
+        cls_refs,
+        detached_rep,
+        copied_rep,
+        copied_scalar_rep,
+        detached_map,
+    ) = RunScenario()
     gc.collect()
     # 1. Detached container keeps pool and element class alive.
     if pool_ref is not None:
@@ -459,8 +500,20 @@ class DescriptorTest(unittest.TestCase):
     self.assertEqual(copied_scalar_rep[0], 5)
     self.assertEqual(copied_scalar_rep[:], [5, 6])
 
-    # 4. Drop last container; pool and all cached classes collect cleanly.
+    # 4. Drop copied_scalar_rep; detached_map alone keeps pool and val_class
+    # alive.
     del copied_scalar_rep
+    gc.collect()
+    if pool_ref is not None:
+      self.assertIsNotNone(pool_ref())
+    for ref in cls_refs:
+      self.assertIsNotNone(ref())
+    detached_map[2].v = 23
+    self.assertEqual({k: m.v for k, m in detached_map.items()}, {1: 19, 2: 23})
+    self.assertIn('v: 23', repr(detached_map))
+
+    # 5. Drop last container; pool and all cached classes collect cleanly.
+    del detached_map
     gc.collect()
     if pool_ref is not None:
       self.assertIsNone(pool_ref())

@@ -56,8 +56,10 @@ PyObject* PyUpb_MessageClass_GetPool(PyObject* cls);
 PyUpb_ModuleState* PyUpb_Message_GetModuleState(PyObject* self);
 
 // Returns a borrowed reference to the Python class (PyTypeObject*) for
-// sub-message field `f` of `parent`. The returned class is kept alive by
-// `parent`'s DescriptorPool for as long as `parent` is alive.
+// sub-message field `f` of `parent`. If `f` is a map field, its values must be
+// messages, and this returns the class of the values rather than of the map
+// entries. The returned class is kept alive by `parent`'s DescriptorPool for as
+// long as `parent` is alive.
 PyObject* PyUpb_MessageMeta_GetSubClass(PyObject* parent,
                                         const upb_FieldDef* f);
 

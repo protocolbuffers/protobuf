@@ -636,7 +636,7 @@ class FreeThreadingTest(unittest.TestCase):
       ' python (b/598450556).',
   )
   def testConcurrentSubmessageAndRepeatedClassCache(self):
-    """Races lazy sub_classes[] init and repeated elem_class across threads."""
+    """Races lazy sub_classes[] init and container classes across threads."""
     file_proto = descriptor_pb2.FileDescriptorProto(name='sub_cache_race.proto')
     leaf_proto = file_proto.message_type.add(name='Leaf')
     leaf_proto.field.add(
@@ -660,6 +660,28 @@ class FreeThreadingTest(unittest.TestCase):
         type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
         type_name='.Leaf',
     )
+    entry_proto = mid_proto.nested_type.add(name='MapLeafEntry')
+    entry_proto.options.map_entry = True
+    entry_proto.field.add(
+        name='key',
+        number=1,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+    )
+    entry_proto.field.add(
+        name='value',
+        number=2,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Leaf',
+    )
+    mid_proto.field.add(
+        name='map_leaf',
+        number=3,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED,
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+        type_name='.Mid.MapLeafEntry',
+    )
     root_proto = file_proto.message_type.add(name='Root')
     root_proto.field.add(
         name='child',
@@ -676,9 +698,10 @@ class FreeThreadingTest(unittest.TestCase):
         type_name='.Mid',
     )
 
-    # Pre-serialize one Root with populated singular + repeated submessages so
-    # half the threads race through pre-reified GetOrCreateWrapper /
-    # GetFieldMessage while the other half race through NewStub.
+    # Pre-serialize one Root with populated singular + repeated + map
+    # submessages so half the threads race through pre-reified
+    # GetOrCreateWrapper / GetFieldMessage while the other half race through
+    # NewStub.
     seed_pool = descriptor_pool.DescriptorPool()
     seed_pool.Add(file_proto)
     seed_root = message_factory.GetMessageClass(
@@ -686,6 +709,7 @@ class FreeThreadingTest(unittest.TestCase):
     )()
     seed_root.child.mid.opt_leaf.v = 99
     seed_root.mid.rep_leaf.add(v=77)
+    seed_root.mid.map_leaf[1].v = 55
     seed_bytes = seed_root.SerializeToString()
     del seed_root, seed_pool
 
@@ -709,26 +733,31 @@ class FreeThreadingTest(unittest.TestCase):
             msg = root_cls.FromString(seed_bytes)
             self.assertEqual(msg.child.mid.opt_leaf.v, 99)
             self.assertEqual(msg.mid.rep_leaf[0].v, 77)
+            self.assertEqual(msg.mid.map_leaf[1].v, 55)
             sub_classes[idx] = (
                 type(msg.child),
                 type(msg.mid),
                 type(msg.child.mid.opt_leaf),
                 type(msg.mid.rep_leaf[0]),
+                type(msg.mid.map_leaf[1]),
             )
           else:
             msg = root_cls()
             msg.child.mid.opt_leaf.v = idx
             msg.mid.rep_leaf.add(v=idx + 10)
             msg.mid.rep_leaf.add(v=idx + 20)
+            msg.mid.map_leaf[1].v = idx + 30
             self.assertEqual(msg.child.mid.opt_leaf.v, idx)
             self.assertEqual(
                 [m.v for m in msg.mid.rep_leaf[:]], [idx + 10, idx + 20]
             )
+            self.assertEqual(msg.mid.map_leaf[1].v, idx + 30)
             sub_classes[idx] = (
                 type(msg.child),
                 type(msg.mid),
                 type(msg.child.mid.opt_leaf),
                 type(msg.mid.rep_leaf[0]),
+                type(msg.mid.map_leaf[1]),
             )
         # Propagate any worker thread failure back to the main test thread.
         except Exception as e:  # pylint: disable=broad-exception-caught
@@ -749,6 +778,7 @@ class FreeThreadingTest(unittest.TestCase):
           self.assertIs(a, b)
       self.assertIs(sub_classes[0][0], root_cls)
       self.assertIs(sub_classes[0][2], sub_classes[0][3])
+      self.assertIs(sub_classes[0][2], sub_classes[0][4])
 
       try:
         pool_ref = weakref.ref(pool)

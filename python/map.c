@@ -43,6 +43,11 @@ typedef struct {
     PyObject* parent;  // stub: owning pointer to parent message.
     upb_Map* map;      // reified: the data for this array.
   } ptr;
+  // For maps with message values, a borrowed pointer to the value's MessageMeta
+  // class (kept alive by `arena -> pool -> pool->classes`), so value access
+  // doesn't need a lookup in the pool's shared obj_cache. NULL for maps with
+  // scalar values.
+  PyObject* val_class;
   int version;
 } PyUpb_MapContainer;
 
@@ -84,22 +89,33 @@ static void PyUpb_MapContainer_Dealloc(PyObject* _self) {
   PyUpb_Dealloc(_self);
 }
 
-static PyTypeObject* PyUpb_MapContainer_GetClass(PyObject* arena,
-                                                 const upb_FieldDef* f) {
+static bool PyUpb_MapContainer_HasMessageValues(const upb_FieldDef* f) {
   assert(upb_FieldDef_IsMap(f));
-  PyUpb_ModuleState* state = PyUpb_Arena_GetModuleState(arena);
   const upb_FieldDef* val =
       upb_MessageDef_Field(upb_FieldDef_MessageSubDef(f), 1);
   assert(upb_FieldDef_Number(val) == 2);
-  return upb_FieldDef_IsSubMessage(val) ? state->message_map_container_type
-                                        : state->scalar_map_container_type;
+  return upb_FieldDef_IsSubMessage(val);
+}
+
+static PyTypeObject* PyUpb_MapContainer_GetClass(PyObject* arena,
+                                                 const upb_FieldDef* f) {
+  PyUpb_ModuleState* state = PyUpb_Arena_GetModuleState(arena);
+  return PyUpb_MapContainer_HasMessageValues(f)
+             ? state->message_map_container_type
+             : state->scalar_map_container_type;
 }
 
 PyObject* PyUpb_MapContainer_NewStub(PyObject* parent, const upb_FieldDef* f,
                                      PyObject* arena) {
+  PyObject* val_class = NULL;
+  if (PyUpb_MapContainer_HasMessageValues(f)) {
+    val_class = PyUpb_MessageMeta_GetSubClass(parent, f);
+    if (!val_class) return NULL;
+  }
   PyTypeObject* cls = PyUpb_MapContainer_GetClass(arena, f);
   PyUpb_MapContainer* map = (void*)PyType_GenericAlloc(cls, 0);
   if (map == NULL) return NULL;
+  map->val_class = val_class;
   map->arena = arena;
   map->field = (uintptr_t)f | 1;
   map->ptr.parent = parent;
@@ -230,6 +246,17 @@ static int PyUpb_MapContainer_AssignSubscript(PyObject* _self, PyObject* key,
   return 0;
 }
 
+// Converts value `val` of this container to a Python object.
+static PyObject* PyUpb_MapContainer_ValueToPy(PyUpb_MapContainer* self,
+                                              upb_MessageValue val,
+                                              const upb_FieldDef* val_f) {
+  if (self->val_class) {
+    return PyUpb_Message_GetWithClass(self->val_class,
+                                      (upb_Message*)val.msg_val, self->arena);
+  }
+  return PyUpb_UpbToPy(val, val_f, self->arena);
+}
+
 static PyObject* PyUpb_MapContainer_Subscript(PyObject* _self, PyObject* key) {
   PyUpb_MapContainer* self = (PyUpb_MapContainer*)_self;
   upb_Map* map = PyUpb_MapContainer_GetIfReified(self);
@@ -256,7 +283,7 @@ static PyObject* PyUpb_MapContainer_Subscript(PyObject* _self, PyObject* key) {
     }
     if (!PyUpb_MapContainer_Set(self, map, u_key, u_val, arena)) return NULL;
   }
-  return PyUpb_UpbToPy(u_val, val_f, self->arena);
+  return PyUpb_MapContainer_ValueToPy(self, u_val, val_f);
 }
 
 static int PyUpb_MapContainer_Contains(PyObject* _self, PyObject* key) {
@@ -347,7 +374,7 @@ static PyObject* PyUpb_MapContainer_Get(PyObject* _self, PyObject* args,
   upb_MessageValue u_key, u_val;
   if (!PyUpb_PyToUpb(key, key_f, &u_key, NULL)) return NULL;
   if (map && upb_Map_Get(map, u_key, &u_val)) {
-    return PyUpb_UpbToPy(u_val, val_f, self->arena);
+    return PyUpb_MapContainer_ValueToPy(self, u_val, val_f);
   }
   if (default_value) {
     Py_INCREF(default_value);
@@ -463,7 +490,7 @@ static PyObject* PyUpb_MapContainer_Repr(PyObject* _self) {
     upb_MessageValue map_key, map_val;
     while (upb_Map_Next(map, &map_key, &map_val, &iter)) {
       PyObject* key = PyUpb_UpbToPy(map_key, key_f, self->arena);
-      PyObject* val = PyUpb_UpbToPy(map_val, val_f, self->arena);
+      PyObject* val = PyUpb_MapContainer_ValueToPy(self, map_val, val_f);
       if (!key || !val) {
         Py_XDECREF(key);
         Py_XDECREF(val);
@@ -480,15 +507,21 @@ static PyObject* PyUpb_MapContainer_Repr(PyObject* _self) {
   return repr;
 }
 
-PyObject* PyUpb_MapContainer_GetOrCreateWrapper(upb_Map* map,
+PyObject* PyUpb_MapContainer_GetOrCreateWrapper(PyObject* parent, upb_Map* map,
                                                 const upb_FieldDef* f,
                                                 PyObject* arena) {
   PyObject* ret = PyUpb_Arena_CacheGet(arena, map);
   if (ret) return ret;
 
+  PyObject* val_class = NULL;
+  if (PyUpb_MapContainer_HasMessageValues(f)) {
+    val_class = PyUpb_MessageMeta_GetSubClass(parent, f);
+    if (!val_class) return NULL;
+  }
   PyTypeObject* cls = PyUpb_MapContainer_GetClass(arena, f);
   PyUpb_MapContainer* map_cont = (void*)PyType_GenericAlloc(cls, 0);
   if (map_cont == NULL) return NULL;
+  map_cont->val_class = val_class;
   map_cont->arena = arena;
   map_cont->field = (uintptr_t)f;
   map_cont->ptr.map = map;

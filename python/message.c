@@ -1259,8 +1259,8 @@ PyObject* PyUpb_Message_GetPresentWrapper(PyUpb_Message* self,
       PyErr_SetNone(PyExc_MemoryError);
       return NULL;
     }
-    return PyUpb_MapContainer_GetOrCreateWrapper((upb_Map*)val.map_val, field,
-                                                 self->arena);
+    return PyUpb_MapContainer_GetOrCreateWrapper(
+        (PyObject*)self, (upb_Map*)val.map_val, field, self->arena);
   } else {
     if (!val.array_val) {
       PyErr_SetNone(PyExc_MemoryError);
@@ -1314,8 +1314,8 @@ PyObject* PyUpb_Message_GetFieldValue(PyObject* _self,
     bool is_unset = upb_FieldDef_IsMap(field) ? !val.map_val : !val.array_val;
     if (is_unset) return PyUpb_Message_GetStub(self, field);
     if (upb_FieldDef_IsMap(field)) {
-      return PyUpb_MapContainer_GetOrCreateWrapper((upb_Map*)val.map_val, field,
-                                                   self->arena);
+      return PyUpb_MapContainer_GetOrCreateWrapper(_self, (upb_Map*)val.map_val,
+                                                   field, self->arena);
     } else {
       return PyUpb_RepeatedContainer_GetOrCreateWrapper(
           _self, (upb_Array*)val.array_val, field, self->arena);
@@ -2404,10 +2404,11 @@ typedef struct {
   const upb_MessageDef* msgdef;
   PyObject* py_message_descriptor;
   // Lazily populated cache of borrowed MessageMeta pointers for this class's
-  // non-extension submessage fields, indexed by upb_FieldDef_Index(). Each
+  // non-extension submessage fields, indexed by upb_FieldDef_Index(). For map
+  // fields, this is the class of the map's values, if they are messages. Each
   // non-NULL entry is kept alive by `pool->classes` (via
   // `py_message_descriptor -> pool`), so no strong references or GC traversal
-  // are needed. NULL if the message has no submessage fields.
+  // are needed. NULL if the message has no fields that need an entry.
   PYUPB_LAZYPTR(PyObject) * sub_classes;
   int field_count;
 } PyUpb_MessageMeta;
@@ -2433,15 +2434,27 @@ PyObject* PyUpb_Message_GetPool(PyObject* self) {
   return PyUpb_MessageClass_GetPool((PyObject*)Py_TYPE(self));
 }
 
+// Returns the type of the messages held by field `f`, or NULL if it holds
+// scalars. For a map field, this is the type of the map's values, not of its
+// entries.
+static const upb_MessageDef* PyUpb_MessageMeta_GetFieldMsgdef(
+    const upb_FieldDef* f) {
+  if (upb_FieldDef_IsMap(f)) {
+    f = upb_MessageDef_Field(upb_FieldDef_MessageSubDef(f), 1);
+  }
+  return upb_FieldDef_MessageSubDef(f);
+}
+
 typedef struct {
   PyObject* cls;
-  const upb_MessageDef* sub_m;
+  const upb_FieldDef* f;
 } PyUpb_MessageMeta_FieldClassCtx;
 
 static void* PyUpb_MessageMeta_LookupFieldClass(void* _ctx) {
   PyUpb_MessageMeta_FieldClassCtx* ctx = _ctx;
-  PyObject* sub_cls = PyUpb_Descriptor_GetClass(
-      PyUpb_MessageClass_GetPool(ctx->cls), ctx->sub_m);
+  PyObject* sub_cls =
+      PyUpb_Descriptor_GetClass(PyUpb_MessageClass_GetPool(ctx->cls),
+                                PyUpb_MessageMeta_GetFieldMsgdef(ctx->f));
   if (!sub_cls) return NULL;
   // `sub_cls` is strongly owned by `pool->classes`, and `ctx->cls` keeps `pool`
   // alive. Release the temporary reference returned by
@@ -2452,20 +2465,20 @@ static void* PyUpb_MessageMeta_LookupFieldClass(void* _ctx) {
 
 static PyObject* PyUpb_MessageMeta_GetFieldClass(PyObject* cls,
                                                  const upb_FieldDef* f) {
-  assert(upb_FieldDef_IsSubMessage(f));
+  assert(PyUpb_MessageMeta_GetFieldMsgdef(f));
   PyUpb_MessageMeta* meta = PyUpb_GetMessageMeta(cls);
   // Extensions are indexed within their scope, not within the extendee, so
   // they can't use the per-field cache.
   if (!meta->sub_classes || upb_FieldDef_IsExtension(f) ||
       upb_FieldDef_ContainingType(f) != meta->msgdef) {
-    PyUpb_MessageMeta_FieldClassCtx ctx = {cls, upb_FieldDef_MessageSubDef(f)};
+    PyUpb_MessageMeta_FieldClassCtx ctx = {cls, f};
     return (PyObject*)PyUpb_MessageMeta_LookupFieldClass(&ctx);
   }
   uint32_t index = upb_FieldDef_Index(f);
   assert(index < (uint32_t)meta->field_count);
   PyObject* cached = (PyObject*)PyUpb_LazyPtr_RawGet(&meta->sub_classes[index]);
   if (cached) return cached;
-  PyUpb_MessageMeta_FieldClassCtx ctx = {cls, upb_FieldDef_MessageSubDef(f)};
+  PyUpb_MessageMeta_FieldClassCtx ctx = {cls, f};
   return (PyObject*)PyUpb_LazyPtr_LazyInit(&meta->sub_classes[index],
                                            PyUpb_MessageMeta_LookupFieldClass,
                                            NULL, &ctx);
@@ -2526,7 +2539,7 @@ PyObject* PyUpb_MessageMeta_DoCreateClass(PyObject* py_descriptor,
   bool has_submessage = false;
   for (int i = 0; i < field_count; i++) {
     const upb_FieldDef* f = upb_MessageDef_Field(msgdef, i);
-    if (upb_FieldDef_IsSubMessage(f) && !upb_FieldDef_IsMap(f)) {
+    if (PyUpb_MessageMeta_GetFieldMsgdef(f)) {
       has_submessage = true;
       break;
     }
