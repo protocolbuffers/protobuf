@@ -1485,7 +1485,7 @@ class Tokenizer(object):
           ]
           + [  # quoted str for each quote mark
               # Avoid backtracking! https://stackoverflow.com/a/844267
-              r'{qt}[^{qt}\n\\]*((\\.)+[^{qt}\n\\]*)*({qt}|\\?$)'.format(
+              r'{qt}[^{qt}\n\\]*(?:\\.[^{qt}\n\\]*)*(?:{qt}|\\)?'.format(
                   qt=mark
               )
               for mark in _QUOTES
