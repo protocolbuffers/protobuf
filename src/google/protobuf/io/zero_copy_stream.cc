@@ -11,7 +11,8 @@
 
 #include "google/protobuf/io/zero_copy_stream.h"
 
-#include <cstring>
+#include <algorithm>
+#include <cstddef>
 #include <utility>
 
 #include "absl/log/absl_log.h"
@@ -27,91 +28,70 @@ namespace google {
 namespace protobuf {
 namespace io {
 
+namespace {
+
+// Consume only the bytes that fit in both views.
+size_t CopyChunk(absl::string_view& src, absl::Span<char>& dst) {
+  const size_t n = src.copy(dst.data(), dst.size());
+  src.remove_prefix(n);
+  dst.remove_prefix(n);
+  return n;
+}
+
+}  // namespace
+
 bool ZeroCopyInputStream::ReadCord(absl::Cord* cord, int count) {
   if (count <= 0) return true;
 
-  absl::CordBuffer cord_buffer = cord->GetAppendBuffer(count);
-  absl::Span<char> out = cord_buffer.available_up_to(count);
-
-  // We need to distinguish between the case where the stream is exhausted and
-  // the case where the stream returns an empty chunk. If the next chunk is
-  // empty, call Next() till it returns a non-empty chunk or exhausted.
-  auto FetchNextNonEmptyChunk = [&]() -> absl::Span<const char> {
-    const void* buffer;
+  absl::CordBuffer buffer = cord->GetAppendBuffer(count);
+  absl::Span<char> out = buffer.available_up_to(count);
+  while (count > 0) {
+    const void* data;
     int size;
-    do {
-      if (!Next(&buffer, &size)) return {};
-    } while (size == 0);
-
-    if (size > count) {
-      BackUp(size - count);
-      size = count;
-    }
-    return absl::MakeConstSpan(static_cast<const char*>(buffer), size);
-  };
-
-  auto AppendFullBuffer = [&]() -> absl::Span<char> {
-    cord->Append(std::move(cord_buffer));
-    cord_buffer = absl::CordBuffer::CreateWithDefaultLimit(count);
-    return cord_buffer.available_up_to(count);
-  };
-
-  auto CopyBytes = [&](absl::Span<char>& dst, absl::Span<const char>& src,
-                       size_t bytes) {
-    memcpy(dst.data(), src.data(), bytes);
-    dst.remove_prefix(bytes);
-    src.remove_prefix(bytes);
-    count -= bytes;
-    cord_buffer.IncreaseLengthBy(bytes);
-  };
-
-  do {
-    absl::Span<const char> in = FetchNextNonEmptyChunk();
-    if (in.empty()) {
-      // Append whatever we have pending so far.
-      cord->Append(std::move(cord_buffer));
+    if (!Next(&data, &size)) {
+      cord->Append(std::move(buffer));
       return false;
     }
+    if (size == 0) continue;
 
-    if (out.empty()) out = AppendFullBuffer();
-
-    while (in.size() > out.size()) {
-      CopyBytes(out, in, out.size());
-      out = AppendFullBuffer();
+    const int take = std::min(size, count);
+    absl::string_view in(static_cast<const char*>(data), take);
+    while (!in.empty()) {
+      if (out.empty()) {
+        cord->Append(std::move(buffer));
+        buffer = absl::CordBuffer::CreateWithDefaultLimit(count);
+        out = buffer.available_up_to(count);
+      }
+      const size_t copied = CopyChunk(in, out);
+      buffer.IncreaseLengthBy(copied);
+      count -= static_cast<int>(copied);
     }
-
-    CopyBytes(out, in, in.size());
-  } while (count > 0);
-
-  cord->Append(std::move(cord_buffer));
+    // Finish using the borrowed bytes before calling another stream method.
+    if (size > take) BackUp(size - take);
+  }
+  cord->Append(std::move(buffer));
   return true;
 }
 
 bool ZeroCopyOutputStream::WriteCord(const absl::Cord& cord) {
   if (cord.empty()) return true;
 
-  void* buffer;
-  int buffer_size = 0;
-  if (!Next(&buffer, &buffer_size)) return false;
-
+  absl::Span<char> out;
   for (absl::string_view fragment : cord.Chunks()) {
-    while (fragment.size() > static_cast<size_t>(buffer_size)) {
-      std::memcpy(buffer, fragment.data(), buffer_size);
-
-      fragment.remove_prefix(buffer_size);
-
-      if (!Next(&buffer, &buffer_size)) return false;
+    while (!fragment.empty()) {
+      if (out.empty()) {
+        void* data;
+        int size;
+        if (!Next(&data, &size)) return false;
+        if (size == 0) continue;
+        out = absl::MakeSpan(static_cast<char*>(data), size);
+      }
+      CopyChunk(fragment, out);
     }
-    std::memcpy(buffer, fragment.data(), fragment.size());
-
-    // Advance the buffer.
-    buffer = static_cast<char*>(buffer) + fragment.size();
-    buffer_size -= static_cast<int>(fragment.size());
   }
-  BackUp(buffer_size);
+  BackUp(static_cast<int>(out.size()));
   return true;
 }
-
 
 bool ZeroCopyOutputStream::WriteAliasedRaw(const void* /* data */,
                                            int /* size */) {

@@ -59,6 +59,7 @@
 #include "absl/synchronization/mutex.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/io_win32.h"
+#include "google/protobuf/io/test_zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/test_util2.h"
@@ -1114,6 +1115,49 @@ TEST(DefaultReadCordTest, ReadSmallCordAfterBackUp) {
   EXPECT_EQ(dest, "bcdefghij");
 }
 
+TEST(DefaultReadCordTest, CopiesBeforeReturningUnusedBytes) {
+  // This stream reuses its scratch space as soon as a block is returned.
+  class ReusingInput final : public ZeroCopyInputStream {
+   public:
+    bool Next(const void** data, int* size) override {
+      const void* block;
+      if (!source_.Next(&block, size)) return false;
+      scratch_.assign(static_cast<const char*>(block), *size);
+      *data = scratch_.data();
+      return true;
+    }
+    void BackUp(int count) override {
+      source_.BackUp(count);
+      std::fill(scratch_.begin(), scratch_.end(), ' ');
+    }
+    bool Skip(int count) override { return source_.Skip(count); }
+    int64_t ByteCount() const override { return source_.ByteCount(); }
+
+   private:
+    ArrayInputStream source_{"abcdef", 6};
+    std::string scratch_;
+  } input;
+
+  absl::Cord dest;
+  ASSERT_TRUE(input.ReadCord(&dest, 4));
+  EXPECT_EQ(dest, "abcd");
+  ASSERT_TRUE(input.ReadCord(&dest, 2));
+  EXPECT_EQ(dest, "abcdef");
+}
+
+TEST(DefaultReadCordTest, LeavesUnusedSuffixAcrossEmptyBlocks) {
+  internal::TestZeroCopyInputStream input({"", "ab", "", "cdef"});
+  absl::Cord dest("prefix:");
+  ASSERT_TRUE(input.ReadCord(&dest, 4));
+  EXPECT_EQ(dest, "prefix:abcd");
+  EXPECT_EQ(input.ByteCount(), 4);
+
+  // A short read appends the remaining bytes before reporting EOF.
+  EXPECT_FALSE(input.ReadCord(&dest, 3));
+  EXPECT_EQ(dest, "prefix:abcdef");
+  EXPECT_EQ(input.ByteCount(), 6);
+}
+
 TEST(DefaultReadCordTest, ReadLargeCord) {
   std::string source = "abcdefghijk";
   for (int i = 0; i < 1024; i++) {
@@ -1188,6 +1232,46 @@ TEST(DefaultWriteCordTest, WriteSmallCord) {
   EXPECT_TRUE(output.WriteCord(source));
   EXPECT_EQ(output.ByteCount(), source.size());
   EXPECT_EQ(buffer, source);
+}
+
+TEST(DefaultWriteCordTest, ReusesPartialBlockAfterEmptyBlocks) {
+  std::vector<std::string> blocks = {"", "..", "", "...."};
+  internal::TestZeroCopyOutputStream output(blocks);
+  ASSERT_TRUE(output.WriteCord(absl::Cord("abc")));
+  EXPECT_EQ(output.ByteCount(), 3);
+  EXPECT_EQ(blocks[1], "ab");
+  EXPECT_EQ(blocks[3], "c...");
+
+  ASSERT_TRUE(output.WriteCord(absl::Cord("def")));
+  EXPECT_EQ(output.ByteCount(), 6);
+  EXPECT_EQ(blocks[3], "cdef");
+}
+
+TEST(CopyingOutputStreamAdaptorTest, AliasedWritesAcrossPartialBlocks) {
+  class Sink final : public CopyingOutputStream {
+   public:
+    bool Write(const void* data, int size) override {
+      bytes.append(static_cast<const char*>(data), size);
+      return true;
+    }
+    std::string bytes;
+  } sink;
+
+  CopyingOutputStreamAdaptor output(&sink, 4);
+  ASSERT_TRUE(output.WriteAliasedRaw("abc", 3));
+  // A rejected length must leave the pending bytes intact.
+  EXPECT_FALSE(output.WriteAliasedRaw("x", -1));
+  EXPECT_EQ(output.ByteCount(), 3);
+  EXPECT_TRUE(sink.bytes.empty());
+
+  ASSERT_TRUE(output.WriteAliasedRaw("def", 3));
+  EXPECT_EQ(output.ByteCount(), 6);
+  EXPECT_EQ(sink.bytes, "abcd");
+
+  // Filling the rest of the block should finalize it via BackUp(0).
+  ASSERT_TRUE(output.WriteAliasedRaw("gh", 2));
+  EXPECT_EQ(output.ByteCount(), 8);
+  EXPECT_EQ(sink.bytes, "abcdefgh");
 }
 
 TEST(DefaultWriteCordTest, WriteLargeCord) {
