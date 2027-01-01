@@ -656,7 +656,8 @@ class _Parser(object):
     Raises:
       ParseError: In case of problems converting.
     """
-    names = []
+    seen_fields = set()
+    seen_oneofs = set()
     message_descriptor = message.DESCRIPTOR
     fields_by_json_name = dict(
         (f.json_name, f) for f in message_descriptor.fields
@@ -717,26 +718,26 @@ class _Parser(object):
                   [f.json_name for f in message_descriptor.fields],
               )
           )
-        if name in names:
+        if field.full_name in seen_fields:
           raise ParseError(
               'Message type "{0}" should not have multiple '
               '"{1}" fields at "{2}".'.format(
                   message.DESCRIPTOR.full_name, name, path
               )
           )
-        names.append(name)
+        seen_fields.add(field.full_name)
         value = js[name]
         # Check no other oneof field is parsed.
         if field.containing_oneof is not None and value is not None:
           oneof_name = field.containing_oneof.name
-          if oneof_name in names:
+          if oneof_name in seen_oneofs:
             raise ParseError(
                 'Message type "{0}" should not have multiple '
                 '"{1}" oneof fields at "{2}".'.format(
                     message.DESCRIPTOR.full_name, oneof_name, path
                 )
             )
-          names.append(oneof_name)
+          seen_oneofs.add(oneof_name)
 
         if value is None:
           if (
