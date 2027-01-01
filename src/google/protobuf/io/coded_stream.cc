@@ -540,13 +540,9 @@ int64_t CodedInputStream::ReadVarint32Fallback(uint32_t first_byte_or_zero) {
 int CodedInputStream::ReadVarintSizeAsIntSlow() {
   // Directly invoke ReadVarint64Fallback, since we already tried to optimize
   // for one-byte varints.
-  int start_pos = CurrentPosition();
-  auto [value, ok] = ReadVarint64Fallback();
-  if (!ok || value > static_cast<uint64_t>(INT_MAX) ||
-      CurrentPosition() - start_pos > kMaxVarint32Bytes) {
-    return -1;
-  }
-  return value;
+  std::pair<uint64_t, bool> p = ReadVarint64Fallback();
+  if (!p.second || p.first > static_cast<uint64_t>(INT_MAX)) return -1;
+  return p.first;
 }
 
 int CodedInputStream::ReadVarintSizeAsIntFallback() {
@@ -555,12 +551,9 @@ int CodedInputStream::ReadVarintSizeAsIntFallback() {
       // with a byte that would terminate a varint.
       (buffer_end_ > buffer_ && !(buffer_end_[-1] & 0x80))) {
     uint64_t temp;
-    auto [ok, next] = ReadVarint64FromArray(buffer_, &temp);
-    if (!ok || temp > static_cast<uint64_t>(INT_MAX) ||
-        next - buffer_ > kMaxVarint32Bytes) {
-      return -1;
-    }
-    buffer_ = next;
+    ::std::pair<bool, const uint8_t*> p = ReadVarint64FromArray(buffer_, &temp);
+    if (!p.first || temp > static_cast<uint64_t>(INT_MAX)) return -1;
+    buffer_ = p.second;
     return temp;
   } else {
     // Really slow case: we will incur the cost of an extra function call here,

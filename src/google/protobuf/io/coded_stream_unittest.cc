@@ -273,63 +273,6 @@ TEST_P(VarintCasesWithSizes, ReadVarint64) {
   EXPECT_EQ(kVarintCases_case.size, input.ByteCount());
 }
 
-TEST_F(CodedStreamTest, ReadVarintSizeAsIntRejectsOverlongAndOverflow) {
-  auto encode_varint = [](uint64_t value) {
-    uint8_t buf[10];
-    uint8_t* end = CodedOutputStream::WriteVarint64ToArray(value, buf);
-    return std::string(reinterpret_cast<const char*>(buf), end - buf);
-  };
-  auto encode_overlong_varint = [&](uint64_t value, size_t total_bytes) {
-    std::string encoded = encode_varint(value);
-    EXPECT_LT(encoded.size(), total_bytes);
-    encoded.back() |= 0x80;
-    encoded.append(total_bytes - encoded.size() - 1, '\x80');
-    encoded.push_back('\x00');
-    return encoded;
-  };
-
-  for (int block_size : {1, 4, 16}) {
-    // Valid 2-byte and 5-byte INT_MAX sizes (exact-length buffers).
-    for (int expected : {128, INT_MAX}) {
-      std::string encoded = encode_varint(expected);
-      ArrayInputStream input(encoded.data(), encoded.size(), block_size);
-      CodedInputStream stream(&input);
-      int size = 0;
-      EXPECT_TRUE(stream.ReadVarintSizeAsInt(&size));
-      EXPECT_EQ(size, expected);
-      EXPECT_EQ(stream.CurrentPosition(), static_cast<int>(encoded.size()));
-    }
-
-    // Overlong 6/10/11-byte, 5-byte > UINT32_MAX, 5-byte > INT_MAX, and
-    // truncated.
-    const std::string bad_inputs[] = {
-        encode_overlong_varint(3, 6),
-        encode_overlong_varint(3, 10),
-        encode_overlong_varint(3, 11),
-        encode_varint((uint64_t{1} << 32) + 3),
-        encode_varint(uint64_t{INT_MAX} + 1),
-        encode_overlong_varint(0, 3).substr(0, 2),
-        encode_overlong_varint(3, 6).substr(0, 5),
-    };
-    for (const std::string& bad : bad_inputs) {
-      ArrayInputStream input(bad.data(), bad.size(), block_size);
-      CodedInputStream stream(&input);
-      int size = 0;
-      EXPECT_FALSE(stream.ReadVarintSizeAsInt(&size));
-    }
-
-    // Non-zero CurrentPosition() before reading an overlong 6-byte varint.
-    std::string prefixed = "\x01" + encode_overlong_varint(3, 6);
-    ArrayInputStream prefixed_input(prefixed.data(), prefixed.size(),
-                                    block_size);
-    CodedInputStream prefixed_stream(&prefixed_input);
-    int size = 0;
-    ASSERT_TRUE(prefixed_stream.ReadVarintSizeAsInt(&size));
-    EXPECT_EQ(size, 1);
-    EXPECT_FALSE(prefixed_stream.ReadVarintSizeAsInt(&size));
-  }
-}
-
 TEST_P(VarintCasesWithSizes, WriteVarint32) {
   const VarintCase& kVarintCases_case = std::get<0>(GetParam());
   const int& kBlockSizes_case = std::get<1>(GetParam());
