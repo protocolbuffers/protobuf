@@ -27,6 +27,8 @@ namespace {
 
 using ::google::protobuf::conformance::internal::ConformanceEnvironmentOptions;
 using ::google::protobuf::conformance::internal::OptionsFromFlags;
+using ::google::protobuf::conformance::internal::TesteeFlags;
+using ::google::protobuf::conformance::internal::TesteeFlagsFromFlags;
 using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
@@ -35,7 +37,8 @@ using ::testing::IsNull;
 // The flag-parsing step of a test_environment_main-style main, on the given
 // command line (without argv[0]): parses the absl flags with the same parser
 // the main relies on (InitGoogle() / absl::ParseCommandLine()) and returns the
-// remaining positional arguments, which the main hands to OptionsFromFlags().
+// remaining positional arguments, which the main hands to
+// TesteeFlagsFromFlags().
 // Exits the process on a malformed command line, like the main would, so only
 // well-formed command lines are tested this way.
 //
@@ -59,11 +62,12 @@ TEST(OptionsFromFlagsTest, Defaults) {
   absl::FlagSaver saver;
 
   ConformanceEnvironmentOptions options = OptionsFromFlags();
+  TesteeFlags testee = TesteeFlagsFromFlags();
 
   EXPECT_THAT(options.runner, IsNull());
   EXPECT_THAT(options.owned_runner, IsNull());
-  EXPECT_THAT(options.testee_binary, IsEmpty());
-  EXPECT_THAT(options.testee_args, IsEmpty());
+  EXPECT_THAT(testee.binary, IsEmpty());
+  EXPECT_THAT(testee.args, IsEmpty());
   EXPECT_THAT(options.failure_list_files, IsEmpty());
   EXPECT_EQ(options.enforcement_level, kLowestPriority);
   EXPECT_EQ(options.maximum_edition, EDITION_PROTO3);
@@ -85,9 +89,10 @@ TEST(OptionsFromFlagsTest, ForwardsEveryFlag) {
   absl::SetFlag(&FLAGS_fix_output_file, "out.txt");
 
   ConformanceEnvironmentOptions options = OptionsFromFlags();
+  TesteeFlags testee = TesteeFlagsFromFlags();
 
-  EXPECT_EQ(options.testee_binary, "testee");
-  EXPECT_THAT(options.testee_args, ElementsAre("--a", "--b"));
+  EXPECT_EQ(testee.binary, "testee");
+  EXPECT_THAT(testee.args, ElementsAre("--a", "--b"));
   EXPECT_THAT(options.failure_list_files, ElementsAre("x.txt", "y.txt"));
   EXPECT_EQ(options.enforcement_level, kP0);
   EXPECT_EQ(options.maximum_edition, EDITION_2023);
@@ -107,9 +112,9 @@ TEST(OptionsFromFlagsTest, AppendsPositionalArgsToTesteeArgs) {
   std::vector<char*> positional_args;
   for (std::string& arg : positional) positional_args.push_back(arg.data());
 
-  ConformanceEnvironmentOptions options = OptionsFromFlags(positional_args);
+  TesteeFlags testee = TesteeFlagsFromFlags(positional_args);
 
-  EXPECT_THAT(options.testee_args,
+  EXPECT_THAT(testee.args,
               ElementsAre("--from_flag", "--from_command_line", "value"));
 }
 
@@ -119,9 +124,9 @@ TEST(OptionsFromFlagsTest, PositionalArgsAloneBecomeTesteeArgs) {
   std::vector<char*> positional_args;
   for (std::string& arg : positional) positional_args.push_back(arg.data());
 
-  ConformanceEnvironmentOptions options = OptionsFromFlags(positional_args);
+  TesteeFlags testee = TesteeFlagsFromFlags(positional_args);
 
-  EXPECT_THAT(options.testee_args, ElementsAre("--only_positional"));
+  EXPECT_THAT(testee.args, ElementsAre("--only_positional"));
 }
 
 TEST(OptionsFromFlagsTest, FixWithoutOutputFileLeavesTheOutputFileEmpty) {
@@ -161,11 +166,11 @@ TEST(CommandLineTest, ParsesTheMacroCommandLine) {
       "--maximum_edition=EDITION_2023"};
   std::vector<char*> positional_args = ParseCommandLine(args);
 
-  ConformanceEnvironmentOptions options = OptionsFromFlags(positional_args);
+  ConformanceEnvironmentOptions options = OptionsFromFlags();
+  TesteeFlags testee = TesteeFlagsFromFlags(positional_args);
 
   EXPECT_THAT(positional_args, IsEmpty());
-  EXPECT_EQ(options.testee_binary,
-            "google/protobuf/conformance/conformance_cpp");
+  EXPECT_EQ(testee.binary, "google/protobuf/conformance/conformance_cpp");
   EXPECT_THAT(options.failure_list_files,
               ElementsAre("google/protobuf/conformance/failure_lists/"
                           "cpp_binary.txt"));
@@ -180,9 +185,9 @@ TEST(CommandLineTest, ParsesThePerformanceAndFixFlags) {
   std::vector<std::string> args = {"--performance", "--fix",
                                    "--fix_output_file=new.txt",
                                    "--enforcement_level=0"};
-  std::vector<char*> positional_args = ParseCommandLine(args);
+  ParseCommandLine(args);
 
-  ConformanceEnvironmentOptions options = OptionsFromFlags(positional_args);
+  ConformanceEnvironmentOptions options = OptionsFromFlags();
 
   EXPECT_TRUE(options.performance);
   EXPECT_TRUE(options.fix);
@@ -193,9 +198,9 @@ TEST(CommandLineTest, ParsesThePerformanceAndFixFlags) {
 TEST(CommandLineTest, FailureListIsCommaSeparated) {
   absl::FlagSaver saver;
   std::vector<std::string> args = {"--failure_list=a.txt,b.txt"};
-  std::vector<char*> positional_args = ParseCommandLine(args);
+  ParseCommandLine(args);
 
-  ConformanceEnvironmentOptions options = OptionsFromFlags(positional_args);
+  ConformanceEnvironmentOptions options = OptionsFromFlags();
 
   EXPECT_THAT(options.failure_list_files, ElementsAre("a.txt", "b.txt"));
 }
@@ -206,9 +211,9 @@ TEST(CommandLineTest, RepeatedFailureListFlagReplacesThePreviousValue) {
   absl::FlagSaver saver;
   std::vector<std::string> args = {"--failure_list=a.txt",
                                    "--failure_list=b.txt"};
-  std::vector<char*> positional_args = ParseCommandLine(args);
+  ParseCommandLine(args);
 
-  ConformanceEnvironmentOptions options = OptionsFromFlags(positional_args);
+  ConformanceEnvironmentOptions options = OptionsFromFlags();
 
   EXPECT_THAT(options.failure_list_files, ElementsAre("b.txt"));
 }
@@ -219,11 +224,11 @@ TEST(CommandLineTest, TesteeArgsAreCommaSeparatedAndPositionalArgsAppended) {
                                    "--testee_args=--x,--y", "--", "--z", "w"};
   std::vector<char*> positional_args = ParseCommandLine(args);
 
-  ConformanceEnvironmentOptions options = OptionsFromFlags(positional_args);
+  TesteeFlags testee = TesteeFlagsFromFlags(positional_args);
 
   EXPECT_THAT(positional_args,
               ElementsAre(absl::string_view("--z"), absl::string_view("w")));
-  EXPECT_THAT(options.testee_args, ElementsAre("--x", "--y", "--z", "w"));
+  EXPECT_THAT(testee.args, ElementsAre("--x", "--y", "--z", "w"));
 }
 
 TEST(EnforcementLevelFlagTest, ParsesThePriorityNumber) {
