@@ -243,6 +243,11 @@ class MessageTest(unittest.TestCase):
     # Field number 0 is illegal.
     self.assertRaises(message.DecodeError, msg.FromString, b'\3\4')
 
+    # A field number larger than 2**29 - 1 cannot be encoded in a tag.
+    self.assertRaises(
+        message.DecodeError, msg.FromString, b'\x80\x80\x80\x80\x10\x01'
+    )
+
   def testDeterminismParameters(self, message_module):
     # This message is always deterministically serialized, even if determinism
     # is disabled, so we can use it to verify that all the determinism
