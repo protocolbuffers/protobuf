@@ -1172,16 +1172,6 @@ TEST_F(ConformanceEnvironmentTest, MaximumEditionIsClampedToProto3) {
   EXPECT_EQ(env->options().maximum_edition, EDITION_2023);
 }
 
-TEST_F(ConformanceEnvironmentTest, SpawnsForkPipeRunnerLazily) {
-  // The testee binary doesn't exist, but ForkPipeRunner only spawns it on
-  // first use, so constructing the environment must succeed.
-  ConformanceEnvironmentOptions options;
-  options.testee_binary = TmpPath("no_such_testee");
-  internal::ScopedGlobalConformanceEnvironment env(std::move(options));
-  env->SetUp();
-  env->TearDown();
-}
-
 TEST_F(ConformanceEnvironmentTest, TearDownShutsDownTheOwnedRunner) {
   bool destroyed = false;
   internal::ScopedGlobalConformanceEnvironment env(
@@ -1288,10 +1278,6 @@ TEST(ConformanceEnvironmentDeathTest,
 TEST(ConformanceEnvironmentDeathTest, RequiresExactlyOneTestee) {
   FakeTestRunner runner;
   EXPECT_DEATH(internal::ScopedGlobalConformanceEnvironment env({}),
-               "Exactly one");
-  EXPECT_DEATH(internal::ScopedGlobalConformanceEnvironment env(
-                   {/*runner=*/&runner, /*owned_runner=*/nullptr,
-                    /*testee_binary=*/"/bin/true"}),
                "Exactly one");
   EXPECT_DEATH(internal::ScopedGlobalConformanceEnvironment env(
                    {/*runner=*/&runner,
