@@ -731,7 +731,6 @@ Error, UINTPTR_MAX is undefined
       __declspec(allocate(UPB_LINKARR_NAME(name, $j)))
   // clang-format off
 #define UPB_LINKARR_DECLARE(name, type)                          \
-  __pragma(message(UPB_LINKARR_NAME(name, $j)))                  \
   __pragma(section(UPB_LINKARR_NAME(name, $a), read))            \
   __pragma(section(UPB_LINKARR_NAME(name, $z), read))            \
   __declspec(allocate(UPB_LINKARR_NAME(name, $a)), selectany)    \
