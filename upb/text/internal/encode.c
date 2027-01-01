@@ -95,13 +95,13 @@ static const char* _upb_TextEncode_Unknown(txtenc* e, const char* ptr,
       case kUpb_WireType_32Bit: {
         uint32_t val;
         ptr = upb_WireReader_ReadFixed32(ptr, &val, stream);
-        UPB_PRIVATE(_upb_TextEncode_Printf)(e, "0x%08" PRIu32, val);
+        UPB_PRIVATE(_upb_TextEncode_Printf)(e, "0x%08" PRIx32, val);
         break;
       }
       case kUpb_WireType_64Bit: {
         uint64_t val;
         ptr = upb_WireReader_ReadFixed64(ptr, &val, stream);
-        UPB_PRIVATE(_upb_TextEncode_Printf)(e, "0x%016" PRIu64, val);
+        UPB_PRIVATE(_upb_TextEncode_Printf)(e, "0x%016" PRIx64, val);
         break;
       }
       case kUpb_WireType_Delimited: {
