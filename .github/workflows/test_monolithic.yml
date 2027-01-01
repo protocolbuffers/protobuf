@@ -29,12 +29,12 @@ jobs:
     steps:
       - name: Checkout pending changes
         if: ${{ inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/checkout@v7
+        uses: protocolbuffers/protobuf-ci/checkout@test-readonly-fork-caches
         with:
           ref: ${{ inputs.safe-checkout }}
       - name: Run tests
         if: ${{ inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/bazel-docker@v7
+        uses: protocolbuffers/protobuf-ci/bazel-docker@test-readonly-fork-caches
         with:
           image: us-docker.pkg.dev/protobuf-build/containers/test/linux/monolithic@sha256:76504fd115bd939b9c15c175245af1f6aa57c61316376171d8b53ef520d487df
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
