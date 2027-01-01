@@ -258,9 +258,11 @@ absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
   return options;
 }
 
-bool RunConformanceSuites(const ConformanceRunnerOptions& options,
-                          absl::Span<ConformanceTestSuite* const> suites,
-                          std::ostream* record_requests) {
+bool RunConformanceSuites(
+    const ConformanceRunnerOptions& options,
+    absl::Span<ConformanceTestSuite* const> suites,
+    std::ostream* record_requests,
+    const absl::flat_hash_set<std::string>* unmatched_candidates) {
   // In isolated mode only the named tests run and each suite removes the ones
   // it ran; whatever is left at the end does not exist.
   absl::flat_hash_set<std::string> names_to_test = options.names_to_test;
@@ -283,6 +285,9 @@ bool RunConformanceSuites(const ConformanceRunnerOptions& options,
     suite->SetNamesToTest(names_to_test);
     suite->SetTestee(options.testee);
     suite->SetIsolated(options.isolated);
+    if (all_ok && unmatched_candidates != nullptr) {
+      suite->SetUnmatchedCandidates(*unmatched_candidates);
+    }
 
     ForkPipeRunner fork_pipe_runner(options.testee, options.testee_args);
     ConformanceTestRunner* runner = &fork_pipe_runner;
@@ -342,7 +347,8 @@ int RunConformanceTests(int argc, char* argv[],
 
   bool all_ok = RunConformanceSuites(
       *options, suites,
-      record_requests_file.is_open() ? &record_requests_file : nullptr);
+      record_requests_file.is_open() ? &record_requests_file : nullptr,
+      /*unmatched_candidates=*/nullptr);
 
   if (record_requests_file.is_open()) {
     record_requests_file.close();

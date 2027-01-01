@@ -101,6 +101,7 @@ cc_test(
     deps = [
         ":conformance_cc_proto",
         ":conformance_test_lib",
+        ":test_runner",
         "//src/google/protobuf",
         "//src/google/protobuf/testing:protobuf_test",
         "@abseil-cpp//absl/container:flat_hash_set",

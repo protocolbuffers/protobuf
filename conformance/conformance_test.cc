@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -687,6 +688,10 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
   test_names_ran_.clear();
   unexpected_failing_tests_.clear();
   unexpected_succeeding_tests_.clear();
+  // Like the failure list, the candidates are for this run only; take them
+  // now so that none of the ways this run can end leaves them behind.
+  const std::optional<absl::flat_hash_set<std::string>> unmatched_candidates =
+      std::exchange(unmatched_candidates_, std::nullopt);
 
   std::string mode = debug_ ? "DEBUG" : "TEST";
   absl::StrAppendFormat(
@@ -709,6 +714,13 @@ bool ConformanceTestSuite::RunSuite(ConformanceTestRunner* runner,
   }
 
   bool ok = true;
+  if (unmatched_candidates.has_value()) {
+    // Entries outside the candidates matched a test in another suite running
+    // in this process (see SetUnmatchedCandidates()), so they are not stale.
+    absl::erase_if(unmatched_, [&](const auto& entry) {
+      return !unmatched_candidates->contains(entry.first);
+    });
+  }
   if (!CheckSetEmpty(
           unmatched_, "unmatched.txt",
           absl::StrCat(

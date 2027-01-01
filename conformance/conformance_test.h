@@ -16,6 +16,7 @@
 
 #include <iosfwd>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -114,16 +115,19 @@ void PrintConformanceRunnerUsage(absl::string_view error_message);
 // and finally the tests requested with --test that no suite ran are listed.
 //
 // `record_requests`, if non-null, receives one line per request sent to the
-// testee (see RecordingTestRunner).
+// testee (see RecordingTestRunner).  `unmatched_candidates`, if non-null, is
+// passed to ConformanceTestSuite::SetUnmatchedCandidates() on every suite.
 //
 // Returns true if every suite passed.  Exits the process if a failure list
 // cannot be read.
 //
 // TODO: Transitional API for the gtest migration; remove once all
 // suites are migrated.
-bool RunConformanceSuites(const ConformanceRunnerOptions& options,
-                          absl::Span<ConformanceTestSuite* const> suites,
-                          std::ostream* record_requests);
+bool RunConformanceSuites(
+    const ConformanceRunnerOptions& options,
+    absl::Span<ConformanceTestSuite* const> suites,
+    std::ostream* record_requests,
+    const absl::flat_hash_set<std::string>* unmatched_candidates);
 
 // One entry of a report written by ReportTestStatusSet().
 struct ReportedTestStatus {
@@ -230,6 +234,21 @@ class ConformanceTestSuite {
 
   absl::flat_hash_set<std::string> GetExpectedTestsNotRun() {
     return names_to_test_;
+  }
+
+  // Restricts which failure list entries the next RunSuite() may report as
+  // unmatched (i.e. matching no test name in this suite): when set, such an
+  // entry is only reported if it is also in `candidates`.  The merged runner
+  // (conformance_test_main.cc) passes the entries that the gtest-based suites
+  // running in the same process did not match either, so that an entry is only
+  // flagged if neither side has a test for it.  Like the failure list, the
+  // candidates are per run: RunSuite() consumes them, and a run without them
+  // reports every unmatched entry (the default).
+  //
+  // TODO: Transitional API for the gtest migration; remove once
+  // all suites are migrated.
+  void SetUnmatchedCandidates(absl::flat_hash_set<std::string> candidates) {
+    unmatched_candidates_ = std::move(candidates);
   }
 
   // Run all the conformance tests against the given test runner.
@@ -412,6 +431,10 @@ class ConformanceTestSuite {
   // The set of test names (wildcarded or not) from the failure list that did
   // not match any actual test name.
   absl::btree_map<std::string, ::conformance::TestStatus> unmatched_;
+
+  // If set, only entries of unmatched_ that are also in here are reported.
+  // Taken (and cleared) by RunSuite(); see SetUnmatchedCandidates().
+  std::optional<absl::flat_hash_set<std::string>> unmatched_candidates_;
 
   // The set of tests that the testee opted out of;
   absl::btree_map<std::string, ::conformance::TestStatus> skipped_;

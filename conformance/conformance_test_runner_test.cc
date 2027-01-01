@@ -6,7 +6,8 @@
 // https://developers.google.com/open-source/licenses/bsd
 
 // Tests of the conformance_test_runner command line parsing and suite driving
-// in conformance_test_runner.cc.
+// in conformance_test_runner.cc, and of ConformanceTestSuite::RunSuite() in
+// conformance_test.cc.
 
 #ifdef _WIN32
 #include <direct.h>  // for _mkdir
@@ -34,6 +35,7 @@
 #include "absl/types/span.h"
 #include "conformance/conformance.pb.h"
 #include "conformance/conformance_test.h"
+#include "conformance/test_runner.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/testing/protobuf_test.h"
 
@@ -127,6 +129,16 @@ class FakeSuite : public ConformanceTestSuite {
   ObservedOptions options_seen_;
 };
 
+// A runner for suites that must never contact the testee.
+class NeverCalledRunner : public ConformanceTestRunner {
+ public:
+  std::string RunTest(absl::string_view test_name,
+                      absl::string_view input) override {
+    ADD_FAILURE() << "Unexpected request for " << test_name;
+    return "";
+  }
+};
+
 // Parses `args` (without argv[0], which is added) with the two failure list
 // flags the real runner has.
 absl::StatusOr<ConformanceRunnerOptions> Parse(std::vector<std::string> args) {
@@ -185,6 +197,17 @@ std::string ReadFile(absl::string_view path) {
 
 bool FileExists(absl::string_view path) {
   return std::ifstream(std::string(path)).is_open();
+}
+
+::conformance::FailureSet FailureSetOf(
+    std::vector<std::pair<std::string, std::string>> entries) {
+  ::conformance::FailureSet failure_set;
+  for (auto& [name, message] : entries) {
+    ::conformance::TestStatus* test = failure_set.add_test();
+    test->set_name(name);
+    test->set_failure_message(message);
+  }
+  return failure_set;
 }
 
 TEST(ParseConformanceRunnerArgsTest, Defaults) {
@@ -350,7 +373,8 @@ class RunConformanceSuitesTest : public testing::Test {
   // and returns the result and everything written to stderr.
   std::pair<bool, std::string> Run(
       std::vector<std::string> args,
-      absl::Span<ConformanceTestSuite* const> suites) {
+      absl::Span<ConformanceTestSuite* const> suites,
+      const absl::flat_hash_set<std::string>* unmatched_candidates = nullptr) {
     args.push_back("--output_dir");
     args.push_back(output_dir_);
     args.push_back("never_started_testee");
@@ -360,8 +384,8 @@ class RunConformanceSuitesTest : public testing::Test {
       return {false, std::string(options.status().message())};
     }
     testing::internal::CaptureStderr();
-    bool ok =
-        RunConformanceSuites(*options, suites, /*record_requests=*/nullptr);
+    bool ok = RunConformanceSuites(
+        *options, suites, /*record_requests=*/nullptr, unmatched_candidates);
     return {ok, testing::internal::GetCapturedStderr()};
   }
 
@@ -546,6 +570,106 @@ TEST_F(RunConformanceSuitesTest, ExitCodeOfRunConformanceTests) {
 
   EXPECT_EQ(run({}), EXIT_SUCCESS);
   EXPECT_EQ(run({"--failure_list", stale}), EXIT_FAILURE);
+}
+
+TEST_F(RunConformanceSuitesTest, PassesUnmatchedCandidatesToEverySuite) {
+  std::string binary_list =
+      WriteFile(output_dir_, "binary.txt", "Test.Elsewhere\n");
+  std::string text_format_list = WriteFile(output_dir_, "text_format.txt",
+                                           "Test.Stale\nTest.Text.Elsewhere\n");
+  FakeSuite binary_suite("--failure_list");
+  FakeSuite text_format_suite("--text_format_failure_list");
+
+  // Only Test.Stale is unmatched on the other side too, so it is the only
+  // entry reported: the binary suite passes and the text format suite fails.
+  const absl::flat_hash_set<std::string> candidates = {"Test.Stale"};
+  auto [ok, output] = Run({"--failure_list", binary_list,
+                           "--text_format_failure_list", text_format_list},
+                          {&binary_suite, &text_format_suite}, &candidates);
+
+  EXPECT_FALSE(ok);
+  EXPECT_EQ(binary_suite.run_count(), 1);
+  EXPECT_EQ(text_format_suite.run_count(), 1);
+  EXPECT_THAT(output, HasSubstr("  Test.Stale # \n"));
+  EXPECT_THAT(output, Not(HasSubstr("Test.Elsewhere")));
+  EXPECT_THAT(output, Not(HasSubstr("Test.Text.Elsewhere")));
+  EXPECT_THAT(output, HasSubstr("CONFORMANCE SUITE PASSED"));
+  EXPECT_THAT(output, HasSubstr("CONFORMANCE SUITE FAILED"));
+  EXPECT_EQ(ReadFile(absl::StrCat(output_dir_, "unmatched.txt")),
+            "Test.Stale # \n");
+}
+
+TEST(SetUnmatchedCandidatesTest, ReportsEveryUnmatchedEntryByDefault) {
+  const std::string output_dir = NewOutputDir();
+  FakeSuite suite("--failure_list");
+  suite.SetOutputDir(output_dir);
+  NeverCalledRunner runner;
+  ::conformance::FailureSet failure_list =
+      FailureSetOf({{"Test.A", "a"}, {"Test.B", "b"}});
+
+  std::string output;
+  EXPECT_FALSE(suite.RunSuite(&runner, &output, "list.txt", &failure_list));
+  EXPECT_THAT(output, HasSubstr("  Test.A # a\n"));
+  EXPECT_THAT(output, HasSubstr("  Test.B # b\n"));
+  EXPECT_THAT(output, HasSubstr(" -- list.txt --remove "));
+  EXPECT_EQ(ReadFile(absl::StrCat(output_dir, "unmatched.txt")),
+            "Test.A # a\nTest.B # b\n");
+}
+
+TEST(SetUnmatchedCandidatesTest, ReportsOnlyCandidates) {
+  const std::string output_dir = NewOutputDir();
+  FakeSuite suite("--failure_list");
+  suite.SetOutputDir(output_dir);
+  suite.SetUnmatchedCandidates({"Test.B", "Test.Unrelated"});
+  NeverCalledRunner runner;
+  ::conformance::FailureSet failure_list =
+      FailureSetOf({{"Test.A", "a"}, {"Test.B", "b"}});
+
+  std::string output;
+  EXPECT_FALSE(suite.RunSuite(&runner, &output, "list.txt", &failure_list));
+  EXPECT_THAT(output, Not(HasSubstr("Test.A")));
+  EXPECT_THAT(output, HasSubstr("  Test.B # b\n"));
+  EXPECT_THAT(output, Not(HasSubstr("Test.Unrelated")));
+  EXPECT_EQ(ReadFile(absl::StrCat(output_dir, "unmatched.txt")),
+            "Test.B # b\n");
+}
+
+TEST(SetUnmatchedCandidatesTest, NoCandidatesMeansNothingIsUnmatched) {
+  const std::string output_dir = NewOutputDir();
+  FakeSuite suite("--failure_list");
+  suite.SetOutputDir(output_dir);
+  suite.SetUnmatchedCandidates({});
+  NeverCalledRunner runner;
+  ::conformance::FailureSet failure_list =
+      FailureSetOf({{"Test.A", "a"}, {"Test.B", "b"}});
+
+  std::string output;
+  EXPECT_TRUE(suite.RunSuite(&runner, &output, "list.txt", &failure_list));
+  EXPECT_THAT(output, Not(HasSubstr("didn't match any actual test name")));
+  EXPECT_THAT(output, HasSubstr("CONFORMANCE SUITE PASSED"));
+  EXPECT_FALSE(FileExists(absl::StrCat(output_dir, "unmatched.txt")));
+}
+
+TEST(SetUnmatchedCandidatesTest, AppliesToTheNextRunOnly) {
+  const std::string output_dir = NewOutputDir();
+  FakeSuite suite("--failure_list");
+  suite.SetOutputDir(output_dir);
+  NeverCalledRunner runner;
+  ::conformance::FailureSet failure_list =
+      FailureSetOf({{"Test.A", "a"}, {"Test.B", "b"}});
+
+  suite.SetUnmatchedCandidates({"Test.B"});
+  std::string output;
+  EXPECT_FALSE(suite.RunSuite(&runner, &output, "list.txt", &failure_list));
+  EXPECT_THAT(output, Not(HasSubstr("Test.A")));
+  EXPECT_THAT(output, HasSubstr("  Test.B # b\n"));
+
+  // The next run starts afresh: every unmatched entry is reported again.
+  EXPECT_FALSE(suite.RunSuite(&runner, &output, "list.txt", &failure_list));
+  EXPECT_THAT(output, HasSubstr("  Test.A # a\n"));
+  EXPECT_THAT(output, HasSubstr("  Test.B # b\n"));
+  EXPECT_EQ(ReadFile(absl::StrCat(output_dir, "unmatched.txt")),
+            "Test.A # a\nTest.B # b\n");
 }
 
 PB_TEST(PrintConformanceRunnerUsageTest, DocumentsEveryOption) {
