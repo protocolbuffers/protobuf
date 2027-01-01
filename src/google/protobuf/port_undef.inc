@@ -85,7 +85,7 @@
 
 #include "google/protobuf/os_macros_restore.inc"
 
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
 

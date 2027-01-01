@@ -601,7 +601,7 @@
 // Ensure we don't regress nullability annotations (related: b/383569842)
 #pragma clang diagnostic error "-Wnullability-completeness"
 #endif
-#ifdef __GNUC__
+#if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
 // We sometimes use "unnecessary" parenthesis in codegen to prevent ambiguity or
 // conflicts with contextual keywords.
