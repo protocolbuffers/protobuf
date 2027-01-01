@@ -30,20 +30,33 @@
 
 GPBObjCClassDeclaration(TestAllExtensions);
 
+#define GPB_TEST_HAND_WRITTEN_INT32_EXTENSION_DESCRIPTION(ENTRY_NAME, FIELD_NUMBER) \
+  static GPBExtensionDescription ENTRY_NAME##Description = {                        \
+      .defaultValue.valueInt32 = 0,                                                 \
+      .singletonName = "GPBExtensionRegistryTest_" #ENTRY_NAME,                     \
+      .extendedClass.clazz = GPBObjCClass(TestAllExtensions),                       \
+      .messageOrGroupClass.clazz = Nil,                                             \
+      .enumDescriptorFunc = NULL,                                                   \
+      .fieldNumber = FIELD_NUMBER,                                                  \
+      .dataType = GPBDataTypeInt32,                                                 \
+      .options = GPBExtensionNone,                                                  \
+  }
+
 #define GPB_TEST_HAND_WRITTEN_INT32_EXTENSION(ENTRY_NAME, FIELD_NUMBER)              \
-  static GPBExtensionDescription ENTRY_NAME##Description = {                         \
-      .defaultValue.valueInt32 = 0,                                                  \
-      .singletonName = "GPBExtensionRegistryTest_" #ENTRY_NAME,                      \
-      .extendedClass.clazz = GPBObjCClass(TestAllExtensions),                        \
-      .messageOrGroupClass.clazz = Nil,                                              \
-      .enumDescriptorFunc = NULL,                                                    \
-      .fieldNumber = FIELD_NUMBER,                                                   \
-      .dataType = GPBDataTypeInt32,                                                  \
-      .options = GPBExtensionNone,                                                   \
-  };                                                                                 \
+  GPB_TEST_HAND_WRITTEN_INT32_EXTENSION_DESCRIPTION(ENTRY_NAME, FIELD_NUMBER);       \
   GPB_EXTENSION_REGISTRY_SECTION_ATTR static GPBExtensionSectionEntry ENTRY_NAME = { \
       .description = &ENTRY_NAME##Description,                                       \
       .descriptor = nil,                                                             \
+  }
+
+// Not placed in the extension section, so never indexed by
+// +[GPBExtensionRegistry globalExtensionRegistry] even when the test protos
+// were generated with `experimental_global_extension_registry`.
+#define GPB_TEST_NON_SECTION_INT32_EXTENSION(ENTRY_NAME, FIELD_NUMBER)         \
+  GPB_TEST_HAND_WRITTEN_INT32_EXTENSION_DESCRIPTION(ENTRY_NAME, FIELD_NUMBER); \
+  static GPBExtensionSectionEntry ENTRY_NAME = {                               \
+      .description = &ENTRY_NAME##Description,                                 \
+      .descriptor = nil,                                                       \
   }
 
 // Enum constants, so they can be used in the static initializers.
@@ -51,14 +64,20 @@ enum {
   kLookupExtensionFieldNumber = 30001,
   kConcurrentExtensionFieldNumber = 30002,
   kParseExtensionFieldNumber = 30003,
+  kNonSectionExtension1FieldNumber = 30010,
+  kNonSectionExtension2FieldNumber = 30011,
   kUnusedExtensionFieldNumber = 30099,
 };
 
 GPB_TEST_HAND_WRITTEN_INT32_EXTENSION(gLookupExtensionEntry, kLookupExtensionFieldNumber);
 GPB_TEST_HAND_WRITTEN_INT32_EXTENSION(gConcurrentExtensionEntry, kConcurrentExtensionFieldNumber);
 GPB_TEST_HAND_WRITTEN_INT32_EXTENSION(gParseExtensionEntry, kParseExtensionFieldNumber);
+GPB_TEST_NON_SECTION_INT32_EXTENSION(gNonSectionExtension1Entry, kNonSectionExtension1FieldNumber);
+GPB_TEST_NON_SECTION_INT32_EXTENSION(gNonSectionExtension2Entry, kNonSectionExtension2FieldNumber);
 
+#undef GPB_TEST_NON_SECTION_INT32_EXTENSION
 #undef GPB_TEST_HAND_WRITTEN_INT32_EXTENSION
+#undef GPB_TEST_HAND_WRITTEN_INT32_EXTENSION_DESCRIPTION
 
 #pragma clang diagnostic pop
 
@@ -68,21 +87,12 @@ static GPBExtensionDescriptor *ResolveHandWrittenEntry(GPBExtensionSectionEntry 
                                          &GOOGLE_PROTOBUF_OBJC_EXPECTED_GENCODE_VERSION_40311);
 }
 
-// The extensions of the test protos used by the global registry tests below, in
-// either extension generation mode.
+// The extension of the test protos used below, in either extension generation mode.
 static GPBExtensionDescriptor *OptionalInt32Extension(void) {
 #if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
   return Objc_Protobuf_Tests_extension_OptionalInt32Extension();
 #else
   return [UnittestRoot optionalInt32Extension];
-#endif
-}
-
-static GPBExtensionDescriptor *OptionalInt64Extension(void) {
-#if defined(GPB_UNITTEST_USE_C_FUNCTION_FOR_EXTENSIONS)
-  return Objc_Protobuf_Tests_extension_OptionalInt64Extension();
-#else
-  return [UnittestRoot optionalInt64Extension];
 #endif
 }
 
@@ -269,9 +279,11 @@ static GPBExtensionDescriptor *OptionalInt64Extension(void) {
       [globalRegistry extensionForDescriptor:extendedDescriptor
                                  fieldNumber:kGPBTestExtensionLinkShardReferencedFieldNumber];
   XCTAssertNotNil(fromGlobal);
+  GPBExtensionDescriptor *nonSectionExt1 = ResolveHandWrittenEntry(&gNonSectionExtension1Entry);
+  GPBExtensionDescriptor *nonSectionExt2 = ResolveHandWrittenEntry(&gNonSectionExtension2Entry);
 
   GPBExtensionRegistry *registry = [[[GPBExtensionRegistry alloc] init] autorelease];
-  [registry addExtension:OptionalInt32Extension()];
+  [registry addExtension:nonSectionExt1];
   XCTAssertNil([registry extensionForDescriptor:extendedDescriptor
                                     fieldNumber:kGPBTestExtensionLinkShardReferencedFieldNumber]);
   [registry addExtensions:globalRegistry];
@@ -281,13 +293,15 @@ static GPBExtensionDescriptor *OptionalInt64Extension(void) {
                 fromGlobal);  // ptr equality
   // ...and keeps its own extensions.
   XCTAssertTrue([registry extensionForDescriptor:extendedDescriptor
-                                     fieldNumber:1] == OptionalInt32Extension());  // ptr equality
+                                     fieldNumber:kNonSectionExtension1FieldNumber] ==
+                nonSectionExt1);  // ptr equality
   XCTAssertNil([registry extensionForDescriptor:extendedDescriptor
                                     fieldNumber:kUnusedExtensionFieldNumber]);
   // The registry stays mutable.
-  [registry addExtension:OptionalInt64Extension()];
+  [registry addExtension:nonSectionExt2];
   XCTAssertTrue([registry extensionForDescriptor:extendedDescriptor
-                                     fieldNumber:2] == OptionalInt64Extension());  // ptr equality
+                                     fieldNumber:kNonSectionExtension2FieldNumber] ==
+                nonSectionExt2);  // ptr equality
   // A registry that got the global one through another registry finds them too.
   GPBExtensionRegistry *otherRegistry = [[[GPBExtensionRegistry alloc] init] autorelease];
   [otherRegistry addExtensions:registry];
@@ -295,13 +309,15 @@ static GPBExtensionDescriptor *OptionalInt64Extension(void) {
                     extensionForDescriptor:extendedDescriptor
                                fieldNumber:kGPBTestExtensionLinkShardReferencedFieldNumber] ==
                 fromGlobal);  // ptr equality
-  XCTAssertTrue([otherRegistry extensionForDescriptor:extendedDescriptor fieldNumber:2] ==
-                OptionalInt64Extension());  // ptr equality
+  XCTAssertTrue([otherRegistry extensionForDescriptor:extendedDescriptor
+                                          fieldNumber:kNonSectionExtension2FieldNumber] ==
+                nonSectionExt2);  // ptr equality
 }
 
 - (void)testCopyOfGlobalExtensionRegistry {
   GPBExtensionRegistry *globalRegistry = [GPBExtensionRegistry globalExtensionRegistry];
   GPBDescriptor *extendedDescriptor = [TestAllExtensions descriptor];
+  GPBExtensionDescriptor *nonSectionExt1 = ResolveHandWrittenEntry(&gNonSectionExtension1Entry);
   GPBExtensionRegistry *copied = [[globalRegistry copy] autorelease];
   XCTAssertNotNil(copied);
   XCTAssertTrue(copied != globalRegistry);  // ptr inequality
@@ -310,11 +326,14 @@ static GPBExtensionDescriptor *OptionalInt64Extension(void) {
                                    fieldNumber:kGPBTestExtensionLinkShardReferencedFieldNumber] ==
                 GPBTestExtensionLinkShardReferencedExtension());  // ptr equality
   // The copy is mutable, and mutating it doesn't change the global registry.
-  XCTAssertNil([copied extensionForDescriptor:extendedDescriptor fieldNumber:1]);
-  [copied addExtension:OptionalInt32Extension()];
+  XCTAssertNil([copied extensionForDescriptor:extendedDescriptor
+                                  fieldNumber:kNonSectionExtension1FieldNumber]);
+  [copied addExtension:nonSectionExt1];
   XCTAssertTrue([copied extensionForDescriptor:extendedDescriptor
-                                   fieldNumber:1] == OptionalInt32Extension());  // ptr equality
-  XCTAssertNil([globalRegistry extensionForDescriptor:extendedDescriptor fieldNumber:1]);
+                                   fieldNumber:kNonSectionExtension1FieldNumber] ==
+                nonSectionExt1);  // ptr equality
+  XCTAssertNil([globalRegistry extensionForDescriptor:extendedDescriptor
+                                          fieldNumber:kNonSectionExtension1FieldNumber]);
   // A copy of the copy still finds the global registry's extensions.
   GPBExtensionRegistry *copyOfCopy = [[copied copy] autorelease];
   XCTAssertTrue([copyOfCopy
@@ -322,25 +341,30 @@ static GPBExtensionDescriptor *OptionalInt64Extension(void) {
                                fieldNumber:kGPBTestExtensionLinkShardReferencedFieldNumber] ==
                 GPBTestExtensionLinkShardReferencedExtension());  // ptr equality
   XCTAssertTrue([copyOfCopy extensionForDescriptor:extendedDescriptor
-                                       fieldNumber:1] == OptionalInt32Extension());  // ptr equality
+                                       fieldNumber:kNonSectionExtension1FieldNumber] ==
+                nonSectionExt1);  // ptr equality
 }
 
 - (void)testGlobalExtensionRegistryIsImmutable {
   GPBExtensionRegistry *globalRegistry = [GPBExtensionRegistry globalExtensionRegistry];
   GPBDescriptor *extendedDescriptor = [TestAllExtensions descriptor];
+  GPBExtensionDescriptor *nonSectionExt1 = ResolveHandWrittenEntry(&gNonSectionExtension1Entry);
+  GPBExtensionDescriptor *nonSectionExt2 = ResolveHandWrittenEntry(&gNonSectionExtension2Entry);
   GPBExtensionRegistry *otherRegistry = [[[GPBExtensionRegistry alloc] init] autorelease];
-  [otherRegistry addExtension:OptionalInt64Extension()];
+  [otherRegistry addExtension:nonSectionExt2];
 #if defined(DEBUG) && DEBUG && !defined(NS_BLOCK_ASSERTIONS)
   // Asserts in debug builds.
-  XCTAssertThrows([globalRegistry addExtension:OptionalInt32Extension()]);
+  XCTAssertThrows([globalRegistry addExtension:nonSectionExt1]);
   XCTAssertThrows([globalRegistry addExtensions:otherRegistry]);
 #else
   // Does nothing otherwise.
-  [globalRegistry addExtension:OptionalInt32Extension()];
+  [globalRegistry addExtension:nonSectionExt1];
   [globalRegistry addExtensions:otherRegistry];
 #endif
-  XCTAssertNil([globalRegistry extensionForDescriptor:extendedDescriptor fieldNumber:1]);
-  XCTAssertNil([globalRegistry extensionForDescriptor:extendedDescriptor fieldNumber:2]);
+  XCTAssertNil([globalRegistry extensionForDescriptor:extendedDescriptor
+                                          fieldNumber:kNonSectionExtension1FieldNumber]);
+  XCTAssertNil([globalRegistry extensionForDescriptor:extendedDescriptor
+                                          fieldNumber:kNonSectionExtension2FieldNumber]);
 }
 
 - (void)testGlobalExtensionRegistryIsSingleton {
