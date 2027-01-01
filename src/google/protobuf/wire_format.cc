@@ -86,8 +86,8 @@ bool WireFormat::SkipField(io::CodedInputStream* input, uint32_t tag,
       return true;
     }
     case WireFormatLite::WIRETYPE_LENGTH_DELIMITED: {
-      uint32_t length;
-      if (!input->ReadVarint32(&length)) return false;
+      int length;
+      if (!input->ReadVarintSizeAsInt(&length)) return false;
       if (unknown_fields == nullptr) {
         if (!input->Skip(length)) return false;
       } else {
@@ -340,8 +340,8 @@ bool WireFormat::ParseAndMergePartial(io::CodedInputStream* input,
 bool WireFormat::SkipMessageSetField(io::CodedInputStream* input,
                                      uint32_t field_number,
                                      UnknownFieldSet* unknown_fields) {
-  uint32_t length;
-  if (!input->ReadVarint32(&length)) return false;
+  int length;
+  if (!input->ReadVarintSizeAsInt(&length)) return false;
   return input->ReadString(unknown_fields->AddLengthDelimited(field_number),
                            length);
 }
@@ -395,8 +395,13 @@ bool WireFormat::ParseAndMergeField(
     return SkipField(input, tag,
                      message_reflection->MutableUnknownFields(message));
   } else if (value_format == PACKED_FORMAT) {
-    uint32_t length;
-    if (!input->ReadVarint32(&length)) return false;
+    // ReadVarintSizeAsInt(), not ReadVarint32(): a length in
+    // [2^31, 2^32) would wrap to a negative int, PushLimit() would
+    // keep the previous limit, BytesUntilLimit() would report no
+    // limit, and the packed field would be silently accepted as empty
+    // with its payload reinterpreted as following fields.
+    int length;
+    if (!input->ReadVarintSizeAsInt(&length)) return false;
     io::CodedInputStream::Limit limit = input->PushLimit(length);
 
     switch (field->type()) {

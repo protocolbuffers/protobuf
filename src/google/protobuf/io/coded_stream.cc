@@ -149,8 +149,13 @@ CodedInputStream::IncrementRecursionDepthAndPushLimit(int byte_limit) {
 }
 
 CodedInputStream::Limit CodedInputStream::ReadLengthAndPushLimit() {
-  uint32_t length;
-  return PushLimit(ReadVarint32(&length) ? length : 0);
+  int length;
+  // The length is a size read from the wire, so it must not be truncated
+  // to 32 bits or wrap to a negative int: PushLimit() treats a negative
+  // byte_limit as "keep the previous limit", which would silently drop
+  // the length-delimited boundary instead of enforcing it. Fail closed
+  // with a zero limit, as for an unreadable length.
+  return PushLimit(ReadVarintSizeAsInt(&length) ? length : 0);
 }
 
 bool CodedInputStream::DecrementRecursionDepthAndPopLimit(Limit limit) {

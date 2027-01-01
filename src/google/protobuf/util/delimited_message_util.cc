@@ -45,9 +45,14 @@ bool ParseDelimitedFromCodedStream(MessageLite* message,
   if (clean_eof != nullptr) *clean_eof = false;
   int start = input->CurrentPosition();
 
-  // Read the size.
-  uint32_t size;
-  if (!input->ReadVarint32(&size)) {
+  // Read the size. This is a size read from the wire, so use
+  // ReadVarintSizeAsInt(): ReadVarint32() would truncate a size of
+  // 2^32 + n to n, and a size in [2^31, 2^32) would become a negative
+  // int, which PushLimit() treats as "keep the previous limit" and
+  // would let the parse run past the delimited boundary into the
+  // following framed messages.
+  int size;
+  if (!input->ReadVarintSizeAsInt(&size)) {
     if (clean_eof != nullptr) *clean_eof = input->CurrentPosition() == start;
     return false;
   }
@@ -57,18 +62,18 @@ bool ParseDelimitedFromCodedStream(MessageLite* message,
   int position_after_size = input->CurrentPosition();
 
   // Tell the stream not to read beyond that size.
-  io::CodedInputStream::Limit limit = input->PushLimit(static_cast<int>(size));
+  io::CodedInputStream::Limit limit = input->PushLimit(size);
 
   // Parse the message.
-  if (!message->MergeFromCodedStream(input)) return false;
-  if (!input->ConsumedEntireMessage()) return false;
-  if (input->CurrentPosition() - position_after_size != static_cast<int>(size))
-    return false;
+  bool success = message->MergeFromCodedStream(input) &&
+                 input->ConsumedEntireMessage() &&
+                 input->CurrentPosition() - position_after_size == size;
 
-  // Release the limit.
+  // Release the limit, including on failure, so that a caller reusing
+  // the stream is not left with this message's limit still in force.
   input->PopLimit(limit);
 
-  return true;
+  return success;
 }
 
 bool SerializeDelimitedToZeroCopyStream(const MessageLite& message,

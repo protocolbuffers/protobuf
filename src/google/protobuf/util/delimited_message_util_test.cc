@@ -10,6 +10,7 @@
 
 #include "google/protobuf/util/delimited_message_util.h"
 
+#include <cstdint>
 #include <sstream>
 
 #include "google/protobuf/testing/googletest.h"
@@ -86,6 +87,29 @@ TEST(DelimitedMessageUtilTest, FailsAtEndOfStream) {
     EXPECT_FALSE(ParseDelimitedFromZeroCopyStream(&message,
         &zstream, &clean_eof));
     EXPECT_FALSE(clean_eof);
+  }
+}
+
+TEST(DelimitedMessageUtilTest, RejectsOversizedSize) {
+  // A delimited size that does not fit in an int must be rejected
+  // before any of the payload is parsed: 2^31 + 2 used to wrap to a
+  // negative limit (which PushLimit treats as no limit, so the parse
+  // ran past the delimited boundary), and 2^32 + 2 used to truncate
+  // to a size of 2 and be accepted.
+  for (uint64_t size : {(uint64_t{1} << 31) + 2, (uint64_t{1} << 32) + 2}) {
+    uint8_t buffer[16];
+    uint8_t* end = io::CodedOutputStream::WriteVarint64ToArray(size, buffer);
+    // ForeignMessage with c = 42.
+    *end++ = 0x08;
+    *end++ = 0x2a;
+
+    io::ArrayInputStream zstream(buffer, static_cast<int>(end - buffer));
+    proto2_unittest::ForeignMessage message;
+    bool clean_eof = true;
+    EXPECT_FALSE(
+        ParseDelimitedFromZeroCopyStream(&message, &zstream, &clean_eof));
+    EXPECT_FALSE(clean_eof);
+    EXPECT_FALSE(message.has_c());
   }
 }
 
