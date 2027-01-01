@@ -234,11 +234,15 @@ final class ArrayDecoders {
   static <T> int decodeMessageField(
       Schema<T> schema, byte[] data, int position, int limit, Registers registers)
       throws IOException {
-    T msg = schema.newInstance();
-    int offset = mergeMessageField(msg, schema, data, position, limit, registers);
-    schema.makeImmutable(msg);
+    position = decodeLengthPrefixVarint(data, position, limit, registers);
+    final int end = position + registers.int1;
+    final T msg = schema.newInstance();
+    registers.recursionDepth++;
+    checkRecursionLimit(registers.recursionDepth);
+    schema.parseFresh(msg, data, position, end, registers);
+    registers.recursionDepth--;
     registers.object1 = msg;
-    return offset;
+    return end;
   }
 
   /** Decodes a group value. */
@@ -881,72 +885,72 @@ final class ArrayDecoders {
     if (extension.descriptor.isRepeated() && extension.descriptor.isPacked()) {
       switch (extension.getLiteType()) {
         case DOUBLE:
-        {
-          DoubleArrayList list = new DoubleArrayList();
-          position = decodePackedDoubleList(data, position, list, registers);
-          extensions.setField(extension.descriptor, list);
-          break;
-        }
+          {
+            DoubleArrayList list = new DoubleArrayList();
+            position = decodePackedDoubleList(data, position, list, registers);
+            extensions.setField(extension.descriptor, list);
+            break;
+          }
         case FLOAT:
-        {
-          FloatArrayList list = new FloatArrayList();
-          position = decodePackedFloatList(data, position, list, registers);
-          extensions.setField(extension.descriptor, list);
-          break;
-        }
+          {
+            FloatArrayList list = new FloatArrayList();
+            position = decodePackedFloatList(data, position, list, registers);
+            extensions.setField(extension.descriptor, list);
+            break;
+          }
         case INT64:
         case UINT64:
-        {
-          LongArrayList list = new LongArrayList();
-          position = decodePackedVarint64List(data, position, list, registers);
-          extensions.setField(extension.descriptor, list);
-          break;
-        }
+          {
+            LongArrayList list = new LongArrayList();
+            position = decodePackedVarint64List(data, position, list, registers);
+            extensions.setField(extension.descriptor, list);
+            break;
+          }
         case INT32:
         case UINT32:
-        {
-          IntArrayList list = new IntArrayList();
-          position = decodePackedVarint32List(data, position, list, registers);
-          extensions.setField(extension.descriptor, list);
-          break;
-        }
+          {
+            IntArrayList list = new IntArrayList();
+            position = decodePackedVarint32List(data, position, list, registers);
+            extensions.setField(extension.descriptor, list);
+            break;
+          }
         case FIXED64:
         case SFIXED64:
-        {
-          LongArrayList list = new LongArrayList();
-          position = decodePackedFixed64List(data, position, list, registers);
-          extensions.setField(extension.descriptor, list);
-          break;
-        }
+          {
+            LongArrayList list = new LongArrayList();
+            position = decodePackedFixed64List(data, position, list, registers);
+            extensions.setField(extension.descriptor, list);
+            break;
+          }
         case FIXED32:
         case SFIXED32:
-        {
-          IntArrayList list = new IntArrayList();
-          position = decodePackedFixed32List(data, position, list, registers);
-          extensions.setField(extension.descriptor, list);
-          break;
-        }
+          {
+            IntArrayList list = new IntArrayList();
+            position = decodePackedFixed32List(data, position, list, registers);
+            extensions.setField(extension.descriptor, list);
+            break;
+          }
         case BOOL:
-        {
-          BooleanArrayList list = new BooleanArrayList();
-          position = decodePackedBoolList(data, position, list, registers);
-          extensions.setField(extension.descriptor, list);
-          break;
-        }
+          {
+            BooleanArrayList list = new BooleanArrayList();
+            position = decodePackedBoolList(data, position, list, registers);
+            extensions.setField(extension.descriptor, list);
+            break;
+          }
         case SINT32:
-        {
-          IntArrayList list = new IntArrayList();
-          position = decodePackedSInt32List(data, position, list, registers);
-          extensions.setField(extension.descriptor, list);
-          break;
-        }
+          {
+            IntArrayList list = new IntArrayList();
+            position = decodePackedSInt32List(data, position, list, registers);
+            extensions.setField(extension.descriptor, list);
+            break;
+          }
         case SINT64:
-        {
-          LongArrayList list = new LongArrayList();
-          position = decodePackedSInt64List(data, position, list, registers);
-          extensions.setField(extension.descriptor, list);
-          break;
-        }
+          {
+            LongArrayList list = new LongArrayList();
+            position = decodePackedSInt64List(data, position, list, registers);
+            extensions.setField(extension.descriptor, list);
+            break;
+          }
         case ENUM:
           {
             IntArrayList list = new IntArrayList();
@@ -1041,11 +1045,8 @@ final class ArrayDecoders {
                 position = decodeGroupField(fieldSchema, data, position, limit, endTag, registers);
                 extensions.addRepeatedField(extension.descriptor, registers.object1);
               } else {
-                Object oldValue = extensions.getField(extension.descriptor);
-                if (oldValue == null) {
-                  oldValue = fieldSchema.newInstance();
-                  extensions.setField(extension.descriptor, oldValue);
-                }
+                Object oldValue =
+                    mutableExtensionMessageForMerge(extensions, extension.descriptor, fieldSchema);
                 position =
                     mergeGroupField(
                         oldValue, fieldSchema, data, position, limit, endTag, registers);
@@ -1063,11 +1064,8 @@ final class ArrayDecoders {
                 position = decodeMessageField(fieldSchema, data, position, limit, registers);
                 extensions.addRepeatedField(extension.descriptor, registers.object1);
               } else {
-                Object oldValue = extensions.getField(extension.descriptor);
-                if (oldValue == null) {
-                  oldValue = fieldSchema.newInstance();
-                  extensions.setField(extension.descriptor, oldValue);
-                }
+                Object oldValue =
+                    mutableExtensionMessageForMerge(extensions, extension.descriptor, fieldSchema);
                 position =
                     mergeMessageField(oldValue, fieldSchema, data, position, limit, registers);
               }
@@ -1084,6 +1082,28 @@ final class ArrayDecoders {
       }
     }
     return position;
+  }
+
+  @DoNotInline
+  @SuppressWarnings("unchecked") // fieldSchema matches the runtime type of oldValue/mutableCopy.
+  private static Object mutableExtensionMessageForMerge(
+      FieldSet<ExtensionDescriptor> extensions,
+      ExtensionDescriptor descriptor,
+      Schema<?> fieldSchema) {
+    Object oldValue = extensions.getField(descriptor);
+    if (oldValue == null) {
+      oldValue = fieldSchema.newInstance();
+      extensions.setField(descriptor, oldValue);
+      return oldValue;
+    }
+    if (oldValue instanceof GeneratedMessageLite<?, ?>
+        && !((GeneratedMessageLite<?, ?>) oldValue).isMutable()) {
+      Object mutableCopy = fieldSchema.newInstance();
+      ((Schema<Object>) fieldSchema).mergeFrom(mutableCopy, oldValue);
+      extensions.setField(descriptor, mutableCopy);
+      return mutableCopy;
+    }
+    return oldValue;
   }
 
   /** Decodes an unknown field. */

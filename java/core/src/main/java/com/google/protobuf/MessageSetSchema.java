@@ -229,6 +229,14 @@ final class MessageSetSchema<T> implements Schema<T> {
   }
 
   @Override
+  public void parseFresh(
+      T message, byte[] data, int position, int limit, ArrayDecoders.Registers registers)
+      throws IOException {
+    mergeFrom(message, data, position, limit, registers);
+    makeImmutable(message);
+  }
+
+  @Override
   public void mergeFrom(
       T message, CodedInputStreamReader reader, ExtensionRegistryLite extensionRegistry)
       throws IOException {
