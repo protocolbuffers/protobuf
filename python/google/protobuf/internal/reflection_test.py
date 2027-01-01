@@ -1463,6 +1463,129 @@ class Proto2ReflectionTest(unittest.TestCase):
       proto.repeated_int32.remove(BadEq())
     self.assertEqual([1, 2, 3], list(proto.repeated_int32))
 
+  def testRepeatedScalarReentrantInsert(self):
+    """insert() with a value whose __index__() modifies the container."""
+    msg = descriptor_pb2.FileDescriptorProto()
+    msg.public_dependency.extend([10, 20, 30])
+    class Evil:
+      def __index__(self):
+        del msg.public_dependency[:]
+        return 42
+    with self.assertRaises(RuntimeError):
+      msg.public_dependency.insert(2, Evil())
+
+  def testRepeatedScalarReentrantInsertLargeGap(self):
+    """insert() heap corruption when __index__() shrinks a large array.
+
+    Without the fix, upb_Array_Insert with index=500 on a size-1 array
+    causes (oldsize - i) to underflow size_t, triggering a massive
+    upb_Array_Move that corrupts the heap ("munmap_chunk(): invalid pointer").
+    """
+    msg = unittest_pb2.TestAllTypes()
+    msg.repeated_int32.extend(range(1000))
+    class Evil:
+      def __init__(self):
+        self.called = False
+      def __index__(self):
+        if not self.called:
+          self.called = True
+          del msg.repeated_int32[1:]
+        return 42
+    with self.assertRaises(RuntimeError):
+      msg.repeated_int32.insert(500, Evil())
+
+  def testRepeatedScalarReentrantRemove(self):
+    """remove() with a value whose __eq__() modifies the container."""
+    msg = descriptor_pb2.FileDescriptorProto()
+    msg.public_dependency.extend([10, 20, 30])
+    class Evil:
+      def __eq__(self, other):
+        del msg.public_dependency[:]
+        return True
+    with self.assertRaises(RuntimeError):
+      msg.public_dependency.remove(Evil())
+
+  def testRepeatedScalarReentrantRemoveHeapCorruption(self):
+    """remove() heap corruption when __eq__() shrinks a large array.
+
+    Without the fix, match_index=999 on a size-1 array causes
+    DeleteSubscript to compute tail = size - (match_index + 1) which
+    underflows size_t, triggering a massive upb_Array_Move that corrupts
+    the heap ("double free or corruption (!prev)").
+
+    This vector is NOT addressed by the __eq__ exception fix (9520a731)
+    which only handles eq < 0 (exception), not eq returning True with
+    side effects.
+    """
+    msg = unittest_pb2.TestAllTypes()
+    msg.repeated_int32.extend(range(1000))
+    class Evil:
+      def __init__(self):
+        self.called = False
+      def __eq__(self, other):
+        if not self.called and other == 999:
+          self.called = True
+          del msg.repeated_int32[1:]
+          return True
+        return other == 999
+    with self.assertRaises(RuntimeError):
+      msg.repeated_int32.remove(Evil())
+
+  def testRepeatedScalarReentrantSetItem(self):
+    """__setitem__ controlled OOB write via __index__() on value.
+
+    Without the fix, container[500] = Evil() where Evil.__index__()
+    shrinks the array causes upb_Array_Set to write at index 500 of a
+    size-1 array — a silent controlled heap OOB write with no crash.
+    """
+    msg = unittest_pb2.TestAllTypes()
+    msg.repeated_int32.extend(range(1000))
+    class Evil:
+      def __init__(self):
+        self.called = False
+      def __index__(self):
+        if not self.called:
+          self.called = True
+          del msg.repeated_int32[1:]
+        return 42
+    with self.assertRaises(RuntimeError):
+      msg.repeated_int32[500] = Evil()
+
+  def testRepeatedScalarReentrantSetSlice(self):
+    """Slice assignment with an iterable whose __iter__() modifies container."""
+    msg = descriptor_pb2.FileDescriptorProto()
+    msg.public_dependency.extend([10, 20, 30, 40])
+    class Evil:
+      def __iter__(self):
+        del msg.public_dependency[:]
+        return iter([90, 91])
+      def __len__(self):
+        return 2
+    with self.assertRaises((RuntimeError, SystemError)):
+      msg.public_dependency[1:3] = Evil()
+
+  def testRepeatedScalarReentrantDelSlice(self):
+    """Slice deletion with __index__() key that modifies the container."""
+    msg = descriptor_pb2.FileDescriptorProto()
+    msg.public_dependency.extend([10, 20, 30, 40, 50])
+    class Evil:
+      def __index__(self):
+        del msg.public_dependency[:]
+        return 1
+    with self.assertRaises(RuntimeError):
+      del msg.public_dependency[Evil():3]
+
+  def testRepeatedScalarReentrantDelExtSlice(self):
+    """Extended slice del with __index__() step that modifies container."""
+    msg = descriptor_pb2.FileDescriptorProto()
+    msg.public_dependency.extend([1, 2, 3, 4, 5, 6, 7, 8])
+    class EvilStep:
+      def __index__(self):
+        del msg.public_dependency[:]
+        return 2
+    with self.assertRaises(RuntimeError):
+      del msg.public_dependency[::EvilStep()]
+
   def testRepeatedScalarsReverse_Empty(self):
     proto = unittest_pb2.TestAllTypes()
 

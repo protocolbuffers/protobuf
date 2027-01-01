@@ -774,6 +774,12 @@ static PyObject* PyUpb_RepeatedContainer_Subscript(PyObject* _self,
   Py_ssize_t size = arr ? upb_Array_Size(arr) : 0;
   Py_ssize_t idx, count, step;
   if (!PyUpb_IndexToRange(key, size, &idx, &count, &step)) return NULL;
+  Py_ssize_t new_size = arr ? upb_Array_Size(arr) : 0;
+  if (new_size != size) {
+    PyErr_SetString(PyExc_RuntimeError,
+                    "container was modified during index evaluation");
+    return NULL;
+  }
   const upb_FieldDef* f = PyUpb_RepeatedContainer_GetField(self);
   if (step == 0) {
     return PyUpb_RepeatedContainer_ElemToPy(self, upb_Array_Get(arr, idx), f);
@@ -975,7 +981,13 @@ static int PyUpb_RepeatedContainer_SetSubscript(
   if (step == 0) {
     // Set single value.
     upb_MessageValue msgval;
+    Py_ssize_t pre_size = upb_Array_Size(arr);
     if (!PyUpb_PyToUpb(value, f, &msgval, arena)) return -1;
+    if ((Py_ssize_t)upb_Array_Size(arr) != pre_size) {
+      PyErr_SetString(PyExc_RuntimeError,
+                      "container was modified during value conversion");
+      return -1;
+    }
     upb_Array_Set(arr, idx, msgval);
     return 0;
   }
@@ -1048,7 +1060,14 @@ static int PyUpb_RepeatedContainer_AssignSubscript(PyObject* _self,
   if (!arr) return -1;
   Py_ssize_t size = arr ? upb_Array_Size(arr) : 0;
   Py_ssize_t idx, count, step;
+  // PyUpb_IndexToRange calls __index__() which can execute arbitrary code.
   if (!PyUpb_IndexToRange(key, size, &idx, &count, &step)) return -1;
+  Py_ssize_t new_size = upb_Array_Size(arr);
+  if (new_size != size) {
+    PyErr_SetString(PyExc_RuntimeError,
+                    "container was modified during index evaluation");
+    return -1;
+  }
   if (value) {
     return PyUpb_RepeatedContainer_SetSubscript(self, arr, f, idx, count, step,
                                                 value);
@@ -1090,6 +1109,13 @@ static PyObject* PyUpb_RepeatedContainer_Remove(PyObject* _self,
   }
   if (match_index == -1) {
     PyErr_SetString(PyExc_ValueError, "remove(x): x not in container");
+    return NULL;
+  }
+  // Re-check size: __eq__() can execute arbitrary Python code.
+  Py_ssize_t cur_size = upb_Array_Size(arr);
+  if (match_index >= cur_size) {
+    PyErr_SetString(PyExc_RuntimeError,
+                    "container was modified during remove()");
     return NULL;
   }
   if (PyUpb_RepeatedContainer_DeleteSubscript(arr, match_index, 1, 1) < 0) {
@@ -1342,6 +1368,15 @@ static PyObject* PyUpb_RepeatedContainer_Insert(PyObject* _self,
     if (!PyUpb_PyToUpb(value, f, &msgval, arena)) return NULL;
   }
 
+  // Re-check size: PyUpb_PyToUpb (scalar) or MergeFrom (composite) can
+  // execute arbitrary Python code that modifies the container.
+  Py_ssize_t new_size = upb_Array_Size(arr);
+  if (new_size != size) {
+    PyErr_SetString(PyExc_RuntimeError,
+                    "container was modified during insert()");
+    return NULL;
+  }
+
   if (!upb_Array_Insert(arr, index, 1, arena)) {
     PyErr_SetNone(PyExc_MemoryError);
     return NULL;
@@ -1435,6 +1470,13 @@ static int PyUpb_RepeatedScalarContainer_AssignItem(PyObject* _self,
   upb_MessageValue msgval;
   upb_Arena* arena = PyUpb_Arena_Get(self->arena);
   if (!PyUpb_PyToUpb(item, f, &msgval, arena)) {
+    return -1;
+  }
+  // Re-check bounds: PyUpb_PyToUpb can execute arbitrary Python code
+  // (e.g. __index__()) that modifies the container.
+  if (index >= (Py_ssize_t)upb_Array_Size(self->ptr.arr)) {
+    PyErr_SetString(PyExc_RuntimeError,
+                    "container was modified during item assignment");
     return -1;
   }
   upb_Array_Set(self->ptr.arr, index, msgval);
