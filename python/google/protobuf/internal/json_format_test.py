@@ -1315,6 +1315,21 @@ class JsonFormatTest(JsonFormatBase):
         '{"floatValue": -3.502823e+38}',
         'Failed to parse floatValue field: Float value too small.',
     )
+    # The same range checks must also apply to quoted numbers and integer
+    # literals, which skip the isinstance(value, float) block.
+    self.CheckError(
+        '{"floatValue": "3.4028235e+39"}',
+        'Failed to parse floatValue field: Float value too large.',
+    )
+    self.CheckError(
+        '{"floatValue": 340282356779733661637539395458142568448}',
+        'Failed to parse floatValue field: Float value too large.',
+    )
+    self.CheckError(
+        '{"doubleValue": "1.89769e+308"}',
+        "Failed to parse doubleValue field: Couldn't parse Infinity"
+        ' or value too large, use quoted "Infinity" instead.',
+    )
 
   def testInvalidRepeated(self):
     self.CheckError(
