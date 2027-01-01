@@ -8,9 +8,16 @@
 #ifndef __GOOGLE_PROTOBUF_RUBY_PROTOBUF_H__
 #define __GOOGLE_PROTOBUF_RUBY_PROTOBUF_H__
 
-// Ruby 3+ defines NDEBUG itself, see: https://bugs.ruby-lang.org/issues/18777
+// ruby.h changes NDEBUG, so restore our own setting after including it.
+// ruby-upb.c does not include ruby.h, and must agree with the other files on
+// the NDEBUG-dependent declarations in ruby-upb.h.
+// - Ruby 3+ defines NDEBUG itself, see: https://bugs.ruby-lang.org/issues/18777
+// - Ruby built with -DRUBY_DEBUG=1 undefines NDEBUG.
 #ifdef NDEBUG
 #include <ruby.h>
+#ifndef NDEBUG
+#define NDEBUG
+#endif
 #else
 #include <ruby.h>
 #undef NDEBUG
