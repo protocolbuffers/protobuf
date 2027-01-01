@@ -167,13 +167,22 @@ class Timestamp(object):
         )
     else:
       timezone = value[timezone_offset:]
-      pos = timezone.find(':')
-      if pos == -1:
+      if (
+          len(timezone) != 6
+          or timezone[3] != ':'
+          or not timezone[1:3].isdigit()
+          or not timezone[4:6].isdigit()
+      ):
         raise ValueError('Invalid timezone offset value: {0}.'.format(timezone))
+      offset_hours = int(timezone[1:3])
+      offset_minutes = int(timezone[4:6])
+      if offset_hours > 23 or offset_minutes > 59:
+        raise ValueError('Invalid timezone offset value: {0}.'.format(timezone))
+      offset = (offset_hours * 60 + offset_minutes) * 60
       if timezone[0] == '+':
-        seconds -= (int(timezone[1:pos]) * 60 + int(timezone[pos + 1 :])) * 60
+        seconds -= offset
       else:
-        seconds += (int(timezone[1:pos]) * 60 + int(timezone[pos + 1 :])) * 60
+        seconds += offset
     # Set seconds and nanos
     _CheckTimestampValid(seconds, nanos)
     self.seconds = int(seconds)
@@ -392,6 +401,10 @@ class Duration(object):
         nanos = 0
       else:
         seconds = int(value[:pos])
+        if len(value[pos + 1 : -1]) > 9:
+          raise ValueError(
+              'Duration fractional digits exceed nanosecond precision: ' + value
+          )
         if value[0] == '-':
           nanos = int(round(float('-0{0}'.format(value[pos:-1])) * 1e9))
         else:
