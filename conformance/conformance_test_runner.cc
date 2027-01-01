@@ -178,9 +178,9 @@ void PrintConformanceRunnerUsage(absl::string_view error_message) {
   fprintf(stderr,
           "  --record_requests <file>    Write one line per request sent\n"
           "                              to the testee, of the form\n"
-          "                              '<test_name> <input_size> "
-          "<crc32c_hex>', where the\n"
-          "                              CRC32C is of the request's\n"
+          "                              '<test_name> <size> <crc32c_hex>',\n"
+          "                              where both <size> and <crc32c_hex>\n"
+          "                              are of the request's\n"
           "                              canonical rendering, for\n"
           "                              verifying that refactorings of\n"
           "                              the suites preserve behavior.\n");
