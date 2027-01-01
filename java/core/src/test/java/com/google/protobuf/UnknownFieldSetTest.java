@@ -269,6 +269,72 @@ public class UnknownFieldSetTest {
   }
 
   @Test
+  @SuppressWarnings("ModifiedButNotUsed")
+  public void testAddField_tooLarge() {
+    UnknownFieldSet.Field field = getField("optional_int32");
+    try {
+      UnknownFieldSet.newBuilder().addField(0x20000000, field);
+      Assert.fail();
+    } catch (IllegalArgumentException expected) {
+      assertThat(expected).hasMessageThat().isEqualTo("536870912 is not a valid field number.");
+    }
+  }
+
+  @Test
+  @SuppressWarnings("ModifiedButNotUsed")
+  public void testClearField_tooLarge() {
+    try {
+      UnknownFieldSet.newBuilder().clearField(Integer.MAX_VALUE);
+      Assert.fail();
+    } catch (IllegalArgumentException expected) {
+      assertThat(expected).hasMessageThat().isEqualTo("2147483647 is not a valid field number.");
+    }
+  }
+
+  @Test
+  @SuppressWarnings("ModifiedButNotUsed")
+  public void testMergeField_tooLarge() {
+    UnknownFieldSet.Field field = getField("optional_int32");
+    try {
+      UnknownFieldSet.newBuilder().mergeField(0x20000000, field);
+      Assert.fail();
+    } catch (IllegalArgumentException expected) {
+      assertThat(expected).hasMessageThat().isEqualTo("536870912 is not a valid field number.");
+    }
+  }
+
+  @Test
+  @SuppressWarnings("ModifiedButNotUsed")
+  public void testMergeVarintField_tooLarge() {
+    try {
+      UnknownFieldSet.newBuilder().mergeVarintField(0x20000000, 78);
+      Assert.fail();
+    } catch (IllegalArgumentException expected) {
+      assertThat(expected).hasMessageThat().isEqualTo("536870912 is not a valid field number.");
+    }
+  }
+
+  @Test
+  @SuppressWarnings("ModifiedButNotUsed")
+  public void testMergeLengthDelimitedField_tooLarge() {
+    try {
+      UnknownFieldSet.newBuilder()
+          .mergeLengthDelimitedField(0x20000000, ByteString.copyFromUtf8("x"));
+      Assert.fail();
+    } catch (IllegalArgumentException expected) {
+      assertThat(expected).hasMessageThat().isEqualTo("536870912 is not a valid field number.");
+    }
+  }
+
+  @Test
+  public void testAddField_maxFieldNumber() throws Exception {
+    UnknownFieldSet.Field field = UnknownFieldSet.Field.newBuilder().addVarint(1).build();
+    UnknownFieldSet set = UnknownFieldSet.newBuilder().addField(0x1FFFFFFF, field).build();
+    UnknownFieldSet roundTripped = UnknownFieldSet.parseFrom(set.toByteArray());
+    assertThat(roundTripped).isEqualTo(set);
+  }
+
+  @Test
   public void testMergeFieldFromInvalidEndGroup() {
     byte[] data = new byte[] {(byte) WireFormat.makeTag(1, WireFormat.WIRETYPE_END_GROUP)};
     CodedInputStream input = CodedInputStream.newInstance(data);
