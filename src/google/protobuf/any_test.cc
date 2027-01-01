@@ -43,6 +43,7 @@ TEST(AnyTest, TestPackAndUnpack) {
   proto2_unittest::TestAny submessage;
   ASSERT_TRUE(message.any_value().UnpackTo(&submessage));
   EXPECT_EQ(12345, submessage.int32_value());
+  EXPECT_TRUE(true);
 }
 
 TEST(AnyTest, TestPackFromSerializationExceedsSizeLimit) {
