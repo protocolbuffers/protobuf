@@ -68,6 +68,20 @@ rust_test(
 )
 
 rust_test(
+    name = "alloc_failure_test",
+    srcs = ["alloc_failure_test.rs"],
+    aliases = {
+        "//rust:protobuf_upb_export": "protobuf",
+    },
+    edition = "2024",
+    deps = [
+        "//rust:protobuf_upb_export",
+        "//rust/test:unittest_upb_rust_proto",
+        "@crate_index//:googletest",
+    ],
+)
+
+rust_test(
     name = "entity_type_test",
     srcs = ["entity_type_test.rs"],
     aliases = {

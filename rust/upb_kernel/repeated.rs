@@ -7,6 +7,13 @@
 
 use super::*;
 
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn upb_array_append_failed() -> ! {
+    panic!("upb_Array_Append failed (alloc should be infallible)")
+}
+
 /// The raw type-erased version of an owned `Repeated`.
 #[derive(Debug)]
 #[doc(hidden)]
@@ -79,14 +86,16 @@ where
         // - `repeated.as_raw()` is a valid `upb_Array*`.
         // - `msg_ptr` is a valid `upb_Message*`.
         unsafe {
-            upb_Array_Append(
+            if !upb_Array_Append(
                 repeated.as_raw(Private),
                 T::into_message_value_fuse_if_required(
                     repeated.raw_arena(Private),
                     val.into_proxied(Private),
                 ),
                 repeated.raw_arena(Private),
-            );
+            ) {
+                upb_array_append_failed();
+            }
         };
     }
 
