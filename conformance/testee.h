@@ -10,6 +10,7 @@
 
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/container/flat_hash_set.h"
@@ -85,6 +86,16 @@ absl::string_view PriorityLevelName(TestPriority priority);
 
 namespace internal {
 
+// Options for serializing text format.
+struct TextSerializationOptions {
+  bool print_unknown_fields = false;
+};
+
+// Options passed to the terminal Serialize*() call, or std::monostate when
+// the format takes no options or the result was discarded.
+using SerializationOptions =
+    std::variant<std::monostate, TextSerializationOptions>;
+
 // The final result of a conformance test: the testee's response and what the
 // test asked of it.  Hand it to exactly one EXPECT_THAT(..., Yields(...)),
 // which records the outcome against the failure list (see matchers.h).
@@ -118,6 +129,12 @@ class [[nodiscard]] TestResult {
   // Whether this is the result of InMemoryMessage::Discard().
   bool is_discarded() const { return discarded_; }
 
+  // The serialization options passed to the terminal Serialize*() call, or
+  // std::monostate if none apply (including Discard()).
+  const SerializationOptions& serialization_options() const {
+    return serialization_options_;
+  }
+
  private:
   TestResult(absl::string_view test_name, TestPriority priority,
              const Descriptor* type, ::conformance::WireFormat format,
@@ -135,11 +152,7 @@ class [[nodiscard]] TestResult {
   ::conformance::WireFormat format_;
   ::conformance::ConformanceResponse response_;
   bool discarded_ = false;
-};
-
-// Options for serializing text format.
-struct TextSerializationOptions {
-  bool print_unknown_fields = false;
+  SerializationOptions serialization_options_;
 };
 
 // This class represents a message held in memory by the testee that can be

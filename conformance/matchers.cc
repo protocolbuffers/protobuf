@@ -12,6 +12,7 @@
 #include <ostream>
 #include <string>
 #include <utility>
+#include <variant>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -50,6 +51,7 @@ using ::google::protobuf::conformance::internal::ReportFailure;
 using ::google::protobuf::conformance::internal::ReportSkip;
 using ::google::protobuf::conformance::internal::ReportSuccess;
 using ::google::protobuf::conformance::internal::TestResult;
+using ::google::protobuf::conformance::internal::TextSerializationOptions;
 using ::google::protobuf::conformance::internal::YieldedResult;
 
 // Implements EqualsTextProto() and EqualsBinaryProto(): matches a message
@@ -296,10 +298,14 @@ std::unique_ptr<Message> ParsePayload(const TestResult& result,
       return message;
     case ::conformance::TEXT_FORMAT: {
       TextFormat::Parser parser;
-      // Testees asked to print unknown fields emit them by field number, and
-      // a known field named by number is the same field, so always accept
-      // them.  Unknown numbers still fail to parse.
-      parser.AllowFieldNumber(true);
+      // Testees print unknown fields by field number only when asked.  Keep
+      // field numbers disallowed otherwise so known fields printed as numbers,
+      // unbracketed numeric extensions, and reserved field numbers are
+      // rejected.
+      const auto* options = std::get_if<TextSerializationOptions>(
+          &result.serialization_options());
+      ABSL_CHECK(options != nullptr);
+      parser.AllowFieldNumber(options->print_unknown_fields);
       if (!parser.ParseFromString(result.response().text_payload(),
                                   message.get())) {
         failure_message = UnparseableMessage(result.format());

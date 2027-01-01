@@ -114,8 +114,8 @@ using ::testing::Value;
 // by not installing one at all while they run.  Only YieldsTest below
 // installs one.
 TestResult CreateResult(absl::string_view test_name, WireFormat input_format,
-                        WireFormat output_format,
-                        ConformanceResponse response) {
+                        WireFormat output_format, ConformanceResponse response,
+                        bool print_unknown_fields = false) {
   NiceMock<MockTestRunner> runner;
   ON_CALL(runner, RunTest).WillByDefault(Return(response.SerializeAsString()));
   internal::Testee testee(&runner);
@@ -134,7 +134,8 @@ TestResult CreateResult(absl::string_view test_name, WireFormat input_format,
   TestResult result = [&] {
     switch (output_format) {
       case ::conformance::TEXT_FORMAT:
-        return std::move(message).SerializeText();
+        return std::move(message).SerializeText(
+            {/*print_unknown_fields=*/print_unknown_fields});
       case ::conformance::JSON:
         return std::move(message).SerializeJson();
       default:
@@ -147,9 +148,10 @@ TestResult CreateResult(absl::string_view test_name, WireFormat input_format,
 // Most tests only care about the requested output format; they use binary
 // input.
 TestResult CreateResult(absl::string_view test_name, WireFormat output_format,
-                        ConformanceResponse response) {
+                        ConformanceResponse response,
+                        bool print_unknown_fields = false) {
   return CreateResult(test_name, ::conformance::PROTOBUF, output_format,
-                      std::move(response));
+                      std::move(response), print_unknown_fields);
 }
 
 TestResult CreateDiscardedResult(ConformanceResponse response) {
@@ -615,14 +617,30 @@ TEST(WhenParsedTest, TextOutput) {
 }
 
 TEST(WhenParsedTest, TextOutputFieldNumbersAccepted) {
-  // Testees asked to print unknown fields emit them by number, so field
-  // numbers are always accepted.
+  // Testees asked to print unknown fields emit them by number.
   TestResult result =
       CreateResult("foo", ::conformance::TEXT_FORMAT,
-                   ResponseFromText(R"pb(text_payload: "1: 9")pb"));
+                   ResponseFromText(R"pb(text_payload: "1: 9")pb"),
+                   /*print_unknown_fields=*/true);
 
   EXPECT_TRUE(Value(YieldedResult(result),
                     WhenParsed(EqualsTextProto(R"pb(optional_int32: 9)pb"))));
+}
+
+PB_TEST(WhenParsedTest, TextOutputFieldNumbersRejectedByDefault) {
+  // Without print_unknown_fields, field numbers are rejected: known fields by
+  // number, bare extension numbers, and reserved field numbers.
+  const absl::string_view payload =
+      PB_TEST_CHOOSE_VALUE(("1: 9", "120: 1", "999999: 1"),
+                           {"KnownField", "BareExtension", "ReservedField"});
+  ConformanceResponse response;
+  response.set_text_payload(payload);
+  TestResult result =
+      CreateResult("foo", ::conformance::TEXT_FORMAT, std::move(response));
+
+  EXPECT_THAT(
+      Explain(WhenParsed(_), result),
+      Rejects("TEXT_FORMAT output we received from test was unparseable."));
 }
 
 TEST(WhenParsedTest, EqualsTextProtoMismatch) {
@@ -757,12 +775,25 @@ TEST(WhenParsedAsTest, TextOutputFieldNumbersAccepted) {
   // shadow type gives them names again.
   TestResult result =
       CreateResult("foo", ::conformance::TEXT_FORMAT,
-                   ResponseFromText(R"pb(text_payload: "1001: 7")pb"));
+                   ResponseFromText(R"pb(text_payload: "1001: 7")pb"),
+                   /*print_unknown_fields=*/true);
 
   EXPECT_THAT(Explain(WhenParsedAs<UnknownToTestAllTypes>(
                           EqualsTextProto(R"pb(optional_int32: 7)pb")),
                       result),
               Accepts(IsEmpty()));
+}
+
+TEST(WhenParsedAsTest, TextOutputFieldNumbersRejectedByDefault) {
+  TestResult result =
+      CreateResult("foo", ::conformance::TEXT_FORMAT,
+                   ResponseFromText(R"pb(text_payload: "1001: 7")pb"));
+
+  EXPECT_THAT(
+      Explain(WhenParsedAs<UnknownToTestAllTypes>(
+                  EqualsTextProto(R"pb(optional_int32: 7)pb")),
+              result),
+      Rejects("TEXT_FORMAT output we received from test was unparseable."));
 }
 
 TEST(WhenParsedAsTest, FailureMessagesMatchWhenParsed) {
