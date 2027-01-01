@@ -706,12 +706,16 @@ class TextFormat::Parser::ParserImpl {
       TryConsumeWhitespace();
 
       int32_t field_number;
+      // Set when the name is a number in an extension range that does not
+      // resolve to a known extension.
+      bool unknown_extension_number = false;
       if (allow_field_number_ && absl::SimpleAtoi(field_name, &field_number)) {
         if (descriptor->IsExtensionNumber(field_number)) {
           field = finder_
                       ? finder_->FindExtensionByNumber(descriptor, field_number)
                       : DefaultFinderFindExtensionByNumber(descriptor,
                                                            field_number);
+          unknown_extension_number = field == nullptr;
         } else if (descriptor->IsReservedNumber(field_number)) {
           reserved_field = true;
         } else {
@@ -748,7 +752,11 @@ class TextFormat::Parser::ParserImpl {
           field, ParseLocationRange(ParseLocation(n_start_line, n_start_column),
                                     ParseLocation(n_end_line, n_end_column)));
       if (field == nullptr && !reserved_field) {
-        if (!allow_unknown_field_) {
+        if (unknown_extension_number && allow_unknown_extension_) {
+          ReportWarning(absl::StrCat(
+              "Ignoring extension number ", field_name,
+              " which is not defined for \"", descriptor->full_name(), "\"."));
+        } else if (!allow_unknown_field_) {
           ReportError(absl::StrCat("Message type \"", descriptor->full_name(),
                                    "\" has no field named \"", field_name,
                                    "\"."));
