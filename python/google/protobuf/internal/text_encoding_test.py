@@ -72,6 +72,22 @@ class TextEncodingTestCase(unittest.TestCase):
         b"\\" * n + b"?", text_encoding.CUnescape("\\\\" * n + r"\?")
     )
 
+  def testCEscapeInvalidUtf8(self):
+    self.assertEqual(r"\377", text_encoding.CEscape(b"\xff", as_utf8=True))
+    self.assertEqual(
+        r'a\377\t\"\\é\200\300b',
+        text_encoding.CEscape(b'a\xff\t"\\' + "é".encode("utf-8") + b"\x80\xc0b", as_utf8=True),
+    )
+    self.assertEqual(
+        r"\342\202", text_encoding.CEscape(b"\xe2\x82", as_utf8=True)
+    )
+
+  def testCEscapeLongInvalidUtf8Run(self):
+    n = 100000
+    self.assertEqual(
+        r"\377" * n, text_encoding.CEscape(b"\xff" * n, as_utf8=True)
+    )
+
 
 if __name__ == "__main__":
   unittest.main()

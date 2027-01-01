@@ -35,18 +35,13 @@ _byte_escapes = {i: chr(i) for i in range(0, 256)}
 _byte_escapes.update(_str_escapes)
 _byte_escapes.update({i: r'\%03o' % i for i in range(128, 256)})
 
+# Maps int -> char for UTF-8 strings decoded with 'surrogateescape'.
+_utf8_escapes = dict(_str_escapes)
+_utf8_escapes.update({0xDC00 + i: _byte_escapes[i] for i in range(128, 256)})
+
 
 def _DecodeUtf8EscapeErrors(text_bytes):
-  ret = ''
-  while text_bytes:
-    try:
-      ret += text_bytes.decode('utf-8').translate(_str_escapes)
-      text_bytes = ''
-    except UnicodeDecodeError as e:
-      ret += text_bytes[: e.start].decode('utf-8').translate(_str_escapes)
-      ret += _byte_escapes[text_bytes[e.start]]
-      text_bytes = text_bytes[e.start + 1 :]
-  return ret
+  return text_bytes.decode('utf-8', 'surrogateescape').translate(_utf8_escapes)
 
 
 def CEscape(text, as_utf8) -> str:
