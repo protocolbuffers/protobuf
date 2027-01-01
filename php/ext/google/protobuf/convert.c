@@ -352,8 +352,8 @@ static bool to_string(zval* from) {
   }
 }
 
-bool Convert_PhpToUpb(zval* php_val, upb_MessageValue* upb_val, TypeInfo type,
-                      upb_Arena* arena) {
+static bool Convert_PhpToUpbInternal(zval* php_val, upb_MessageValue* upb_val,
+                                     TypeInfo type, upb_Arena* arena) {
   int64_t i64;
 
   if (Z_ISREF_P(php_val)) {
@@ -392,27 +392,42 @@ bool Convert_PhpToUpb(zval* php_val, upb_MessageValue* upb_val, TypeInfo type,
       return to_bool(php_val, &upb_val->bool_val);
     case kUpb_CType_String:
     case kUpb_CType_Bytes: {
-      if (!to_string(php_val)) return false;
+      // When copying into an arena, convert non-strings into a stack-local copy
+      // so to_string() never mutates |php_val| (which may live in an immutable
+      // OPcache literal array or CoW-shared array). When arena is NULL
+      // (Convert_PhpToUpbBorrow), |php_val| is a caller-owned mutable zval and
+      // must hold any converted string so the borrowed upb_StringView stays
+      // valid after we return.
+      zval tmp;
+      zval* str_val = php_val;
+      if (arena && Z_TYPE_P(php_val) != IS_STRING) {
+        ZVAL_COPY(&tmp, php_val);
+        str_val = &tmp;
+      }
+      if (!to_string(str_val)) {
+        if (str_val == &tmp) zval_ptr_dtor(&tmp);
+        return false;
+      }
 
-      char* ptr = Z_STRVAL_P(php_val);
-      size_t size = Z_STRLEN_P(php_val);
+      char* ptr = Z_STRVAL_P(str_val);
+      size_t size = Z_STRLEN_P(str_val);
 
       if (type.type == kUpb_CType_String && !utf8_range_IsValid(ptr, size)) {
+        if (str_val == &tmp) zval_ptr_dtor(&tmp);
         zend_throw_exception_ex(NULL, 0, "Invalid UTF-8 in string data");
         return false;
       }
 
-      // If arena is NULL we reference the input zval.
-      // The resulting upb_StringView will only be value while the zval is
-      // alive.
       if (arena) {
         char* copy = upb_Arena_Malloc(arena, size);
         if (!copy) {
+          if (str_val == &tmp) zval_ptr_dtor(&tmp);
           OutOfMemory();
           return false;
         }
         memcpy(copy, ptr, size);
         ptr = copy;
+        if (str_val == &tmp) zval_ptr_dtor(&tmp);
       }
 
       upb_val->str_val = upb_StringView_FromDataAndSize(ptr, size);
@@ -420,11 +435,24 @@ bool Convert_PhpToUpb(zval* php_val, upb_MessageValue* upb_val, TypeInfo type,
     }
     case kUpb_CType_Message:
       PBPHP_ASSERT(type.desc);
+      PBPHP_ASSERT(arena);
       return Message_GetUpbMessage(php_val, type.desc, arena,
                                    (upb_Message**)&upb_val->msg_val);
   }
 
   return false;
+}
+
+bool Convert_PhpToUpb(zval* php_val, upb_MessageValue* upb_val, TypeInfo type,
+                      upb_Arena* arena) {
+  PBPHP_ASSERT(arena);
+  if (!arena) return false;
+  return Convert_PhpToUpbInternal(php_val, upb_val, type, arena);
+}
+
+bool Convert_PhpToUpbBorrow(zval* php_val, upb_MessageValue* upb_val,
+                            TypeInfo type) {
+  return Convert_PhpToUpbInternal(php_val, upb_val, type, NULL);
 }
 
 void Convert_UpbToPhp(upb_MessageValue upb_val, zval* php_val, TypeInfo type,

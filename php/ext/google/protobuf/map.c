@@ -319,7 +319,7 @@ PHP_METHOD(MapField, offsetExists) {
   upb_MessageValue upb_key;
 
   if (zend_parse_parameters(ZEND_NUM_ARGS(), "z", &key) != SUCCESS ||
-      !Convert_PhpToUpb(key, &upb_key, KeyType(intern->type), NULL)) {
+      !Convert_PhpToUpbBorrow(key, &upb_key, KeyType(intern->type))) {
     return;
   }
 
@@ -345,7 +345,7 @@ PHP_METHOD(MapField, offsetGet) {
   upb_MessageValue upb_key, upb_val;
 
   if (zend_parse_parameters(ZEND_NUM_ARGS(), "z", &key) != SUCCESS ||
-      !Convert_PhpToUpb(key, &upb_key, KeyType(intern->type), NULL)) {
+      !Convert_PhpToUpbBorrow(key, &upb_key, KeyType(intern->type))) {
     return;
   }
 
@@ -378,7 +378,7 @@ PHP_METHOD(MapField, offsetSet) {
   upb_MessageValue upb_key, upb_val;
 
   if (zend_parse_parameters(ZEND_NUM_ARGS(), "zz", &key, &val) != SUCCESS ||
-      !Convert_PhpToUpb(key, &upb_key, KeyType(intern->type), NULL) ||
+      !Convert_PhpToUpbBorrow(key, &upb_key, KeyType(intern->type)) ||
       !Convert_PhpToUpb(val, &upb_val, intern->type.val_type, arena)) {
     return;
   }
@@ -405,7 +405,7 @@ PHP_METHOD(MapField, offsetUnset) {
   upb_MessageValue upb_key;
 
   if (zend_parse_parameters(ZEND_NUM_ARGS(), "z", &key) != SUCCESS ||
-      !Convert_PhpToUpb(key, &upb_key, KeyType(intern->type), NULL)) {
+      !Convert_PhpToUpbBorrow(key, &upb_key, KeyType(intern->type))) {
     return;
   }
 
