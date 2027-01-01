@@ -412,6 +412,16 @@ TEST_F(ConformanceEnvironmentTest, YieldsReportsToTheEnvironmentsLedger) {
   env->TearDown();
 }
 
+TEST_F(ConformanceEnvironmentTest, ReportNotSelectedReachesTheLedger) {
+  internal::ScopedGlobalConformanceEnvironment env({/*runner=*/&fake_runner_});
+  env->SetUp();
+
+  internal::ReportNotSelected(kFooTestName);
+  EXPECT_TRUE(env->ledger().WasReported(kFooTestName));
+  EXPECT_EQ(env->ledger().expected_successes(), 0);
+  env->TearDown();
+}
+
 // The environment's ResultListener reports the statistics when a gtest test
 // or test suite ends (result_listener_test.cc drives it by hand), so this only
 // shows through an environment that outlives the test body, like the one a

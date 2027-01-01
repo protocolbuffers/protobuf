@@ -169,6 +169,10 @@ absl::Status ReportSkip(absl::string_view test_name,
                                                            skip_reason);
 }
 
+void ReportNotSelected(absl::string_view test_name) {
+  ConformanceEnvironment::Get().ledger().ReportNotSelected(test_name);
+}
+
 ConformanceEnvironment::ConformanceEnvironment(
     ConformanceEnvironmentOptions options)
     : options_(std::move(options)),

@@ -163,6 +163,7 @@ test_suite(
         "conformance_test_test",
         "failure_list_test",
         "failure_list_trie_node_test",
+        "filtering_test_runner_test",
         "matchers_test",
         "message_type_fixtures_test",
         "naming_test",
@@ -500,6 +501,32 @@ cc_test(
 )
 
 cc_library(
+    name = "filtering_test_runner",
+    srcs = ["filtering_test_runner.cc"],
+    hdrs = ["filtering_test_runner.h"],
+    deps = [
+        ":conformance_cc_proto",
+        ":test_runner",
+        "@abseil-cpp//absl/algorithm:container",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+)
+
+cc_test(
+    name = "filtering_test_runner_test",
+    srcs = ["filtering_test_runner_test.cc"],
+    deps = [
+        ":conformance_cc_proto",
+        ":filtering_test_runner",
+        ":mock_test_runner",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "binary_wireformat",
     testonly = 1,
     srcs = ["binary_wireformat.cc"],
@@ -705,6 +732,7 @@ cc_library(
     deps = [
         ":binary_wireformat",
         ":conformance_cc_proto",
+        ":filtering_test_runner",
         ":global_test_environment",
         ":testee",
         "//src/google/protobuf",
