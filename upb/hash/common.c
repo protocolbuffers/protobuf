@@ -502,6 +502,8 @@ uint32_t _upb_Hash(const void* p, size_t n, uint64_t seed) {
 
 static const void* const _upb_seed;
 
+const char _upb_int_hash_seed = 0;
+
 // Returns a random seed for upb's hash function. This does not provide
 // high-quality randomness, but it should be enough to prevent unit tests from
 // relying on a deterministic map ordering. By returning the address of a

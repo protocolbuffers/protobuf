@@ -195,6 +195,10 @@ UPB_INLINE void upb_tabent_setnext(upb_tabent* e, upb_tabent* next) {
 
 uint32_t _upb_Hash(const void* p, size_t n, uint64_t seed);
 
+// ASLR-based seed for integer hash tables. The address is randomized by the
+// dynamic linker, providing a per-process seed without an explicit CSPRNG call.
+extern const char _upb_int_hash_seed;
+
 /** Calculates the number of entries required to hold an expected number of
  * values, within the table's load factor (0.875). */
 UPB_INLINE size_t _upb_entries_needed_for(size_t expected_size) {

@@ -49,13 +49,9 @@ UPB_NODISCARD bool upb_inttable_insert_or_replace_slow(upb_inttable* t,
                                                        upb_Arena* a);
 
 UPB_INLINE uint32_t upb_inthash(uintptr_t key) {
-  UPB_STATIC_ASSERT(sizeof(uintptr_t) == 4 || sizeof(uintptr_t) == 8,
-                    "Pointers don't fit");
-  if (sizeof(uintptr_t) == 8) {
-    return (uint32_t)key ^ (uint32_t)((uint64_t)key >> 32);
-  } else {
-    return (uint32_t)key;
-  }
+  uint64_t k = (uint64_t)key ^ (uint64_t)(uintptr_t)&_upb_int_hash_seed;
+  k *= 0x517cc1b727220a95ULL;
+  return (uint32_t)(k ^ (k >> 32));
 }
 
 // Inserts or updates the given key with the given value. Sets *replaced to
