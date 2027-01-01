@@ -87,6 +87,7 @@ programming languages:
 *   Kotlin Multiplatform: https://github.com/streem/pbandk
 *   Lua: http://github.com/indygreg/lua-protobuf
 *   Lua: https://github.com/Neopallium/lua-pb
+*   MATLAB: https://github.com/merschel/matlab-protobuf
 *   Objective C: https://github.com/alexeyxo/protobuf-objc
 *   OCaml: http://piqi.org/
 *   Perl: http://groups.google.com/group/protobuf-perl
