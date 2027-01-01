@@ -58,11 +58,13 @@ build:san-common --config=dbg --strip=never --copt=-O1 --copt=-fno-omit-frame-po
 build:san-common --dynamic_mode=off
 
 build:asan --config=san-common --copt=-fsanitize=address --linkopt=-fsanitize=address
+test:asan --test_tag_filters=-noasan
 
 build:msan --config=san-common --copt=-fsanitize=memory --linkopt=-fsanitize=memory
 build:msan --copt=-fsanitize-memory-track-origins
 build:msan --copt=-fsanitize-memory-use-after-dtor
 build:msan --action_env=MSAN_OPTIONS=poison_in_dtor=1
+test:msan --test_tag_filters=-nomsan
 
 # Use our instrumented LLVM libc++ in GHA.
 build:docker-msan --config=msan
@@ -71,6 +73,7 @@ build:docker-msan --linkopt=-Wl,-rpath,/opt/libcxx_msan/lib
 build:docker-msan --cxxopt=-stdlib=libc++ --linkopt=-stdlib=libc++
 
 build:tsan --config=san-common --copt=-fsanitize=thread --linkopt=-fsanitize=thread
+test:tsan --test_tag_filters=-notsan
 
 build:ubsan --config=san-common --copt=-fsanitize=undefined --linkopt=-fsanitize=undefined
 build:ubsan --action_env=UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
@@ -79,6 +82,7 @@ build:ubsan --action_env=UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
 build:ubsan --copt=-fno-sanitize=function --copt=-fno-sanitize=vptr
 # Abseil passes nullptr to memcmp with 0 size
 build:ubsan --copt=-fno-sanitize=nonnull-attribute
+test:ubsan --test_tag_filters=-noubsan
 
 
 # ==============================================================================
