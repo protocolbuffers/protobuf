@@ -161,8 +161,10 @@ test_suite(
         "conformance_cpp_harness_test",
         "conformance_test_runner_test",
         "conformance_test_test",
+        "cpp_in_process_test_runner_test",
         "failure_list_test",
         "failure_list_trie_node_test",
+        "in_process_test_runner_test",
         "matchers_test",
         "message_type_fixtures_test",
         "naming_test",
@@ -493,6 +495,76 @@ cc_test(
         "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Glue between the C++ testee (conformance_cpp_harness) and the tester side
+# (in_process_test_runner).  Kept separate so conformance_cpp links no runner
+# code.
+cc_library(
+    name = "cpp_in_process_test_runner",
+    testonly = 1,
+    srcs = ["cpp_in_process_test_runner.cc"],
+    hdrs = ["cpp_in_process_test_runner.h"],
+    deps = [
+        ":conformance_cc_proto",
+        ":conformance_cpp_harness",
+        ":in_process_test_runner",
+        ":test_runner",
+    ],
+)
+
+cc_test(
+    name = "cpp_in_process_test_runner_test",
+    srcs = ["cpp_in_process_test_runner_test.cc"],
+    deps = [
+        ":conformance_cc_proto",
+        ":conformance_cpp_harness",
+        ":cpp_in_process_test_runner",
+        ":test_runner",
+        "//:test_messages_proto3_cc_proto",
+        "//src/google/protobuf:test_textproto",
+        "//src/google/protobuf/util:differencer",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "in_process_test_runner",
+    testonly = 1,
+    srcs = ["in_process_test_runner.cc"],
+    hdrs = ["in_process_test_runner.h"],
+    deps = [
+        ":conformance_cc_proto",
+        ":test_runner",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/functional:any_invocable",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+)
+
+cc_test(
+    name = "in_process_test_runner_test",
+    srcs = ["in_process_test_runner_test.cc"],
+    deps = [
+        ":binary_wireformat",
+        ":conformance_cc_proto",
+        ":in_process_test_runner",
+        "//src/google/protobuf:test_textproto",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
