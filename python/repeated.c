@@ -470,10 +470,20 @@ static bool PyUpb_IterInput(PyUpb_ModuleState* state, PyObject* value,
     }
   }
 
+  // If `value` is a list, `materialized` is that same list and not a copy, and
+  // the conversion can run Python code that changes its size. `elem_cb` relies
+  // on the size that was passed to `size_cb`.
+  Py_ssize_t remaining = size;
   PyObject* item;
   while ((item = PyIter_Next(iter)) != NULL) {
     upb_MessageValue msgval;
-    bool ok = PyUpb_PyToUpb(item, field, &msgval, arena);
+    bool ok = remaining-- > 0;
+    if (ok) {
+      ok = PyUpb_PyToUpb(item, field, &msgval, arena);
+    } else {
+      PyErr_SetString(PyExc_RuntimeError,
+                      "sequence changed size during iteration");
+    }
     Py_DECREF(item);
     if (!ok) {
       goto done;
@@ -827,6 +837,12 @@ static bool PyUpb_SetSubscriptSizeCb(Py_ssize_t seq_size, void* vctx) {
 
 static bool PyUpb_SetSubscriptElemCb(upb_MessageValue val, void* vctx) {
   PyUpb_SetSubscriptCtx* ctx = (PyUpb_SetSubscriptCtx*)vctx;
+  if ((size_t)ctx->index >= upb_Array_Size(ctx->arr)) {
+    // The conversion of an element can run Python code that shrinks the array.
+    PyErr_SetString(PyExc_RuntimeError,
+                    "container changed size during slice assignment");
+    return false;
+  }
   upb_Array_Set(ctx->arr, ctx->index, val);
   ctx->index += ctx->step;
   return true;

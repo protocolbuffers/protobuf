@@ -907,6 +907,35 @@ class MessageTest(unittest.TestCase):
     with self.assertRaises(TypeError):
       msg.payload.repeated_int32[::2] = ['a', 'b']
 
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb', 'only upb writes into the array'
+  )
+  def testAssignRepeatedFieldSliceSizeChanges(self, message_module):
+    class Callback:
+
+      def __init__(self, callback):
+        self._callback = callback
+
+      def __index__(self):
+        self._callback()
+        return 5
+
+    msg = message_module.NestedTestAllTypes()
+    field = msg.payload.repeated_int32
+
+    # The assigned list grows while its elements are converted
+    field[:] = [1, 2, 3, 4]
+    values = []
+    values.extend([Callback(lambda: values.extend([6] * 1000)), 7])
+    with self.assertRaises(RuntimeError):
+      field[1:3] = values
+    self.assertEqual([1, 5, 7, 4], field)
+
+    # The repeated field shrinks while the elements are converted
+    with self.assertRaises(RuntimeError):
+      field[1:3] = [Callback(field.clear), 7]
+    self.assertEqual([], field)
+
   def testAssignRepeatedFieldAllRangesArray(self, message_module):
     msg = message_module.NestedTestAllTypes()
     arr = [1, 2, 3, 4]
