@@ -10,9 +10,10 @@
 // conformance_test.cc.
 
 #ifdef _WIN32
-#include <direct.h>  // for _mkdir
+#include <direct.h>  // for _chdir, _getcwd, _mkdir
 #else
 #include <sys/stat.h>  // for mkdir
+#include <unistd.h>    // for chdir, getcwd
 #endif
 
 #include <cerrno>
@@ -26,10 +27,12 @@
 #include "google/protobuf/descriptor.pb.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
@@ -46,11 +49,14 @@ namespace {
 
 using ::absl_testing::IsOk;
 using ::absl_testing::StatusIs;
+using ::testing::Each;
 using ::testing::ElementsAre;
+using ::testing::ElementsAreArray;
 using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 using ::testing::Not;
 using ::testing::Pair;
+using ::testing::Truly;
 using ::testing::UnorderedElementsAre;
 
 // A suite with no tests.  Besides supplying its failure list flag name to the
@@ -156,12 +162,30 @@ absl::StatusOr<ConformanceRunnerOptions> Parse(std::vector<std::string> args) {
                                     argv.data(), suites);
 }
 
-// Thin wrapper over POSIX mkdir and its MSVC CRT spelling.
+// Thin wrappers over the POSIX calls and their MSVC CRT spellings.
 int MakeDirectory(const std::string& dir) {
 #ifdef _WIN32
   return _mkdir(dir.c_str());
 #else
   return mkdir(dir.c_str(), 0755);
+#endif
+}
+
+int ChangeDirectory(const std::string& dir) {
+#ifdef _WIN32
+  return _chdir(dir.c_str());
+#else
+  return chdir(dir.c_str());
+#endif
+}
+
+// Both glibc/macOS (as an extension) and the MSVC CRT malloc() a buffer of the
+// right size when given a null one.
+char* CurrentDirectory() {
+#ifdef _WIN32
+  return _getcwd(nullptr, 0);
+#else
+  return getcwd(nullptr, 0);
 #endif
 }
 
@@ -226,6 +250,7 @@ TEST(ParseConformanceRunnerArgsTest, Defaults) {
   EXPECT_THAT(options->record_requests_file, IsEmpty());
   EXPECT_THAT(options->names_to_test, IsEmpty());
   EXPECT_FALSE(options->isolated);
+  EXPECT_THAT(options->gtest_args, IsEmpty());
 }
 
 TEST(ParseConformanceRunnerArgsTest, NoTesteeIsAccepted) {
@@ -266,7 +291,23 @@ TEST(ParseConformanceRunnerArgsTest, EverythingAfterTesteeGoesToTestee) {
   EXPECT_THAT(options->testee_args,
               ElementsAre("--verbose", "--failure_list", "x",
                           "--gtest_filter=*", "plain", "--"));
+  EXPECT_THAT(options->gtest_args, IsEmpty());
   EXPECT_THAT(options->failure_list_files, IsEmpty());
+}
+
+TEST(ParseConformanceRunnerArgsTest, GtestFlagsBeforeTesteeAreCollected) {
+  absl::StatusOr<ConformanceRunnerOptions> options =
+      Parse({"--gtest_filter=Foo.*", "--verbose",
+             "--gtest_list_tests", "testee", "--gtest_after"});
+  ASSERT_THAT(options, IsOk());
+
+  const std::vector<std::string> expected_gtest_args = {
+      "--gtest_filter=Foo.*",
+      "--gtest_list_tests",
+  };
+  EXPECT_THAT(options->gtest_args, ElementsAreArray(expected_gtest_args));
+  EXPECT_THAT(options->testee_args, ElementsAre("--gtest_after"));
+  EXPECT_TRUE(options->verbose);
 }
 
 TEST(ParseConformanceRunnerArgsTest, DoubleDashIsAnUnknownOption) {
@@ -354,6 +395,26 @@ TEST(ParseConformanceRunnerArgsTest, IsolatedFollowsFromTest) {
   EXPECT_FALSE(options->isolated);
 }
 
+TEST(RunConformanceTestsTest, RejectsGtestArgs) {
+  // Rejected while parsing, before any suite (or testee) runs.
+  FakeSuite suite("--failure_list");
+  std::vector<ConformanceTestSuite*> suites = {&suite};
+  std::vector<std::string> owned_args = {"conformance_test_runner",
+                                         "--gtest_filter=*", "testee"};
+  std::vector<char*> argv;
+  for (std::string& arg : owned_args) argv.push_back(arg.data());
+  argv.push_back(nullptr);
+
+  testing::internal::CaptureStderr();
+  int exit_code = RunConformanceTests(static_cast<int>(owned_args.size()),
+                                      argv.data(), suites);
+  std::string stderr_output = testing::internal::GetCapturedStderr();
+
+  EXPECT_EQ(exit_code, EXIT_FAILURE);
+  EXPECT_EQ(suite.run_count(), 0);
+  EXPECT_THAT(stderr_output, HasSubstr("Unknown option: --gtest_filter=*"));
+}
+
 TEST(RunConformanceTestsTest, RejectsNoSuites) {
   std::vector<std::string> owned_args = {"conformance_test_runner", "testee"};
   std::vector<char*> argv;
@@ -363,6 +424,136 @@ TEST(RunConformanceTestsTest, RejectsNoSuites) {
   EXPECT_EQ(
       RunConformanceTests(static_cast<int>(owned_args.size()), argv.data(), {}),
       EXIT_FAILURE);
+}
+
+TEST(RewriteGtestFlagPrefixTest, RewritesLeadingGtestPrefixOnly) {
+  EXPECT_EQ(RewriteGtestFlagPrefix("--gtest_filter=Foo.*", "custom_"),
+            "--custom_filter=Foo.*");
+  EXPECT_EQ(RewriteGtestFlagPrefix("--gtest_list_tests", "custom_"),
+            "--custom_list_tests");
+  // A no-op when the prefix already is gtest's own.
+  EXPECT_EQ(RewriteGtestFlagPrefix("--gtest_filter=Foo.*", "gtest_"),
+            "--gtest_filter=Foo.*");
+  // Already spelled with the target prefix, or not a gtest flag at all.
+  EXPECT_EQ(RewriteGtestFlagPrefix("--custom_filter=Foo.*", "custom_"),
+            "--custom_filter=Foo.*");
+  EXPECT_EQ(RewriteGtestFlagPrefix("--verbose", "custom_"), "--verbose");
+  EXPECT_EQ(RewriteGtestFlagPrefix("gtest_filter=x", "custom_"),
+            "gtest_filter=x");
+  EXPECT_EQ(RewriteGtestFlagPrefix("--gtest_", "custom_"), "--custom_");
+  EXPECT_EQ(RewriteGtestFlagPrefix("", "custom_"), "");
+}
+
+TEST(IsPerformanceFixtureTest, PlainFixture) {
+  EXPECT_TRUE(IsPerformanceFixture("BinaryPerformanceTest"));
+  EXPECT_TRUE(IsPerformanceFixture("PerformanceTest"));
+  EXPECT_FALSE(IsPerformanceFixture("BinaryTest"));
+  EXPECT_FALSE(IsPerformanceFixture("PerformanceTestOfSomething"));
+  EXPECT_FALSE(IsPerformanceFixture("BinaryPerformance"));
+  EXPECT_FALSE(IsPerformanceFixture(""));
+}
+
+TEST(IsPerformanceFixtureTest, InstantiatedFixtures) {
+  // Value-parameterized: <instantiation>/<fixture>.
+  EXPECT_TRUE(IsPerformanceFixture("Proto3/UnknownFieldsPerformanceTest"));
+  EXPECT_FALSE(IsPerformanceFixture("Proto3/UnknownFieldsTest"));
+  // Typed: <fixture>/<index or type name>.
+  EXPECT_TRUE(IsPerformanceFixture("DepthLimitPerformanceTest/0"));
+  EXPECT_TRUE(IsPerformanceFixture("DepthLimitPerformanceTest/TestAllTypes"));
+  EXPECT_FALSE(IsPerformanceFixture("DepthLimitTest/0"));
+  // Type-parameterized: <instantiation>/<fixture>/<index or type name>.
+  EXPECT_TRUE(IsPerformanceFixture("Editions/DepthLimitPerformanceTest/1"));
+  EXPECT_FALSE(IsPerformanceFixture("Editions/DepthLimitTest/1"));
+  // A two-component name does not tell whether it is <instantiation>/<fixture>
+  // or <fixture>/<type name>, so every component counts: an instantiation or
+  // type name ending in the suffix marks the suite too (nothing else is
+  // expected to be named that way), while the suffix inside a component or
+  // in the test name does not.
+  EXPECT_TRUE(IsPerformanceFixture("PerformanceTest/DepthLimitTest"));
+  EXPECT_TRUE(IsPerformanceFixture("Inst/DepthLimitTest/PerformanceTest"));
+  EXPECT_FALSE(IsPerformanceFixture("Inst/DepthLimitTest/PerformanceTestType"));
+}
+
+// Probe fixtures in each gtest registration form so the test below checks
+// real gtest suite names.
+// TODO: Remove with IsPerformanceFixture().
+class ProbePerformanceTest : public testing::Test {};
+TEST_F(ProbePerformanceTest, IsRegistered) {}
+
+class ProbeParameterizedPerformanceTest : public testing::TestWithParam<int> {};
+TEST_P(ProbeParameterizedPerformanceTest, IsRegistered) {}
+INSTANTIATE_TEST_SUITE_P(Probe, ProbeParameterizedPerformanceTest,
+                         testing::Values(0));
+
+template <typename T>
+class ProbeTypedPerformanceTest : public testing::Test {};
+TYPED_TEST_SUITE(ProbeTypedPerformanceTest, testing::Types<int>);
+TYPED_TEST(ProbeTypedPerformanceTest, IsRegistered) {}
+
+template <typename T>
+class ProbeTypeParameterizedPerformanceTest : public testing::Test {};
+TYPED_TEST_SUITE_P(ProbeTypeParameterizedPerformanceTest);
+TYPED_TEST_P(ProbeTypeParameterizedPerformanceTest, IsRegistered) {}
+REGISTER_TYPED_TEST_SUITE_P(ProbeTypeParameterizedPerformanceTest,
+                            IsRegistered);
+INSTANTIATE_TYPED_TEST_SUITE_P(Probe, ProbeTypeParameterizedPerformanceTest,
+                               testing::Types<int>);
+
+TEST(IsPerformanceFixtureTest, RecognizesEveryFormGtestRegisters) {
+  const testing::UnitTest& unit_test = *testing::UnitTest::GetInstance();
+  std::vector<std::string> probes;
+  for (int i = 0; i < unit_test.total_test_suite_count(); ++i) {
+    const std::string name = unit_test.GetTestSuite(i)->name();
+    if (absl::StrContains(name, "Probe")) probes.push_back(name);
+  }
+  EXPECT_THAT(probes, UnorderedElementsAre(
+                          "ProbePerformanceTest",
+                          "Probe/ProbeParameterizedPerformanceTest",
+                          "ProbeTypedPerformanceTest/0",
+                          "Probe/ProbeTypeParameterizedPerformanceTest/0"));
+  EXPECT_THAT(probes, Each(Truly(IsPerformanceFixture)));
+  // The fixtures of this file's other tests are of the regular kind.
+  EXPECT_FALSE(IsPerformanceFixture("IsPerformanceFixtureTest"));
+  EXPECT_FALSE(IsPerformanceFixture("MissingValueTest"));
+}
+
+TEST(PerformanceGtestFilterTest, ExcludesTheOtherKind) {
+  const std::vector<std::string> suites = {
+      "BinaryTest", "Proto3/UnknownFieldsPerformanceTest",
+      "DepthLimitPerformanceTest/0", "Editions/DelimitedTest/1"};
+  EXPECT_EQ(PerformanceGtestFilter("*", /*performance=*/true, suites),
+            "*-BinaryTest.*:Editions/DelimitedTest/1.*");
+  EXPECT_EQ(PerformanceGtestFilter("*", /*performance=*/false, suites),
+            "*-Proto3/UnknownFieldsPerformanceTest.*:"
+            "DepthLimitPerformanceTest/0.*");
+}
+
+TEST(PerformanceGtestFilterTest, KeepsAnExplicitFilter) {
+  const std::vector<std::string> suites = {"BinaryTest",
+                                           "BinaryPerformanceTest"};
+  // Positive patterns only.
+  EXPECT_EQ(
+      PerformanceGtestFilter("Binary*.Foo:*.Bar", /*performance=*/true, suites),
+      "Binary*.Foo:*.Bar-BinaryTest.*");
+  // Positive and negative patterns.
+  EXPECT_EQ(PerformanceGtestFilter("*.Foo-*.Bar:*.Baz", /*performance=*/false,
+                                   suites),
+            "*.Foo-*.Bar:*.Baz:BinaryPerformanceTest.*");
+  // Negative patterns only: gtest takes the positive part as "*".
+  EXPECT_EQ(PerformanceGtestFilter("-*.Bar", /*performance=*/true, suites),
+            "*-*.Bar:BinaryTest.*");
+  // Empty filter selects zero tests in gtest and stays empty.
+  EXPECT_EQ(PerformanceGtestFilter("", /*performance=*/true, suites), "");
+}
+
+TEST(PerformanceGtestFilterTest, UnchangedWhenNothingToExclude) {
+  EXPECT_EQ(PerformanceGtestFilter("*", /*performance=*/true, {}), "*");
+  EXPECT_EQ(PerformanceGtestFilter("Foo.*-Bar.*", /*performance=*/false,
+                                   {"BinaryTest"}),
+            "Foo.*-Bar.*");
+  EXPECT_EQ(PerformanceGtestFilter("Foo.*", /*performance=*/true,
+                                   {"BinaryPerformanceTest"}),
+            "Foo.*");
 }
 
 // Tests of RunConformanceSuites(), which drives FakeSuites that never contact
@@ -428,9 +619,10 @@ TEST_F(RunConformanceSuitesTest, RepeatedFailureListLoadsAllButNamesTheLast) {
   // format suite fails and tells the user to update the last file.
   EXPECT_FALSE(ok);
   EXPECT_THAT(output, HasSubstr("didn't match any actual test name"));
-  EXPECT_THAT(output, HasSubstr(absl::StrCat(" -- ", second, " --remove ")));
   EXPECT_THAT(output,
-              Not(HasSubstr(absl::StrCat(" -- ", first, " --remove "))));
+              HasSubstr(absl::StrCat("Remove them from ", second, ",")));
+  EXPECT_THAT(output,
+              Not(HasSubstr(absl::StrCat("Remove them from ", first, ","))));
 }
 
 TEST_F(RunConformanceSuitesTest, ReportsTestNamesThatNoSuiteRan) {
@@ -611,7 +803,8 @@ TEST(SetUnmatchedCandidatesTest, ReportsEveryUnmatchedEntryByDefault) {
   EXPECT_FALSE(suite.RunSuite(&runner, &output, "list.txt", &failure_list));
   EXPECT_THAT(output, HasSubstr("  Test.A # a\n"));
   EXPECT_THAT(output, HasSubstr("  Test.B # b\n"));
-  EXPECT_THAT(output, HasSubstr(" -- list.txt --remove "));
+  EXPECT_THAT(output, HasSubstr("Remove them from list.txt, or migrate to "
+                                "conformance_test() and run with --fix."));
   EXPECT_EQ(ReadFile(absl::StrCat(output_dir, "unmatched.txt")),
             "Test.A # a\nTest.B # b\n");
 }
@@ -672,17 +865,85 @@ TEST(SetUnmatchedCandidatesTest, AppliesToTheNextRunOnly) {
             "Test.A # a\nTest.B # b\n");
 }
 
+TEST(RunSuiteTest, EmptyOutputDirWritesToTheCurrentDirectory) {
+  // Run in a fresh directory so that the file lands somewhere known.
+  const std::string output_dir = NewOutputDir();
+  std::string previous_dir;
+  {
+    char* cwd = CurrentDirectory();
+    ASSERT_NE(cwd, nullptr);
+    previous_dir = cwd;
+    free(cwd);
+  }
+  ASSERT_EQ(ChangeDirectory(output_dir), 0) << output_dir;
+  absl::Cleanup restore_dir = [&previous_dir] {
+    EXPECT_EQ(ChangeDirectory(previous_dir), 0) << previous_dir;
+  };
+
+  FakeSuite suite("--failure_list");
+  NeverCalledRunner runner;
+  ::conformance::FailureSet failure_list = FailureSetOf({{"Test.A", "a"}});
+  std::string output;
+  EXPECT_FALSE(suite.RunSuite(&runner, &output, "list.txt", &failure_list));
+
+  EXPECT_THAT(output, HasSubstr("Remove them from list.txt,"));
+  EXPECT_EQ(ReadFile(absl::StrCat(output_dir, "unmatched.txt")),
+            "Test.A # a\n");
+}
+
+TEST(RunSuiteTest, OutputDirWithoutTrailingSlashStillWritesInsideDir) {
+  const std::string output_dir = NewOutputDir();
+  ASSERT_FALSE(output_dir.empty());
+  ASSERT_EQ(output_dir.back(), '/');
+  const std::string without_slash = output_dir.substr(0, output_dir.size() - 1);
+
+  FakeSuite suite("--failure_list");
+  suite.SetOutputDir(without_slash);
+  NeverCalledRunner runner;
+  ::conformance::FailureSet failure_list = FailureSetOf({{"Test.A", "a"}});
+  std::string output;
+  EXPECT_FALSE(suite.RunSuite(&runner, &output, "list.txt", &failure_list));
+
+  EXPECT_THAT(output, HasSubstr("Remove them from list.txt,"));
+  EXPECT_EQ(ReadFile(absl::StrCat(output_dir, "unmatched.txt")),
+            "Test.A # a\n");
+  EXPECT_FALSE(
+      std::ifstream(absl::StrCat(without_slash, "unmatched.txt")).is_open());
+}
+
+TEST(RunSuiteTest, EmptyFailureListFilenameUsesGenericLabel) {
+  FakeSuite suite("--failure_list");
+  suite.SetOutputDir(NewOutputDir());
+  NeverCalledRunner runner;
+  ::conformance::FailureSet failure_list = FailureSetOf({{"Test.A", "a"}});
+  std::string output;
+  EXPECT_FALSE(suite.RunSuite(&runner, &output, "", &failure_list));
+
+  EXPECT_THAT(output, HasSubstr("Remove them from the failure list,"));
+}
+
 PB_TEST(PrintConformanceRunnerUsageTest, DocumentsEveryOption) {
-  const absl::string_view option = PB_TEST_CHOOSE_VALUE(
-      ("--failure_list", "--text_format_failure_list", "--enforce_recommended",
-       "--maximum_edition", "--output_dir", "--test", "--debug",
-       "--performance", "--verbose", "--record_requests"));
+  const absl::string_view option = PB_TEST_CHOOSE_VALUE((
+      "--failure_list", "--text_format_failure_list", "--enforce_recommended",
+      "--maximum_edition", "--output_dir", "--test", "--debug", "--performance",
+      "--verbose", "--record_requests", "--gtest_<flag>=<value>"));
   testing::internal::CaptureStderr();
   PrintConformanceRunnerUsage("Some error");
   const std::string usage = testing::internal::GetCapturedStderr();
 
   EXPECT_THAT(usage, HasSubstr("Some error\nUsage: conformance-test-runner"));
   EXPECT_THAT(usage, HasSubstr(absl::StrCat("\n  ", option, " ")));
+}
+
+TEST(PrintConformanceRunnerUsageTest, MarksTestAndDebugUnsupported) {
+  testing::internal::CaptureStderr();
+  PrintConformanceRunnerUsage("");
+  const std::string usage = testing::internal::GetCapturedStderr();
+
+  EXPECT_THAT(usage, HasSubstr("Not supported during the"));
+  EXPECT_THAT(usage, HasSubstr("use --gtest_filter for"));
+  EXPECT_THAT(usage, HasSubstr("migration (requires --test)."));
+  EXPECT_THAT(usage, Not(HasSubstr("octal serialized")));
 }
 
 TEST(ReportTestStatusSetTest, EmptySetReportsNothing) {
@@ -717,7 +978,7 @@ TEST(ReportTestStatusSetTest, WritesReportAndFile) {
             "  Test.Added # it failed\n"
             "  Test.Removed # it passed\n"
             "\n");
-  // ... whereas the file for update_failure_list has the failure list entry
+  // ... whereas the output file has the failure list entry
   // to remove, if there is one, and the test name to add otherwise.
   EXPECT_EQ(ReadFile(absl::StrCat(output_dir, "report.txt")),
             "Test.Added # it failed\n"
