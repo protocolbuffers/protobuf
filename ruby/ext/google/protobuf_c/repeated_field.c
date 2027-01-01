@@ -242,24 +242,15 @@ static VALUE RepeatedField_each(VALUE _self) {
  */
 static VALUE RepeatedField_index(int argc, VALUE* argv, VALUE _self) {
   RepeatedField* self = ruby_to_RepeatedField(_self);
-  size_t size = upb_Array_Size(self->array);
+  rb_check_arity(argc, 1, 2);
 
   VALUE arg = argv[0];
   rb_len_t beg, len;
 
   if (argc == 1) {
-    if (FIXNUM_P(arg)) {
-      /* standard case */
-      upb_MessageValue msgval;
-      int index = index_position(argv[0], self);
-      if (index < 0 || (size_t)index >= upb_Array_Size(self->array)) {
-        return Qnil;
-      }
-      msgval = upb_Array_Get(self->array, index);
-      return Convert_UpbToRuby(msgval, self->type_info, self->arena);
-    } else {
+    if (!FIXNUM_P(arg)) {
       /* check if idx is Range */
-      switch (rb_range_beg_len(arg, &beg, &len, size, 0)) {
+      switch (rb_range_beg_len(arg, &beg, &len, upb_Array_Size(self->array), 0)) {
         case Qfalse:
           break;
         case Qnil:
@@ -268,15 +259,28 @@ static VALUE RepeatedField_index(int argc, VALUE* argv, VALUE _self) {
           return RepeatedField_subarray(self, beg, len);
       }
     }
+
+    int index = index_position(arg, self);
+    if (index < 0 || (size_t)index >= upb_Array_Size(self->array)) {
+      return Qnil;
+    }
+    upb_MessageValue msgval = upb_Array_Get(self->array, index);
+    return Convert_UpbToRuby(msgval, self->type_info, self->arena);
   }
 
   /* assume 2 arguments */
   beg = NUM2LEN(argv[0]);
   len = NUM2LEN(argv[1]);
+  /* NUM2LEN may invoke to_int callbacks that mutate this RepeatedField. */
+  size_t size = upb_Array_Size(self->array);
   if (beg < 0) {
-    beg += size;
+    size_t neg = 0 - (size_t)beg;
+    if (neg > size) {
+      return Qnil;
+    }
+    beg = (rb_len_t)(size - neg);
   }
-  if (beg > size) {
+  if ((size_t)beg > size) {
     return Qnil;
   }
   return RepeatedField_subarray(self, beg, len);
