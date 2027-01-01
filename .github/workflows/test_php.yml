@@ -60,12 +60,12 @@ jobs:
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/checkout@v7
+        uses: protocolbuffers/protobuf-ci/checkout@test-readonly-fork-caches
         with:
           ref: ${{ inputs.safe-checkout }}
       - name: Run tests
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/bazel-docker@v7
+        uses: protocolbuffers/protobuf-ci/bazel-docker@test-readonly-fork-caches
         with:
           image: us-docker.pkg.dev/protobuf-build/containers/test/linux/php:9.2.0-${{ matrix.version }}-844d9c8d477b547072bfd35582983db52618b108
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
@@ -108,14 +108,14 @@ jobs:
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/checkout@v7
+        uses: protocolbuffers/protobuf-ci/checkout@test-readonly-fork-caches
         with:
           ref: ${{ inputs.safe-checkout }}
 
       - name: Cross compile protoc for i386
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
         id: cross-compile
-        uses: protocolbuffers/protobuf-ci/cross-compile-protoc@v7
+        uses: protocolbuffers/protobuf-ci/cross-compile-protoc@test-readonly-fork-caches
         with:
           image: us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.2.0-4d8e80ef93b0219fb907af9dd4596b92946995d8
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
@@ -123,7 +123,7 @@ jobs:
 
       - name: Run tests
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/docker@v7
+        uses: protocolbuffers/protobuf-ci/docker@test-readonly-fork-caches
         with:
           image: ${{ env.image }}
           platform: linux/386
@@ -141,20 +141,20 @@ jobs:
     runs-on: ubuntu-22-4core
     steps:
       - name: Checkout pending changes
-        uses: protocolbuffers/protobuf-ci/checkout@v7
+        uses: protocolbuffers/protobuf-ci/checkout@test-readonly-fork-caches
         with:
           ref: ${{ inputs.safe-checkout }}
 
       - name: Cross compile protoc for aarch64
         id: cross-compile
-        uses: protocolbuffers/protobuf-ci/cross-compile-protoc@v7
+        uses: protocolbuffers/protobuf-ci/cross-compile-protoc@test-readonly-fork-caches
         with:
           image: us-docker.pkg.dev/protobuf-build/containers/common/linux/bazel:9.2.0-4d8e80ef93b0219fb907af9dd4596b92946995d8
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           architecture: linux-aarch64
 
       - name: Run tests
-        uses: protocolbuffers/protobuf-ci/docker@v7
+        uses: protocolbuffers/protobuf-ci/docker@test-readonly-fork-caches
         with:
           image: us-docker.pkg.dev/protobuf-build/containers/test/linux/php-aarch64@sha256:444346b6e916d9d7c6f220161d76f34aad0ba8e2c9cd76f98193b0f8dcf28dbe
           platform: linux/arm64
@@ -179,7 +179,7 @@ jobs:
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/checkout@v7
+        uses: protocolbuffers/protobuf-ci/checkout@test-readonly-fork-caches
         with:
           ref: ${{ inputs.safe-checkout }}
 
@@ -191,14 +191,14 @@ jobs:
 
       - name: Setup composer
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/composer-setup@v7
+        uses: protocolbuffers/protobuf-ci/composer-setup@test-readonly-fork-caches
         with:
           cache-prefix: php-${{ matrix.version }}
           directory: php
 
       - name: Run tests
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/bash@v7
+        uses: protocolbuffers/protobuf-ci/bash@test-readonly-fork-caches
         with:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazel-version: 9.2.0
@@ -212,7 +212,7 @@ jobs:
 
       - name: Run conformance tests
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
-        uses: protocolbuffers/protobuf-ci/bazel@v7
+        uses: protocolbuffers/protobuf-ci/bazel@test-readonly-fork-caches
         with:
           credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           version: 9.2.0 # Bazel version
