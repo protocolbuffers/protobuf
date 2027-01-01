@@ -7,17 +7,18 @@
 
 #include "google/protobuf/json/internal/writer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <utility>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/config.h"
 #include "absl/log/absl_check.h"
 #include "absl/numeric/bits.h"
-#include "absl/strings/charset.h"
-#include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 
 // Must be included last.
@@ -44,48 +45,75 @@ bool JsonWriter::MaybeWriteSpecialFp(double val) {
 
 void JsonWriter::WriteBase64(absl::string_view str) {
   // This is the regular base64, not the "web-safe" version.
-  constexpr absl::string_view kBase64 =
+  static constexpr char kBase64[] =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const char* ptr = str.data();
-  const char* end = ptr + str.size();
-
-  // Reads the `n`th character off of `ptr` while gracefully avoiding
-  // sign extension due to implicit conversions
-  auto read = [&](size_t n) {
-    return static_cast<size_t>(static_cast<uint8_t>(ptr[n]));
-  };
-
-  char buf[4];
-  absl::string_view view(buf, sizeof(buf));
-  Write("\"");
-
-  while (end - ptr >= 3) {
-    buf[0] = kBase64[read(0) >> 2];
-    buf[1] = kBase64[((read(0) & 0x3) << 4) | (read(1) >> 4)];
-    buf[2] = kBase64[((read(1) & 0xf) << 2) | (read(2) >> 6)];
-    buf[3] = kBase64[read(2) & 0x3f];
-    Write(view);
-    ptr += 3;
+  if (str.empty()) {
+    Write("\"\"");
+    return;
   }
 
-  switch (end - ptr) {
-    case 2:
-      buf[0] = kBase64[read(0) >> 2];
-      buf[1] = kBase64[((read(0) & 0x3) << 4) | (read(1) >> 4)];
-      buf[2] = kBase64[(read(1) & 0xf) << 2];
-      buf[3] = '=';
-      Write(view);
-      break;
-    case 1:
-      buf[0] = kBase64[read(0) >> 2];
-      buf[1] = kBase64[((read(0) & 0x3) << 4)];
-      buf[2] = '=';
-      buf[3] = '=';
-      Write(view);
-      break;
+  const auto* ptr = reinterpret_cast<const uint8_t*>(str.data());
+  size_t remaining = str.size();
+
+  // Buffer output on the stack to amortize ZeroCopyStreamByteSink::Append
+  // calls. Flush once at least kFlushSize bytes are buffered: a mid-loop flush
+  // writes at most kFlushSize + 3 bytes, and an unflushed final chunk plus a
+  // 4-byte padded tail and closing quote writes at most kFlushSize + 4 bytes.
+  constexpr size_t kFlushSize = 512;
+  char buf[kFlushSize + 8];
+  char* out = buf;
+  *out++ = '"';
+
+  while (remaining >= 3) {
+    size_t buffered = static_cast<size_t>(out - buf);
+    size_t groups =
+        std::min<size_t>(remaining / 3, (kFlushSize - buffered + 3) / 4);
+    for (size_t g = 0; g < groups; ++g) {
+      uint32_t v = (static_cast<uint32_t>(ptr[0]) << 16) |
+                   (static_cast<uint32_t>(ptr[1]) << 8) |
+                   static_cast<uint32_t>(ptr[2]);
+      out[0] = kBase64[(v >> 18) & 0x3f];
+      out[1] = kBase64[(v >> 12) & 0x3f];
+      out[2] = kBase64[(v >> 6) & 0x3f];
+      out[3] = kBase64[v & 0x3f];
+      ptr += 3;
+      out += 4;
+    }
+    remaining -= groups * 3;
+    size_t len = static_cast<size_t>(out - buf);
+    if (len >= kFlushSize) {
+      ABSL_DCHECK_LE(len, sizeof(buf));
+      Write(absl::string_view(buf, len));
+      out = buf;
+    }
   }
 
-  Write("\"");
+  switch (remaining) {
+    case 2: {
+      uint32_t v = (static_cast<uint32_t>(ptr[0]) << 16) |
+                   (static_cast<uint32_t>(ptr[1]) << 8);
+      out[0] = kBase64[(v >> 18) & 0x3f];
+      out[1] = kBase64[(v >> 12) & 0x3f];
+      out[2] = kBase64[(v >> 6) & 0x3f];
+      out[3] = '=';
+      out += 4;
+      break;
+    }
+    case 1: {
+      uint32_t b0 = ptr[0];
+      out[0] = kBase64[b0 >> 2];
+      out[1] = kBase64[(b0 & 0x3) << 4];
+      out[2] = '=';
+      out[3] = '=';
+      out += 4;
+      break;
+    }
+  }
+
+  *out++ = '"';
+  size_t len = static_cast<size_t>(out - buf);
+  ABSL_DCHECK_LE(len, sizeof(buf));
+  Write(absl::string_view(buf, len));
 }
 
 // The minimum value of a unicode high-surrogate code unit in the utf-16
@@ -273,62 +301,118 @@ static bool MustEscape(uint32_t scalar, absl::string_view& custom_escape) {
 
 namespace {
 
-std::pair<absl::string_view, absl::string_view> SplitAtFirst(
-    absl::string_view str, absl::CharSet charset) {
+inline bool IsUnsafeJsonByte(uint8_t c) {
+  // Printable ASCII is [0x20, 0x7e]. Anything outside that range, or one of
+  // '"', '\\', '<', '>', must take the full UTF-8 / escaping path.
+  return static_cast<uint8_t>(c - 0x20) >= 0x5f || c == '"' || c == '\\' ||
+         c == '<' || c == '>';
+}
+
+constexpr uint64_t RepeatByte(uint8_t b) { return 0x0101010101010101ULL * b; }
+
+// Returns a bitmask whose bit (8 * k + 7) is 1 iff byte k of `w` satisfies
+// IsUnsafeJsonByte. Every addition is carry-free across bytes because `low`
+// clears bit 7 of every byte (each lane <= 0x7f):
+//   - `low + RepeatByte(0x01)` sets bit 7 iff lane == 0x7f (max 0x80)
+//   - `low + RepeatByte(0x60)` sets bit 7 iff lane >= 0x20 (max 0xdf)
+//   - `(low ^ RepeatByte(t)) + RepeatByte(0x7f)` clears bit 7 iff lane == t
+//     (max 0xfe)
+//   - '<' (0x3c) and '>' (0x3e) differ only in bit 1, so masking with 0x7d
+//     and XORing with '<' matches both in a single carry-free test.
+inline uint64_t UnsafeJsonByteMask(uint64_t w) {
+  constexpr uint64_t kLoMask = RepeatByte(0x7f);
+  constexpr uint64_t kHiMask = RepeatByte(0x80);
+  uint64_t low = w & kLoMask;
+  uint64_t hi_or_del = w | (low + RepeatByte(0x01));
+  uint64_t safe_lo = (low + RepeatByte(0x60)) &
+                     ((low ^ RepeatByte('"')) + kLoMask) &
+                     ((low ^ RepeatByte('\\')) + kLoMask) &
+                     (((low & RepeatByte(0x7d)) ^ RepeatByte('<')) + kLoMask);
+  return (hi_or_del | ~safe_lo) & kHiMask;
+}
+
+size_t FindUnsafeJsonByte(const char* data, size_t n) {
   size_t i = 0;
-  while (i < str.size() && !charset.contains(str[i])) {
-    i++;
+  while (i + sizeof(uint64_t) <= n) {
+    uint64_t w;
+    std::memcpy(&w, data + i, sizeof(w));
+    uint64_t mask = UnsafeJsonByteMask(w);
+    if (mask != 0) {
+#if defined(ABSL_IS_BIG_ENDIAN)
+      return i + static_cast<size_t>(absl::countl_zero(mask) >> 3);
+#else
+      return i + static_cast<size_t>(absl::countr_zero(mask) >> 3);
+#endif
+    }
+    i += sizeof(uint64_t);
   }
-  return {str.substr(0, i), str.substr(i)};
+  while (i < n && !IsUnsafeJsonByte(static_cast<uint8_t>(data[i]))) {
+    ++i;
+  }
+  return i;
+}
+
+void FormatUEscape(uint16_t val, char* out) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  out[0] = '\\';
+  out[1] = 'u';
+  out[2] = kHex[(val >> 12) & 0xf];
+  out[3] = kHex[(val >> 8) & 0xf];
+  out[4] = kHex[(val >> 4) & 0xf];
+  out[5] = kHex[val & 0xf];
 }
 
 }  // namespace
 
 void JsonWriter::WriteEscapedUtf8(absl::string_view str) {
   while (!str.empty()) {
-    static constexpr absl::CharSet kUnsafeChars =
-        ~absl::CharSet::AsciiPrintable() | absl::CharSet("\"\\<>");
-
-    auto [safe_prefix, rest] = SplitAtFirst(str, kUnsafeChars);
-    if (!safe_prefix.empty()) {
-      Write(safe_prefix);
-      str = rest;
+    size_t safe_len = FindUnsafeJsonByte(str.data(), str.size());
+    if (safe_len > 0) {
+      Write(str.substr(0, safe_len));
+      str.remove_prefix(safe_len);
       if (str.empty()) {
         break;
       }
     }
 
-    auto scalar = ConsumeUtf8Scalar(str);
-    absl::string_view custom_escape;
+    // Stay on the UTF-8 / escaping path across consecutive non-ASCII or
+    // escaped characters so dense UTF-8 and escape runs do not re-enter SWAR
+    // only to reject byte 0.
+    do {
+      auto scalar = ConsumeUtf8Scalar(str);
+      absl::string_view custom_escape;
 
-    if (!MustEscape(scalar.u32, custom_escape)) {
-      Write(scalar.utf8);
-      continue;
-    }
+      if (!MustEscape(scalar.u32, custom_escape)) {
+        Write(scalar.utf8);
+        continue;
+      }
 
-    if (!custom_escape.empty()) {
-      Write(custom_escape);
-      continue;
-    }
+      if (!custom_escape.empty()) {
+        Write(custom_escape);
+        continue;
+      }
 
-    if (scalar.u32 < 0x10000) {
-      WriteUEscape(scalar.u32);
-      continue;
-    }
+      if (scalar.u32 < 0x10000) {
+        WriteUEscape(scalar.u32);
+        continue;
+      }
 
-    uint16_t lo =
-        (scalar.u32 & (kMaxLowSurrogate - kMinLowSurrogate)) + kMinLowSurrogate;
-    uint16_t hi = (scalar.u32 >> 10) +
-                  (kMinHighSurrogate - (kMinSupplementaryCodePoint >> 10));
-    WriteUEscape(hi);
-    WriteUEscape(lo);
+      uint16_t lo = (scalar.u32 & (kMaxLowSurrogate - kMinLowSurrogate)) +
+                    kMinLowSurrogate;
+      uint16_t hi = (scalar.u32 >> 10) +
+                    (kMinHighSurrogate - (kMinSupplementaryCodePoint >> 10));
+      char hex[12];
+      FormatUEscape(hi, hex);
+      FormatUEscape(lo, hex + 6);
+      Write(absl::string_view(hex, sizeof(hex)));
+    } while (!str.empty() && IsUnsafeJsonByte(static_cast<uint8_t>(str[0])));
   }
 }
 
 void JsonWriter::WriteUEscape(uint16_t val) {
-  char hex[7];
-  int len = absl::SNPrintF(hex, sizeof(hex), R"(\u%04x)", val);
-  Write(absl::string_view(hex, static_cast<size_t>(len)));
+  char hex[6];
+  FormatUEscape(val, hex);
+  Write(absl::string_view(hex, sizeof(hex)));
 }
 }  // namespace json_internal
 }  // namespace protobuf

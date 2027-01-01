@@ -25,6 +25,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/cord.h"
+#include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
@@ -2192,6 +2193,161 @@ TEST_P(JsonTest, SerializeRecursionLimit) {
   }
 }
 
+TEST_P(JsonTest, Base64ChunkBoundariesAndRemainders) {
+  auto make_bytes = [](size_t len) {
+    std::string data(len, '\0');
+    for (size_t i = 0; i < len; ++i) {
+      data[i] = static_cast<char>((i * 131 + 17) & 0xff);
+    }
+    return data;
+  };
+
+  const std::vector<size_t> lengths = {
+      1,   2,   3,   4,   5,   6,   7,   8,   15,  16,  17,  256, 380, 381, 382,
+      383, 384, 385, 386, 387, 388, 765, 766, 767, 768, 769, 770, 771, 4097};
+  for (size_t len : lengths) {
+    TestMessage m;
+    std::string payload = make_bytes(len);
+    m.set_bytes_value(payload);
+    std::string expected = absl::StrCat(R"({"bytesValue":")",
+                                        absl::Base64Escape(payload), R"("})");
+    auto json = ToJson(m);
+    ASSERT_OK(json) << "len=" << len;
+    EXPECT_EQ(*json, expected) << "len=" << len;
+    auto roundtrip = ToProto<TestMessage>(*json);
+    ASSERT_OK(roundtrip) << "len=" << len;
+    EXPECT_EQ(roundtrip->bytes_value(), payload) << "len=" << len;
+  }
+
+  // Empty bytes with always_print_fields_with_no_presence exercises empty
+  // input.
+  {
+    TestMessage empty;
+    PrintOptions opts;
+    opts.always_print_fields_with_no_presence = true;
+    auto empty_json = ToJson(empty, opts);
+    ASSERT_OK(empty_json);
+    EXPECT_THAT(*empty_json, ::testing::HasSubstr(R"("bytesValue":"")"));
+  }
+
+  // Verify all 256 byte values round-trip cleanly.
+  std::string all_bytes(256, '\0');
+  for (int i = 0; i < 256; ++i) {
+    all_bytes[i] = static_cast<char>(i);
+  }
+  TestMessage m;
+  m.set_bytes_value(all_bytes);
+  auto json = ToJson(m);
+  ASSERT_OK(json);
+  EXPECT_EQ(*json, absl::StrCat(R"({"bytesValue":")",
+                                absl::Base64Escape(all_bytes), R"("})"));
+  auto roundtrip = ToProto<TestMessage>(*json);
+  ASSERT_OK(roundtrip);
+  EXPECT_EQ(roundtrip->bytes_value(), all_bytes);
+}
+
+TEST_P(JsonTest, EscapedAsciiPrefixAllByteValuesAndOffsets) {
+  auto expected_ascii_escape = [](uint8_t c) -> std::string {
+    switch (c) {
+      case '\b':
+        return R"(\b)";
+      case '\f':
+        return R"(\f)";
+      case '\n':
+        return R"(\n)";
+      case '\r':
+        return R"(\r)";
+      case '\t':
+        return R"(\t)";
+      case '"':
+        return R"(\")";
+      case '\\':
+        return R"(\\)";
+      default:
+        break;
+    }
+    if (c < 0x20 || c == '<' || c == '>' || c == 0x7f) {
+      static constexpr char kHex[] = "0123456789abcdef";
+      return std::string{'\\', 'u', '0', '0', kHex[c >> 4], kHex[c & 0xf]};
+    }
+    return std::string(1, static_cast<char>(c));
+  };
+
+  // Place every ASCII byte [0x00, 0x7f] at offsets 0..22 inside an otherwise
+  // safe 23-byte string so word 0, word 1, and the 7-byte scalar tail are all
+  // exercised directly.
+  for (int b = 0; b < 128; ++b) {
+    std::string esc = expected_ascii_escape(static_cast<uint8_t>(b));
+    for (size_t pos = 0; pos < 23; ++pos) {
+      std::string s(23, 'a');
+      s[pos] = static_cast<char>(b);
+      TestMessage m;
+      m.set_string_value(s);
+      std::string expected =
+          absl::StrCat(R"({"stringValue":")", std::string(pos, 'a'), esc,
+                       std::string(23 - pos - 1, 'a'), R"("})");
+      auto json = ToJson(m);
+      ASSERT_OK(json) << "byte=" << b << " pos=" << pos;
+      EXPECT_EQ(*json, expected) << "byte=" << b << " pos=" << pos;
+    }
+  }
+
+  // Non-ASCII UTF-8 bytes at every lane offset 0..16: pass-through vs escaped.
+  for (size_t pos = 0; pos <= 16; ++pos) {
+    std::string prefix(pos, 'x');
+    std::string suffix(8, 'y');
+
+    TestMessage pass;
+    pass.set_string_value(absl::StrCat(prefix, "\xc3\xa9", suffix));
+    EXPECT_THAT(ToJson(pass),
+                IsOkAndHolds(absl::StrCat(R"({"stringValue":")", prefix,
+                                          "\xc3\xa9", suffix, R"("})")));
+
+    TestMessage esc_utf8;
+    esc_utf8.set_string_value(absl::StrCat(prefix, "\xe2\x80\xa8", suffix));
+    EXPECT_THAT(ToJson(esc_utf8),
+                IsOkAndHolds(absl::StrCat(R"({"stringValue":")", prefix,
+                                          R"(\u2028)", suffix, R"("})")));
+  }
+}
+
+TEST_P(JsonTest, UEscapeHexDigitsAndSurrogatePairs) {
+  struct Case {
+    absl::string_view utf8;
+    absl::string_view expected_json_inner;
+  };
+  const Case cases[] = {
+      {absl::string_view("\x00", 1), R"(\u0000)"},
+      {"\x0b", R"(\u000b)"},
+      {"\x1a", R"(\u001a)"},
+      {"\x1f", R"(\u001f)"},
+      {"<>", R"(\u003c\u003e)"},
+      {"\x7f", R"(\u007f)"},
+      {"\xc2\xad", R"(\u00ad)"},
+      {"\xdb\x9d", R"(\u06dd)"},
+      {"\xdc\x8f", R"(\u070f)"},
+      {"\xe1\x9e\xb4", R"(\u17b4)"},
+      {"\xe2\x80\xa8", R"(\u2028)"},
+      {"\xe2\x81\xaf", R"(\u206f)"},
+      {"\xef\xbb\xbf", R"(\ufeff)"},
+      {"\xef\xbf\xba", R"(\ufffa)"},
+      {"\xf0\x9d\x85\xb3", R"(\ud834\udd73)"},
+      {"\xf0\x9d\x85\xba", R"(\ud834\udd7a)"},
+      {"\xf3\xa0\x80\x81", R"(\udb40\udc01)"},
+      {"\xf3\xa0\x81\xbf", R"(\udb40\udc7f)"},
+  };
+  for (const auto& tc : cases) {
+    TestMessage m;
+    m.set_string_value(std::string(tc.utf8));
+    auto json = ToJson(m);
+    ASSERT_OK(json) << tc.expected_json_inner;
+    EXPECT_EQ(*json, absl::StrCat(R"({"stringValue":")", tc.expected_json_inner,
+                                  R"("})"));
+    auto roundtrip = ToProto<TestMessage>(*json);
+    ASSERT_OK(roundtrip) << tc.expected_json_inner;
+    EXPECT_EQ(roundtrip->string_value(), tc.utf8);
+  }
+}
 
 }  // namespace
 }  // namespace json
