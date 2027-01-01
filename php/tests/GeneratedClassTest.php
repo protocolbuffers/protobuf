@@ -2146,4 +2146,47 @@ class GeneratedClassTest extends TestBase
         // test forwardslash on new line
         $this->assertStringContainsString("* /\n", $docComment);
     }
+
+    public function testOneofInvalidFieldNumberWithCustomErrorHandler()
+    {
+        if (!extension_loaded('protobuf')) {
+            $this->markTestSkipped('PHP Protobuf extension is not loaded');
+        }
+
+        $m = new TestMessage();
+        $m->setOneofInt32(123);
+
+        $errors = [];
+        set_error_handler(function ($errno, $errstr) use (&$errors) {
+            $errors[] = [$errno, $errstr];
+            return true;
+        });
+
+        try {
+            $has = \Closure::bind(function ($num) { return $this->hasOneof($num); }, $m, TestMessage::class);
+            $read = \Closure::bind(function ($num) { return $this->readOneof($num); }, $m, TestMessage::class);
+            $write = \Closure::bind(function ($num, $val) { $this->writeOneof($num, $val); }, $m, TestMessage::class);
+
+            $this->assertFalse($has(99999));
+            $this->assertNull($read(99999));
+            $write(99999, 1);
+            $write(44, 'not_an_array');
+            if (PHP_INT_SIZE >= 8) {
+                $this->assertFalse($has((1 << 32) + 51));
+                $this->assertNull($read((1 << 32) + 51));
+                $write((1 << 32) + 51, 999);
+            }
+        } finally {
+            restore_error_handler();
+        }
+
+        $expectedCount = PHP_INT_SIZE >= 8 ? 7 : 4;
+        $this->assertCount($expectedCount, $errors);
+        foreach ($errors as $err) {
+            $this->assertSame(E_USER_ERROR, $err[0]);
+            $this->assertStringContainsString('no such oneof field', $err[1]);
+        }
+        $this->assertSame(123, $m->getOneofInt32());
+        $this->assertCount(0, $m->getRepeatedString());
+    }
 }
