@@ -59,6 +59,7 @@ cc_library(
     ],
     hdrs = [
         "internal/base92.h",
+        "internal/cursor.h",
         "internal/decoder.h",
         "internal/encode.h",
         "internal/encode.hpp",
@@ -90,6 +91,24 @@ cc_test(
         "//upb/mini_table:internal",
         "//upb/port",
         "@abseil-cpp//absl/container:flat_hash_set",
+        "@googletest//:gtest",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "cursor_test",
+    srcs = ["cursor_test.cc"],
+    copts = UPB_DEFAULT_CPPOPTS,
+    features = UPB_DEFAULT_FEATURES,
+    deps = [
+        ":internal",
+        ":mini_descriptor",
+        "//upb/base",
+        "//upb/mem",
+        "//upb/mini_table",
+        "//upb/mini_table:internal",
+        "//upb/port",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],

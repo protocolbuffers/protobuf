@@ -78,12 +78,11 @@ static void upb_MiniTableEnum_BuildValue(upb_MdEnumDecoder* d, uint32_t val) {
 static upb_MiniTableEnum* upb_MtDecoder_DoBuildMiniTableEnum(
     upb_MdEnumDecoder* d, const char* data, size_t len) {
   // If the string is non-empty then it must begin with a version tag.
-  if (len) {
-    if (*data != kUpb_EncodedVersion_EnumV1) {
-      upb_MdDecoder_ErrorJmp(&d->base, "Invalid enum version: %c", *data);
-    }
-    data++;
-    len--;
+  upb_MdDecoder_InitCursor(&d->base, data, len);
+  char vers;
+  if (upb_MdDecoder_Read(&d->base, &vers) &&
+      vers != kUpb_EncodedVersion_EnumV1) {
+    upb_MdDecoder_ErrorJmp(&d->base, "Invalid enum version: %c", vers);
   }
 
   upb_MdDecoder_CheckOutOfMemory(&d->base, d->enum_table);
@@ -95,11 +94,10 @@ static upb_MiniTableEnum* upb_MtDecoder_DoBuildMiniTableEnum(
 
   d->enum_table->UPB_PRIVATE(value_count) = 0;
 
-  const char* ptr = data;
   uint32_t base = 0;
+  char ch;
 
-  while (ptr < d->base.end) {
-    char ch = *ptr++;
+  while (upb_MdDecoder_Read(&d->base, &ch)) {
     if (ch <= kUpb_EncodedValue_MaxEnumMask) {
       uint32_t mask = _upb_FromBase92(ch);
       for (int i = 0; i < 5; i++, base++, mask >>= 1) {
@@ -108,9 +106,8 @@ static upb_MiniTableEnum* upb_MtDecoder_DoBuildMiniTableEnum(
     } else if (kUpb_EncodedValue_MinSkip <= ch &&
                ch <= kUpb_EncodedValue_MaxSkip) {
       uint32_t skip;
-      ptr = upb_MdDecoder_DecodeBase92Varint(&d->base, ptr, ch,
-                                             kUpb_EncodedValue_MinSkip,
-                                             kUpb_EncodedValue_MaxSkip, &skip);
+      upb_MdDecoder_DecodeBase92Varint(&d->base, ch, kUpb_EncodedValue_MinSkip,
+                                       kUpb_EncodedValue_MaxSkip, &skip);
       base += skip;
     } else {
       upb_MdDecoder_ErrorJmp(&d->base, "Unexpected character: %c", ch);
@@ -134,7 +131,6 @@ upb_MiniTableEnum* upb_MiniTableEnum_Build(const char* data, size_t len,
   upb_MdEnumDecoder decoder = {
       .base =
           {
-              .end = UPB_PTRADD(data, len),
               .status = status,
           },
       .arena = arena,
