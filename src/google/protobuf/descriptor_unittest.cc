@@ -19796,6 +19796,253 @@ TEST_F(SourceLocationTest, GetSourceLocation_BogusSourceCodeInfo) {
   EXPECT_FALSE(bad2_a_desc->GetSourceLocation(&loc));
 }
 
+namespace {
+
+FileDescriptorProto MakeAggregateOptionFileProto(
+    absl::string_view aggregate_value, absl::Span<const int32_t> agg_span) {
+  FileDescriptorProto proto;
+  ABSL_CHECK(TextFormat::ParseFromString(
+      R"pb(
+        name: "agg_opt_sci.proto"
+        package: "agg_opt_sci"
+        dependency: "google/protobuf/descriptor.proto"
+        message_type {
+          name: "AggOpt"
+          field { name: "a" number: 1 label: LABEL_OPTIONAL type: TYPE_INT32 }
+          field { name: "s" number: 2 label: LABEL_OPTIONAL type: TYPE_STRING }
+        }
+        extension {
+          name: "test_agg_opt"
+          extendee: ".google.protobuf.FileOptions"
+          number: 50001
+          label: LABEL_OPTIONAL
+          type: TYPE_MESSAGE
+          type_name: ".agg_opt_sci.AggOpt"
+        }
+        options {
+          uninterpreted_option {
+            name { name_part: "test_agg_opt" is_extension: true }
+          }
+        }
+      )pb",
+      &proto));
+  proto.mutable_options()->mutable_uninterpreted_option(0)->set_aggregate_value(
+      aggregate_value);
+
+  SourceCodeInfo_Location* opt_loc =
+      proto.mutable_source_code_info()->add_location();
+  opt_loc->add_path(FileDescriptorProto::kOptionsFieldNumber);
+  opt_loc->add_path(FileOptions::kUninterpretedOptionFieldNumber);
+  opt_loc->add_path(0);
+  opt_loc->add_span(2);
+  opt_loc->add_span(0);
+  opt_loc->add_span(40);
+
+  SourceCodeInfo_Location* agg_loc =
+      proto.mutable_source_code_info()->add_location();
+  agg_loc->add_path(FileDescriptorProto::kOptionsFieldNumber);
+  agg_loc->add_path(FileOptions::kUninterpretedOptionFieldNumber);
+  agg_loc->add_path(0);
+  agg_loc->add_path(UninterpretedOption::kAggregateValueFieldNumber);
+  for (int32_t coord : agg_span) {
+    agg_loc->add_span(coord);
+  }
+  return proto;
+}
+
+bool HasSourceCodeInfoPath(const FileDescriptor* file,
+                           absl::Span<const int32_t> target_path) {
+  FileDescriptorProto out;
+  file->CopySourceCodeInfoTo(&out);
+  for (const SourceCodeInfo_Location& loc : out.source_code_info().location()) {
+    if (absl::MakeConstSpan(loc.path()) == target_path) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+TEST_F(SourceLocationTest, AggregateOptionMalformedSpanSkipped) {
+  const SourceCodePath name_path = {
+      FileDescriptorProto::kOptionsFieldNumber, 50001,
+      -UninterpretedOption::kAggregateValueFieldNumber, 1,
+      -UninterpretedOption::kNameFieldNumber};
+  const SourceCodePath val_path = {
+      FileDescriptorProto::kOptionsFieldNumber, 50001,
+      -UninterpretedOption::kAggregateValueFieldNumber, 1,
+      -UninterpretedOption::kPositiveIntValueFieldNumber};
+
+  for (const std::vector<int32_t>& bad_span :
+       std::vector<std::vector<int32_t>>{{}, {0}, {2, 10}, {2, 10, 2, 20, 0}}) {
+    DescriptorPool test_pool(&pool_);
+    const FileDescriptor* file =
+        test_pool.BuildFile(MakeAggregateOptionFileProto("a: 100", bad_span));
+    ASSERT_NE(file, nullptr);
+    SourceLocation loc;
+    EXPECT_FALSE(file->GetSourceLocation(name_path, &loc));
+    EXPECT_FALSE(file->GetSourceLocation(val_path, &loc));
+    EXPECT_FALSE(HasSourceCodeInfoPath(file, name_path));
+    EXPECT_FALSE(HasSourceCodeInfoPath(file, val_path));
+    FileDescriptorProto out;
+    file->CopySourceCodeInfoTo(&out);
+    EXPECT_EQ(out.source_code_info().location_size(), 2);
+  }
+
+  // Valid 3-element (single-line) and 4-element (multi-line) spans preserve
+  // aggregate sub-field locations.
+  for (const std::vector<int32_t>& good_span :
+       std::vector<std::vector<int32_t>>{{2, 10, 20}, {2, 10, 3, 5}}) {
+    DescriptorPool test_pool(&pool_);
+    const FileDescriptor* file =
+        test_pool.BuildFile(MakeAggregateOptionFileProto("a: 100", good_span));
+    ASSERT_NE(file, nullptr);
+    SourceLocation loc;
+    ASSERT_TRUE(file->GetSourceLocation(name_path, &loc));
+    EXPECT_EQ(loc.start_line, 2);
+    EXPECT_EQ(loc.start_column, 11);
+    EXPECT_EQ(loc.end_line, 2);
+    EXPECT_EQ(loc.end_column, 12);
+    ASSERT_TRUE(file->GetSourceLocation(val_path, &loc));
+    EXPECT_EQ(loc.start_line, 2);
+    EXPECT_EQ(loc.start_column, 14);
+    EXPECT_EQ(loc.end_line, 2);
+    EXPECT_EQ(loc.end_column, 17);
+  }
+}
+
+TEST_F(SourceLocationTest, AggregateOptionSpanOverflowSkipped) {
+  constexpr int32_t kMax = std::numeric_limits<int32_t>::max();
+  constexpr int32_t kMin = std::numeric_limits<int32_t>::min();
+  const SourceCodePath a_name_path = {
+      FileDescriptorProto::kOptionsFieldNumber, 50001,
+      -UninterpretedOption::kAggregateValueFieldNumber, 1,
+      -UninterpretedOption::kNameFieldNumber};
+  const SourceCodePath a_val_path = {
+      FileDescriptorProto::kOptionsFieldNumber, 50001,
+      -UninterpretedOption::kAggregateValueFieldNumber, 1,
+      -UninterpretedOption::kPositiveIntValueFieldNumber};
+  const SourceCodePath s_name_path = {
+      FileDescriptorProto::kOptionsFieldNumber, 50001,
+      -UninterpretedOption::kAggregateValueFieldNumber, 2,
+      -UninterpretedOption::kNameFieldNumber};
+  const SourceCodePath s_val_path = {
+      FileDescriptorProto::kOptionsFieldNumber, 50001,
+      -UninterpretedOption::kAggregateValueFieldNumber, 2,
+      -UninterpretedOption::kStringValueFieldNumber};
+
+  // start_line and end_line overflow.
+  {
+    DescriptorPool test_pool(&pool_);
+    const FileDescriptor* file = test_pool.BuildFile(
+        MakeAggregateOptionFileProto("\na: 100", {kMax, 0, kMax, 10}));
+    ASSERT_NE(file, nullptr);
+    EXPECT_FALSE(HasSourceCodeInfoPath(file, a_name_path));
+    EXPECT_FALSE(HasSourceCodeInfoPath(file, a_val_path));
+    FileDescriptorProto out;
+    file->CopySourceCodeInfoTo(&out);
+    EXPECT_EQ(out.source_code_info().location_size(), 2);
+  }
+
+  // end_line overflow only: name on line 0 fits; multi-line value overflows.
+  {
+    DescriptorPool test_pool(&pool_);
+    const FileDescriptor* file = test_pool.BuildFile(
+        MakeAggregateOptionFileProto("s: \"x\"\n\"y\"", {kMax, 0, kMax, 10}));
+    ASSERT_NE(file, nullptr);
+    SourceLocation loc;
+    ASSERT_TRUE(file->GetSourceLocation(s_name_path, &loc));
+    EXPECT_EQ(loc.start_line, kMax);
+    EXPECT_EQ(loc.end_line, kMax);
+    EXPECT_FALSE(HasSourceCodeInfoPath(file, s_val_path));
+  }
+
+  // start_col overflow only on multi-line value (end_col is on line 1).
+  {
+    DescriptorPool test_pool(&pool_);
+    const FileDescriptor* file = test_pool.BuildFile(
+        MakeAggregateOptionFileProto("s: \"x\"\n\"y\"", {0, kMax, 1, 5}));
+    ASSERT_NE(file, nullptr);
+    EXPECT_FALSE(HasSourceCodeInfoPath(file, s_name_path));
+    EXPECT_FALSE(HasSourceCodeInfoPath(file, s_val_path));
+  }
+
+  // end_col overflow only on value: name fits; value start_col fits, end_col
+  // overflows int32_t.
+  {
+    DescriptorPool test_pool(&pool_);
+    const FileDescriptor* file = test_pool.BuildFile(
+        MakeAggregateOptionFileProto("a: 100", {0, kMax - 6, 10}));
+    ASSERT_NE(file, nullptr);
+    SourceLocation loc;
+    ASSERT_TRUE(file->GetSourceLocation(a_name_path, &loc));
+    EXPECT_EQ(loc.start_column, kMax - 5);
+    EXPECT_EQ(loc.end_column, kMax - 4);
+    EXPECT_FALSE(HasSourceCodeInfoPath(file, a_val_path));
+  }
+
+  // Name on line 0 overflows start_col while value on line 1 fits.
+  {
+    DescriptorPool test_pool(&pool_);
+    const FileDescriptor* file = test_pool.BuildFile(
+        MakeAggregateOptionFileProto("a:\n100", {0, kMax, 1, 5}));
+    ASSERT_NE(file, nullptr);
+    EXPECT_FALSE(HasSourceCodeInfoPath(file, a_name_path));
+    SourceLocation loc;
+    ASSERT_TRUE(file->GetSourceLocation(a_val_path, &loc));
+    EXPECT_EQ(loc.start_line, 1);
+    EXPECT_EQ(loc.start_column, 0);
+    EXPECT_EQ(loc.end_line, 1);
+    EXPECT_EQ(loc.end_column, 3);
+  }
+
+  // Minimum int32 base span with non-negative offsets stays in range.
+  {
+    DescriptorPool test_pool(&pool_);
+    const FileDescriptor* file = test_pool.BuildFile(
+        MakeAggregateOptionFileProto("a: 100", {kMin, kMin, kMin}));
+    ASSERT_NE(file, nullptr);
+    SourceLocation loc;
+    ASSERT_TRUE(file->GetSourceLocation(a_name_path, &loc));
+    EXPECT_EQ(loc.start_line, kMin);
+    EXPECT_EQ(loc.start_column, kMin + 1);
+  }
+}
+
+TEST_F(SourceLocationTest, UninterpretedOptionNonPositiveChildPathSkipped) {
+  constexpr int32_t kMin = std::numeric_limits<int32_t>::min();
+  FileDescriptorProto proto =
+      MakeAggregateOptionFileProto("a: 100", {2, 10, 20});
+  for (int32_t child_tag :
+       {kMin, -1, 0,
+        static_cast<int32_t>(UninterpretedOption::kNameFieldNumber)}) {
+    SourceCodeInfo_Location* child =
+        proto.mutable_source_code_info()->add_location();
+    child->add_path(FileDescriptorProto::kOptionsFieldNumber);
+    child->add_path(FileOptions::kUninterpretedOptionFieldNumber);
+    child->add_path(0);
+    child->add_path(child_tag);
+    child->add_span(2);
+    child->add_span(0);
+    child->add_span(12);
+  }
+
+  DescriptorPool test_pool(&pool_);
+  const FileDescriptor* file = test_pool.BuildFile(proto);
+  ASSERT_NE(file, nullptr);
+
+  EXPECT_TRUE(HasSourceCodeInfoPath(
+      file, {FileDescriptorProto::kOptionsFieldNumber, 50001,
+             -UninterpretedOption::kNameFieldNumber}));
+  EXPECT_FALSE(HasSourceCodeInfoPath(
+      file, {FileDescriptorProto::kOptionsFieldNumber, 50001, kMin}));
+  EXPECT_FALSE(HasSourceCodeInfoPath(
+      file, {FileDescriptorProto::kOptionsFieldNumber, 50001, 1}));
+  EXPECT_FALSE(HasSourceCodeInfoPath(
+      file, {FileDescriptorProto::kOptionsFieldNumber, 50001, 0}));
+}
+
 // ===================================================================
 
 const char* const kCopySourceCodeInfoToTestInput =

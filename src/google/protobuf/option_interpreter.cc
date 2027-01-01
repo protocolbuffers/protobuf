@@ -584,6 +584,9 @@ void OptionInterpreter::UpdateSourceCodeInfo(SourceCodeInfo* info) {
       if (loc_matches) {
         if (loc->path_size() == static_cast<int64_t>(match_src.size() + 1)) {
           int uninterpreted_field = loc->path(match_src.size());
+          if (uninterpreted_field <= 0) {
+            continue;
+          }
           if (uninterpreted_field == UninterpretedOption::kNameFieldNumber &&
               dot_name_paths != nullptr) {
             // Drop concatenated option name location for dot-notation options;
@@ -613,17 +616,23 @@ void OptionInterpreter::UpdateSourceCodeInfo(SourceCodeInfo* info) {
           for (const AggregateFieldLocation* afl : it->second) {
             if (afl->name_range.start.line != -1) {
               SourceCodeInfo_Location* name_loc = new_locs.Add();
-              name_loc->mutable_path()->Assign(afl->field_dest_path.begin(),
-                                               afl->field_dest_path.end());
-              name_loc->add_path(-UninterpretedOption::kNameFieldNumber);
-              SetSpan(name_loc, *loc, afl->name_range);
+              if (SetSpan(name_loc, *loc, afl->name_range)) {
+                name_loc->mutable_path()->Assign(afl->field_dest_path.begin(),
+                                                 afl->field_dest_path.end());
+                name_loc->add_path(-UninterpretedOption::kNameFieldNumber);
+              } else {
+                new_locs.RemoveLast();
+              }
             }
             if (afl->val_range.start.line != -1) {
               SourceCodeInfo_Location* val_loc = new_locs.Add();
-              val_loc->mutable_path()->Assign(afl->field_dest_path.begin(),
-                                              afl->field_dest_path.end());
-              val_loc->add_path(-afl->value_marker);
-              SetSpan(val_loc, *loc, afl->val_range);
+              if (SetSpan(val_loc, *loc, afl->val_range)) {
+                val_loc->mutable_path()->Assign(afl->field_dest_path.begin(),
+                                                afl->field_dest_path.end());
+                val_loc->add_path(-afl->value_marker);
+              } else {
+                new_locs.RemoveLast();
+              }
             }
           }
         } else if (dot_name_paths != nullptr &&
@@ -1363,22 +1372,36 @@ int OptionInterpreter::GetValueMarker(const FieldDescriptor* field,
   }
 }
 
-void OptionInterpreter::SetSpan(SourceCodeInfo_Location* loc,
+bool OptionInterpreter::SetSpan(SourceCodeInfo_Location* loc,
                                 const SourceCodeInfo_Location& base_loc,
                                 const TextFormat::ParseLocationRange& range) {
-  int base_line = base_loc.span(0);
-  int base_col = base_loc.span(1);
-  int start_line = base_line + range.start.line;
-  int start_col = (range.start.line == 0) ? (base_col + 1 + range.start.column)
-                                          : range.start.column;
-  int end_line = base_line + range.end.line;
-  int end_col = (range.end.line == 0) ? (base_col + 1 + range.end.column)
-                                      : range.end.column;
+  if (base_loc.span_size() != 3 && base_loc.span_size() != 4) {
+    return false;
+  }
+  const int64_t base_line = base_loc.span(0);
+  const int64_t base_col = base_loc.span(1);
+  const int64_t start_line = base_line + range.start.line;
+  const int64_t start_col = (range.start.line == 0)
+                                ? (base_col + 1 + range.start.column)
+                                : range.start.column;
+  const int64_t end_line = base_line + range.end.line;
+  const int64_t end_col = (range.end.line == 0)
+                              ? (base_col + 1 + range.end.column)
+                              : range.end.column;
+  auto in_int32_range = [](int64_t value) {
+    return value >= std::numeric_limits<int32_t>::min() &&
+           value <= std::numeric_limits<int32_t>::max();
+  };
+  if (!in_int32_range(start_line) || !in_int32_range(start_col) ||
+      !in_int32_range(end_line) || !in_int32_range(end_col)) {
+    return false;
+  }
 
-  loc->add_span(start_line);
-  loc->add_span(start_col);
-  loc->add_span(end_line);
-  loc->add_span(end_col);
+  loc->add_span(static_cast<int32_t>(start_line));
+  loc->add_span(static_cast<int32_t>(start_col));
+  loc->add_span(static_cast<int32_t>(end_line));
+  loc->add_span(static_cast<int32_t>(end_col));
+  return true;
 }
 
 void OptionInterpreter::SetInt32(int number, int32_t value,

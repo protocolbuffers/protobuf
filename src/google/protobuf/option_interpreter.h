@@ -181,8 +181,10 @@ class OptionInterpreter {
 
   // Translates relative ParseLocationRange coordinates (from within an
   // aggregate option string) into absolute .proto file coordinates using base
-  // line/column.
-  void SetSpan(SourceCodeInfo_Location* loc,
+  // line/column. Returns false without modifying `loc` if `base_loc` does not
+  // have a 3- or 4-element span or if any computed coordinate overflows
+  // int32_t.
+  bool SetSpan(SourceCodeInfo_Location* loc,
                const SourceCodeInfo_Location& base_loc,
                const TextFormat::ParseLocationRange& range);
 
