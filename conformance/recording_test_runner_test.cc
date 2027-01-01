@@ -70,11 +70,10 @@ TEST(RecordingTestRunnerTest, WritesOneLinePerRequest) {
     runner.RunTest("Suite.Empty", "");
   }
 
-  // The size is that of the wire bytes, the CRC32C that of the canonical
-  // rendering.
-  EXPECT_EQ(out.str(), absl::StrCat("Suite.First ", sample.size(), " ",
-                                    absl::ComputeCrc32c(kSampleCanonical), "\n",
-                                    "Suite.Empty 0 00000000\n"));
+  // Both the size and the CRC32C are those of the canonical rendering.
+  EXPECT_EQ(out.str(), absl::StrCat("Suite.First ", kSampleCanonical.size(),
+                                    " ", absl::ComputeCrc32c(kSampleCanonical),
+                                    "\n", "Suite.Empty 0 00000000\n"));
 }
 
 TEST(RecordingTestRunnerTest, HashIsIndependentOfFieldOrder) {
@@ -92,7 +91,8 @@ TEST(RecordingTestRunnerTest, HashIsIndependentOfFieldOrder) {
 
   EXPECT_EQ(Record("Suite.Test", descending.data()),
             Record("Suite.Test", SampleRequest().SerializeAsString()));
-  EXPECT_EQ(Record("Suite.Test", descending.data()), "Suite.Test 9 17dd210d\n");
+  EXPECT_EQ(Record("Suite.Test", descending.data()),
+            "Suite.Test 68 17dd210d\n");
 }
 
 TEST(RecordingTestRunnerTest, HashDistinguishesDifferentRequests) {
@@ -107,11 +107,11 @@ TEST(RecordingTestRunnerTest, RendersEveryFieldTheRunnerSends) {
   // message_type; these cover the rest.
   ConformanceRequest json;
   json.set_json_payload("{}");
-  json.set_test_category(::conformance::JSON_TEST);
+  json.set_test_category(::conformance::JSON_IGNORE_UNKNOWN_PARSING_TEST);
   json.set_print_unknown_fields(true);
   EXPECT_EQ(RecordedHash(json.SerializeAsString()),
             absl::StrCat(absl::ComputeCrc32c("json_payload: \"{}\"\n"
-                                             "test_category: 2\n"
+                                             "test_category: 3\n"
                                              "print_unknown_fields: 1\n")));
 
   ConformanceRequest jspb;
@@ -123,6 +123,30 @@ TEST(RecordingTestRunnerTest, RendersEveryFieldTheRunnerSends) {
   text.set_text_payload("a: 1");
   EXPECT_EQ(RecordedHash(text.SerializeAsString()),
             absl::StrCat(absl::ComputeCrc32c("text_payload: \"a: 1\"\n")));
+}
+
+TEST(RecordingTestRunnerTest, OmitsNonSemanticTestCategories) {
+  auto with_category = [](::conformance::TestCategory category) {
+    ConformanceRequest request = SampleRequest();
+    request.set_test_category(category);
+    return request.SerializeAsString();
+  };
+
+  const std::string unspecified_line =
+      Record("Suite.Test", with_category(::conformance::UNSPECIFIED_TEST));
+  for (::conformance::TestCategory category : {
+           ::conformance::BINARY_TEST,
+           ::conformance::JSON_TEST,
+           ::conformance::JSPB_TEST,
+           ::conformance::TEXT_FORMAT_TEST,
+       }) {
+    EXPECT_EQ(Record("Suite.Test", with_category(category)), unspecified_line);
+  }
+
+  EXPECT_NE(
+      Record("Suite.Test",
+             with_category(::conformance::JSON_IGNORE_UNKNOWN_PARSING_TEST)),
+      unspecified_line);
 }
 
 TEST(RecordingTestRunnerTest, LastOccurrenceOfAFieldWins) {
@@ -174,11 +198,11 @@ TEST(RecordingTestRunnerTest, RecordsBinaryInputByHashOnly) {
   request.set_protobuf_payload("\n\xff");
 
   // The payload's bytes (including the newline) must not leak into the line;
-  // only the size and hash are recorded.
+  // only the size and hash of the canonical rendering are recorded.
+  constexpr absl::string_view kCanonical = "protobuf_payload: \"\\n\\xff\"\n";
   EXPECT_EQ(Record("Suite.Binary", request.SerializeAsString()),
-            absl::StrCat(
-                "Suite.Binary ", request.ByteSizeLong(), " ",
-                absl::ComputeCrc32c("protobuf_payload: \"\\n\\xff\"\n"), "\n"));
+            absl::StrCat("Suite.Binary ", kCanonical.size(), " ",
+                         absl::ComputeCrc32c(kCanonical), "\n"));
 }
 
 TEST(RecordingTestRunnerTest, RecordsBeforeDelegating) {
