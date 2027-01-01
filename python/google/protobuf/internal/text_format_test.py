@@ -2480,6 +2480,35 @@ class Proto3Tests(parameterized.TestCase):
     text_format.Parse(text, parsed_message)
     self.assertEqual(message, parsed_message)
 
+  def testPrintAndParseMessageUnparseableAny(self):
+    message = any_pb2.Any()
+    message.type_url = 'type.googleapis.com/google.protobuf.Struct'
+    # Truncated length-delimited field, so the payload does not decode as a
+    # Struct and the Any cannot be expanded.
+    message.value = b'\n\005'
+    text = text_format.MessageToString(message)
+    self.assertEqual(
+        text,
+        'type_url: "type.googleapis.com/google.protobuf.Struct"\n'
+        'value: "\\n\\005"\n',
+    )
+
+    parsed_message = any_pb2.Any()
+    text_format.Parse(text, parsed_message)
+    self.assertEqual(message, parsed_message)
+
+  def testPrintMessageAnyWithInvalidUtf8Payload(self):
+    message = any_pb2.Any()
+    message.type_url = 'type.googleapis.com/google.protobuf.Struct'
+    # A Struct holding a single entry "a" whose Value has a string_value of
+    # b'\xc2', which is not valid UTF-8.
+    message.value = b'\n\010\n\001a\022\003\032\001\302'
+    self.assertEqual(
+        text_format.MessageToString(message),
+        'type_url: "type.googleapis.com/google.protobuf.Struct"\n'
+        'value: "\\n\\010\\n\\001a\\022\\003\\032\\001\\302"\n',
+    )
+
   def testUnknownEnums(self):
     message = unittest_proto3_arena_pb2.TestAllTypes()
     message2 = unittest_proto3_arena_pb2.TestAllTypes()
