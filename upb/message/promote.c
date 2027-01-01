@@ -387,6 +387,14 @@ upb_UnknownToMessage_Status upb_MiniTable_PromoteUnknownToMap(
   const upb_MiniTable* map_entry_mini_table =
       upb_MiniTable_MapEntrySubMessage(field);
   UPB_ASSERT(upb_MiniTable_FieldCount(map_entry_mini_table) == 2);
+  // Message values cannot be built without a linked MiniTable. As upb_Decode()
+  // does, leave such entries in the unknown fields.
+  const upb_MiniTableField* map_entry_value_field =
+      upb_MiniTable_MapValue(map_entry_mini_table);
+  if (upb_MiniTableField_IsSubMessage(map_entry_value_field) &&
+      !upb_MiniTable_SubMessage(map_entry_value_field)) {
+    return kUpb_UnknownToMessage_Ok;
+  }
   // Find all unknowns with given field number and parse.
   upb_FindUnknownRet2 unknown;
   while (1) {
@@ -401,6 +409,7 @@ upb_UnknownToMessage_Status upb_MiniTable_PromoteUnknownToMap(
     // Allocate map on demand before append.
     upb_Map* map = upb_Message_GetOrCreateMutableMap(msg, map_entry_mini_table,
                                                      field, arena);
+    if (!map) return kUpb_UnknownToMessage_OutOfMemory;
     upb_Message* map_entry_message = ret.message;
     bool insert_success =
         upb_Message_SetMapEntry(map, field, map_entry_message, arena);

@@ -322,7 +322,9 @@ UPB_API_INLINE const upb_MiniTableField* upb_Message_WhichOneof(
     const upb_Message* msg, const upb_MiniTable* m,
     const upb_MiniTableField* f);
 
-// Updates a map entry given an entry message.
+// Updates a map entry given an entry message. An omitted message value is
+// stored as an empty message. Returns false if an allocation fails, or if that
+// message cannot be created because the value's MiniTable is not linked.
 UPB_NODISCARD bool upb_Message_SetMapEntry(upb_Map* map,
                                            const upb_MiniTableField* field,
                                            upb_Message* map_entry_message,

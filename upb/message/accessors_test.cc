@@ -30,10 +30,12 @@
 #include "upb/base/upcast.h"
 #include "upb/mem/arena.h"
 #include "upb/message/array.h"
+#include "upb/message/map.h"
 #include "upb/message/message.h"
 #include "upb/mini_descriptor/decode.h"
 #include "upb/mini_descriptor/internal/encode.hpp"
 #include "upb/mini_descriptor/internal/modifiers.h"
+#include "upb/mini_descriptor/link.h"
 #include "upb/mini_table/extension.h"
 #include "upb/mini_table/field.h"
 #include "upb/mini_table/message.h"
@@ -52,6 +54,8 @@ const uint32_t kFieldOptionalBytes = 15;
 const uint32_t kFieldOptionalNestedMessage = 18;
 const uint32_t kFieldOptionalRepeatedInt32 = 31;
 const uint32_t kFieldOptionalRepeatedNestedMessage = 48;
+const uint32_t kFieldMapInt32Int32 = 56;
+const uint32_t kFieldMapStringNestedMessage = 71;
 const uint32_t kFieldOptionalNestedMessageA = 1;
 const uint32_t kFieldOptionalOneOfUInt32 = 111;
 const uint32_t kFieldOptionalOneOfString = 113;
@@ -644,6 +648,84 @@ TEST(GeneratedCode, OneofAccess) {
   // this oneof has now been set, so should yield the MiniTableField
   EXPECT_EQ(oneOfSecondFetch, oneofField);
 
+  upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, SetMapEntryOmittedValue) {
+  upb_Arena* arena = upb_Arena_New();
+  protobuf_test_messages_proto2_TestAllTypesProto2* msg =
+      protobuf_test_messages_proto2_TestAllTypesProto2_new(arena);
+
+  // An omitted message value is stored as an empty message.
+  const upb_MiniTableField* field =
+      find_proto2_field(kFieldMapStringNestedMessage);
+  const upb_MiniTable* entry_table = upb_MiniTable_MapEntrySubMessage(field);
+  upb_Map* map = upb_Message_GetOrCreateMutableMap(UPB_UPCAST(msg), entry_table,
+                                                   field, arena);
+  ASSERT_NE(map, nullptr);
+  upb_Message* entry = upb_Message_New(entry_table, arena);
+  upb_MessageValue key, val;
+  key.str_val = upb_StringView_FromString(kTestStr1);
+  ASSERT_TRUE(upb_Message_SetString(entry, upb_MiniTable_MapKey(entry_table),
+                                    key.str_val, arena));
+  ASSERT_TRUE(upb_Message_SetMapEntry(map, field, entry, arena));
+  ASSERT_TRUE(upb_Map_Get(map, key, &val));
+  EXPECT_NE(val.msg_val, nullptr);
+
+  // A message value that is present is stored as is.
+  const upb_MiniTableField* value_field = upb_MiniTable_MapValue(entry_table);
+  upb_Message* value =
+      upb_Message_New(upb_MiniTable_SubMessage(value_field), arena);
+  upb_Message_SetMessage(entry, value_field, value);
+  ASSERT_TRUE(upb_Message_SetMapEntry(map, field, entry, arena));
+  ASSERT_TRUE(upb_Map_Get(map, key, &val));
+  EXPECT_EQ(val.msg_val, value);
+
+  // An omitted scalar value is stored as zero.
+  const upb_MiniTableField* int_field = find_proto2_field(kFieldMapInt32Int32);
+  const upb_MiniTable* int_entry_table =
+      upb_MiniTable_MapEntrySubMessage(int_field);
+  upb_Map* int_map = upb_Message_GetOrCreateMutableMap(
+      UPB_UPCAST(msg), int_entry_table, int_field, arena);
+  ASSERT_NE(int_map, nullptr);
+  upb_Message* int_entry = upb_Message_New(int_entry_table, arena);
+  ASSERT_TRUE(upb_Message_SetMapEntry(int_map, int_field, int_entry, arena));
+  key.int32_val = 0;
+  ASSERT_TRUE(upb_Map_Get(int_map, key, &val));
+  EXPECT_EQ(val.int32_val, 0);
+
+  upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, SetMapEntryUnlinkedValue) {
+  upb::MtDataEncoder entry_encoder, message_encoder;
+  entry_encoder.EncodeMap(kUpb_FieldType_Int32, kUpb_FieldType_Message, 0, 0);
+  message_encoder.StartMessage(0);
+  message_encoder.PutField(kUpb_FieldType_Message, 1,
+                           kUpb_FieldModifier_IsRepeated);
+  upb_Arena* arena = upb_Arena_New();
+  upb_Status status;
+  upb_Status_Clear(&status);
+  upb_MiniTable* entry_table = upb_MiniTable_Build(
+      entry_encoder.data().data(), entry_encoder.data().size(), arena, &status);
+  upb_MiniTable* table =
+      upb_MiniTable_Build(message_encoder.data().data(),
+                          message_encoder.data().size(), arena, &status);
+  ASSERT_NE(entry_table, nullptr);
+  ASSERT_NE(table, nullptr);
+  // The map field is linked to its entry table, the value field is not.
+  upb_MiniTableField* field =
+      const_cast<upb_MiniTableField*>(upb_MiniTable_GetFieldByIndex(table, 0));
+  ASSERT_TRUE(upb_MiniTable_SetSubMessage(table, field, entry_table));
+
+  upb_Message* msg = upb_Message_New(table, arena);
+  upb_Map* map =
+      upb_Message_GetOrCreateMutableMap(msg, entry_table, field, arena);
+  ASSERT_NE(map, nullptr);
+  upb_Message* entry = upb_Message_New(entry_table, arena);
+  // There is no table to create the empty message from.
+  EXPECT_FALSE(upb_Message_SetMapEntry(map, field, entry, arena));
+  EXPECT_EQ(upb_Map_Size(map), 0);
   upb_Arena_Free(arena);
 }
 

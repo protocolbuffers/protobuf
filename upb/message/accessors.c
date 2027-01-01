@@ -34,5 +34,15 @@ bool upb_Message_SetMapEntry(upb_Map* map, const upb_MiniTableField* f,
       upb_Message_GetField(map_entry_message, map_entry_key_field, default_val);
   upb_MessageValue map_entry_value = upb_Message_GetField(
       map_entry_message, map_entry_value_field, default_val);
+  // An omitted message value means an empty message, not a NULL one. It cannot
+  // be created if the MiniTable for the value is not linked.
+  if (upb_MiniTableField_IsSubMessage(map_entry_value_field) &&
+      !map_entry_value.msg_val) {
+    const upb_MiniTable* value_table =
+        upb_MiniTable_SubMessage(map_entry_value_field);
+    if (!value_table) return false;
+    map_entry_value.msg_val = upb_Message_New(value_table, arena);
+    if (!map_entry_value.msg_val) return false;
+  }
   return upb_Map_Set(map, map_entry_key, map_entry_value, arena);
 }
