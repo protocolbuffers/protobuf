@@ -44,6 +44,7 @@
 #include "upb/mini_table/message.h"
 #include "upb/test/test.upb.h"
 #include "upb/test/test.upb_minitable.h"
+#include "upb/wire/decode.h"
 #include "upb/wire/encode.h"
 
 // Must be last.
@@ -297,6 +298,209 @@ TEST(GeneratedCode, DeepCloneMessageMapField) {
         protobuf_test_messages_proto2_TestAllTypesProto2_NestedMessage_a(value),
         kTestNestedInt32);
   }
+
+  upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, DeepCloneMapStringAndBytesPositiveControl) {
+  upb_Arena* source_arena = upb_Arena_New();
+  protobuf_test_messages_proto2_TestAllTypesProto2* msg =
+      protobuf_test_messages_proto2_TestAllTypesProto2_new(source_arena);
+  ASSERT_NE(msg, nullptr);
+
+  // Wire-encoded map_string_string (field 69, tag \xaa\x04) and
+  // map_string_bytes (field 70, tag \xb2\x04) entries with explicit empty
+  // value field (\x12\x00), plus non-empty values set via generated accessors.
+  static const char kWireWithEmptyValueField[] =
+      "\xaa\x04\x05\x0a\x01"
+      "k\x12\x00"
+      "\xb2\x04\x05\x0a\x01"
+      "b\x12\x00";
+  ASSERT_EQ(
+      upb_Decode(kWireWithEmptyValueField, sizeof(kWireWithEmptyValueField) - 1,
+                 UPB_UPCAST(msg),
+                 &protobuf_0test_0messages__proto2__TestAllTypesProto2_msg_init,
+                 nullptr, 0, source_arena),
+      kUpb_DecodeStatus_Ok);
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_string_set(
+          msg, upb_StringView_FromString("key1"),
+          upb_StringView_FromString("value1"), source_arena));
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_bytes_set(
+          msg, upb_StringView_FromString("bytes1"),
+          upb_StringView_FromDataAndSize("a\0b", 3), source_arena));
+
+  upb_Arena* arena = upb_Arena_New();
+  protobuf_test_messages_proto2_TestAllTypesProto2* clone =
+      (protobuf_test_messages_proto2_TestAllTypesProto2*)upb_Message_DeepClone(
+          UPB_UPCAST(msg),
+          &protobuf_0test_0messages__proto2__TestAllTypesProto2_msg_init,
+          arena);
+  ASSERT_NE(clone, nullptr);
+  upb_Arena_Free(source_arena);
+
+  upb_StringView val;
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_string_get(
+          clone, upb_StringView_FromString("k"), &val));
+  EXPECT_EQ(val.size, 0u);
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_string_get(
+          clone, upb_StringView_FromString("key1"), &val));
+  EXPECT_TRUE(upb_StringView_IsEqual(val, upb_StringView_FromString("value1")));
+
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_bytes_get(
+          clone, upb_StringView_FromString("b"), &val));
+  EXPECT_EQ(val.size, 0u);
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_bytes_get(
+          clone, upb_StringView_FromString("bytes1"), &val));
+  EXPECT_TRUE(
+      upb_StringView_IsEqual(val, upb_StringView_FromDataAndSize("a\0b", 3)));
+
+  upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, DeepCloneMapEntryWithoutValueField) {
+  upb_Arena* source_arena = upb_Arena_New();
+  protobuf_test_messages_proto2_TestAllTypesProto2* msg =
+      protobuf_test_messages_proto2_TestAllTypesProto2_new(source_arena);
+  ASSERT_NE(msg, nullptr);
+
+  // Wire-encoded map_string_string (field 69, tag \xaa\x04) and
+  // map_string_bytes (field 70, tag \xb2\x04) entries that omit field 2 (the
+  // value field), leaving the decoded map entry value as {NULL, 0}.
+  static const char kWireWithoutValueField[] =
+      "\xaa\x04\x03\x0a\x01"
+      "k"
+      "\xaa\x04\x00"
+      "\xb2\x04\x03\x0a\x01"
+      "b";
+  ASSERT_EQ(
+      upb_Decode(kWireWithoutValueField, sizeof(kWireWithoutValueField) - 1,
+                 UPB_UPCAST(msg),
+                 &protobuf_0test_0messages__proto2__TestAllTypesProto2_msg_init,
+                 nullptr, 0, source_arena),
+      kUpb_DecodeStatus_Ok);
+
+  upb_Arena* arena = upb_Arena_New();
+  protobuf_test_messages_proto2_TestAllTypesProto2* clone =
+      (protobuf_test_messages_proto2_TestAllTypesProto2*)upb_Message_DeepClone(
+          UPB_UPCAST(msg),
+          &protobuf_0test_0messages__proto2__TestAllTypesProto2_msg_init,
+          arena);
+  ASSERT_NE(clone, nullptr);
+  upb_Arena_Free(source_arena);
+
+  upb_StringView val;
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_string_get(
+          clone, upb_StringView_FromString("k"), &val));
+  EXPECT_EQ(val.data, nullptr);
+  EXPECT_EQ(val.size, 0u);
+
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_string_get(
+          clone, upb_StringView_FromDataAndSize(nullptr, 0), &val));
+  EXPECT_EQ(val.data, nullptr);
+  EXPECT_EQ(val.size, 0u);
+
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_bytes_get(
+          clone, upb_StringView_FromString("b"), &val));
+  EXPECT_EQ(val.data, nullptr);
+  EXPECT_EQ(val.size, 0u);
+
+  upb_Arena_Free(arena);
+}
+
+TEST(GeneratedCode, DeepCloneRepeatedStringAndBytesEmptyElement) {
+  upb_Arena* source_arena = upb_Arena_New();
+  protobuf_test_messages_proto2_TestAllTypesProto2* msg =
+      protobuf_test_messages_proto2_TestAllTypesProto2_new(source_arena);
+  ASSERT_NE(msg, nullptr);
+
+  // An empty element has data == NULL and size == 0; it sits between
+  // non-empty elements so the clone has to handle both kinds in one array.
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_add_repeated_string(
+          msg, upb_StringView_FromString("first"), source_arena));
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_add_repeated_string(
+          msg, upb_StringView_FromDataAndSize(nullptr, 0), source_arena));
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_add_repeated_string(
+          msg, upb_StringView_FromString("last"), source_arena));
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_add_repeated_bytes(
+          msg, upb_StringView_FromDataAndSize("a\0b", 3), source_arena));
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_add_repeated_bytes(
+          msg, upb_StringView_FromDataAndSize(nullptr, 0), source_arena));
+
+  upb_Arena* arena = upb_Arena_New();
+  protobuf_test_messages_proto2_TestAllTypesProto2* clone =
+      (protobuf_test_messages_proto2_TestAllTypesProto2*)upb_Message_DeepClone(
+          UPB_UPCAST(msg),
+          &protobuf_0test_0messages__proto2__TestAllTypesProto2_msg_init,
+          arena);
+  ASSERT_NE(clone, nullptr);
+  upb_Arena_Free(source_arena);
+
+  size_t size = 0;
+  const upb_StringView* strings =
+      protobuf_test_messages_proto2_TestAllTypesProto2_repeated_string(clone,
+                                                                       &size);
+  ASSERT_EQ(size, 3u);
+  EXPECT_TRUE(
+      upb_StringView_IsEqual(strings[0], upb_StringView_FromString("first")));
+  EXPECT_EQ(strings[1].size, 0u);
+  EXPECT_TRUE(
+      upb_StringView_IsEqual(strings[2], upb_StringView_FromString("last")));
+
+  const upb_StringView* bytes =
+      protobuf_test_messages_proto2_TestAllTypesProto2_repeated_bytes(clone,
+                                                                      &size);
+  ASSERT_EQ(size, 2u);
+  EXPECT_TRUE(upb_StringView_IsEqual(
+      bytes[0], upb_StringView_FromDataAndSize("a\0b", 3)));
+  EXPECT_EQ(bytes[1].size, 0u);
+
+  upb_Arena_Free(arena);
+}
+
+// A non-empty upb_StringView with null data is invalid. The clone has to fail
+// in every build mode instead of passing the null pointer to memcpy().
+TEST(GeneratedCode, DeepCloneNonEmptyStringViewWithNullData) {
+  const upb_StringView invalid = upb_StringView_FromDataAndSize(nullptr, 1);
+  const upb_MiniTable* mini_table =
+      &protobuf_0test_0messages__proto2__TestAllTypesProto2_msg_init;
+  upb_Arena* arena = upb_Arena_New();
+
+  // Map value.
+  protobuf_test_messages_proto2_TestAllTypesProto2* msg =
+      protobuf_test_messages_proto2_TestAllTypesProto2_new(arena);
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_map_string_string_set(
+          msg, upb_StringView_FromString("k"), invalid, arena));
+  EXPECT_EQ(upb_Message_DeepClone(UPB_UPCAST(msg), mini_table, arena), nullptr);
+
+  // Repeated element.
+  msg = protobuf_test_messages_proto2_TestAllTypesProto2_new(arena);
+  ASSERT_TRUE(
+      protobuf_test_messages_proto2_TestAllTypesProto2_add_repeated_bytes(
+          msg, invalid, arena));
+  EXPECT_EQ(upb_Message_DeepClone(UPB_UPCAST(msg), mini_table, arena), nullptr);
+
+  // Extension value. An empty view with null data is valid and still clones.
+  msg = protobuf_test_messages_proto2_TestAllTypesProto2_new(arena);
+  protobuf_test_messages_proto2_set_extension_string(
+      msg, upb_StringView_FromDataAndSize(nullptr, 0), arena);
+  EXPECT_NE(upb_Message_DeepClone(UPB_UPCAST(msg), mini_table, arena), nullptr);
+  protobuf_test_messages_proto2_set_extension_string(msg, invalid, arena);
+  EXPECT_EQ(upb_Message_DeepClone(UPB_UPCAST(msg), mini_table, arena), nullptr);
 
   upb_Arena_Free(arena);
 }
