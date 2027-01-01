@@ -71,6 +71,7 @@ _QUOTES = frozenset(("'", '"'))
 _ANY_FULL_TYPE_NAME = 'google.protobuf.Any'
 _DEBUG_STRING_SILENT_MARKER = '\t '
 _UNKNOWN_FIELD_RECURSION_LIMIT = 10
+_DEFAULT_MAX_RECURSION_DEPTH = 100
 
 _as_utf8_default = True
 
@@ -427,6 +428,7 @@ class _Printer(object):
     self.message_formatter = message_formatter
     self.print_unknown_fields = print_unknown_fields
     self.force_colon = force_colon
+    self.recursion_depth = 0
 
   def _TryPrintAsAnyMessage(self, message):
     """Serializes if message is a google.protobuf.Any field."""
@@ -462,6 +464,25 @@ class _Printer(object):
     Args:
       message: The protocol buffers message.
     """
+    # The depth budget is shared across regular nested messages and
+    # messages unpacked from google.protobuf.Any. Any values are opaque
+    # bytes, so each packed message is re-parsed with a fresh parser
+    # recursion limit; without a printer-side budget, deeply nested Any
+    # values recurse until Python raises RecursionError. This mirrors
+    # the default limit in json_format.
+    self.recursion_depth += 1
+    try:
+      if self.recursion_depth > _DEFAULT_MAX_RECURSION_DEPTH:
+        raise Error(
+            'Message too deep. Max recursion depth is {0}'.format(
+                _DEFAULT_MAX_RECURSION_DEPTH
+            )
+        )
+      self._PrintMessage(message)
+    finally:
+      self.recursion_depth -= 1
+
+  def _PrintMessage(self, message):
     if self.message_formatter and self._TryCustomFormatMessage(message):
       return
     if (
