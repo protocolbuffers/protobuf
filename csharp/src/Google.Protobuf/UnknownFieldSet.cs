@@ -361,7 +361,11 @@ namespace Google.Protobuf
                 return null;
             }
             UnknownFieldSet unknownFields = new UnknownFieldSet();
-            unknownFields.MergeFrom(other);
+            // Merging into an empty set would share each field's mutable lists with the original.
+            foreach (KeyValuePair<int, UnknownField> entry in other.fields)
+            {
+                unknownFields.AddOrReplaceField(entry.Key, new UnknownField().MergeFrom(entry.Value));
+            }
             return unknownFields;
         }
 
