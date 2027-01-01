@@ -12,6 +12,7 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "objc_library")
 load("@rules_java//java:defs.bzl", "java_binary")
 load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(
     "//:protobuf.bzl",
     "internal_csharp_proto_library",
@@ -84,13 +85,47 @@ cc_library(
     ],
 )
 
+# The transitional implementation of conformance_test_runner: runs any
+# gtest-based conformance suites linked into the same binary alongside the
+# legacy suites passed to RunMergedRunner().  See conformance_test_main_lib.cc.
+cc_library(
+    name = "conformance_test_main_lib",
+    testonly = 1,
+    srcs = ["conformance_test_main_lib.cc"],
+    hdrs = ["conformance_test_main_lib.h"],
+    deps = [
+        ":conformance_test_lib",
+        ":fork_pipe_runner",
+        ":recording_test_runner",
+        ":result_ledger",
+        ":test_environment",
+        ":test_runner",
+        ":testee",
+        "//src/google/protobuf",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/cleanup",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@googletest//:gtest",
+    ],
+)
+
+# The transitional main of conformance_test_runner: runs the legacy suites
+# above and any gtest-based conformance suites linked into the same binary
+# (none yet) with one command line and one verdict.  See
+# conformance_test_main_lib.cc.
 cc_library(
     name = "conformance_test_main",
     testonly = 1,
     srcs = ["conformance_test_main.cc"],
     deps = [
         ":binary_json_conformance_suite",
-        ":conformance_test_lib",
+        ":conformance_test_main_lib",
         ":text_format_conformance_suite",
     ],
 )
@@ -104,6 +139,7 @@ cc_test(
         ":test_runner",
         "//src/google/protobuf",
         "//src/google/protobuf/testing:protobuf_test",
+        "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_matchers",
@@ -164,6 +200,8 @@ test_suite(
         "failure_list_test",
         "failure_list_trie_node_test",
         "matchers_test",
+        "merged_runner_gtest_phase_test",
+        "merged_runner_test",
         "message_type_fixtures_test",
         "naming_test",
         "recording_test_runner_test",
@@ -1007,6 +1045,67 @@ cc_binary(
     deps = [":conformance_test_main"],
 )
 
+# A merged runner binary with a tiny gtest conformance suite and single-test
+# legacy suite linked in, used by merged_runner_gtest_phase_test to exercise
+# RunMergedRunner() before real suites migrate.
+cc_binary(
+    name = "merged_runner_sample_runner",
+    testonly = 1,
+    srcs = ["merged_runner_sample_suite.cc"],
+    deps = [
+        ":binary_wireformat",
+        ":conformance_cc_proto",
+        ":conformance_test_lib",
+        ":conformance_test_main_lib",
+        ":matchers",
+        ":test_fixture",
+        "//:test_messages_proto3_cc_proto",
+        "//src/google/protobuf",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_test(
+    name = "merged_runner_gtest_phase_test",
+    srcs = ["merged_runner_gtest_phase_test.cc"],
+    data = [
+        ":conformance_cpp",
+        ":merged_runner_sample_runner",
+    ],
+    env = {
+        "SAMPLE_RUNNER": "$(rlocationpath :merged_runner_sample_runner)",
+        "TESTEE": "$(rlocationpath :conformance_cpp)",
+    },
+    deps = [
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@bazel_tools//tools/cpp/runfiles",
+        "@googletest//:gtest",
+    ],
+)
+
+# Checks that conformance_test_runner's command line, output and exit codes
+# are unchanged now that it also hosts gtest-based suites.
+sh_test(
+    name = "merged_runner_test",
+    size = "medium",
+    srcs = ["merged_runner_test.sh"],
+    data = [
+        "failure_list_cpp.txt",
+        "text_format_failure_list_cpp.txt",
+        ":conformance_cpp",
+        ":conformance_test_runner",
+    ],
+    env = {
+        "FAILURE_LIST_RLOC": "$(rlocationpath failure_list_cpp.txt)",
+        "RUNNER_RLOC": "$(rlocationpath :conformance_test_runner)",
+        "TESTEE_RLOC": "$(rlocationpath :conformance_cpp)",
+        "TEXT_FORMAT_FAILURE_LIST_RLOC": "$(rlocationpath text_format_failure_list_cpp.txt)",
+    },
+)
+
 proto_library(
     name = "conformance_proto",
     srcs = ["conformance.proto"],
@@ -1182,11 +1281,6 @@ py_binary(
         "//python:conformance_test_py_proto",
         "//python:google/_upb/_message",  # Make upb visible if we need it.
     ],
-)
-
-py_binary(
-    name = "update_failure_list",
-    srcs = ["update_failure_list.py"],
 )
 
 inline_sh_binary(

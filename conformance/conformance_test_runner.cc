@@ -48,8 +48,11 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/ascii.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
+#include "absl/strings/str_join.h"
+#include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "conformance/conformance.pb.h"
@@ -115,6 +118,47 @@ std::vector<std::string> ConformanceRunnerOptions::FailureListFilesFor(
   return files;
 }
 
+std::string RewriteGtestFlagPrefix(absl::string_view arg,
+                                   absl::string_view flag_prefix) {
+  constexpr absl::string_view kGtestPrefix = "--gtest_";
+  if (!absl::StartsWith(arg, kGtestPrefix)) return std::string(arg);
+  return absl::StrCat("--", flag_prefix, arg.substr(kGtestPrefix.size()));
+}
+
+bool IsPerformanceFixture(absl::string_view test_suite_name) {
+  for (absl::string_view component : absl::StrSplit(test_suite_name, '/')) {
+    if (absl::EndsWith(component, "PerformanceTest")) return true;
+  }
+  return false;
+}
+
+std::string PerformanceGtestFilter(
+    absl::string_view filter, bool performance,
+    absl::Span<const std::string> test_suite_names) {
+  // An empty filter (with no '-') selects zero tests in gtest; keep it empty
+  // rather than turning it into "*-..." (which would match everything else).
+  if (filter.empty()) return "";
+  std::vector<std::string> excluded;
+  for (const std::string& test_suite_name : test_suite_names) {
+    if (IsPerformanceFixture(test_suite_name) != performance) {
+      excluded.push_back(absl::StrCat(test_suite_name, ".*"));
+    }
+  }
+  if (excluded.empty()) return std::string(filter);
+
+  // As gtest reads a filter: everything before the first '-' is the positive
+  // patterns (none means "*"), everything after it the negative ones.
+  absl::string_view positive = filter;
+  absl::string_view negative;
+  if (size_t dash = filter.find('-'); dash != absl::string_view::npos) {
+    positive = filter.substr(0, dash);
+    negative = filter.substr(dash + 1);
+  }
+  if (positive.empty()) positive = "*";
+  return absl::StrCat(positive, "-", negative, negative.empty() ? "" : ":",
+                      absl::StrJoin(excluded, ":"));
+}
+
 void PrintConformanceRunnerUsage(absl::string_view error_message) {
   if (!error_message.empty()) {
     absl::FPrintF(stderr, "%s\n", error_message);
@@ -159,16 +203,13 @@ void PrintConformanceRunnerUsage(absl::string_view error_message) {
   fprintf(stderr,
           "  --output_dir                <dirname> Directory to write\n"
           "                              output files.\n\n");
-  fprintf(stderr, "  --test <test_name>          Only run\n");
   fprintf(stderr,
-          "                              the specified test. Multiple tests\n"
-          "                              can be specified by repeating the \n"
-          "                              flag.\n\n");
+          "  --test <test_name>          Not supported during the\n"
+          "                              migration; use --gtest_filter for\n"
+          "                              GoogleTest suites.\n\n");
   fprintf(stderr,
-          "  --debug                     Enable debug mode\n"
-          "                              to produce octal serialized\n"
-          "                              ConformanceRequest for the tests\n"
-          "                              passed to --test (required)\n\n");
+          "  --debug                     Not supported during the\n"
+          "                              migration (requires --test).\n\n");
   fprintf(stderr, "  --performance               Boolean option\n");
   fprintf(stderr, "                              for enabling run of\n");
   fprintf(stderr, "                              performance tests.\n\n");
@@ -183,7 +224,13 @@ void PrintConformanceRunnerUsage(absl::string_view error_message) {
           "                              CRC32C is of the request's\n"
           "                              canonical rendering, for\n"
           "                              verifying that refactorings of\n"
-          "                              the suites preserve behavior.\n");
+          "                              the suites preserve behavior.\n\n");
+  fprintf(stderr,
+          "  --gtest_<flag>=<value>      Passed on to the gtest-based\n"
+          "                              suites (e.g. --gtest_filter,\n"
+          "                              --gtest_output).  Must precede the\n"
+          "                              testee and use the --flag=value\n"
+          "                              form.\n");
 }
 
 absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
@@ -197,6 +244,7 @@ absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
   };
 
   for (int arg = 1; arg < argc; ++arg) {
+    // TODO: Remove --performance with conformance_test_runner.
     if (strcmp(argv[arg], "--performance") == 0) {
       options.performance = true;
     } else if (strcmp(argv[arg], "--debug") == 0) {
@@ -225,6 +273,10 @@ absl::StatusOr<ConformanceRunnerOptions> ParseConformanceRunnerArgs(
     } else if (strcmp(argv[arg], "--test") == 0) {
       if (arg + 1 == argc) return missing_value(arg);
       options.names_to_test.insert(argv[++arg]);
+
+    } else if (absl::StartsWith(argv[arg], "--gtest_")
+    ) {
+      options.gtest_args.push_back(argv[arg]);
 
     } else if (argv[arg][0] == '-') {
       bool recognized_flag = false;
@@ -330,6 +382,12 @@ int RunConformanceTests(int argc, char* argv[],
       ParseConformanceRunnerArgs(argc, argv, suites);
   if (!options.ok()) {
     PrintConformanceRunnerUsage(options.status().message());
+    return EXIT_FAILURE;
+  }
+  // gtest flags are only meaningful to the merged runner.
+  if (!options->gtest_args.empty()) {
+    PrintConformanceRunnerUsage(
+        absl::StrCat("Unknown option: ", options->gtest_args.front()));
     return EXIT_FAILURE;
   }
 

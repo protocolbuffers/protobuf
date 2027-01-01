@@ -73,6 +73,15 @@ namespace conformance {
 //                 Yields(WhenParsed(EqualsBinaryProto(input))));
 //   }
 //
+// Naming rule: a fixture for performance conformance tests must be named
+// `*PerformanceTest`, and no other fixture may be.  Standalone conformance test
+// binaries need no such rule.  conformance_test_runner, however, links every
+// suite into one binary and selects the performance tests for its
+// --performance flag by that suffix (see PerformanceGtestFilter() in
+// conformance_test.h).  A misnamed fixture would silently run with the wrong
+// flag.
+// TODO: the rule goes away with conformance_test_runner.
+//
 // Subclasses that override SetUp() must call the base implementation first
 // thing.  It may skip the test.  gtest only skips the test body on
 // GTEST_SKIP(), so an overriding SetUp() must bail out itself afterwards:
