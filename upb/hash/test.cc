@@ -660,3 +660,69 @@ TEST(IntTableTest, InPlaceGrow) {
 
   upb_Arena_Free(arena);
 }
+
+TEST(Table, StringTableCopy) {
+  upb::Arena arena;
+  upb_strtable empty_src;
+  ASSERT_TRUE(upb_strtable_init(&empty_src, 0, arena.ptr()));
+
+  upb_strtable empty_dest;
+  ASSERT_TRUE(upb_strtable_copy(&empty_dest, &empty_src, arena.ptr()));
+  EXPECT_EQ(upb_strtable_count(&empty_dest), 0);
+
+  upb_strtable src;
+  ASSERT_TRUE(upb_strtable_init(&src, 4, arena.ptr()));
+  ASSERT_TRUE(
+      upb_strtable_insert(&src, "alpha", 5, upb_value_uint32(11), arena.ptr()));
+  ASSERT_TRUE(
+      upb_strtable_insert(&src, "beta", 4, upb_value_uint32(22), arena.ptr()));
+  ASSERT_TRUE(
+      upb_strtable_insert(&src, "gamma", 5, upb_value_uint32(33), arena.ptr()));
+
+  upb_strtable dest;
+  ASSERT_TRUE(upb_strtable_copy(&dest, &src, arena.ptr()));
+  EXPECT_EQ(upb_strtable_count(&dest), upb_strtable_count(&src));
+
+  upb_value val;
+  ASSERT_TRUE(upb_strtable_lookup2(&dest, "alpha", 5, &val));
+  EXPECT_EQ(upb_value_getuint32(val), 11u);
+  ASSERT_TRUE(upb_strtable_lookup2(&dest, "beta", 4, &val));
+  EXPECT_EQ(upb_value_getuint32(val), 22u);
+  ASSERT_TRUE(upb_strtable_lookup2(&dest, "gamma", 5, &val));
+  EXPECT_EQ(upb_value_getuint32(val), 33u);
+
+  // Verify allocation failure leaves dest count/mask untouched.
+  upb_strtable large_src;
+  ASSERT_TRUE(upb_strtable_init(&large_src, 32, arena.ptr()));
+  ASSERT_TRUE(upb_strtable_insert(&large_src, "k", 1, upb_value_uint32(1),
+                                  arena.ptr()));
+  char tiny_buf[256];
+  upb_Arena* tiny_arena = upb_Arena_Init(tiny_buf, sizeof(tiny_buf), nullptr);
+  ASSERT_NE(tiny_arena, nullptr);
+  upb_strtable fail_dest;
+  fail_dest.t.entries = nullptr;
+  fail_dest.t.count = 7;
+  fail_dest.t.mask = 15;
+  EXPECT_FALSE(upb_strtable_copy(&fail_dest, &large_src, tiny_arena));
+  EXPECT_EQ(fail_dest.t.count, 7u);
+  EXPECT_EQ(fail_dest.t.mask, 15u);
+  upb_Arena_Free(tiny_arena);
+
+  // On 32-bit size_t, verify upb_MulOverflow rejects wrapping table byte size
+  // before allocation, leaving dest entries/count/mask untouched.
+  if (sizeof(size_t) == sizeof(uint32_t)) {
+    upb_strtable overflow_src;
+    overflow_src.t.entries = nullptr;
+    overflow_src.t.count = 1;
+    overflow_src.t.mask = UINT32_MAX - 1;
+    upb_tabent sentinel_entry = {};
+    upb_strtable overflow_dest;
+    overflow_dest.t.entries = &sentinel_entry;
+    overflow_dest.t.count = 3;
+    overflow_dest.t.mask = 7;
+    EXPECT_FALSE(upb_strtable_copy(&overflow_dest, &overflow_src, arena.ptr()));
+    EXPECT_EQ(overflow_dest.t.entries, &sentinel_entry);
+    EXPECT_EQ(overflow_dest.t.count, 3u);
+    EXPECT_EQ(overflow_dest.t.mask, 7u);
+  }
+}
