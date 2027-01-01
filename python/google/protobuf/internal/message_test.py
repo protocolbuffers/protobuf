@@ -3792,6 +3792,15 @@ class Proto3Test(unittest.TestCase):
     self.assertEqual({1: 2}, dict(msg.map_int32_int32))
     self.assertEqual(4, msg.map_int32_foreign_message[3].c)
 
+  @unittest.skipIf(
+      api_implementation.Type() != 'upb',
+      'Testing error state in the upb map implementation',
+  )
+  def testMapMergeFromInvalidIterablePreservesError(self):
+    msg = map_unittest_pb2.TestMap()
+    with self.assertRaisesRegex(TypeError, 'not subscriptable'):
+      msg.map_int32_foreign_message.MergeFrom({1, 2})
+
   def testMapMergeFrom(self):
     msg = map_unittest_pb2.TestMap()
     msg.map_int32_int32[12] = 34

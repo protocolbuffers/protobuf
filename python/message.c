@@ -418,7 +418,16 @@ int PyUpb_Message_InitMapAttributes(PyObject* map, PyObject* value,
     PyObject* e;
     while ((e = PyIter_Next(it)) != NULL) {
       PyObject* src = PyObject_GetItem(value, e);
+      if (!src) {
+        Py_DECREF(e);
+        goto err;
+      }
       PyObject* dst = PyObject_GetItem(map, e);
+      if (!dst) {
+        Py_DECREF(src);
+        Py_DECREF(e);
+        goto err;
+      }
       Py_DECREF(e);
       bool ok = PyUpb_Message_InitMessageMapEntry(dst, src);
       Py_XDECREF(src);
