@@ -449,6 +449,31 @@ jobs:
               ctest --no-tests=error --verbose --parallel 20;
               sccache -s'
 
+  # Compile-only MinGW smoke test: generated code produced with a
+  # custom dllexport_decl must compile with MinGW GCC, which rejects
+  # dllexport on const definitions. Protobuf's own builds never hit
+  # this (PROTOBUF_EXPORT is only dllexport for MSVC), so this needs
+  # an explicit generated-code check. Skipped on presubmit for now.
+  linux-mingw-dllexport:
+    name: ${{ inputs.continuous-prefix }} Linux MinGW dllexport Compile
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout pending changes
+        if: ${{ inputs.continuous-run }}
+        uses: protocolbuffers/protobuf-ci/checkout@v7
+        with:
+          ref: ${{ inputs.safe-checkout }}
+
+      - name: Install MinGW
+        if: ${{ inputs.continuous-run }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64
+
+      - name: Run MinGW dllexport smoke test
+        if: ${{ inputs.continuous-run }}
+        run: bash .github/workflows/mingw_dllexport_smoke_test.sh
+
   non-linux:
     strategy:
       fail-fast: false   # Don't cancel all jobs if one fails.
