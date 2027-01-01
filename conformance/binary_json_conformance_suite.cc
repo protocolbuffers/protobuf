@@ -1063,16 +1063,45 @@ void BinaryAndJsonConformanceSuite::ValidateJsonResponse(
 
   TestStatus test;
   test.set_name(effective_test_name);
-  if (response.result_case() == ConformanceResponse::kSkipped) {
-    ReportSkip(test, request, response);
-    return;
-  }
+  switch (response.result_case()) {
+    case ConformanceResponse::RESULT_NOT_SET:
+      test.set_failure_message(
+          "Response didn't have any field in the Response.");
+      ReportFailure(test, level, request, response);
+      return;
 
-  if (response.result_case() != ConformanceResponse::kJsonPayload) {
-    test.set_failure_message(absl::StrCat("Expected JSON payload but got type ",
-                                          response.result_case()));
-    ReportFailure(test, level, request, response);
-    return;
+    case ConformanceResponse::kParseError:
+    case ConformanceResponse::kTimeoutError:
+    case ConformanceResponse::kRuntimeError:
+    case ConformanceResponse::kSerializeError:
+      test.set_failure_message("Failed to parse input or produce output.");
+      ReportFailure(test, level, request, response);
+      return;
+
+    case ConformanceResponse::kSkipped:
+      ReportSkip(test, request, response);
+      return;
+
+    case ConformanceResponse::kJsonPayload:
+      break;
+
+    case ConformanceResponse::kProtobufPayload:
+      test.set_failure_message(
+          "Test was asked for JSON output but provided PROTOBUF instead.");
+      ReportFailure(test, level, request, response);
+      return;
+
+    case ConformanceResponse::kTextPayload:
+      test.set_failure_message(
+          "Test was asked for JSON output but provided TEXT_FORMAT instead.");
+      ReportFailure(test, level, request, response);
+      return;
+
+    case ConformanceResponse::kJspbPayload:
+      test.set_failure_message(
+          "Test was asked for JSON output but provided JSPB instead.");
+      ReportFailure(test, level, request, response);
+      return;
   }
   Json::Value value;
   Json::String err;
