@@ -487,9 +487,28 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
             extra_dep_variant_infos +
             exports_dep_variant_infos)
 
+    # Match cc_proto_library.bzl: ignore alwayslink on lite/one-output builds
+    # for the C++ kernel. Keep alwayslink for upb so linkme extension slices
+    # stay linked.
+    rule_attr = ctx.rule.attr
+    if (not is_upb and
+        getattr(rule_attr, "alwayslink", False) and
+        (cc_common.is_enabled(
+            feature_configuration = feature_configuration,
+            feature_name = "proto_force_lite_runtime",
+        ) or cc_common.is_enabled(
+            feature_configuration = feature_configuration,
+            feature_name = "proto_one_output_per_message",
+        ))):
+        rule_attr = struct(**{
+            k: False if k == "alwayslink" else getattr(rule_attr, k)
+            for k in dir(rule_attr)
+            if k not in ("to_json", "to_proto")
+        })
+
     dep_variant_info = _compile_rust(
         ctx = ctx,
-        attr = ctx.rule.attr,
+        attr = rule_attr,
         src = entry_point_rs_output,
         extra_srcs = rs_gencode,
         deps = deps,
