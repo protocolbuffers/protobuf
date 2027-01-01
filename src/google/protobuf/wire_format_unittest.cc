@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
@@ -22,6 +23,7 @@
 #include "absl/base/casts.h"
 #include "absl/log/absl_log.h"
 #include "absl/strings/cord.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/strings/substitute.h"
 #include "google/protobuf/descriptor.h"
@@ -677,6 +679,81 @@ TEST(WireFormatTest, GeneratedPackedFixed64TwoToFourGiB) {
 }
 
 
+
+TEST(WireFormatTest, VerifyUtf8StringAllLengthsAndInvalidClasses) {
+  EXPECT_TRUE(WireFormatLite::VerifyUtf8String(
+      nullptr, 0, WireFormatLite::SERIALIZE, "empty"));
+  EXPECT_TRUE(
+      WireFormatLite::VerifyUtf8String("", 0, WireFormatLite::PARSE, "empty"));
+  EXPECT_FALSE(WireFormatLite::VerifyUtf8String(
+      "abc", -1, WireFormatLite::SERIALIZE, "neg"));
+  EXPECT_FALSE(WireFormatLite::VerifyUtf8String(
+      "abc", std::numeric_limits<int>::min(), WireFormatLite::PARSE, "negmin"));
+
+  for (int size = 1; size <= 80; ++size) {
+    SCOPED_TRACE(absl::StrCat("size=", size));
+    auto buf = std::make_unique<char[]>(size);
+    std::memset(buf.get(), 'a', size);
+    EXPECT_TRUE(WireFormatLite::VerifyUtf8String(
+        buf.get(), size, WireFormatLite::SERIALIZE, "ascii"));
+    EXPECT_TRUE(WireFormatLite::VerifyUtf8String(
+        buf.get(), size, WireFormatLite::PARSE, "ascii"));
+
+    auto check_valid_seq = [&](absl::string_view seq) {
+      int seq_len = static_cast<int>(seq.size());
+      if (size < seq_len) return;
+      for (int pos : {0, (size - seq_len) / 2, size - seq_len}) {
+        auto ubuf = std::make_unique<char[]>(size);
+        std::memset(ubuf.get(), 'a', size);
+        std::memcpy(ubuf.get() + pos, seq.data(), seq.size());
+        EXPECT_TRUE(WireFormatLite::VerifyUtf8String(
+            ubuf.get(), size, WireFormatLite::SERIALIZE, "valid_utf8"));
+      }
+    };
+    check_valid_seq("\xC3\xA9");
+    check_valid_seq("\xE6\x97\xA5");
+    check_valid_seq("\xF0\x9F\x9A\x80");
+  }
+
+  for (int size : {1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 63, 64, 65}) {
+    SCOPED_TRACE(absl::StrCat("invalid_pos_size=", size));
+    auto buf = std::make_unique<char[]>(size);
+    std::memset(buf.get(), 'a', size);
+    for (int pos = 0; pos < size; ++pos) {
+      buf[pos] = '\xFF';
+      EXPECT_FALSE(WireFormatLite::VerifyUtf8String(
+          buf.get(), size, WireFormatLite::SERIALIZE, "bad"));
+      buf[pos] = 'a';
+    }
+  }
+
+  const std::vector<std::string> invalid_seqs = {
+      "\x80",
+      "\xBF",
+      "\xC0\x80",
+      "\xC1\xBF",
+      "\xE0\x80\x80",
+      "\xED\xA0\x80",
+      "\xED\xBF\xBF",
+      "\xF0\x80\x80\x80",
+      "\xF4\x90\x80\x80",
+      "\xC2",
+      "\xE2\x82",
+      "\xF0\x9F\x9A",
+  };
+  for (const std::string& bad : invalid_seqs) {
+    for (int pad : {0, 3, 7, 8, 15, 60, 70}) {
+      int total = pad + static_cast<int>(bad.size());
+      auto buf = std::make_unique<char[]>(total);
+      std::memset(buf.get(), 'x', pad);
+      std::memcpy(buf.get() + pad, bad.data(), bad.size());
+      EXPECT_FALSE(WireFormatLite::VerifyUtf8String(
+          buf.get(), total, WireFormatLite::SERIALIZE, "invalid_class"));
+      EXPECT_FALSE(WireFormatLite::VerifyUtf8String(
+          buf.get(), total, WireFormatLite::PARSE, "invalid_class"));
+    }
+  }
+}
 
 }  // namespace
 }  // namespace internal

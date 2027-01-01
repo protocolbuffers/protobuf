@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <new>
 #include <string>
@@ -580,7 +581,38 @@ void PrintUTF8ErrorLog(absl::string_view message_name,
 
 bool WireFormatLite::VerifyUtf8String(const char* data, int size, Operation op,
                                       const absl::string_view field_name) {
-  if (!utf8_range::IsStructurallyValid({data, static_cast<size_t>(size)})) {
+  // Fast path for short ASCII strings: test the first 8-byte word immediately
+  // so non-ASCII strings (e.g., CJK/emoji) bail out before scanning further,
+  // avoiding the extra utf8_range call on short pure-ASCII inputs.
+  if (size == 0) return true;
+  if (static_cast<unsigned int>(size) <= 64) {
+    if (size >= 8) {
+      uint64_t word;
+      std::memcpy(&word, data, 8);
+      if ((word & uint64_t{0x8080808080808080}) == 0) {
+        if (size == 8) return true;
+        uint64_t high_bits;
+        std::memcpy(&high_bits, data + size - 8, 8);
+        for (int i = 8; i + 8 < size; i += 8) {
+          std::memcpy(&word, data + i, 8);
+          high_bits |= word;
+        }
+        if ((high_bits & uint64_t{0x8080808080808080}) == 0) return true;
+      }
+    } else if (size >= 4) {
+      uint32_t first, last;
+      std::memcpy(&first, data, 4);
+      std::memcpy(&last, data + size - 4, 4);
+      if (((first | last) & uint32_t{0x80808080}) == 0) return true;
+    } else if (((static_cast<uint8_t>(data[0]) |
+                 static_cast<uint8_t>(data[size >> 1]) |
+                 static_cast<uint8_t>(data[size - 1])) &
+                0x80) == 0) {
+      return true;
+    }
+  }
+  if (size < 0 ||
+      !utf8_range::IsStructurallyValid({data, static_cast<size_t>(size)})) {
     const char* operation_str = nullptr;
     switch (op) {
       case PARSE:
