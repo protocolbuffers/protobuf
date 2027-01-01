@@ -212,15 +212,21 @@ cc_library(
     ],
 )
 
-# Helpers shared by the gtest-based binary conformance tests (the field-type
-# tables the tests are parameterized over).
+# Helpers shared by the GoogleTest-based binary conformance tests (field
+# lookups, wire types, field-type tables).
 cc_library(
     name = "binary_test_util",
     testonly = 1,
     srcs = ["binary_test_util.cc"],
     hdrs = ["binary_test_util.h"],
     deps = [
+        ":binary_wireformat",
         "//src/google/protobuf",
+        "//src/google/protobuf:protobuf_lite",
+        "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/log:absl_log",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/types:span",
     ],
 )
@@ -230,7 +236,13 @@ cc_test(
     srcs = ["binary_test_util_test.cc"],
     deps = [
         ":binary_test_util",
+        ":binary_wireformat",
+        "//:test_messages_proto2_cc_proto",
+        "//:test_messages_proto3_cc_proto",
+        "//editions:test_messages_proto2_editions_cc_proto",
+        "//editions:test_messages_proto3_editions_cc_proto",
         "//src/google/protobuf",
+        "//src/google/protobuf/testing:protobuf_test",
         "@googletest//:gtest",
         "@googletest//:gtest_main",
     ],
