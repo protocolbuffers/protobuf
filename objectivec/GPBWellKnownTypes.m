@@ -175,11 +175,20 @@ static NSString *ParseTypeFromURL(NSString *typeURLString) {
     }
     return NO;
   }
+  NSData *data = message.data;
+  if (data == nil) {
+    if (errorPtr) {
+      *errorPtr = [NSError errorWithDomain:GPBWellKnownTypesErrorDomain
+                                      code:GPBWellKnownTypesErrorCodeFailedToSerializeMessage
+                                  userInfo:nil];
+    }
+    return NO;
+  }
   if (errorPtr) {
     *errorPtr = nil;
   }
   self.typeURL = BuildTypeURL(typeURLPrefix, fullName);
-  self.value = message.data;
+  self.value = data;
   return YES;
 }
 
