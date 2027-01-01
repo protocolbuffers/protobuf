@@ -423,6 +423,30 @@ class FieldMaskTest(unittest.TestCase):
         str(e.exception),
     )
 
+  def testMergeUnknownFieldRaisesValueError(self):
+    src = unittest_pb2.TestAllTypes()
+    dst = unittest_pb2.TestAllTypes()
+    mask = field_mask_pb2.FieldMask()
+    mask.paths.append('nonexistent_field')
+    with self.assertRaises(ValueError) as e:
+      mask.MergeMessage(src, dst)
+    self.assertEqual(
+        "Error: Can't find field nonexistent_field in message "
+        'proto2_unittest.TestAllTypes.',
+        str(e.exception),
+    )
+
+  def testMergeMismatchedDescriptorsRaisesValueError(self):
+    src = unittest_pb2.TestAllTypes()
+    dst = unittest_no_field_presence_pb2.TestAllTypes()
+    mask = field_mask_pb2.FieldMask()
+    mask.paths.append('optional_int32')
+    with self.assertRaisesRegex(
+        ValueError,
+        'must have the same type',
+    ):
+      mask.MergeMessage(src, dst)
+
   def testSnakeCaseToCamelCase(self):
     self.assertEqual('fooBar', field_mask._SnakeCaseToCamelCase('foo_bar'))
     self.assertEqual('FooBar', field_mask._SnakeCaseToCamelCase('_foo_bar'))
