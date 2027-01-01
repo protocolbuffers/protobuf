@@ -1048,6 +1048,11 @@ class JsonFormatTest(JsonFormatBase):
         'Failed to parse enumValue field: Invalid enum value baz '
         'for enum type proto3.EnumType at TestMessage.enumValue.',
     )
+    self.CheckError(
+        '{"enumValue": "\u0661"}',
+        'Failed to parse enumValue field: Invalid enum value \u0661 '
+        'for enum type proto3.EnumType at TestMessage.enumValue.',
+    )
     # Proto3 accepts numeric unknown enums.
     text = '{"enumValue": 12345}'
     json_format.Parse(text, message)
@@ -1247,8 +1252,8 @@ class JsonFormatTest(JsonFormatBase):
     )
     self.CheckError(
         '{"int32Value": "foo"}',
-        'Failed to parse int32Value field: invalid literal for int\\(\\) with'
-        " base 10: 'foo'.",
+        'Failed to parse int32Value field: '
+        'Couldn\'t parse integer: "foo" at TestMessage.int32Value.',
     )
     self.CheckError(
         '{"int32Value": 012345}',
@@ -1263,6 +1268,25 @@ class JsonFormatTest(JsonFormatBase):
         '{"int32Value": "1 "}',
         'Failed to parse int32Value field: '
         'Couldn\'t parse integer: "1 " at TestMessage.int32Value.',
+    )
+    # Arabic-Indic digits, fullwidth digits and '_' separators are not JSON
+    # numbers, even though int() reads them.
+    self.CheckError(
+        '{"int32Value": "\u0661\u0662\u0663"}',
+        'Failed to parse int32Value field: '
+        'Couldn\'t parse integer: "\u0661\u0662\u0663" at '
+        'TestMessage.int32Value.',
+    )
+    self.CheckError(
+        '{"int32Value": "\uff11\uff12\uff13"}',
+        'Failed to parse int32Value field: '
+        'Couldn\'t parse integer: "\uff11\uff12\uff13" at '
+        'TestMessage.int32Value.',
+    )
+    self.CheckError(
+        '{"int32Value": "1_0"}',
+        'Failed to parse int32Value field: '
+        'Couldn\'t parse integer: "1_0" at TestMessage.int32Value.',
     )
     self.CheckError(
         '{"int32Value": false}',
@@ -1315,6 +1339,28 @@ class JsonFormatTest(JsonFormatBase):
         '{"floatValue": -3.502823e+38}',
         'Failed to parse floatValue field: Float value too small.',
     )
+    # "NaN", "Infinity" and "-Infinity" are the only accepted spellings, and
+    # only ASCII digits are digits.
+    self.CheckError(
+        '{"floatValue": "inf"}',
+        "Failed to parse floatValue field: Couldn't parse float: inf at"
+        ' TestMessage.floatValue.',
+    )
+    self.CheckError(
+        '{"floatValue": "+Infinity"}',
+        r"Failed to parse floatValue field: Couldn't parse float: \+Infinity"
+        r' at TestMessage.floatValue.',
+    )
+    self.CheckError(
+        '{"doubleValue": "\u0661\u0662\u0663"}',
+        "Failed to parse doubleValue field: Couldn't parse float: "
+        '\u0661\u0662\u0663 at TestMessage.doubleValue.',
+    )
+    self.CheckError(
+        '{"doubleValue": "1_0.5"}',
+        "Failed to parse doubleValue field: Couldn't parse float: 1_0.5 at"
+        ' TestMessage.doubleValue.',
+    )
 
   def testInvalidRepeated(self):
     self.CheckError(
@@ -1331,7 +1377,8 @@ class JsonFormatTest(JsonFormatBase):
     text = '{"int32Map": {"null": 2, "2": 3}}'
     self.assertRaisesRegex(
         json_format.ParseError,
-        'Failed to parse int32Map field: invalid literal',
+        'Failed to parse int32Map field: '
+        'Couldn\'t parse integer: "null"',
         json_format.Parse,
         text,
         message,

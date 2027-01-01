@@ -532,6 +532,26 @@ class TimeUtilTest(TimeUtilTestBase):
         message.FromJsonString,
         '1972-01-01T01:00:00.01+08',
     )
+    # Only ASCII digits are digits, and '_' separators are not accepted.
+    self.assertRaisesRegex(
+        ValueError,
+        'Failed to parse timestamp: invalid characters in '
+        '\u0661\u0669\u0667\u0660-01-01T00:00:00.',
+        message.FromJsonString,
+        '\u0661\u0669\u0667\u0660-01-01T00:00:00Z',
+    )
+    self.assertRaisesRegex(
+        ValueError,
+        'Failed to parse Timestamp: invalid fractional digits 1_2.',
+        message.FromJsonString,
+        '1970-01-01T00:00:00.1_2Z',
+    )
+    self.assertRaisesRegex(
+        ValueError,
+        r'Invalid timezone offset value: \+\u0661\u0660:00.',
+        message.FromJsonString,
+        '1970-01-01T00:00:00+\u0661\u0660:00',
+    )
     self.assertRaisesRegex(
         ValueError,
         'year ',
@@ -569,6 +589,18 @@ class TimeUtilTest(TimeUtilTestBase):
         "Couldn't parse duration: 1...2s.",
         message.FromJsonString,
         '1...2s',
+    )
+    self.assertRaisesRegex(
+        ValueError,
+        "Couldn't parse duration: \u0661\u0660s.",
+        message.FromJsonString,
+        '\u0661\u0660s',
+    )
+    self.assertRaisesRegex(
+        ValueError,
+        "Couldn't parse duration: 1_0s.",
+        message.FromJsonString,
+        '1_0s',
     )
     text = '-315576000001.000000000s'
     self.assertRaisesRegex(

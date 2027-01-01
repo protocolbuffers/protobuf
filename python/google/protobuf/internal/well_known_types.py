@@ -27,6 +27,13 @@ from google.protobuf.internal import field_mask
 FieldMask = field_mask.FieldMask
 
 _TIMESTAMPFORMAT = '%Y-%m-%dT%H:%M:%S'
+# int(), float() and datetime.strptime() all treat non-ASCII Unicode decimal
+# digits as digits, and int()/float() additionally accept '_' separators and
+# surrounding whitespace. None of those can appear in a JSON timestamp or
+# duration, so the text is screened before it is handed to them.
+_ASCII_DIGITS = frozenset('0123456789')
+_DATE_TIME_CHARS = _ASCII_DIGITS | frozenset('-T:')
+_DURATION_CHARS = _ASCII_DIGITS | frozenset('+-.')
 _NANOS_PER_SECOND = 1000000000
 _NANOS_PER_MILLISECOND = 1000000
 _NANOS_PER_MICROSECOND = 1000
@@ -145,6 +152,12 @@ class Timestamp(object):
           "time data '{0}' does not match format '%Y-%m-%dT%H:%M:%S', "
           "lowercase 't' is not accepted".format(second_value)
       )
+    if not _DATE_TIME_CHARS.issuperset(second_value):
+      raise ValueError(
+          'Failed to parse timestamp: invalid characters in {0}.'.format(
+              second_value
+          )
+      )
     date_object = datetime.datetime.strptime(second_value, _TIMESTAMPFORMAT)
     td = date_object - datetime.datetime(1970, 1, 1)
     seconds = td.seconds + td.days * _SECONDS_PER_DAY
@@ -152,6 +165,12 @@ class Timestamp(object):
       raise ValueError(
           'Failed to parse Timestamp: nanos {0} more than '
           '9 fractional digits.'.format(nano_value)
+      )
+    if not _ASCII_DIGITS.issuperset(nano_value):
+      raise ValueError(
+          'Failed to parse Timestamp: invalid fractional digits {0}.'.format(
+              nano_value
+          )
       )
     if nano_value:
       nanos = round(float('0.' + nano_value) * 1e9)
@@ -168,7 +187,9 @@ class Timestamp(object):
     else:
       timezone = value[timezone_offset:]
       pos = timezone.find(':')
-      if pos == -1:
+      if pos == -1 or not _ASCII_DIGITS.issuperset(
+          timezone[1:pos] + timezone[pos + 1 :]
+      ):
         raise ValueError('Invalid timezone offset value: {0}.'.format(timezone))
       if timezone[0] == '+':
         seconds -= (int(timezone[1:pos]) * 60 + int(timezone[pos + 1 :])) * 60
@@ -385,6 +406,8 @@ class Duration(object):
       raise ValueError('Duration JSON value not a string: {!r}'.format(value))
     if len(value) < 1 or value[-1] != 's':
       raise ValueError('Duration must end with letter "s": {0}.'.format(value))
+    if not _DURATION_CHARS.issuperset(value[:-1]):
+      raise ValueError("Couldn't parse duration: {0}.".format(value))
     try:
       pos = value.find('.')
       if pos == -1:
