@@ -37,6 +37,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -60,6 +61,7 @@
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/io_win32.h"
 #include "google/protobuf/io/zero_copy_stream_impl.h"
+#include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/test_util2.h"
 
@@ -2148,6 +2150,239 @@ TEST_F(IoTest, LimitingInputStreamByteCount) {
   EXPECT_EQ(0, input.ByteCount());
   EXPECT_TRUE(input.Next(&data, &size));
   EXPECT_EQ(kHalfBufferSize - 1, input.ByteCount());
+}
+
+class RecordingCopyingOutputStream final : public CopyingOutputStream {
+ public:
+  explicit RecordingCopyingOutputStream(int fail_after_writes = -1)
+      : fail_after_writes_(fail_after_writes) {}
+
+  bool Write(const void* buffer, int size) override {
+    ++write_calls_;
+    if (size <= 0) {
+      ADD_FAILURE() << "Unexpected non-positive write size: " << size;
+      return false;
+    }
+    if (fail_after_writes_ >= 0 &&
+        static_cast<int>(writes_.size()) >= fail_after_writes_) {
+      return false;
+    }
+    if (size <= 64) {
+      small_writes_.emplace_back(static_cast<const char*>(buffer), size);
+    }
+    writes_.push_back({static_cast<const char*>(buffer), size});
+    total_bytes_ += size;
+    return true;
+  }
+
+  int write_calls() const { return write_calls_; }
+  int64_t total_bytes() const { return total_bytes_; }
+  const std::vector<std::string>& small_writes() const { return small_writes_; }
+  const std::vector<std::pair<const char*, int>>& writes() const {
+    return writes_;
+  }
+
+ private:
+  int fail_after_writes_;
+  int write_calls_ = 0;
+  int64_t total_bytes_ = 0;
+  std::vector<std::string> small_writes_;
+  std::vector<std::pair<const char*, int>> writes_;
+};
+
+void ExpectPermanentlyFailed(CopyingOutputStreamAdaptor& stream,
+                             const RecordingCopyingOutputStream& copying_stream,
+                             size_t expected_writes, int expected_write_calls) {
+  EXPECT_EQ(copying_stream.writes().size(), expected_writes);
+  EXPECT_EQ(copying_stream.write_calls(), expected_write_calls);
+
+  void* data = nullptr;
+  int size = 0;
+  EXPECT_FALSE(stream.Flush());
+  EXPECT_FALSE(stream.Next(&data, &size));
+  EXPECT_FALSE(stream.WriteAliasedRaw(nullptr, 0));
+  EXPECT_FALSE(stream.WriteAliasedRaw("x", 1));
+  EXPECT_FALSE(stream.WriteCord(absl::Cord()));
+  EXPECT_EQ(copying_stream.writes().size(), expected_writes);
+  EXPECT_EQ(copying_stream.write_calls(), expected_write_calls);
+}
+
+TEST(CopyingOutputStreamAdaptorTest, WriteAliasedRawRejectsNegativeSize) {
+  RecordingCopyingOutputStream copying_stream;
+  CopyingOutputStreamAdaptor stream(&copying_stream);
+  EXPECT_FALSE(stream.WriteAliasedRaw("0123", -1));
+  EXPECT_FALSE(stream.WriteAliasedRaw("0123", std::numeric_limits<int>::min()));
+  EXPECT_TRUE(stream.WriteAliasedRaw(nullptr, 0));
+  EXPECT_EQ(stream.ByteCount(), 0);
+  EXPECT_EQ(copying_stream.write_calls(), 0);
+
+  // Negative size with buffered bytes preserves buffered data and stream state.
+  ASSERT_TRUE(stream.WriteAliasedRaw("0123", 4));
+  EXPECT_EQ(stream.ByteCount(), 4);
+  EXPECT_EQ(copying_stream.write_calls(), 0);
+  EXPECT_FALSE(stream.WriteAliasedRaw("xxxx", -1));
+  EXPECT_FALSE(stream.WriteAliasedRaw("xxxx", std::numeric_limits<int>::min()));
+  EXPECT_EQ(stream.ByteCount(), 4);
+  EXPECT_TRUE(stream.WriteAliasedRaw(nullptr, 0));
+  ASSERT_TRUE(stream.WriteAliasedRaw("45", 2));
+  ASSERT_TRUE(stream.Flush());
+  EXPECT_EQ(stream.ByteCount(), 6);
+  EXPECT_EQ(copying_stream.total_bytes(), 6);
+  EXPECT_EQ(copying_stream.small_writes(),
+            (std::vector<std::string>{"012345"}));
+}
+
+TEST(CopyingOutputStreamAdaptorTest, WriteAliasedRawBufferedAndDirectWrites) {
+  RecordingCopyingOutputStream copying_stream;
+  CopyingOutputStreamAdaptor stream(&copying_stream, /*block_size=*/8);
+  ASSERT_TRUE(stream.WriteAliasedRaw("01234", 5));
+  EXPECT_EQ(copying_stream.write_calls(), 0);
+
+  // Straddling remaining buffer space coalesces to a full buffer_size_ write.
+  ASSERT_TRUE(stream.WriteAliasedRaw("56789", 5));
+  EXPECT_EQ(copying_stream.small_writes(),
+            (std::vector<std::string>{"01234567"}));
+  EXPECT_EQ(stream.ByteCount(), 10);
+
+  // Exact-fit write (size == space) flushes the full buffer immediately.
+  ASSERT_TRUE(stream.WriteAliasedRaw("abcdef", 6));
+  EXPECT_EQ(copying_stream.small_writes(),
+            (std::vector<std::string>{"01234567", "89abcdef"}));
+  EXPECT_EQ(stream.ByteCount(), 16);
+
+  // Full buffer from Next() (space == 0) flushes before buffering new data.
+  void* out = nullptr;
+  int out_size = 0;
+  ASSERT_TRUE(stream.Next(&out, &out_size));
+  ASSERT_EQ(out_size, 8);
+  std::memcpy(out, "ABCDEFGH", 8);
+  ASSERT_TRUE(stream.WriteAliasedRaw("ij", 2));
+  EXPECT_EQ(copying_stream.small_writes(),
+            (std::vector<std::string>{"01234567", "89abcdef", "ABCDEFGH"}));
+
+  // Direct write at exact boundary (size == buffer_size_) flushes buffered
+  // bytes first and writes directly from caller memory without buffering.
+  const char direct[] = "KLMNOPQR";
+  ASSERT_TRUE(stream.WriteAliasedRaw(direct, 8));
+  EXPECT_EQ(copying_stream.small_writes(),
+            (std::vector<std::string>{"01234567", "89abcdef", "ABCDEFGH", "ij",
+                                      "KLMNOPQR"}));
+  EXPECT_EQ(copying_stream.writes().back(), std::make_pair(direct, 8));
+  EXPECT_EQ(stream.ByteCount(), 34);
+
+  ASSERT_TRUE(stream.Flush());
+  EXPECT_EQ(copying_stream.write_calls(), 5);
+}
+
+TEST(CopyingOutputStreamAdaptorTest, WriteAliasedRawExactFitFailurePersists) {
+  RecordingCopyingOutputStream copying_stream(/*fail_after_writes=*/0);
+  CopyingOutputStreamAdaptor stream(&copying_stream, /*block_size=*/8);
+  ASSERT_TRUE(stream.WriteAliasedRaw("0123", 4));
+  EXPECT_EQ(copying_stream.write_calls(), 0);
+  EXPECT_FALSE(stream.WriteAliasedRaw("4567", 4));
+  EXPECT_EQ(stream.ByteCount(), 0);
+  ExpectPermanentlyFailed(stream, copying_stream, /*expected_writes=*/0,
+                          /*expected_write_calls=*/1);
+}
+
+TEST(CopyingOutputStreamAdaptorTest,
+     WriteAliasedRawDirectWritePreFlushFailurePersists) {
+  RecordingCopyingOutputStream copying_stream(/*fail_after_writes=*/0);
+  CopyingOutputStreamAdaptor stream(&copying_stream, /*block_size=*/8);
+  ASSERT_TRUE(stream.WriteAliasedRaw("0123", 4));
+  EXPECT_EQ(copying_stream.write_calls(), 0);
+  EXPECT_FALSE(stream.WriteAliasedRaw("01234567", 8));
+  EXPECT_EQ(stream.ByteCount(), 0);
+  ExpectPermanentlyFailed(stream, copying_stream, /*expected_writes=*/0,
+                          /*expected_write_calls=*/1);
+}
+
+TEST(CopyingOutputStreamAdaptorTest, WriteCordMidChunkFailurePersists) {
+  const std::string chunk1(512, 'a');
+  const std::string chunk2(512, 'b');
+  const absl::Cord cord =
+      MakeFragmentedCord(std::vector<absl::string_view>{chunk1, chunk2});
+  ASSERT_EQ(std::distance(cord.chunk_begin(), cord.chunk_end()), 2);
+
+  RecordingCopyingOutputStream copying_stream(/*fail_after_writes=*/1);
+  CopyingOutputStreamAdaptor stream(&copying_stream, /*block_size=*/64);
+  EXPECT_FALSE(stream.WriteCord(cord));
+  EXPECT_EQ(stream.ByteCount(), static_cast<int64_t>(chunk1.size()));
+  ExpectPermanentlyFailed(stream, copying_stream, /*expected_writes=*/1,
+                          /*expected_write_calls=*/2);
+}
+
+TEST(CopyingOutputStreamAdaptorTest, WriteCordChunksLargerThanIntMax) {
+  if (!google::protobuf::internal::RunLargeMemoryTests()) {
+    GTEST_SKIP() << "Not enough memory for this test.";
+  }
+  if constexpr (sizeof(size_t) <= 4) {
+    GTEST_SKIP() << "Requires 64-bit size_t.";
+  } else {
+    constexpr int kIntMax = std::numeric_limits<int>::max();
+    constexpr size_t kSizeIntMaxPlus1 = static_cast<size_t>(kIntMax) + 1;
+    constexpr size_t kSizeExact4GiB = static_cast<size_t>(uint64_t{1} << 32);
+    constexpr size_t kSize4GiB = kSizeExact4GiB + 16;
+    std::unique_ptr<char[]> buffer(new char[kSize4GiB]);
+    const char* base = buffer.get();
+    buffer[kIntMax] = 't';
+    std::memcpy(buffer.get() + 2 * static_cast<size_t>(kIntMax),
+                "0123456789abcdefgh", 18);
+
+    struct LargeChunkCase {
+      size_t size;
+      absl::string_view prefix;
+      int large_write_count;
+      std::vector<std::string> expected_small_writes;
+    };
+    const LargeChunkCase kCases[] = {
+        // Covers [2 GiB, 4 GiB) negative-wrap class and pre-buffered flush.
+        {kSizeIntMaxPlus1, "hdr", 1, {"hdr", "t"}},
+        // Exact 4 GiB wraps modulo 2^32 to 0.
+        {kSizeExact4GiB, "", 2, {"01"}},
+        // > 4 GiB drops multiples of 4 GiB modulo 2^32.
+        {kSize4GiB, "", 2, {"0123456789abcdefgh"}},
+    };
+    for (const LargeChunkCase& tc : kCases) {
+      absl::Cord source = absl::MakeCordFromExternal(
+          absl::string_view(base, tc.size), [](absl::string_view) {});
+      ASSERT_EQ(source.Chunks().begin()->size(), tc.size);
+
+      RecordingCopyingOutputStream copying_stream;
+      CopyingOutputStreamAdaptor stream(&copying_stream);
+      if (!tc.prefix.empty()) {
+        ASSERT_TRUE(stream.WriteAliasedRaw(tc.prefix.data(),
+                                           static_cast<int>(tc.prefix.size())));
+      }
+      ASSERT_TRUE(stream.WriteCord(source));
+      ASSERT_TRUE(stream.Flush());
+
+      const int64_t expected_total =
+          static_cast<int64_t>(tc.prefix.size() + tc.size);
+      EXPECT_EQ(stream.ByteCount(), expected_total);
+      EXPECT_EQ(copying_stream.total_bytes(), expected_total);
+      EXPECT_EQ(copying_stream.small_writes(), tc.expected_small_writes);
+
+      const int first_large = tc.prefix.empty() ? 0 : 1;
+      ASSERT_EQ(copying_stream.writes().size(),
+                static_cast<size_t>(first_large + tc.large_write_count + 1));
+      for (int i = 0; i < tc.large_write_count; ++i) {
+        EXPECT_EQ(
+            copying_stream.writes()[first_large + i],
+            std::make_pair(base + static_cast<size_t>(i) * kIntMax, kIntMax));
+      }
+    }
+
+    // Propagate underlying write failure mid-chunk and persist failure state.
+    absl::Cord source = absl::MakeCordFromExternal(
+        absl::string_view(base, kSize4GiB), [](absl::string_view) {});
+    RecordingCopyingOutputStream copying_stream(/*fail_after_writes=*/1);
+    CopyingOutputStreamAdaptor stream(&copying_stream);
+    EXPECT_FALSE(stream.WriteCord(source));
+    EXPECT_EQ(stream.ByteCount(), kIntMax);
+    ExpectPermanentlyFailed(stream, copying_stream, /*expected_writes=*/1,
+                            /*expected_write_calls=*/2);
+  }
 }
 
 // Check that a zero-size array doesn't confuse the code.
