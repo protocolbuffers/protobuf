@@ -33,18 +33,22 @@ def _compile_edition_defaults_impl(ctx):
 
     if ctx.executable.protoc:
         protoc = ctx.executable.protoc
+        toolchain_type = None
     elif toolchains.INCOMPATIBLE_ENABLE_PROTO_TOOLCHAIN_RESOLUTION:
         toolchain = ctx.toolchains[toolchains.PROTO_TOOLCHAIN]
         if not toolchain:
             fail("Protocol compiler toolchain could not be resolved.")
         protoc = toolchain.proto.proto_compiler
+        toolchain_type = toolchains.PROTO_TOOLCHAIN
     else:
         protoc = ctx.executable._protoc_minimal
+        toolchain_type = None
 
     ctx.actions.run(
         outputs = [out_file],
         inputs = sources,
         executable = protoc,
+        toolchain = toolchain_type,
         arguments = [args],
         mnemonic = "ProtobufCompileEditionDefaults",
         progress_message = "Generating edition defaults",
