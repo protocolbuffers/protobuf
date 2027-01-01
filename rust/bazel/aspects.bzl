@@ -48,6 +48,8 @@ RustProtoInfo = provider(
             When the target is a srcsless proto library, this contains the exports infos from all of its dependencies. \
             This is a list instead of a depset, since we pass them as direct dependencies when compiling rust code. \
             We assume the proto exports feature is not widely used in a way where this will lead to unacceptable analysis-time overhead.",
+        "dep_targets": "Dict[Label, Target]: Targets corresponding to dep_variant_infos.",
+        "exports_dep_targets": "Dict[Label, Target]: Targets corresponding to exports_dep_variant_infos.",
         "crate_mapping": "depset(CrateMappingInfo) containing mappings of all transitive " +
                          "dependencies of the current proto_library.",
     },
@@ -372,16 +374,20 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
     proto_deps = getattr(ctx.rule.attr, "deps", [])
     transitive_crate_mappings = []
     dep_variant_infos = []
+    dep_targets = {}
 
     # Infos of exports of dependencies.
     dep_exports_dep_variant_infos = []
+    dep_exports_targets = {}
 
     for dep in proto_deps:
         if RustProtoInfo in dep:
             rust_proto_info = dep[RustProtoInfo]
             transitive_crate_mappings.append(rust_proto_info.crate_mapping)
             dep_variant_infos += rust_proto_info.dep_variant_infos
+            dep_targets.update(rust_proto_info.dep_targets)
             dep_exports_dep_variant_infos += rust_proto_info.exports_dep_variant_infos
+            dep_exports_targets.update(rust_proto_info.exports_dep_targets)
 
     # If there are no srcs, then this is an alias library (which in Rust acts as a middle
     # library in a dependency chain). Don't generate any Rust code for it, but do propagate the
@@ -390,21 +396,27 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
         return [RustProtoInfo(
             dep_variant_infos = dep_variant_infos,
             exports_dep_variant_infos = dep_exports_dep_variant_infos,
+            dep_targets = dep_targets,
+            exports_dep_targets = dep_exports_targets,
             crate_mapping = depset(transitive = transitive_crate_mappings),
         )]
 
     # Add the infos from dependencies' exports, as they are needed to compile the
     # generated code of this target.
     dep_variant_infos += dep_exports_dep_variant_infos
+    dep_targets.update(dep_exports_targets)
 
     # Exports of this target are the directly and transitively exported
     # dependencies.
     exported_proto_deps = getattr(ctx.rule.attr, "exports", [])
     exports_dep_variant_infos = []
+    exports_dep_targets = {}
     for d in exported_proto_deps:
         if RustProtoInfo in d:
             exports_dep_variant_infos.extend(d[RustProtoInfo].dep_variant_infos)
+            exports_dep_targets.update(d[RustProtoInfo].dep_targets)
             exports_dep_variant_infos.extend(d[RustProtoInfo].exports_dep_variant_infos)
+            exports_dep_targets.update(d[RustProtoInfo].exports_dep_targets)
 
     proto_lang_toolchain = ctx.attr._proto_lang_toolchain[proto_common.ProtoLangToolchainInfo]
     cc_toolchain = find_cpp_toolchain(ctx)
@@ -477,9 +489,8 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
 
     for d in dep_variant_infos:
         label = Label(d.crate_info.owner)
-        target = struct(label = label)
         qualified_name = encode_label_as_crate_name(label)
-        aliases[target] = qualified_name
+        aliases[dep_targets[label]] = qualified_name
 
     deps = ([dep_variant_info_for_runtime] +
             dep_variant_info_for_native_gencode +
@@ -499,6 +510,8 @@ def _rust_proto_aspect_common(target, ctx, is_upb):
     return [RustProtoInfo(
         dep_variant_infos = [dep_variant_info],
         exports_dep_variant_infos = exports_dep_variant_infos,
+        dep_targets = {ctx.label: target},
+        exports_dep_targets = exports_dep_targets,
         crate_mapping = depset(
             direct = [CrateMappingInfo(
                 crate_name = encode_label_as_crate_name(ctx.label),

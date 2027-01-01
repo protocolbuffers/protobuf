@@ -639,6 +639,56 @@ def _test_non_proto_deps():
         target_under_test = ":custom_proto_with_non_proto_deps_cc",
     )
 
+def _alias_targets_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target_under_test = analysistest.target_under_test(env)
+    crate_info = target_under_test[RustProtoInfo].dep_variant_infos[0].crate_info
+
+    # Every key in CrateInfo.aliases must be a real Target (not a struct), so
+    # rules_rust >= 0.74 can perform `Provider in k` checks in collect_deps().
+    proto_alias_names = []
+    for k, v in crate_info.aliases.items():
+        asserts.equals(env, "Target", type(k))
+        if ProtoInfo in k:
+            proto_alias_names.append(k.label.name)
+        else:
+            asserts.equals(env, "protobuf", v)
+
+    asserts.equals(
+        env,
+        sorted(ctx.attr.expected_proto_aliases),
+        sorted(proto_alias_names),
+    )
+    return analysistest.end(env)
+
+alias_targets_test = analysistest.make(
+    _alias_targets_test_impl,
+    attrs = {
+        "expected_proto_aliases": attr.string_list(),
+    },
+)
+
+def _test_alias_targets():
+    attach_upb_aspect(
+        name = "a_with_upb_aspect",
+        dep = ":a",
+    )
+    alias_targets_test(
+        name = "rust_upb_alias_targets_test",
+        target_under_test = ":a_with_upb_aspect",
+        expected_proto_aliases = ["b", "c", "d"],
+    )
+
+    attach_cc_aspect(
+        name = "b_with_cc_aspect",
+        dep = ":b",
+    )
+    alias_targets_test(
+        name = "rust_cc_alias_targets_test",
+        target_under_test = ":b_with_cc_aspect",
+        expected_proto_aliases = ["c", "d"],
+    )
+
 def rust_proto_library_unit_test(name):
     """Sets up rust_proto_library_unit_test test suite.
 
@@ -668,6 +718,7 @@ def rust_proto_library_unit_test(name):
     _test_cc_outputs()
     _test_upb_outputs()
     _test_crate_names()
+    _test_alias_targets()
     _test_non_proto_deps()
 
     native.test_suite(
@@ -680,6 +731,8 @@ def rust_proto_library_unit_test(name):
             ":rust_cc_outputs_test",
             ":rust_upb_outputs_test",
             ":crate_names_tests",
+            ":rust_upb_alias_targets_test",
+            ":rust_cc_alias_targets_test",
             ":non_proto_deps_test",
         ],
     )
