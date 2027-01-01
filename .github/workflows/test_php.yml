@@ -54,6 +54,10 @@ jobs:
             version: "8.5.2"
             version-short: "8.5"
             command: composer test; composer test_c; composer test_pie
+          - name: 8.6 Optimized
+            version: "8.6.1"
+            version-short: "8.6"
+            command: composer test; composer test_c; composer test_pie
 
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} Linux ${{ matrix.name}}
     runs-on: ubuntu-22-4core
@@ -85,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false   # Don't cancel all jobs if one fails.
       matrix:
-        version: ['8.3', '8.5']
+        version: ['8.3', '8.5', '8.6']
         suffix: [ '', '-zts']
         test: ['test', 'test_c']
         exclude:
@@ -173,6 +177,7 @@ jobs:
       matrix:
         include:
           - version: '8.5'
+          - version: '8.6'
 
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} MacOS PHP ${{ matrix.version }}
     runs-on: macos-15
