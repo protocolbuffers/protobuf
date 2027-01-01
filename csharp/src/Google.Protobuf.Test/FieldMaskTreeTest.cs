@@ -11,6 +11,8 @@ using Google.Protobuf.Collections;
 using Google.Protobuf.TestProtos;
 using NUnit.Framework;
 using Google.Protobuf.WellKnownTypes;
+using System.Linq;
+using System.Threading;
 
 namespace Google.Protobuf
 {
@@ -133,6 +135,40 @@ namespace Google.Protobuf
             Assert.Contains("foo", paths);
             Assert.Contains("bar.baz", paths);
             Assert.Contains("bar.quz", paths);
+        }
+
+        [Test]
+        public void ToFieldMask_BranchesAtDifferentDepths()
+        {
+            var expectedPaths = new[] { "foo.bar.baz", "foo.bar.quz.a.b", "foo.bar.quz.c", "foo.qux", "bar", "baz.foo" };
+            var tree = new FieldMaskTree(new FieldMask { Paths = { expectedPaths } });
+            Assert.AreEqual(expectedPaths, tree.ToFieldMask().Paths);
+        }
+
+        [Test]
+        public void DeepFieldPath_StackSafe()
+        {
+            // The parser places no limit on the number of segments in a path, so nothing may recurse once
+            // per segment. A stack overflow terminates the process, so a failure here is a crash.
+            var deepPath = string.Join(".", Enumerable.Repeat("a", 100000));
+            var mask = FieldMask.Parser.ParseFrom(new FieldMask { Paths = { deepPath, "b" } }.ToByteArray());
+
+            FieldMask normalized = null;
+            FieldMask union = null;
+            FieldMask intersection = null;
+            var thread = new Thread(() =>
+            {
+                normalized = mask.Normalize();
+                union = mask.Union(new FieldMask { Paths = { "c" } });
+                intersection = mask.Intersection(new FieldMask { Paths = { "a" } });
+            }, maxStackSize: 256 * 1024);
+            thread.Start();
+            thread.Join();
+
+            // Avoid AreEqual, whose failure message would contain the whole path.
+            Assert.IsTrue(normalized.Paths.SequenceEqual(new[] { deepPath, "b" }));
+            Assert.IsTrue(union.Paths.SequenceEqual(new[] { deepPath, "b", "c" }));
+            Assert.IsTrue(intersection.Paths.SequenceEqual(new[] { deepPath }));
         }
 
         private void Merge(FieldMaskTree tree, IMessage source, IMessage destination, FieldMask.MergeOptions options, bool useDynamicMessage)
