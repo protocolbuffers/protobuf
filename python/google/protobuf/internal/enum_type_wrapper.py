@@ -104,7 +104,7 @@ class EnumTypeWrapper(object):
   def __getattr__(self, name):
     """Returns the value corresponding to the given enum name."""
     try:
-      return (
+      value = (
           super(EnumTypeWrapper, self)
           .__getattribute__('_enum_type')
           .values_by_name[name]
@@ -112,6 +112,15 @@ class EnumTypeWrapper(object):
       )
     except KeyError:
       pass  # fall out to break exception chaining
+    else:
+      # Cache the value so later reads skip __getattr__ and the descriptor
+      # lookup, which takes a lock shared by all threads in free-threaded
+      # Python. Use setattr because touching self.__dict__ makes later reads
+      # slower. Never hide a class attribute: an enum value may be named
+      # `values`, and __getattr__ can be called directly.
+      if not hasattr(type(self), name):
+        setattr(self, name, value)
+      return value
     raise AttributeError(
         'Enum {} has no value defined for name {!r}'.format(
             self._enum_type.name, name
