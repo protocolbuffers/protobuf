@@ -266,6 +266,41 @@ namespace Google.Protobuf
         }
 
         [Test]
+        public void FloatingPointWireBitsAcrossBuffers()
+        {
+            // Negative zero, the smallest positive subnormal, and a quiet NaN
+            // with a payload. Numeric equality would lose some of these distinctions.
+            byte[] data = Bytes(0x00, 0x00, 0x00, 0x80,
+                                0x01, 0x00, 0x00, 0x00,
+                                0x34, 0x12, 0xC0, 0x7F,
+                                0x78, 0x56, 0x34, 0x12, 0x00, 0x00, 0xF8, 0x7F);
+            for (int size = 1; size <= data.Length; size++)
+            {
+                var sequence = ReadOnlySequenceFactory.CreateWithContent(data, size);
+                AssertReadFromParseContext(sequence, (ref ParseContext ctx) =>
+                {
+                    float negativeZero = ctx.ReadFloat();
+                    float subnormal = ctx.ReadFloat();
+                    float nan = ctx.ReadFloat();
+                    double doubleNan = ctx.ReadDouble();
+                    Assert.AreEqual(0x80000000u, BitConverter.ToUInt32(BitConverter.GetBytes(negativeZero), 0));
+                    Assert.AreEqual(1u, BitConverter.ToUInt32(BitConverter.GetBytes(subnormal), 0));
+                    Assert.AreEqual(0x7FC01234u, BitConverter.ToUInt32(BitConverter.GetBytes(nan), 0));
+                    Assert.AreEqual(0x7FF8000012345678L, BitConverter.DoubleToInt64Bits(doubleNan));
+
+                    using var stream = new MemoryStream();
+                    using var output = new CodedOutputStream(stream, size);
+                    output.WriteFloat(negativeZero);
+                    output.WriteFloat(subnormal);
+                    output.WriteFloat(nan);
+                    output.WriteDouble(doubleNan);
+                    output.Flush();
+                    Assert.AreEqual(data, stream.ToArray());
+                }, true);
+            }
+        }
+
+        [Test]
         public void DecodeZigZag32()
         {
             Assert.AreEqual(0, ParsingPrimitives.DecodeZigZag32(0));

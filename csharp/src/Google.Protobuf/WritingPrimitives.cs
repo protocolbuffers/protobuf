@@ -50,19 +50,12 @@ namespace Google.Protobuf
         /// <summary>
         /// Writes a float field value, without a tag, to the stream.
         /// </summary>
-        public static unsafe void WriteFloat(ref Span<byte> buffer, ref WriterInternalState state, float value)
+        public static void WriteFloat(ref Span<byte> buffer, ref WriterInternalState state, float value)
         {
             const int length = sizeof(float);
             if (buffer.Length - state.position >= length)
             {
-                // if there's enough space in the buffer, write the float directly into the buffer
-                var floatSpan = buffer.Slice(state.position, length);
-                Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(floatSpan), value);
-
-                if (!BitConverter.IsLittleEndian)
-                {
-                    floatSpan.Reverse();
-                }
+                WriteFloatLittleEndian(buffer.Slice(state.position, length), value);
                 state.position += length;
             }
             else
@@ -71,18 +64,24 @@ namespace Google.Protobuf
             }
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static unsafe void WriteFloatSlowPath(ref Span<byte> buffer, ref WriterInternalState state, float value)
+        private static void WriteFloatLittleEndian(Span<byte> destination, float value)
         {
-            const int length = sizeof(float);
-
-            // TODO: deduplicate the code. Populating the span is the same as for the fastpath.
-            Span<byte> floatSpan = stackalloc byte[length];
-            Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(floatSpan), value);
+#if NET5_0_OR_GREATER
+            BinaryPrimitives.WriteSingleLittleEndian(destination, value);
+#else
+            MemoryMarshal.Write(destination, ref value);
             if (!BitConverter.IsLittleEndian)
             {
-                floatSpan.Reverse();
+                destination.Reverse();
             }
+#endif
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteFloatSlowPath(ref Span<byte> buffer, ref WriterInternalState state, float value)
+        {
+            Span<byte> floatSpan = stackalloc byte[sizeof(float)];
+            WriteFloatLittleEndian(floatSpan, value);
 
             WriteRawByte(ref buffer, ref state, floatSpan[0]);
             WriteRawByte(ref buffer, ref state, floatSpan[1]);
