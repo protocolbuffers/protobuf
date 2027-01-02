@@ -23,6 +23,7 @@
 #include "upb/base/status.h"
 #include "upb/base/string_view.h"
 #include "upb/lex/atoi.h"
+#include "upb/lex/strtod.h"
 #include "upb/lex/unicode.h"
 #include "upb/mem/arena.h"
 #include "upb/message/array.h"
@@ -323,23 +324,25 @@ static double jsondec_number(jsondec* d) {
   }
 
 parse:
-  /* Having verified the syntax of a JSON number, use strtod() to parse
-   * (strtod() accepts a superset of JSON syntax). */
+  /* Having verified the syntax of a JSON number, use upb_NoLocaleStrtod() to
+   * parse (it accepts a superset of JSON syntax). */
   errno = 0;
   {
     // Copy the number into a null-terminated scratch buffer since strtod
     // expects a null-terminated string.
-    char nullz[64];
+    enum { kMaxNumberSize = 63 };
+    char nullz[kMaxNumberSize + 1 + kUpb_NoLocaleStrtodPadding];
     ptrdiff_t len = d->ptr - start;
-    if (len > (ptrdiff_t)(sizeof(nullz) - 1)) {
+    if (len > (ptrdiff_t)kMaxNumberSize) {
       jsondec_err(d, "excessively long number");
     }
     memcpy(nullz, start, len);
     nullz[len] = '\0';
 
-    char* end;
-    double val = strtod(nullz, &end);
-    UPB_ASSERT(end - nullz == len);
+    double val;
+    size_t consumed = upb_NoLocaleStrtod(nullz, sizeof(nullz), &val);
+    UPB_ASSERT(consumed == (size_t)len);
+    UPB_UNUSED(consumed);
 
     /* Currently the min/max-val conformance tests fail if we check this.  Does
      * this mean the conformance tests are wrong or strtod() is wrong, or
@@ -788,9 +791,14 @@ static upb_MessageValue jsondec_double(jsondec* d, const upb_FieldDef* f) {
       } else if (jsondec_streql(str, "-Infinity")) {
         val.double_val = -INFINITY;
       } else {
-        char* end;
-        val.double_val = strtod(str.data, &end);
-        if (end != str.data + str.size) {
+        // upb_NoLocaleStrtod() rewrites the decimal separator in place, so
+        // hand it a copy that has room for a longer one.
+        size_t size = str.size + 1 + kUpb_NoLocaleStrtodPadding;
+        char* nullz = upb_Arena_Malloc(d->arena, size);
+        jsondec_checkoom(d, nullz);
+        memcpy(nullz, str.data, str.size);
+        nullz[str.size] = '\0';
+        if (upb_NoLocaleStrtod(nullz, size, &val.double_val) != str.size) {
           d->result = kUpb_JsonDecodeResult_Error;
           upb_Status_SetErrorFormat(
               d->status,

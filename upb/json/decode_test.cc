@@ -7,6 +7,7 @@
 
 #include "upb/json/decode.h"
 
+#include <clocale>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -104,6 +105,59 @@ TEST(JsonTest, DecodeFloats) {
     upb_test_Box* box = JsonDecode(test.json, a.ptr());
     EXPECT_EQ(box, nullptr);
   }
+}
+
+// Switches LC_NUMERIC to a locale that writes 1,5 rather than 1.5, if this
+// machine has one, and puts the old locale back when it goes out of scope.
+// The name list and the skip-if-unavailable behaviour mirror
+// src/google/protobuf/io/strtod_unittest.cc.
+class ScopedCommaDecimalLocale {
+ public:
+  ScopedCommaDecimalLocale() {
+    static const char* const kNames[] = {
+        "de_DE.UTF-8", "de_DE.utf8", "de_DE", "German_Germany.1252",
+        "fr_FR.UTF-8", "fr_FR",      "es_ES.UTF-8"};
+    const char* current = setlocale(LC_NUMERIC, nullptr);
+    if (current) saved_ = current;
+    for (const char* name : kNames) {
+      if (setlocale(LC_NUMERIC, name) && *localeconv()->decimal_point != '.') {
+        found_ = true;
+        return;
+      }
+    }
+    setlocale(LC_NUMERIC, saved_.c_str());
+  }
+
+  ~ScopedCommaDecimalLocale() { setlocale(LC_NUMERIC, saved_.c_str()); }
+
+  bool found() const { return found_; }
+
+ private:
+  std::string saved_ = "C";
+  bool found_ = false;
+};
+
+// Regression: numbers were parsed with strtod(), which takes the decimal
+// separator from LC_NUMERIC. In a locale that writes 1,5 strtod() stops at the
+// '.', so "1.5" decoded as 1 and the length check in jsondec_number() tripped
+// its UPB_ASSERT. JSON always writes '.', so decoding must not depend on the
+// locale of the process upb is linked into.
+TEST(JsonTest, DecodeNumbersInCommaDecimalLocale) {
+  ScopedCommaDecimalLocale locale;
+  if (!locale.found()) {
+    GTEST_SKIP() << "no comma-decimal locale available on this machine";
+  }
+
+  upb::Arena a;
+  upb_test_Box* box = JsonDecode(R"({"f": 1.5, "d": -0.125})", a.ptr());
+  ASSERT_NE(box, nullptr);
+  EXPECT_EQ(upb_test_Box_f(box), 1.5f);
+  EXPECT_EQ(upb_test_Box_d(box), -0.125);
+
+  // Doubles may also arrive as quoted strings.
+  box = JsonDecode(R"({"d": "1.0000000000000002"})", a.ptr());
+  ASSERT_NE(box, nullptr);
+  EXPECT_EQ(upb_test_Box_d(box), 1.0000000000000002);
 }
 
 TEST(JsonTest, DecodeConflictJsonName) {
