@@ -104,7 +104,7 @@ jobs:
     name: ${{ matrix.continuous-only && inputs.continuous-prefix || '' }} Linux 32-bit ${{ matrix.version}}${{ matrix.suffix_name }}${{ matrix.test_name }}
     runs-on: ubuntu-22-4core
     env:
-      image: us-docker.pkg.dev/protobuf-build/containers/test/linux/32bit@sha256:68c52641061ffeeada105875242190c163cd8612aaa62a9d0c37cf8f40a1d047
+      image: us-docker.pkg.dev/protobuf-build/containers/test/linux/32bit:bookworm-4b7909c1c7f0972f5211645d70198196e510a454
     steps:
       - name: Checkout pending changes
         if: ${{ !matrix.continuous-only || inputs.continuous-run }}
