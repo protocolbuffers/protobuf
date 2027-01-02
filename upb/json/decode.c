@@ -1094,6 +1094,9 @@ static int jsondec_nanos(jsondec* d, const char** ptr, const char* end) {
     const char* nano_end = jsondec_buftouint64(d, p + 1, end, &nanos);
     int digits = (int)(nano_end - p - 1);
     int exp_lg10 = 9 - digits;
+    if (digits == 0) {
+      jsondec_err(d, "Missing digits for partial seconds");
+    }
     if (digits > 9) {
       jsondec_err(d, "Too many digits for partial seconds");
     }
@@ -1135,12 +1138,24 @@ static void jsondec_timestamp(jsondec* d, upb_Message* msg,
 
   {
     /* 1972-01-01T01:00:00 */
+    static const int days_per_month[] = {0,  31, 28, 31, 30, 31, 30,
+                                         31, 31, 30, 31, 30, 31};
     int year = jsondec_tsdigits(d, &ptr, 4, "-");
     int mon = jsondec_tsdigits(d, &ptr, 2, "-");
     int day = jsondec_tsdigits(d, &ptr, 2, "T");
     int hour = jsondec_tsdigits(d, &ptr, 2, ":");
     int min = jsondec_tsdigits(d, &ptr, 2, ":");
     int sec = jsondec_tsdigits(d, &ptr, 2, NULL);
+    int max_day;
+
+    if (year == 0 || mon < 1 || mon > 12) goto malformed;
+    max_day = days_per_month[mon];
+    if (mon == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) {
+      max_day++;
+    }
+    if (day < 1 || day > max_day || hour > 23 || min > 59 || sec > 59) {
+      goto malformed;
+    }
 
     seconds.int64_val = jsondec_unixtime(year, mon, day, hour, min, sec);
   }
@@ -1163,6 +1178,7 @@ static void jsondec_timestamp(jsondec* d, upb_Message* msg,
         if ((end - ptr) != 5) goto malformed;
         ofs_hour = jsondec_tsdigits(d, &ptr, 2, ":");
         ofs_min = jsondec_tsdigits(d, &ptr, 2, NULL);
+        if (ofs_hour > 23 || ofs_min > 59) goto malformed;
         ofs_min = ((ofs_hour * 60) + ofs_min) * 60;
         seconds.int64_val += (neg ? ofs_min : -ofs_min);
         break;
@@ -1203,6 +1219,9 @@ static void jsondec_duration(jsondec* d, upb_Message* msg,
 
   /* "3.000000001s", "3s", etc. */
   ptr = jsondec_buftoint64(d, ptr, end, &seconds.int64_val, &neg);
+  if (ptr == str.data + (neg ? 1 : 0)) {
+    jsondec_err(d, "Malformed duration");
+  }
   nanos.int32_val = jsondec_nanos(d, &ptr, end);
 
   if (end - ptr != 1 || *ptr != 's') {
