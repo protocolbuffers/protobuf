@@ -148,8 +148,8 @@ def _flatten_target_files(targets):
         for target in targets
         # Filter out targets from external workspaces. We also filter out
         # utf8_range since that has a separate CMake build for now.
-        if (target.label.workspace_name == "" or
-            target.label.workspace_name == "com_google_protobuf") and
+        if (target.label.repo_name == "" or
+            target.label.repo_name == "com_google_protobuf") and
            not target.label.package.startswith("third_party/utf8_range")
     ])
 
