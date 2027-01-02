@@ -12,7 +12,7 @@ load("//bazel/common:proto_common.bzl", "proto_common")
 load("//bazel/common:proto_info.bzl", "ProtoInfo")
 load("//bazel/private:toolchain_helpers.bzl", "toolchains")
 
-_PY_PROTO_TOOLCHAIN = Label("//bazel/private:python_toolchain_type")
+_PY_PROTO_TOOLCHAIN = Label("//:python_toolchain_type")
 
 _PyProtoInfo = provider(
     doc = "Encapsulates information needed by the Python proto rules.",
