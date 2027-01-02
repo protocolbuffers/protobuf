@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "google/protobuf/type.pb.h"
+#include "absl/base/optimization.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
 #include "absl/status/status.h"
@@ -235,6 +236,7 @@ struct UnparseProto2Descriptor : Proto2Descriptor {
   }
   static absl::StatusOr<int32_t> GetEnumValue(Field, const MapKey& key) {
     ABSL_LOG(FATAL) << "Unsupported.";
+    ABSL_UNREACHABLE();
   }
 
   // MapValueConstRef
