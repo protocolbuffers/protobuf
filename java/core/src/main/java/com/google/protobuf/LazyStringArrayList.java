@@ -14,6 +14,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.RandomAccess;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * An implementation of {@link LazyStringList} that wraps an {@link ArrayList}. Each element is one
@@ -28,11 +29,12 @@ import java.util.RandomAccess;
  * value of an element is not a structural modification.) This is typically accomplished by
  * synchronizing on some object that naturally encapsulates the list.
  *
- * <p>If the implementation is accessed via concurrent reads, this is thread safe. Conversions are
- * done in a thread safe manner. It's possible that the conversion may happen more than once if two
- * threads attempt to access the same element and the modifications were not visible to each other,
- * but this will not result in any corruption of the list or change in behavior other than
- * performance.
+ * <p>Once {@link #makeImmutable()} has been called, concurrent reads are thread safe: lazily
+ * converted elements are cached in an {@link AtomicReferenceArray}, whose volatile read/write
+ * semantics safely publish each conversion to other threads, mirroring the {@code volatile}
+ * backing fields used for singular and oneof string fields. Two threads racing to convert the
+ * same element may still both perform the conversion, but neither can observe a partially
+ * published result.
  *
  * @author jonp@google.com (Jon Perlow)
  */
@@ -55,6 +57,19 @@ class LazyStringArrayList extends AbstractProtobufList<String>
   @Deprecated public static final LazyStringList EMPTY = emptyList();
 
   private final List<Object> list;
+
+  /**
+   * Cache of lazily converted elements, created on first read after {@link #makeImmutable()}.
+   *
+   * <p>An immutable list cannot change size or elements, so this array is a stable snapshot of
+   * {@link #list} whose slots are only ever replaced by an equivalent {@link String}, {@link
+   * ByteString}, or {@code byte[]} conversion of the same element. {@link AtomicReferenceArray}
+   * accesses have volatile semantics, so a conversion cached by one thread is safely published to
+   * concurrent readers instead of racing with them on the plain {@link ArrayList} backing store.
+   * Remains {@code null} while the list is mutable, where concurrent access must be synchronized
+   * externally anyway.
+   */
+  private volatile AtomicReferenceArray<Object> immutableElements;
 
   public LazyStringArrayList() {
     this(DEFAULT_CAPACITY);
@@ -88,27 +103,73 @@ class LazyStringArrayList extends AbstractProtobufList<String>
       throw new IllegalArgumentException();
     }
     ArrayList<Object> newList = new ArrayList<Object>(capacity);
-    newList.addAll(list);
+    AtomicReferenceArray<Object> elements = immutableElements;
+    if (elements == null) {
+      newList.addAll(list);
+    } else {
+      for (int i = 0; i < elements.length(); i++) {
+        newList.add(elements.get(i));
+      }
+    }
     return new LazyStringArrayList(newList);
+  }
+
+  /**
+   * Returns the element at {@code index} in whichever representation is currently cached: from
+   * the backing list while mutable, or from the volatile conversion cache once immutable.
+   */
+  private Object elementAt(int index) {
+    if (isModifiable()) {
+      return list.get(index);
+    }
+    return immutableElements().get(index);
+  }
+
+  /** Caches a converted element, with volatile semantics once the list is immutable. */
+  private void cacheElement(int index, Object element) {
+    if (isModifiable()) {
+      list.set(index, element);
+    } else {
+      immutableElements().set(index, element);
+    }
+  }
+
+  /** Returns the conversion cache for an immutable list, creating it on first use. */
+  private AtomicReferenceArray<Object> immutableElements() {
+    AtomicReferenceArray<Object> elements = immutableElements;
+    if (elements == null) {
+      synchronized (this) {
+        elements = immutableElements;
+        if (elements == null) {
+          elements = new AtomicReferenceArray<Object>(list.size());
+          for (int i = 0; i < list.size(); i++) {
+            elements.lazySet(i, list.get(i));
+          }
+          // Volatile write publishes the fully populated array to concurrent readers.
+          immutableElements = elements;
+        }
+      }
+    }
+    return elements;
   }
 
   @Override
   public String get(int index) {
-    Object o = list.get(index);
+    Object o = elementAt(index);
     if (o instanceof String) {
       return (String) o;
     } else if (o instanceof ByteString) {
       ByteString bs = (ByteString) o;
       String s = bs.toStringUtf8();
       if (bs.isValidUtf8()) {
-        list.set(index, s);
+        cacheElement(index, s);
       }
       return s;
     } else {
       byte[] ba = (byte[]) o;
       String s = Internal.toStringUtf8(ba);
       if (Internal.isValidUtf8(ba)) {
-        list.set(index, s);
+        cacheElement(index, s);
       }
       return s;
     }
@@ -270,25 +331,26 @@ class LazyStringArrayList extends AbstractProtobufList<String>
 
   @Override
   public Object getRaw(int index) {
-    return list.get(index);
+    AtomicReferenceArray<Object> elements = immutableElements;
+    return elements == null ? list.get(index) : elements.get(index);
   }
 
   @Override
   public ByteString getByteString(int index) {
-    Object o = list.get(index);
+    Object o = elementAt(index);
     ByteString b = asByteString(o);
     if (b != o) {
-      list.set(index, b);
+      cacheElement(index, b);
     }
     return b;
   }
 
   @Override
   public byte[] getByteArray(int index) {
-    Object o = list.get(index);
+    Object o = elementAt(index);
     byte[] b = asByteArray(o);
     if (b != o) {
-      list.set(index, b);
+      cacheElement(index, b);
     }
     return b;
   }
@@ -355,7 +417,21 @@ class LazyStringArrayList extends AbstractProtobufList<String>
 
   @Override
   public List<?> getUnderlyingElements() {
-    return Collections.unmodifiableList(list);
+    if (isModifiable()) {
+      return Collections.unmodifiableList(list);
+    }
+    final AtomicReferenceArray<Object> elements = immutableElements();
+    return new AbstractList<Object>() {
+      @Override
+      public Object get(int index) {
+        return elements.get(index);
+      }
+
+      @Override
+      public int size() {
+        return elements.length();
+      }
+    };
   }
 
   @Override
