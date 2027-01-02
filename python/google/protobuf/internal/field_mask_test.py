@@ -462,6 +462,37 @@ class FieldMaskTest(unittest.TestCase):
         'foo_bar_',
     )
 
+  def testToJsonStringRejectsInvalidCharacters(self):
+    mask = field_mask_pb2.FieldMask()
+    mask.paths.extend(['foo_bar', 'a1.b2', '*', 'foo.*.bar_baz'])
+    self.assertEqual('fooBar,a1.b2,*,foo.*.barBaz', mask.ToJsonString())
+
+    for bad_path in [
+        'a"b',
+        'a\\b',
+        'a\nb',
+        'a\x00b',
+        'a\x7f',
+        'a<b',
+        'a>b',
+        'a&b',
+        'a{b',
+        'a}b',
+        'a:b',
+        'a[b',
+        'a]b',
+        'a b',
+        'a,b',
+        'a\x80',
+        'Foo',
+    ]:
+      mask.Clear()
+      mask.paths.extend(['foo_bar', bad_path])
+      with self.assertRaisesRegex(
+          ValueError, 'Fail to print FieldMask to Json string'
+      ):
+        mask.ToJsonString()
+
   def testCamelCaseToSnakeCase(self):
     self.assertEqual('foo_bar', field_mask._CamelCaseToSnakeCase('fooBar'))
     self.assertEqual('_foo_bar', field_mask._CamelCaseToSnakeCase('FooBar'))

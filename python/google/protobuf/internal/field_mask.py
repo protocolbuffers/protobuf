@@ -130,13 +130,18 @@ def _SnakeCaseToCamelCase(path_name):
   result = []
   after_underscore = False
   for c in path_name:
-    if c.isupper():
+    if 'A' <= c <= 'Z':
       raise ValueError(
           'Fail to print FieldMask to Json string: Path name '
           '{0} must not contain uppercase letters.'.format(path_name)
       )
+    if not ('a' <= c <= 'z' or '0' <= c <= '9' or c in '._*'):
+      raise ValueError(
+          'Fail to print FieldMask to Json string: Path name '
+          '{0} must only contain characters in [a-z0-9._*].'.format(path_name)
+      )
     if after_underscore:
-      if c.islower():
+      if 'a' <= c <= 'z':
         result.append(c.upper())
         after_underscore = False
       else:
