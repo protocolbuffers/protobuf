@@ -72,6 +72,7 @@ bzl_library(
     name = "proto_descriptor_set_bzl",
     srcs = ["proto_descriptor_set.bzl"],
     visibility = ["//visibility:public"],
+    deps = ["//bazel/common:proto_info_bzl"],
 )
 
 # The data in this target is exposed in //bazel/private:for_bazel_tests
